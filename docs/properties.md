@@ -1,0 +1,140 @@
+# Note properties
+
+Lorebook reads a note's properties (the YAML frontmatter) to decide how to show it, which relations it has, and what goes into its Record block. This page lists each property, what it means, whether it is required, and which values it accepts.
+
+Only `type` is required. Every other property is optional, and a missing property simply means that the feature using it has nothing to show.
+
+## Core properties
+
+| Property | Required | Meaning |
+| --- | --- | --- |
+| `type` | Yes | Marks the note as an entry. A note is treated as an entry only when its `type` is one of the entry types in the plugin settings. The defaults are `Encyclopedia` and `Location`. Notes with any other type, or none, get no Record block, no Ties panel and are skipped by the audit. |
+| `category` | Recommended | What kind of entry it is. The theme uses it for layout (a Character gets a dossier layout, a Faction and a Location get their own), and the Record block uses it in its first sentence. Free text, but the guided form offers the values below. |
+| `status` | No | The entry's current state, for example `Alive` or `Active`. |
+| `threat_level` | No | A rating from `Low` to `Extreme`. It is shown by the theme and is not repeated in the Record. |
+| `start` | No | In-world start date, written `YYYY-MM-DD`. For a character this is a birth, for a faction a founding, for an event its beginning. |
+| `end` | No | In-world end date, written `YYYY-MM-DD`. |
+| `era` | No | One or more era names, as a list. |
+| `cover_image` | No | The entry's picture, as a link such as `"[[cover.png]]"`. The plugin measures it to choose a landscape, portrait or square layout. When empty, the first image embedded in the note is used. |
+| `complete` | No | A checkbox. Tick it when the entry is finished. Unticked entries are listed under "Unfinished entries" in the audit, and their cards fade in Bases views that show the property. |
+| `created` | No | Timestamp written once by the guided command, as `YYYY-MM-DDTHH:mm`. |
+| `updated` | No | Same format. The plugin writes it at creation and does not change it afterwards. |
+| `cssclasses` | No | Standard Obsidian property. If it contains a class that starts with `azur-cover-` (`azur-cover-landscape`, `azur-cover-portrait` or `azur-cover-square`), that class is used and automatic cover detection is skipped for the note. |
+
+### Values offered by the guided form
+
+Categories for `type: Encyclopedia`: `Character`, `Faction`, `Species`, `Item`, `Event`, `Concept`.
+
+Categories for `type: Location`: `Kingdom`, `Region`, `City`, `Landmark`.
+
+Values for `status`:
+
+- Character: `Alive`, `Dead`, `Missing`, `Unknown`
+- Faction: `Active`, `Disbanded`, `Hidden`, `Unknown`
+- Species: `Extant`, `Extinct`, `Rare`, `Unknown`
+
+Values for `threat_level`: `Low`, `Medium`, `High`, `Extreme`.
+
+The form is a convenience. You can write any value by hand. The theme gives `Missing` and `Unknown` entries a dimmed look, and treats the categories Character, Faction, Location, City, Region and Place specially.
+
+The Record block leaves out the statuses `Alive` and `Active`, because they are the default state and add no fact worth recording.
+
+## In-world dates
+
+`start` and `end` hold dates in your world's calendar, not real dates. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are not in this format, and any entry whose end is earlier than its start.
+
+You can change the month names, switch the month text off, or apply it to other properties in the plugin settings (see the README).
+
+## Relation properties
+
+A relation property holds links to other entries. Write each value as a quoted wiki link, in a list:
+
+```yaml
+allies:
+  - "[[The Lantern Guild]]"
+  - "[[Saltreach Council]]"
+```
+
+The Record block turns each relation into one sentence. The Ties panel shows the relation on the note that names it and, as the inverse label, on the note it points to.
+
+| Property | Record sentence reads | Ties label on the target note |
+| --- | --- | --- |
+| `allies` | is allied with | Allied with |
+| `rivals` | is a rival of | Rival of |
+| `mentors` | was mentored by | Mentor of |
+| `family` | is family of | Family of |
+| `subordinates` | has as subordinates | Answers to |
+| `creators` | was created by | Created |
+| `parent_factions` | is part of | Contains |
+| `owners` | is owned by | Owns |
+| `counterparts` | is the counterpart of | Counterpart of |
+| `derived_from` | is derived from | Source of |
+| `used_by` | is used by | Uses |
+| `participants` | involved the participants | Took part in |
+| `factions_involved` | involved the factions | Took part in |
+| `caused_by` | was caused by | Caused |
+| `led_to` | led to | Followed from |
+| `related_to` | is related to | Related |
+
+Three more properties are handled in the same way with fixed wording:
+
+- `members`: "has as members" on a Faction, "is a member of" on anything else. Shown as "Member of" on the target.
+- `associated_locations`: "is associated with". Shown as "Associated with" on the target.
+- `other_relations`: "is related to". Shown as "Related".
+
+The audit treats `allies`, `rivals`, `family` and `counterparts` as symmetric. If A lists B under one of these, it reports it when B does not list A back.
+
+You can add your own relation properties with the "Extra relations" setting, as a JSON object from property name to phrase, for example `{"patrons": "is supported by"}`.
+
+## Other properties used by the Record block
+
+These are plain facts. The Record reports them as written.
+
+| Property | Used for |
+| --- | --- |
+| `species` | A link. Added to the first sentence, as "of species X". |
+| `role` | A list. "has the role of ...". |
+| `faction_type`, `item_type`, `tech_type`, `subtype` | Added to the first sentence, as "of type X". |
+| `rarity`, `availability` | One sentence each. |
+| `population`, `safety_rating` | For locations. A number and `Low`, `Medium` or `High`. |
+| `part_of` | For locations. A list of links to the larger place. |
+| `governing_faction` | For locations. A list of links. |
+| `start_point`, `end_point` | For routes. Both are needed for the sentence "runs from X to Y". |
+| `access_point` | For locations. Links to where it can be reached from. |
+
+## Callouts
+
+Callouts are blocks written with `> [!type]`. Lorebook and the theme give these types a meaning.
+
+**`[!summary]`** is the entry's short summary, one or two sentences, placed under the title. The theme draws it as the Argumentum: it replaces the callout's label with the word "Argumentum" and gives the first letter a red initial. The audit looks for a `> [!summary]` line in every entry and lists the ones that lack it.
+
+```markdown
+> [!summary]
+> Saltreach is a river town built on the north bank of the Brackwater.
+```
+
+**`[!gloss]`** is a margin note, drawn beside the line it follows, like a scribe's note in a manuscript. `[!marginalia]` does the same. On narrow panes and in Live Preview it is drawn inline instead, as an indented italic note with a thin red rule on its left.
+
+**`[!chronicle]`** (also `[!annal]`), **`[!rumour]`** (also `[!rumor]`) and **`[!secret]`** are styled for in-world quotations. A `[!secret]` block is hidden until you point at it and does not print.
+
+## The Record block
+
+The Record is the one thing the plugin writes into your notes. It is a collapsed callout of the type `azur-auto`, added at the end of each entry:
+
+```markdown
+> [!azur-auto]- Record (auto-generated)
+> - Saltreach is a city location with a population of 4200.
+> - Saltreach is governed by [[The Lantern Guild]].
+```
+
+It states, in complete sentences with the entry's name in each one, what the properties say. Its purpose is to make relations that exist only as properties present in the note text, so that search, link-based tools and AI tools that read the note body can find them.
+
+How it behaves:
+
+- It is built only for notes whose `type` is in the entry types setting.
+- It is rebuilt about a second and a half after the note's properties change, and is written only when the text would actually change.
+- It is replaced in place. Do not edit it by hand, because the next rebuild overwrites your changes. Change the properties instead.
+- Everything else in the note is left alone.
+- The commands "Refresh this note's record block" and "Refresh record blocks in all notes" rebuild it on demand, which is useful after changing the world name or the extra relations.
+
+The sentences use the note's file name as the entry's name.
