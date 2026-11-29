@@ -134,8 +134,8 @@ settings:
         step: 0.1
         default: 1
     -
-        id: azur-no-blend
-        title: Print pictures normally instead of blending them into the vellum
+        id: azur-blend
+        title: Blend pictures into the vellum (white backgrounds vanish, dark pictures darken and warm)
         type: class-toggle
     -
         id: azur-no-tint
@@ -400,7 +400,7 @@ body {
   --az-body:    "Alegreya", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
 
   /* how pictures are toned to sit on vellum */
-  --az-img-filter: sepia(.2) saturate(1.05);
+  --az-img-filter: sepia(.08) saturate(1.02);   /* a light touch: pictures keep their own colours */
 
   /* parchment grain */
   --az-noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .26  0 0 0 0 .1  0 0 0 .9 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
@@ -966,9 +966,9 @@ body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-ch
   filter: var(--az-img-filter);
   transition: filter .35s ease;
 }
-/* on vellum, white backgrounds should become vellum: multiply the picture into the page */
-body:not(.azur-no-blend).theme-light .markdown-rendered img,
-body:not(.azur-no-blend).theme-light .markdown-source-view.mod-cm6 .image-embed img {
+/* optional (Style Settings: blend pictures): multiply the picture into the page, so white backgrounds become vellum. Off by default because it tints and darkens every picture. */
+body.azur-blend.theme-light .markdown-rendered img,
+body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
   mix-blend-mode: multiply;
 }
 /* the warm tone lifts when you point at a picture */
@@ -996,7 +996,7 @@ body:not(.azur-no-blend).theme-light .markdown-source-view.mod-cm6 .image-embed 
   width: 100%;
   max-height: none;             /* the whole picture, never cropped */
   object-fit: contain;
-  box-shadow: var(--az-shadow), 0 0 0 1px var(--az-hair);
+  box-shadow: 0 2px 8px rgba(80,50,10,.16), 0 0 0 1px var(--az-hair);
 }
 
 /* square: a little smaller */
@@ -2718,12 +2718,12 @@ body:not(.azur-no-grain) .canvas-background {
 
 /* character: the portrait keeps its frame and gets a thin gold line just inside its edge */
 .workspace-leaf-content.azur-category-character .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
-  outline: 1px solid color-mix(in srgb, var(--az-gold) 55%, transparent);
-  outline-offset: -6px;
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent);
+  outline-offset: -7px;
 }
 .workspace-leaf-content.azur-category-character .markdown-source-view.mod-cm6 .cm-content .image-embed img {
-  outline: 1px solid color-mix(in srgb, var(--az-gold) 55%, transparent);
-  outline-offset: -6px;
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent);
+  outline-offset: -7px;
 }
 
 /* location, place, region, city: a full-width map in a gold double frame, no fade */
@@ -4946,3 +4946,38 @@ body:not(.azur-no-grain) .canvas-background {
 .azur-radio-tgroup { flex-wrap: wrap; row-gap: 6px; }
 .azur-radio .azur-radio-tright { gap: 4px; }
 .azur-radio .azur-radio-tright button { min-width: 30px; }
+
+/* ==========================================================================
+   35  LOREBOOK MENU (Azur Record plugin)
+   ========================================================================== */
+.azur-hub { min-width: min(560px, 90vw); }
+.azur-hub-title { font-family: var(--az-display); color: var(--az-rubric); letter-spacing: 0.06em; margin: 0 0 8px; }
+.azur-hub-search {
+  width: 100%; margin: 0 0 12px; padding: 6px 10px; border-radius: 0;
+  background: var(--az-paper); color: var(--az-ink); border: 1px solid var(--az-line);
+  font-family: var(--az-label); box-shadow: none; height: auto;
+}
+.azur-hub-search:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 1px; }
+.azur-hub-body { display: flex; flex-direction: column; gap: 14px; max-height: 65vh; overflow-y: auto; padding-right: 4px; }
+.azur-hub-section.is-hidden, .azur-hub-item.is-hidden { display: none; }
+.azur-hub-heading {
+  font-family: var(--az-label); font-size: 0.75em; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--az-faint); border-bottom: 1px solid var(--az-hair); padding-bottom: 3px; margin-bottom: 8px;
+}
+.azur-hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.azur-hub-item {
+  font-family: var(--az-body);
+  display: flex; align-items: flex-start; justify-content: flex-start; gap: 10px; text-align: left;
+  height: auto; padding: 8px 10px; border-radius: 0; cursor: pointer;
+  background: var(--az-card); color: var(--az-ink);
+  border: 1px solid var(--az-hair); box-shadow: none;
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent); outline-offset: -4px;
+}
+.azur-hub-item:hover:not(:disabled) { background: var(--az-card-2); border-color: var(--az-rubric); }
+.azur-hub-item:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 2px; }
+.azur-hub-item:disabled { opacity: 0.45; cursor: default; }
+.azur-hub-icon { display: inline-flex; color: var(--az-rubric); flex: none; padding-top: 2px; }
+.azur-hub-icon svg { width: 1.2em; height: 1.2em; }
+.azur-hub-text { display: flex; flex-direction: column; min-width: 0; }
+.azur-hub-label { font-family: var(--az-display); font-size: 0.95em; color: var(--az-ink); }
+.azur-hub-desc { font-size: 0.8em; color: var(--az-muted); line-height: 1.3; white-space: normal; }

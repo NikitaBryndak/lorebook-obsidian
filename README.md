@@ -105,6 +105,12 @@ Four optional views read your notes and draw them. None of them changes a note. 
 
 **Faction chart.** For a Faction entry, a chain-of-command pyramid built from a `### Ranks` table with the columns `| Rank | Number of Members |`. A member is placed on a rank when the `role` property of the member's note matches the rank name.
 
+## Lorebook menu
+
+Every function of the plugin is in one searchable menu. Open it with the Lorebook icon in the left ribbon, or run the command "Lorebook menu". The menu lists notes (New entry, Edit this entry), views (Relations wheel, Timeline, Faction chart), the radio (open or close, play or pause, previous and next, shuffle, Spotify) and tools (audit, Record refresh, Ties, vault setup). Type in the search box to filter the list; Enter runs the first match.
+
+The command palette lists only the menu, New entry, Edit this entry and Toggle radio, so it stays short. To list every command there as well, turn on "Show every command in the command palette" in the settings and reload Obsidian. Every command is still reached from the menu either way.
+
 ## Radio
 
 An optional docked player that plays the Spotify songs listed in the "Theme song" sections of your notes. It is off by default. Turn on "Open the radio at start" in the settings, or open it from the Radio item in the status bar or from the command palette.
@@ -139,7 +145,7 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 
 - Obsidian 1.10.0 or later. The plugin is not marked desktop-only, but it has been used mainly on desktop. Check mobile before relying on it.
 - The card styling for Bases applies only in versions of Obsidian that have Bases.
-- The Style Settings plugin is optional. The look offers extra options when it is installed.
+- The Style Settings plugin is optional. The look offers extra options when it is installed. One of them, "Blend pictures into the vellum", makes white picture backgrounds vanish, and dark pictures darken and warm. It is off by default.
 - Spotify cards need network access. See "Network use and writes" below.
 
 ## Known limits

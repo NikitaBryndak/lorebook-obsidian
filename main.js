@@ -1881,7 +1881,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  relations: true, mentions: true, timeline: true, factionChart: true,
+  relations: true, mentions: true, timeline: true, factionChart: true, allCommands: false,
   coverSync: true, imageFolder: "05 - Files",
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2023,6 +2023,17 @@ function azurMakeSettingTab(plugin) {
           })
         );
       }
+
+      new obsidian.Setting(containerEl)
+        .setName("Show every command in the command palette")
+        .setDesc("Off by default: the palette lists only the Lorebook menu, New entry, Edit entry and Toggle radio, and the menu reaches everything else. Turn on to get every command and ribbon icon. Reload Obsidian to apply.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.allCommands === true).onChange(async (value) => {
+            plugin.settings.allCommands = value;
+            await plugin.saveSettings();
+            new obsidian.Notice("Reload Obsidian to apply");
+          })
+        );
 
       // New entries
       new obsidian.Setting(containerEl).setName("New entries").setHeading();
@@ -7350,6 +7361,146 @@ azurFactions.helpers = { parseRankTable };
 return azurFactions;
 })();
 
+// ---------- The Lorebook menu: one place for every function ----------
+// The command palette only lists a few commands (the menu, New entry, Edit entry,
+// Toggle radio). Everything else is reached from this menu, which also opens from
+// the ribbon. Turn on "Show every command in the command palette" in the settings
+// to get them all in the palette as well.
+
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "toggle-radio"]);
+
+// Called first in onload: keeps a record of every command and ribbon icon, and
+// hands only the chosen few on to Obsidian.
+function azurHubSetup(plugin) {
+  plugin.hubCommands = new Map();
+  const realAdd = plugin.addCommand.bind(plugin);
+  plugin.addCommand = (cmd) => {
+    plugin.hubCommands.set(cmd.id, cmd);
+    if (plugin.settings.allCommands === true || LOREBOOK_PALETTE.has(cmd.id)) return realAdd(cmd);
+    return cmd;
+  };
+  const realRibbon = plugin.addRibbonIcon.bind(plugin);
+  plugin.addRibbonIcon = (icon, title, cb) => {
+    if (plugin.settings.allCommands === true || title === "Lorebook") return realRibbon(icon, title, cb);
+    return null;
+  };
+}
+
+const LOREBOOK_HUB_ITEMS = [
+  { sec: "Notes", id: "new-entry", icon: "feather", label: "New entry", desc: "Create a note with the right properties" },
+  { sec: "Notes", id: "edit-entry", icon: "pencil", label: "Edit this entry", desc: "Change the properties, summary, picture and songs" },
+  { sec: "Views", id: "open-relations", icon: "network", label: "Relations wheel", desc: "How the open entry relates to the others" },
+  { sec: "Views", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
+  { sec: "Views", id: "open-faction-chart", icon: "git-fork", label: "Faction chart", desc: "Chain of command from a Ranks table" },
+  { sec: "Radio", id: "toggle-radio", icon: "music", label: "Open or close the radio", desc: "The docked song player" },
+  { sec: "Radio", id: "radio-play-pause", icon: "play", label: "Play or pause", desc: "" },
+  { sec: "Radio", id: "radio-previous", icon: "skip-back", label: "Previous song", desc: "" },
+  { sec: "Radio", id: "radio-next", icon: "skip-forward", label: "Next song", desc: "" },
+  { sec: "Radio", id: "radio-shuffle-all", icon: "shuffle", label: "Play every song, shuffled", desc: "All theme songs on a loop" },
+  { sec: "Radio", id: "radio-open-in-spotify", icon: "external-link", label: "Open this song in Spotify", desc: "In the Spotify app" },
+  { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
+  { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "", when: "connected" },
+  { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, one-sided ties, bad dates" },
+  { sec: "Tools", id: "refresh-record", icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
+  { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
+  { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
+  { sec: "Tools", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
+];
+
+function azurHub(plugin) {
+  const obsidian = require("obsidian");
+
+  const connected = () => !!(plugin.spotifyConnected && plugin.spotifyConnected());
+
+  function run(cmd) {
+    try {
+      if (typeof cmd.callback === "function") cmd.callback();
+      else if (typeof cmd.checkCallback === "function") cmd.checkCallback(false);
+    } catch (e) {
+      console.error("Lorebook: menu command failed", e);
+    }
+  }
+
+  function usable(cmd) {
+    try {
+      if (typeof cmd.callback === "function") return true;
+      if (typeof cmd.checkCallback === "function") return cmd.checkCallback(true) !== false;
+    } catch (e) {
+      return false;
+    }
+    return false;
+  }
+
+  class HubModal extends obsidian.Modal {
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-hub");
+      el.createEl("h2", { cls: "azur-hub-title", text: "Lorebook" });
+      const search = el.createEl("input", { cls: "azur-hub-search", type: "search", attr: { placeholder: "Find a function" } });
+      const body = el.createDiv({ cls: "azur-hub-body" });
+      this.buttons = [];
+
+      const items = LOREBOOK_HUB_ITEMS.filter((it) => {
+        if (!plugin.hubCommands.has(it.id)) return false;
+        if (it.when === "connected") return connected();
+        if (it.when === "disconnected") return !connected();
+        return true;
+      });
+      let sec = "", group = null;
+      for (const it of items) {
+        if (it.sec !== sec) {
+          sec = it.sec;
+          const block = body.createDiv({ cls: "azur-hub-section" });
+          block.createDiv({ cls: "azur-hub-heading", text: sec });
+          group = block.createDiv({ cls: "azur-hub-grid" });
+        }
+        const cmd = plugin.hubCommands.get(it.id);
+        const ok = usable(cmd);
+        const b = group.createEl("button", { cls: "azur-hub-item" });
+        b.type = "button";
+        b.disabled = !ok;
+        const icon = b.createSpan({ cls: "azur-hub-icon" });
+        obsidian.setIcon(icon, it.icon);
+        const text = b.createSpan({ cls: "azur-hub-text" });
+        text.createSpan({ cls: "azur-hub-label", text: it.label });
+        if (it.desc) text.createSpan({ cls: "azur-hub-desc", text: it.desc });
+        b.addEventListener("click", () => {
+          this.close();
+          setTimeout(() => run(cmd), 40);
+        });
+        b.dataset.find = (it.label + " " + it.desc + " " + it.sec).toLowerCase();
+        this.buttons.push(b);
+      }
+
+      const filter = () => {
+        const q = search.value.trim().toLowerCase();
+        for (const b of this.buttons) b.toggleClass("is-hidden", !!q && !b.dataset.find.includes(q));
+        for (const s of body.querySelectorAll(".azur-hub-section")) {
+          s.toggleClass("is-hidden", !s.querySelector(".azur-hub-item:not(.is-hidden)"));
+        }
+      };
+      search.addEventListener("input", filter);
+      search.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        const first = this.buttons.find((b) => !b.hasClass("is-hidden") && !b.disabled);
+        if (first) first.click();
+      });
+      setTimeout(() => search.focus(), 0);
+    }
+
+    onClose() {
+      this.contentEl.empty();
+    }
+  }
+
+  const open = () => new HubModal(plugin.app).open();
+  plugin.addCommand({ id: "menu", name: "Lorebook menu", callback: open });
+  plugin.addRibbonIcon("library", "Lorebook", open);
+}
+
+
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
     const saved = (await this.loadData()) || {};
@@ -7387,6 +7538,7 @@ module.exports = class LorebookPlugin extends Plugin {
   async onload() {
     this.timers = new Map();
     await this.loadSettings();
+    azurHubSetup(this);
     this.addSettingTab(azurMakeSettingTab(this));
 
     this.registerEvent(
@@ -7445,6 +7597,7 @@ module.exports = class LorebookPlugin extends Plugin {
         new Notice(`Lorebook: updated ${changed} note${changed === 1 ? "" : "s"}.`);
       },
     });
+    try { azurHub(this); } catch (e) { console.error("Lorebook: menu failed to start", e); }
   }
 
   onunload() {
