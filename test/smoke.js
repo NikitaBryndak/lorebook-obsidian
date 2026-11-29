@@ -242,6 +242,15 @@ function makeApp(files) {
 
   // guided editor helpers
   const { applySongs, applySummary, readSongs, readSummary } = Lorebook.editorHelpers;
+  check("family tree helpers are exposed", () => {
+    assert.strictEqual(typeof Lorebook.familyHelpers, "object");
+    assert.strictEqual(typeof Lorebook.familyHelpers.computeTree, "function");
+  });
+  check("location tree helpers are exposed", () => {
+    assert.strictEqual(typeof Lorebook.locationHelpers, "object");
+    assert.strictEqual(typeof Lorebook.locationHelpers.buildLocationTree, "function");
+  });
+
   const editNote = ["---", "type: Location", "---", "# Town", "", "Body text.", ""].join("\n");
   check("applySongs adds a Theme song section and reads it back", () => {
     const out = applySongs(editNote, ["https://open.spotify.com/track/abc123?si=x", "not a link"]);

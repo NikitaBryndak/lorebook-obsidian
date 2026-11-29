@@ -75,7 +75,7 @@ Open Settings, Lorebook. The options are in four groups.
 
 **Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the default colour.
 
-**Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, cover shape detection, and the four views (relations wheel, mentions, timeline, faction chart). After changing a switch, reload Obsidian.
+**Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, cover shape detection, and the six views (relations wheel, mentions, timeline, faction chart, family tree, location tree). After changing a switch, reload Obsidian.
 
 **New entries.** The folder where the guided command saves each type of note, the folder for pictures added from the computer, and a switch that keeps the cover picture in step with the `cover_image` property.
 
@@ -95,7 +95,7 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 ## Views
 
-Four optional views read your notes and draw them. None of them changes a note. Each has its own switch under Features, on by default.
+Six optional views read your notes and draw them. None of them changes a note. Each has its own switch under Features, on by default.
 
 **Relations wheel.** A radial diagram of how an entry relates to the others, with the entry in the middle. Open it from the command palette or the file menu. Lines are drawn in eight relation colours: enemies, deep hatred, respect, family, friends, afraid of, romantic and complicated. Besides the usual relation properties, these optional properties hold links to other entries: `enemies`, `deep_hatred`, `respect`, `friends`, `afraid_of`, `romantic` and `complicated`. An optional `quote` property holds a line of speech, shown in the speech bubbles. See `docs/properties.md`.
 
@@ -105,9 +105,13 @@ Four optional views read your notes and draw them. None of them changes a note. 
 
 **Faction chart.** For a Faction entry, a chain-of-command pyramid built from a `### Ranks` table with the columns `| Rank | Number of Members |`. A member is placed on a rank when the `role` property of the member's note matches the rank name.
 
+**Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children` and `spouses`, each a list of links to other entries. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. Two modes are available: Lineage shows ancestors, descendants, siblings and spouses, and Whole family shows everyone connected to the entry. Open it from the command palette or the file menu.
+
+**Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
+
 ## Lorebook menu
 
-Every function of the plugin is in one searchable menu. Open it with the Lorebook icon in the left ribbon, or run the command "Lorebook menu". The menu lists notes (New entry, Edit this entry), views (Relations wheel, Timeline, Faction chart), the radio (open or close, play or pause, previous and next, shuffle, Spotify) and tools (audit, Record refresh, Ties, vault setup). Type in the search box to filter the list; Enter runs the first match.
+Every function of the plugin is in one searchable menu. Open it with the Lorebook icon in the left ribbon, or run the command "Lorebook menu". The menu lists notes (New entry, Edit this entry), views (Relations wheel, Timeline, Faction chart, Family tree, Location tree), the radio (open or close, play or pause, previous and next, shuffle, Spotify) and tools (audit, Record refresh, Ties, vault setup). Type in the search box to filter the list; Enter runs the first match.
 
 The command palette lists only the menu, New entry, Edit this entry and Toggle radio, so it stays short. To list every command there as well, turn on "Show every command in the command palette" in the settings and reload Obsidian. Every command is still reached from the menu either way.
 

@@ -63,6 +63,9 @@ The Record block turns each relation into one sentence. The Ties panel shows the
 | `rivals` | is a rival of | Rival of |
 | `mentors` | was mentored by | Mentor of |
 | `family` | is family of | Family of |
+| `parents` | has as parents | Parent of |
+| `children` | has as children | Child of |
+| `spouses` | is partnered with | Partner of |
 | `subordinates` | has as subordinates | Answers to |
 | `creators` | was created by | Created |
 | `parent_factions` | is part of | Contains |
@@ -94,6 +97,8 @@ The audit treats `allies`, `rivals`, `family` and `counterparts` as symmetric. I
 You can add your own relation properties with the "Extra relations" setting, as a JSON object from property name to phrase, for example `{"patrons": "is supported by"}`.
 
 The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
+
+The Family tree reads `parents`, `children` and `spouses` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.
 
 `quote` is an optional property for the Relations wheel. It holds one short line of speech, as text, and is shown in the speech bubbles.
 
