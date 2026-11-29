@@ -221,10 +221,52 @@ function readFrontmatter(text) {
   }
 }
 
+// Set from the plugin settings. When on, the picture under the title follows the
+// cover_image property.
+let AZUR_COVER_SYNC = true;
+const COVER_IMAGE_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+const COVER_WIDTH = 300;
+
+/** "[[Shah.png|200]]", "Shah.png" or ["Shah.png"] -> "Shah.png". */
+function coverName(value) {
+  if (Array.isArray(value)) value = value[0];
+  if (value === null || value === undefined) return "";
+  return String(value).trim().replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].split("#")[0].trim();
+}
+
+/**
+ * Keeps the picture directly under the "# Title" line in step with the cover_image
+ * property: adds it when missing, swaps the file when the property changes (the
+ * width is kept). An empty cover_image leaves the note alone, so a note without a
+ * picture stays without one. A note whose first content line is not a title is
+ * left untouched.
+ */
+function syncCover(text, fm) {
+  if (!AZUR_COVER_SYNC) return text;
+  const name = coverName(fm.cover_image);
+  if (!name || !COVER_IMAGE_RE.test(name)) return text;
+  const head = text.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/);
+  if (!head) return text;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.slice(head[0].length).split(/\r?\n/);
+  const first = lines.findIndex((l) => l.trim() !== "");
+  if (first < 0 || !/^#\s+\S/.test(lines[first])) return text;
+  const next = lines.findIndex((l, i) => i > first && l.trim() !== "");
+  const embed = next > 0 ? lines[next].match(/^!\[\[([^\]|#]+)((?:\|[^\]]*)?)\]\]\s*$/) : null;
+  if (embed && COVER_IMAGE_RE.test(embed[1].trim())) {
+    if (embed[1].trim() === name) return text;
+    lines[next] = `![[${name}${embed[2]}]]`;
+  } else {
+    lines.splice(first + 1, 0, `![[${name}|${COVER_WIDTH}]]`);
+  }
+  return text.slice(0, head[0].length) + lines.join(eol);
+}
+
 /** Return the note text with its Record block rebuilt (or the same text if nothing changes). */
 function rebuild(text, title) {
   const fm = readFrontmatter(text);
   if (!fm || !CFG.entryTypes.has(fm.type)) return text;
+  text = syncCover(text, fm);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = generate(fm, title);
   if (!lines.length) return text;
@@ -1825,6 +1867,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
+  coverSync: true, imageFolder: "05 - Files",
+  radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: "03 - Atlas" },
   songCache: {},
   // Which `type` values count as entries (Record block, Ties panel, audit).
@@ -1984,6 +2028,30 @@ function azurMakeSettingTab(plugin) {
           );
       }
 
+      new obsidian.Setting(containerEl)
+        .setName("Folder for new pictures")
+        .setDesc("Pictures added from the computer in the New entry form are copied here.")
+        .addText((text) =>
+          text
+            .setPlaceholder(LOREBOOK_DEFAULT_SETTINGS.imageFolder)
+            .setValue(plugin.settings.imageFolder || "")
+            .onChange(async (value) => {
+              plugin.settings.imageFolder = value;
+              await plugin.saveSettings();
+            })
+        );
+
+      new obsidian.Setting(containerEl)
+        .setName("Keep the cover picture in step with the property")
+        .setDesc("When cover_image is set or changed, the picture under the note title is added or swapped to match. A note with no cover_image is left alone.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.coverSync !== false).onChange(async (value) => {
+            plugin.settings.coverSync = value;
+            AZUR_COVER_SYNC = value;
+            await plugin.saveSettings();
+          })
+        );
+
       // World
       new obsidian.Setting(containerEl).setName("World").setHeading();
 
@@ -2088,6 +2156,38 @@ function azurMakeSettingTab(plugin) {
             ta.setValue(relationsText(plugin.settings.extraRelations));
           });
         });
+
+      // Radio
+      new obsidian.Setting(containerEl).setName("Radio").setHeading();
+      new obsidian.Setting(containerEl)
+        .setName("Open the radio at start")
+        .setDesc("A docked player that plays the Spotify songs from the notes' Theme song sections, shuffled and looping. You can also open it from the Radio item in the status bar.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.radio === true).onChange(async (value) => {
+            plugin.settings.radio = value;
+            await plugin.saveSettings();
+            new obsidian.Notice("Reload Obsidian to apply");
+          })
+        );
+      new obsidian.Setting(containerEl)
+        .setName("Spotify login")
+        .setDesc("Sign in to Spotify in the radio panel. The login is kept in the player's own storage. Full tracks also need an Obsidian build with audio decryption support; without it Spotify plays previews.")
+        .addButton((b) =>
+          b.setButtonText("Log in").onClick(async () => {
+            if (plugin.radioLogin) await plugin.radioLogin();
+          })
+        );
+
+      // Vault setup
+      new obsidian.Setting(containerEl).setName("Vault setup").setHeading();
+      new obsidian.Setting(containerEl)
+        .setName("Create folders and default bases")
+        .setDesc("Creates the standard folders and the Encyclopedia, Atlas, Timeline and Here bases. Anything that already exists is left as it is.")
+        .addButton((b) =>
+          b.setButtonText("Create").setCta().onClick(async () => {
+            await azurSetupVault(plugin);
+          })
+        );
     }
   }
 
@@ -2242,13 +2342,9 @@ function azurSpotify(plugin) {
 
       saved = Array.from(card.childNodes);
 
-      const frame = el("iframe");
-      frame.setAttribute("src", src);
-      frame.setAttribute("width", "100%");
-      frame.setAttribute("height", String(height));
-      frame.setAttribute("allow", "encrypted-media");
+      const frame = azurSpotifyView(src, height);
       frame.setAttribute("title", "Spotify player");
-      frame.style.border = "0";
+      frame.setAttribute("title", "Spotify player");
 
       const closeBtn = el("button", "azur-song-close", "Close");
       closeBtn.type = "button";
@@ -2436,7 +2532,198 @@ const AZUR_DEFAULT_SCHEMA = {
   },
 };
 
-// Registers the "New entry" command and ribbon icon on the plugin.
+// ---- Helpers for the guided editor: songs, summary, frontmatter edits ----
+// Pure text functions: each takes the note text and returns the new text.
+
+const SONG_HEADING_RE = /^##\s+(?:theme\s+songs?|songs?)\s*$/i;
+const SONG_IFRAME_RE = /<iframe[^>]*open\.spotify\.com\/embed/i;
+const RECORD_START_RE = /^>\s*\[!azur-auto\]/;
+
+/** Spotify link, embed link or URI -> {kind, id}, or null. */
+function songParse(input) {
+  const s = String(input || "").trim();
+  let m = s.match(/open\.spotify\.com\/(?:embed\/)?(?:intl-[a-z-]+\/)?(track|album|playlist|episode|show|artist)\/([A-Za-z0-9]+)/);
+  if (!m) m = s.match(/^spotify:(track|album|playlist|episode|show|artist):([A-Za-z0-9]+)$/);
+  return m ? { kind: m[1], id: m[2] } : null;
+}
+
+function songPublicUrl(song) {
+  return `https://open.spotify.com/${song.kind}/${song.id}`;
+}
+
+function songIframe(song) {
+  const height = song.kind === "track" || song.kind === "episode" ? 152 : 352;
+  return `<iframe src="https://open.spotify.com/embed/${song.kind}/${song.id}" width="100%" height="${height}" frameborder="0" allow="encrypted-media" loading="lazy"></iframe>`;
+}
+
+/** Split a note into its front part (frontmatter), body lines and line ending. */
+function splitNote(text) {
+  const m = text.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/);
+  const head = m ? m[0] : "";
+  return {
+    head,
+    lines: text.slice(head.length).split(/\r?\n/),
+    eol: text.includes("\r\n") ? "\r\n" : "\n",
+  };
+}
+
+/** Where the Theme song section sits: heading line and the line after its last one. */
+function songSection(lines) {
+  const start = lines.findIndex((l) => SONG_HEADING_RE.test(l));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < lines.length && !/^#{1,6}\s/.test(lines[end]) && !RECORD_START_RE.test(lines[end])) end++;
+  return { start, end };
+}
+
+/** The Spotify links in the Theme song section, as public URLs. */
+function readSongs(text) {
+  const { lines } = splitNote(text);
+  const sec = songSection(lines);
+  if (!sec) return [];
+  const urls = [];
+  for (const l of lines.slice(sec.start + 1, sec.end)) {
+    if (!SONG_IFRAME_RE.test(l)) continue;
+    const song = songParse(l);
+    if (song) urls.push(songPublicUrl(song));
+  }
+  return urls;
+}
+
+/** Replace the Spotify players in the Theme song section with the given links. */
+function applySongs(text, urls) {
+  const { head, lines, eol } = splitNote(text);
+  const iframes = [];
+  const seen = new Set();
+  for (const u of urls) {
+    const song = songParse(u);
+    if (!song || seen.has(song.kind + song.id)) continue;
+    seen.add(song.kind + song.id);
+    iframes.push(songIframe(song));
+  }
+  const sec = songSection(lines);
+  if (sec) {
+    const kept = lines.slice(sec.start + 1, sec.end).filter((l) => !SONG_IFRAME_RE.test(l));
+    while (kept.length && kept[0].trim() === "") kept.shift();
+    while (kept.length && kept[kept.length - 1].trim() === "") kept.pop();
+    if (!iframes.length && !kept.length) {
+      lines.splice(sec.start, sec.end - sec.start);
+      // do not leave two blank lines where the section was
+      if (lines[sec.start - 1] !== undefined && lines[sec.start - 1].trim() === "" &&
+          lines[sec.start] !== undefined && lines[sec.start].trim() === "") lines.splice(sec.start, 1);
+    } else {
+      const inner = ["", ...(kept.length ? [...kept, ""] : []), ...iframes, ""];
+      lines.splice(sec.start + 1, sec.end - sec.start - 1, ...inner);
+    }
+  } else if (iframes.length) {
+    const rec = lines.findIndex((l) => RECORD_START_RE.test(l));
+    const block = ["## Theme song", "", ...iframes, ""];
+    if (rec >= 0) {
+      if (rec > 0 && lines[rec - 1].trim() !== "") block.unshift("");
+      lines.splice(rec, 0, ...block);
+    } else {
+      while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+      lines.push("", ...block);
+    }
+  }
+  return head + lines.join(eol);
+}
+
+/** The summary callout: where it is and its text without the "> " marks. */
+function summaryBlock(lines) {
+  const start = lines.findIndex((l) => /^>\s*\[!summary\]/i.test(l));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < lines.length && /^>/.test(lines[end])) end++;
+  const body = lines.slice(start + 1, end).map((l) => l.replace(/^>\s?/, ""));
+  return { start, end, text: body.join("\n").trim() };
+}
+
+function readSummary(text) {
+  const b = summaryBlock(splitNote(text).lines);
+  return b ? b.text : "";
+}
+
+/** Set, replace or remove the summary callout (the Argumentum). */
+function applySummary(text, summary) {
+  const { head, lines, eol } = splitNote(text);
+  const arg = String(summary || "").trim();
+  const block = summaryBlock(lines);
+  const quoted = arg ? arg.split(/\r?\n/).map((l) => ("> " + l).trimEnd()) : [];
+  if (block) {
+    if (arg) {
+      lines.splice(block.start + 1, block.end - block.start - 1, ...quoted);
+    } else {
+      lines.splice(block.start, block.end - block.start);
+      if (lines[block.start] !== undefined && lines[block.start].trim() === "" &&
+          (block.start === 0 || lines[block.start - 1].trim() === "")) lines.splice(block.start, 1);
+    }
+  } else if (arg) {
+    let at = lines.findIndex((l) => l.trim() !== "");
+    if (at >= 0 && /^#\s+\S/.test(lines[at])) {
+      at++;
+      if (lines[at] !== undefined && /^!\[\[[^\]]+\]\]\s*$/.test(lines[at])) at++;
+    } else {
+      at = 0;
+    }
+    const ins = ["", "> [!summary]", ...quoted];
+    if (lines[at] !== undefined && lines[at].trim() !== "") ins.push("");
+    lines.splice(at, 0, ...ins);
+  }
+  return head + lines.join(eol);
+}
+
+/** Remove the picture line directly under the title, when there is one. */
+function removeCover(text) {
+  const { head, lines, eol } = splitNote(text);
+  const first = lines.findIndex((l) => l.trim() !== "");
+  if (first < 0 || !/^#\s+\S/.test(lines[first])) return text;
+  const next = lines.findIndex((l, i) => i > first && l.trim() !== "");
+  if (next < 0) return text;
+  const m = lines[next].match(/^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*$/);
+  if (!m || !COVER_IMAGE_RE.test(m[1].trim())) return text;
+  lines.splice(next, 1);
+  return head + lines.join(eol);
+}
+
+/**
+ * Change top level keys in the frontmatter and leave everything else as it was.
+ * edits maps a key to its new lines (an array), or to null to remove the key.
+ * Keys that are not in the note yet are added at the end.
+ */
+function applyFrontmatter(text, edits) {
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/);
+  if (!m) return text;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const blocks = [];
+  let cur = null;
+  for (const line of m[1].split(/\r?\n/)) {
+    if (/^[^\s#:-][^:]*:(\s|$)/.test(line)) {
+      cur = { key: line.slice(0, line.indexOf(":")).trim(), lines: [line] };
+      blocks.push(cur);
+    } else if (cur) {
+      cur.lines.push(line);
+    } else {
+      blocks.push({ key: null, lines: [line] });
+    }
+  }
+  const done = new Set();
+  const out = [];
+  for (const b of blocks) {
+    if (b.key !== null && Object.prototype.hasOwnProperty.call(edits, b.key)) {
+      done.add(b.key);
+      if (edits[b.key]) out.push(...edits[b.key]);
+    } else {
+      out.push(...b.lines);
+    }
+  }
+  for (const [key, lines] of Object.entries(edits)) {
+    if (!done.has(key) && lines) out.push(...lines);
+  }
+  return "---" + eol + out.join(eol) + eol + "---" + m[2] + text.slice(m[0].length);
+}
+
+// Registers the "New entry" and "Edit entry" commands and the ribbon icon on the plugin.
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -2492,24 +2779,46 @@ function azurNewEntry(plugin) {
   };
 
   // Assemble the note text: frontmatter, heading and optional summary callout.
-  const buildNote = ({ name, type, category, own, common, values, argument }) => {
+  const buildNote = ({ name, type, category, own, common, values, argument, cover, songs, complete }) => {
     const lines = ["---", `type: ${type}`, `category: ${category}`];
     // Category fields come first, then the common fields.
     for (const f of [...own, ...common]) lines.push(...fieldLines(f, values[f.key]));
     const now = timestamp();
-    lines.push('cover_image: ""', "complete: false", `created: ${now}`, `updated: ${now}`, "---");
+    lines.push(cover ? `cover_image: ${yamlScalar(cover)}` : 'cover_image: ""', `complete: ${complete ? "true" : "false"}`, `created: ${now}`, `updated: ${now}`, "---");
     lines.push("", `# ${name}`);
+    if (cover) lines.push(`![[${cover}|${COVER_WIDTH}]]`);
     const arg = String(argument || "").trim();
     if (arg) {
       lines.push("", "> [!summary]", ...arg.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()));
     }
+    const iframes = [];
+    for (const u of String(songs || "").split(/\r?\n/)) {
+      const song = songParse(u);
+      if (song) iframes.push(songIframe(song));
+    }
+    if (iframes.length) lines.push("", "## Theme song", "", ...iframes);
     return lines.join("\n") + "\n";
   };
 
+  // Lists the pictures in the vault, searchable by name.
+  class AzurImagePicker extends obsidian.FuzzySuggestModal {
+    constructor(app, onChoose) {
+      super(app);
+      this.onChoose = onChoose;
+      this.setPlaceholder("Search pictures");
+    }
+    getItems() {
+      return this.app.vault.getFiles().filter((f) => COVER_IMAGE_RE.test(f.name));
+    }
+    getItemText(file) { return file.path; }
+    onChooseItem(file) { this.onChoose(file); }
+  }
+
   // Modal that collects type, category, name, fields and the optional summary.
   class NewEntryModal extends obsidian.Modal {
-    constructor(app) {
+    constructor(app, init) {
       super(app);
+      this.file = (init && init.file) || null;      // set when editing an existing note
       // Use the plugin's schema override when present, otherwise the default.
       this.schema = (plugin.settings && plugin.settings.schema) || AZUR_DEFAULT_SCHEMA;
       this.typeNames = Object.keys(this.schema.types);
@@ -2517,8 +2826,23 @@ function azurNewEntry(plugin) {
       this.category = Object.keys(this.schema.types[this.type].categories)[0];
       this.name = "";
       this.argument = "";
+      this.cover = "";
+      this.songs = "";
+      this.complete = false;
       this.values = {};
       this.busy = false;
+      if (init) {
+        this.type = init.type;
+        this.category = init.category;
+        this.name = init.name || "";
+        this.argument = init.argument || "";
+        this.cover = init.cover || "";
+        this.songs = init.songs || "";
+        this.complete = !!init.complete;
+        this.values = Object.assign({}, init.values);
+        this.initial = { values: Object.assign({}, init.values), argument: this.argument,
+          cover: this.cover, songs: this.songs, complete: this.complete, category: this.category };
+      }
     }
 
     // Common fields first, then the category's own fields (form order).
@@ -2531,11 +2855,12 @@ function azurNewEntry(plugin) {
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
-      contentEl.createEl("h2", { text: "New entry" });
+      contentEl.createEl("h2", { text: this.file ? "Edit entry" : "New entry" });
 
       // Type: changing it rebuilds the category list and the fields.
       new obsidian.Setting(contentEl).setName("Type").addDropdown((dd) => {
         for (const t of this.typeNames) dd.addOption(t, t);
+        if (this.file) dd.setDisabled(true);   // moving a note to another type is done by hand
         dd.setValue(this.type).onChange((v) => {
           this.type = v;
           this.category = Object.keys(this.schema.types[v].categories)[0];
@@ -2551,8 +2876,9 @@ function azurNewEntry(plugin) {
       // Name: required, and Enter submits.
       new obsidian.Setting(contentEl)
         .setName("Name")
-        .setDesc("Required. Characters illegal in file names are removed.")
+        .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
         .addText((t) => {
+          if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
           t.setPlaceholder("Entry name").onChange((v) => (this.name = v));
           t.inputEl.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
@@ -2566,17 +2892,48 @@ function azurNewEntry(plugin) {
       this.fieldsEl = contentEl.createDiv();
       this.renderFields();
 
+      // Optional cover picture: one already in the vault, or a file from the computer.
+      const pic = new obsidian.Setting(contentEl)
+        .setName("Cover picture (optional)")
+        .setDesc("Shown under the title. Leave it empty for a note without a picture.");
+      const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
+      const showCover = () => { chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen"); };
+      showCover();
+      pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
+        new AzurImagePicker(this.app, (file) => {
+          this.cover = this.app.metadataCache.fileToLinktext(file, "");
+          showCover();
+        }).open();
+      }));
+      pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
+      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.cover = ""; showCover(); }));
+
       // Optional one or two sentence summary, written as a callout.
       new obsidian.Setting(contentEl)
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
-          ta.setPlaceholder("Short summary shown in a callout");
+          ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
           ta.onChange((v) => (this.argument = v));
           ta.inputEl.rows = 3;
         });
 
+      // Theme songs: Spotify links, one per line. They become a Theme song section.
+      new obsidian.Setting(contentEl)
+        .setName("Theme songs (optional)")
+        .setDesc("Spotify links, one per line. Each shows as a song card under a Theme song heading.")
+        .addTextArea((ta) => {
+          ta.setPlaceholder("https://open.spotify.com/track/...").setValue(this.songs);
+          ta.onChange((v) => (this.songs = v));
+          ta.inputEl.rows = 3;
+        });
+
+      new obsidian.Setting(contentEl)
+        .setName("Finished")
+        .setDesc("Tick when the entry is complete. Unfinished entries show faded in the bases.")
+        .addToggle((t) => t.setValue(this.complete).onChange((v) => (this.complete = v)));
+
       new obsidian.Setting(contentEl).addButton((b) =>
-        b.setButtonText("Create").setCta().onClick(() => this.submit())
+        b.setButtonText(this.file ? "Save" : "Create").setCta().onClick(() => this.submit())
       );
     }
 
@@ -2584,15 +2941,47 @@ function azurNewEntry(plugin) {
       this.contentEl.empty();
     }
 
+    // Copy a picture from the computer into the vault's image folder and choose it.
+    addFromComputer(done) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.addEventListener("change", async () => {
+        const f = input.files && input.files[0];
+        if (!f) return;
+        try {
+          const { vault } = this.app;
+          const folder = ((plugin.settings && plugin.settings.imageFolder) || "").replace(/[/]+$/, "");
+          if (folder && !vault.getAbstractFileByPath(folder)) {
+            try { await vault.createFolder(folder); } catch (e) { /* already there */ }
+          }
+          const dot = f.name.lastIndexOf(".");
+          const base = dot > 0 ? f.name.slice(0, dot) : f.name;
+          const ext = dot > 0 ? f.name.slice(dot) : "";
+          let path = (folder ? folder + "/" : "") + f.name;
+          for (let i = 1; vault.getAbstractFileByPath(path); i++) {
+            path = (folder ? folder + "/" : "") + base + " " + i + ext;
+          }
+          const file = await vault.createBinary(path, await f.arrayBuffer());
+          this.cover = this.app.metadataCache.fileToLinktext(file, "");
+          done();
+        } catch (e) {
+          new obsidian.Notice("Could not add the picture: " + e.message);
+        }
+      });
+      input.click();
+    }
+
     // Rebuild the category dropdown for the current type.
     renderCategory() {
       this.categoryEl.empty();
       const cats = Object.keys(this.schema.types[this.type].categories);
+      if (this.category && !cats.includes(this.category)) cats.push(this.category);
       new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
         for (const c of cats) dd.addOption(c, c);
         dd.setValue(this.category).onChange((v) => {
           this.category = v;
-          this.values = {};
+          if (!this.file) this.values = {};
           this.renderFields();
         });
       });
@@ -2623,6 +3012,7 @@ function azurNewEntry(plugin) {
         if (f.kind === "select") {
           setting.addDropdown((dd) => {
             for (const o of f.options || []) dd.addOption(o, o);
+            if (current && !(f.options || []).includes(current)) dd.addOption(current, current);
             dd.setValue(current).onChange((v) => (this.values[f.key] = v));
           });
         } else {
@@ -2638,7 +3028,7 @@ function azurNewEntry(plugin) {
     // Validate the form, then create the note.
     submit() {
       if (this.busy) return;
-      const name = cleanName(this.name);
+      const name = this.file ? this.file.basename : cleanName(this.name);
       if (!name) {
         new obsidian.Notice("Name is required");
         return;
@@ -2652,10 +3042,50 @@ function azurNewEntry(plugin) {
         }
       }
       this.busy = true;
+      if (this.file) {
+        this.saveNote(own, common).catch((e) => {
+          this.busy = false;
+          new obsidian.Notice(`Could not save: ${e.message}`);
+        });
+        return;
+      }
       this.createNote(name, own, common).catch((e) => {
         this.busy = false;
         new obsidian.Notice(`Could not create note: ${e.message}`);
       });
+    }
+
+    // Write only what changed to the existing note: touched properties, the
+    // summary, the cover picture and the song section. Everything else stays.
+    async saveNote(own, common) {
+      const init = this.initial;
+      const edits = {};
+      for (const f of [...own, ...common]) {
+        const now = String(this.values[f.key] || "").trim();
+        const before = String(init.values[f.key] || "").trim();
+        if (now !== before) edits[f.key] = fieldLines(f, this.values[f.key]);
+      }
+      if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category)}`];
+      if (this.cover !== init.cover) edits.cover_image = [this.cover ? `cover_image: ${yamlScalar(this.cover)}` : 'cover_image: ""'];
+      if (this.complete !== init.complete) edits.complete = [`complete: ${this.complete ? "true" : "false"}`];
+      const bodyChanged = this.argument.trim() !== init.argument.trim() ||
+        this.songs.trim() !== init.songs.trim() || this.cover !== init.cover;
+      if (Object.keys(edits).length || bodyChanged) edits.updated = [`updated: ${timestamp()}`];
+
+      let changed = false;
+      await this.app.vault.process(this.file, (text) => {
+        let next = text;
+        if (Object.keys(edits).length) next = applyFrontmatter(next, edits);
+        if (this.cover !== init.cover) {
+          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next);
+        }
+        if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
+        if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
+        changed = next !== text;
+        return next;
+      });
+      this.close();
+      new obsidian.Notice(changed ? `Saved ${this.file.basename}` : "Nothing to change");
     }
 
     // Create the folder and file, or open the note if it already exists.
@@ -2691,6 +3121,9 @@ function azurNewEntry(plugin) {
         common,
         values: this.values,
         argument: this.argument,
+        cover: this.cover,
+        songs: this.songs,
+        complete: this.complete,
       });
       const file = await vault.create(path, content);
       this.close();
@@ -2702,15 +3135,1749 @@ function azurNewEntry(plugin) {
   // Open the modal from the command palette or the ribbon icon.
   const openModal = () => new NewEntryModal(plugin.app).open();
   plugin.addCommand({ id: "new-entry", name: "New entry (guided)", callback: openModal });
+
+  // Open the same form filled with the data of an existing entry.
+  const dateText = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v == null ? "" : v));
+  const bare = (v) => String(v).replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
+  const readValue = (f, raw) => {
+    if (raw === null || raw === undefined) return "";
+    const arr = Array.isArray(raw) ? raw : [raw];
+    if (f.kind === "list") return arr.map((x) => String(x).trim()).filter((x) => x && x !== "[]").join(", ");
+    if (f.kind === "links" || f.kind === "link") return arr.map(bare).filter(Boolean).join(", ");
+    if (f.kind === "date") return dateText(raw);
+    return String(raw);
+  };
+  const editEntry = async (file) => {
+    const text = await plugin.app.vault.read(file);
+    const fm = readFrontmatter(text);
+    const schema = (plugin.settings && plugin.settings.schema) || AZUR_DEFAULT_SCHEMA;
+    if (!fm || !schema.types[fm.type]) {
+      new obsidian.Notice("This note is not an entry (no known type in its properties).");
+      return;
+    }
+    const t = schema.types[fm.type];
+    const category = fm.category ? String(fm.category) : Object.keys(t.categories)[0];
+    const cat = t.categories[category] || {};
+    const values = {};
+    for (const f of [...(cat.fields || []), ...(t.common || [])]) values[f.key] = readValue(f, fm[f.key]);
+    new NewEntryModal(plugin.app, {
+      file, type: fm.type, category, values, name: file.basename,
+      argument: readSummary(text),
+      cover: coverName(fm.cover_image),
+      songs: readSongs(text).join("\n"),
+      complete: fm.complete === true || String(fm.complete).toLowerCase() === "true",
+    }).open();
+  };
+  plugin.addCommand({
+    id: "edit-entry",
+    name: "Edit this entry (guided)",
+    checkCallback: (checking) => {
+      const file = plugin.app.workspace.getActiveFile();
+      if (!file || file.extension !== "md") return false;
+      if (!checking) editEntry(file);
+      return true;
+    },
+  });
+  plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
+    if (!(file instanceof obsidian.TFile) || file.extension !== "md") return;
+    menu.addItem((item) => item.setTitle("Edit entry").setIcon("pencil").onClick(() => editEntry(file)));
+  }));
   plugin.addRibbonIcon("feather", "New entry", openModal);
 }
 
+
+// Vault setup: creates the default folders and Bases files.
+// Existing folders and files are never overwritten or modified.
+
+// Default layout of a Lorebook vault. Folder paths are relative to the vault root.
+const AZUR_VAULT_LAYOUT = {
+  folders: ["01 - Campaigns", "02 - MOC", "03 - Atlas", "04 - Encyclopedia", "05 - Files"],
+  basesFolder: "02 - MOC",
+  bases: {
+    "Encyclopedia.base": `properties:
+  note.category:
+    displayName: Category
+views:
+  - type: cards
+    name: Ency
+    filters:
+      and:
+        - file.folder.endsWith("04 - Encyclopedia")
+    order:
+      - file.name
+      - category
+      - complete
+    cardSize: 220
+    imageAspectRatio: 1.25
+    image: note.cover_image
+  - type: table
+    name: View
+    filters:
+      and:
+        - file.folder.endsWith("04 - Encyclopedia")
+`,
+    "Atlas.base": `views:
+  - type: cards
+    name: Table
+    filters:
+      and:
+        - file.folder.endsWith("03 - Atlas")
+    order:
+      - file.name
+      - category
+    cardSize: 220
+    imageAspectRatio: 1.25
+    image: note.cover_image
+`,
+    "Timeline.base": `views:
+  - type: chronos-timeline-view
+    name: Timeline
+    filters:
+      and:
+        - file.inFolder("04 - Encyclopedia")
+    order:
+      - file.name
+      - type
+      - end
+      - start
+  - type: chronos-timeline-view
+    name: View
+`,
+    "Here.base": `filters:
+  and:
+    - file.hasLink(this.file)
+    - file.ext == "md"
+properties:
+  note.category:
+    displayName: Category
+views:
+  - type: table
+    name: What's here
+    groupBy:
+      property: type
+      direction: ASC
+    order:
+      - file.name
+      - category
+      - type
+`
+  }
+};
+
+// Create one folder, creating any missing parent folders first.
+// Records the outcome in the result object and the failures list.
+async function azurEnsureFolder(vault, path, result, failures) {
+  const parts = path.split("/").filter(Boolean);
+  let current = "";
+  for (const part of parts) {
+    current = current ? `${current}/${part}` : part;
+    // Already exists: note it once for the top-level target only.
+    if (vault.getAbstractFileByPath(current) !== null) {
+      continue;
+    }
+    try {
+      await vault.createFolder(current);
+      result.foldersCreated.push(current);
+    } catch (err) {
+      // "Already exists" errors are harmless. Anything else is a real failure.
+      if (vault.getAbstractFileByPath(current) === null) {
+        failures.push(`folder ${current}: ${err && err.message ? err.message : err}`);
+        console.error(`[Lorebook setup] Could not create folder ${current}`, err);
+        // Stop here, because deeper levels cannot be created without this one.
+        return;
+      }
+    }
+  }
+}
+
+// Run the vault setup. Creates missing folders and base files only.
+async function azurSetupVault(plugin) {
+  const obsidian = require("obsidian");
+  const vault = plugin.app.vault;
+  const layout = AZUR_VAULT_LAYOUT;
+
+  const result = { foldersCreated: [], basesCreated: [], skipped: [] };
+  const failures = [];
+
+  // Build the folder list: layout folders plus any user-configured folders.
+  const folders = [...layout.folders];
+
+  const entryFolders = plugin.settings && plugin.settings.entryFolders;
+  if (entryFolders && typeof entryFolders === "object") {
+    for (const value of Object.values(entryFolders)) {
+      if (typeof value === "string" && value.trim() !== "") {
+        folders.push(value);
+      }
+    }
+  }
+
+  const imageFolder = plugin.settings && plugin.settings.imageFolder;
+  if (typeof imageFolder === "string" && imageFolder.trim() !== "") {
+    folders.push(imageFolder);
+  }
+
+  // Ensure the bases folder exists even if it is not in the layout list.
+  folders.push(layout.basesFolder);
+
+  // Create each unique folder once.
+  const seen = new Set();
+  for (const folder of folders) {
+    const cleanPath = folder.replace(/^\/+|\/+$/g, "");
+    if (cleanPath === "" || seen.has(cleanPath)) continue;
+    seen.add(cleanPath);
+
+    try {
+      if (vault.getAbstractFileByPath(cleanPath) !== null) {
+        result.skipped.push(cleanPath);
+      } else {
+        await azurEnsureFolder(vault, cleanPath, result, failures);
+      }
+    } catch (err) {
+      failures.push(`folder ${cleanPath}: ${err && err.message ? err.message : err}`);
+      console.error(`[Lorebook setup] Folder step failed for ${cleanPath}`, err);
+    }
+  }
+
+  // Create each base file only if it is missing.
+  for (const [name, content] of Object.entries(layout.bases)) {
+    const path = `${layout.basesFolder}/${name}`;
+    try {
+      if (vault.getAbstractFileByPath(path) !== null) {
+        result.skipped.push(path);
+        continue;
+      }
+      // The bases follow the folders chosen in the settings.
+      const ef = (plugin.settings && plugin.settings.entryFolders) || {};
+      const trimSlashes = (s) => String(s || "").replace(/^\/+|\/+$/g, "");
+      const enc = trimSlashes(ef.Encyclopedia);
+      const atlas = trimSlashes(ef.Location);
+      let body = content;
+      if (enc) body = body.split("04 - Encyclopedia").join(enc);
+      if (atlas) body = body.split("03 - Atlas").join(atlas);
+      await vault.create(path, body);
+      result.basesCreated.push(path);
+    } catch (err) {
+      failures.push(`base ${path}: ${err && err.message ? err.message : err}`);
+      console.error(`[Lorebook setup] Could not create base ${path}`, err);
+    }
+  }
+
+  // Build the summary notice.
+  const created = result.foldersCreated.length + result.basesCreated.length;
+  let message;
+  if (created === 0 && result.skipped.length > 0 && failures.length === 0) {
+    message = "Everything was already in place.";
+  } else {
+    message = `Set up: ${result.foldersCreated.length} folders and ${result.basesCreated.length} bases created, ${result.skipped.length} already there.`;
+  }
+  if (failures.length > 0) {
+    message += ` ${failures.length} failed, see console.`;
+  }
+  new obsidian.Notice(message);
+
+  return result;
+}
+
+// Register the command that runs the vault setup.
+function azurSetupVaultCommand(plugin) {
+  plugin.addCommand({
+    id: "setup-vault",
+    name: "Create folders and default bases",
+    callback: () => azurSetupVault(plugin)
+  });
+}
+
+
+"use strict";
+
+/*
+ * Lorebook Radio: a docked player for the Spotify songs listed in the "Theme song"
+ * sections of your notes. Everything the user sees is our own UI (parchment dock,
+ * stations, queue, progress). Spotify's embed is only the audio engine and stays
+ * hidden unless the user logs in or turns on "Show player".
+ *
+ * Honest limits:
+ * - Spotify embeds play full tracks only for a logged in Spotify account (Premium
+ *   or free) and an Obsidian/Chromium build with Widevine. Otherwise they play
+ *   30 second previews.
+ * - The engine is a hidden Electron <webview>. We read its play state from media
+ *   events and click Spotify's own play button. The button selectors are guesses
+ *   (RADIO_PLAY_SELECTORS) and may break whenever Spotify changes the embed page.
+ *   If no button is found the user gets a Notice and can use "Show player".
+ * - Auto advance on the "ended" event applies to tracks and episodes. For albums,
+ *   playlists and shows the embed itself moves between tracks, so use Next.
+ * - Mobile has no webview: an iframe is shown visibly with no remote control, no
+ *   progress and no auto advance. Our transport buttons are hidden there.
+ * - Closing the dock removes the player view, which stops playback. Use the mini
+ *   strip to keep music going while the dock is out of the way.
+ * - Display only. This module never writes to notes.
+ * - No polling and no observers. Updates come from vault and workspace events,
+ *   webview events, and a few single shot timers (all cleaned up on unload).
+ */
+
+const RADIO_SPOTIFY_RE = /open\.spotify\.com\/(?:embed\/)?(?:intl-[a-z-]+\/)?(track|album|playlist|episode|show|artist)\/([A-Za-z0-9]+)/g;
+const RADIO_HEADING_RE = /^#{1,6}\s+(.*?)\s*#*\s*$/;
+const RADIO_SECTION_NAMES = ["theme song", "theme songs", "song", "songs"];
+const RADIO_AUTO_RE = /^>\s*\[!azur-auto\]/i;
+
+// GUESSES about Spotify's embed page. Kept in one place so they are easy to fix.
+const RADIO_PLAY_SELECTORS = [
+  '[data-testid="play-pause-button"]',
+  'button[aria-label^="Play"]',
+  'button[aria-label*="play" i]',
+];
+
+const RADIO_EMBED_PREFIX = "https://open.spotify.com/embed/";
+const RADIO_UPNEXT_COUNT = 6;
+
+// Returns unique {kind, id} pairs from the song sections of a note's text.
+// Handles plain links, embed urls and the src of pasted embed iframes.
+function radioParseSongs(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const body = [];
+  let inSection = false;
+  for (const line of lines) {
+    const heading = RADIO_HEADING_RE.exec(line);
+    if (heading) {
+      // Any heading ends the previous section; a song heading starts a new one.
+      inSection = RADIO_SECTION_NAMES.includes(heading[1].trim().toLowerCase());
+      continue;
+    }
+    if (RADIO_AUTO_RE.test(line)) {
+      inSection = false;
+      continue;
+    }
+    if (inSection) body.push(line);
+  }
+
+  const songs = [];
+  const seen = new Set();
+  for (const match of body.join("\n").matchAll(RADIO_SPOTIFY_RE)) {
+    const kind = match[1];
+    const id = match[2];
+    const key = kind + "/" + id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    songs.push({ kind: kind, id: id });
+  }
+  return songs;
+}
+
+function radioHeight(kind) {
+  return kind === "track" || kind === "episode" ? 152 : 352;
+}
+
+function radioEmbedUrl(song) {
+  return RADIO_EMBED_PREFIX + song.kind + "/" + song.id;
+}
+
+function radioPublicUrl(song) {
+  return "https://open.spotify.com/" + song.kind + "/" + song.id;
+}
+
+function radioSongKey(song) {
+  return song.kind + "/" + song.id;
+}
+
+function radioSameSong(a, b) {
+  return !!a && !!b && a.kind === b.kind && a.id === b.id;
+}
+
+function radioNoteName(path) {
+  return String(path || "").split("/").pop().replace(/\.md$/i, "");
+}
+
+// m:ss, or h:mm:ss from one hour up. Unknown values show as 0:00.
+function radioFormatTime(sec) {
+  let s = Math.floor(Number(sec));
+  if (!isFinite(s) || s < 0) s = 0;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const ss = (r < 10 ? "0" : "") + r;
+  if (h > 0) return h + ":" + (m < 10 ? "0" : "") + m + ":" + ss;
+  return m + ":" + ss;
+}
+
+function radioTruncate(text, max) {
+  const s = String(text || "");
+  return s.length > max ? s.slice(0, Math.max(0, max - 1)).trimEnd() + "…" : s;
+}
+
+// True when path equals or lies under any excluded folder entry.
+function radioExcluded(path, folders) {
+  if (!Array.isArray(folders)) return false;
+  const p = String(path || "");
+  for (const raw of folders) {
+    const f = String(raw || "").replace(/^\/+|\/+$/g, "");
+    if (!f) continue;
+    if (p === f || p.startsWith(f + "/")) return true;
+  }
+  return false;
+}
+
+// Frontmatter category as a plain string ("" when missing).
+function radioCategory(value) {
+  let v = Array.isArray(value) ? value[0] : value;
+  if (v === undefined || v === null) return "";
+  v = String(v).replace(/^\[\[|\]\]$/g, "").trim();
+  return v;
+}
+
+// Small seeded generator (mulberry32). Used by tests; the dock uses Math.random.
+function radioMakeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Fisher-Yates. Returns a new array; rng must return numbers in [0, 1).
+function radioShuffle(list, rng) {
+  const random = typeof rng === "function" ? rng : Math.random;
+  const a = Array.from(list || []);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    const tmp = a[i];
+    a[i] = a[j];
+    a[j] = tmp;
+  }
+  return a;
+}
+
+/*
+ * Builds a play queue from index entries.
+ * entries: [{kind, id, path (or sourcePath/source), category}]
+ * opts: {station: "note" | "all" | "cat:<Category>", notePath (for "note"),
+ *        shuffle (default true), rng, avoidFirst ({kind,id} or "kind/id")}
+ * Returns unique songs as [{kind, id, source, sourcePath}] (source and sourcePath
+ * both hold the note path). Without shuffle the order is sorted by note path, then
+ * by order inside the note. With shuffle, avoidFirst keeps the previous round's
+ * last song from opening the new round when more than one song exists.
+ */
+function radioBuildQueue(entries, opts) {
+  const o = opts || {};
+  const station = o.station || "all";
+  const random = typeof o.rng === "function" ? o.rng : Math.random;
+  const shuffle = o.shuffle !== false;
+
+  let list = [];
+  for (const e of entries || []) {
+    if (!e || !e.kind || !e.id) continue;
+    list.push({
+      kind: e.kind,
+      id: e.id,
+      path: String(e.sourcePath || e.source || e.path || ""),
+      category: e.category,
+    });
+  }
+
+  if (station === "note") {
+    if (o.notePath) list = list.filter((e) => e.path === o.notePath);
+  } else if (station.startsWith("cat:")) {
+    const cat = station.slice(4);
+    list = list.filter((e) => e.category === cat);
+  }
+
+  // Array.prototype.sort is stable, so songs keep their order inside a note.
+  list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const seen = new Set();
+  let out = [];
+  for (const e of list) {
+    const key = radioSongKey(e);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ kind: e.kind, id: e.id, source: e.path, sourcePath: e.path });
+  }
+
+  if (shuffle) {
+    out = radioShuffle(out, random);
+    const avoid = o.avoidFirst
+      ? (typeof o.avoidFirst === "string" ? o.avoidFirst : radioSongKey(o.avoidFirst))
+      : "";
+    if (avoid && out.length > 1 && radioSongKey(out[0]) === avoid) {
+      const j = 1 + Math.floor(random() * (out.length - 1));
+      const tmp = out[0];
+      out[0] = out[j];
+      out[j] = tmp;
+    }
+  }
+  return out;
+}
+
+// Script injected into the Spotify embed page. It reports media events through
+// console.log (read by the dock via the webview console-message event), exposes a
+// play/pause click, and starts playback shortly after load when asked to.
+function radioInjectedScript(selectors, autoplay) {
+  if (window.__azurRadioInstalled) return;
+  window.__azurRadioInstalled = true;
+  var lastTick = 0;
+  function send(name, el) {
+    try {
+      console.log("azur-radio:" + JSON.stringify({ e: name, t: el.currentTime, d: el.duration }));
+    } catch (err) { /* ignore */ }
+  }
+  ["play", "pause", "ended", "timeupdate", "loadedmetadata"].forEach(function (name) {
+    // Media events do not bubble, so listen in the capture phase.
+    document.addEventListener(name, function (ev) {
+      var el = ev.target;
+      if (!el || (el.tagName !== "AUDIO" && el.tagName !== "VIDEO")) return;
+      if (name === "timeupdate") {
+        var now = Date.now();
+        if (now - lastTick < 1000) return;
+        lastTick = now;
+      }
+      send(name, el);
+    }, true);
+  });
+  function findButton() {
+    for (var i = 0; i < selectors.length; i++) {
+      var b = document.querySelector(selectors[i]);
+      if (b) return b;
+    }
+    return null;
+  }
+  window.__azurRadioToggle = function () {
+    var b = findButton();
+    if (!b) return false;
+    b.click();
+    return true;
+  };
+  if (autoplay) {
+    setTimeout(function () {
+      var media = document.querySelectorAll("audio,video");
+      var playing = false;
+      for (var i = 0; i < media.length; i++) {
+        if (!media[i].paused) playing = true;
+      }
+      if (!playing) window.__azurRadioToggle();
+    }, 1200);
+  }
+}
+
+function radioInjectCode(autoplay) {
+  return "(" + radioInjectedScript.toString() + ")(" + JSON.stringify(RADIO_PLAY_SELECTORS) + "," + (autoplay ? "true" : "false") + ")";
+}
+
+// One place that makes a Spotify player view. On desktop it is an Electron
+// <webview> with its own saved cookie jar, so a Spotify login is remembered and
+// the player runs in its own process. On mobile, or when webviews are missing, it
+// falls back to a plain iframe.
+const AZUR_SPOTIFY_PARTITION = "persist:lorebook-spotify";
+function azurSpotifyView(src, height) {
+  const hasWebview = typeof window !== "undefined" && !!(window.process && window.process.versions && window.process.versions.electron);
+  let view;
+  if (hasWebview) {
+    view = document.createElement("webview");
+    view.setAttribute("partition", AZUR_SPOTIFY_PARTITION);
+    view.setAttribute("webpreferences", "autoplayPolicy=no-user-gesture-required");
+    view.setAttribute("allowpopups", "");
+    view.style.display = "block";
+    view.style.width = "100%";
+    view.style.height = height + "px";
+  } else {
+    view = document.createElement("iframe");
+    view.setAttribute("width", "100%");
+    view.setAttribute("height", String(height));
+    view.setAttribute("allow", "encrypted-media; autoplay");
+    view.style.border = "0";
+  }
+  view.setAttribute("src", src);
+  view.dataset.azurWebview = hasWebview ? "1" : "";
+  return view;
+}
+function azurSetSpotifyViewHeight(view, height) {
+  if (view.dataset.azurWebview) view.style.height = height + "px";
+  else view.setAttribute("height", String(height));
+}
+
+function azurRadio(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+
+  const state = {
+    disposed: false,
+    open: false,
+    mini: plugin.settings.radioMini === true,
+    station: typeof plugin.settings.radioStation === "string" ? plugin.settings.radioStation : "",
+    shuffle: plugin.settings.radioShuffle !== false,
+    index: new Map(), // path -> { file, songs }
+    indexed: false,
+    indexing: false,
+    indexPromise: null,
+    queue: [],
+    pos: -1,
+    current: null, // { kind, id, source, sourcePath }
+    playing: false,
+    position: 0,
+    duration: 0,
+    showPlayer: false,
+    login: false,
+    ready: false, // webview dom-ready seen at least once
+    autoplay: false, // autoplay flag for the next injection
+    lastEnded: 0,
+    upOpen: false,
+    noteHasSongs: false,
+    qseq: 0,
+    bseq: 0,
+    dock: null,
+    view: null,
+    webview: false,
+    els: {},
+    statusEl: null,
+    timers: { save: null, render: null, note: null, index: null },
+    pending: new Set(),
+    thumbs: new Map(), // public url -> data url
+    metaSeen: new Set(),
+    oembedTried: new Set(),
+    metaQueue: [],
+    metaActive: 0,
+  };
+
+  function fail(where, err) {
+    console.error("Lorebook Radio: " + where, err);
+  }
+
+  // Wraps a handler so an error or a rejected promise is logged, never thrown.
+  function safe(fn, where) {
+    return function () {
+      try {
+        const r = fn.apply(null, arguments);
+        if (r && typeof r.catch === "function") r.catch((e) => fail(where || "handler failed", e));
+      } catch (e) {
+        fail(where || "handler failed", e);
+      }
+    };
+  }
+
+  function activeFile() {
+    const file = app.workspace.getActiveFile();
+    return file && file.extension === "md" ? file : null;
+  }
+
+  function excludedFolders() {
+    return CFG.excludedFolders;
+  }
+
+  // ---------- settings ----------
+
+  function flushSave() {
+    Promise.resolve()
+      .then(() => plugin.saveSettings())
+      .catch((e) => fail("could not save settings", e));
+  }
+
+  function saveSoon() {
+    if (state.disposed) return;
+    if (state.timers.save) clearTimeout(state.timers.save);
+    state.timers.save = setTimeout(() => {
+      state.timers.save = null;
+      flushSave();
+    }, 2000);
+  }
+
+  function persistOpen(open) {
+    if (plugin.settings.radio !== true) return;
+    plugin.settings.radioOpen = open;
+    saveSoon();
+  }
+
+  function songCache() {
+    if (!plugin.settings.songCache || typeof plugin.settings.songCache !== "object") plugin.settings.songCache = {};
+    return plugin.settings.songCache;
+  }
+
+  // ---------- song data: titles and covers ----------
+
+  function cachedMeta(song) {
+    const c = plugin.settings.songCache;
+    return (c && song && c[radioPublicUrl(song)]) || null;
+  }
+
+  function titleOf(song) {
+    const m = cachedMeta(song);
+    return m && m.title ? String(m.title) : "Song";
+  }
+
+  function thumbOf(song) {
+    return song ? state.thumbs.get(radioPublicUrl(song)) || "" : "";
+  }
+
+  function categoryOfPath(path) {
+    try {
+      const rec = state.index.get(path);
+      const file = rec ? rec.file : app.vault.getAbstractFileByPath(path);
+      if (!file) return "";
+      const cache = app.metadataCache.getFileCache(file);
+      return radioCategory(cache && cache.frontmatter && cache.frontmatter.category);
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function pumpMeta() {
+    while (!state.disposed && state.metaActive < 2 && state.metaQueue.length) {
+      const job = state.metaQueue.shift();
+      state.metaActive++;
+      job()
+        .catch((e) => fail("song info failed", e))
+        .finally(() => {
+          state.metaActive--;
+          pumpMeta();
+        });
+    }
+  }
+
+  function arrayBufferToBase64(buf) {
+    if (typeof obsidian.arrayBufferToBase64 === "function") return obsidian.arrayBufferToBase64(buf);
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  async function loadMeta(song, wantThumb) {
+    const url = radioPublicUrl(song);
+    const store = songCache();
+    let entry = store[url];
+    if ((!entry || !entry.title || (wantThumb && !entry.thumb)) && !state.oembedTried.has(url)) {
+      state.oembedTried.add(url);
+      const res = await obsidian.requestUrl({
+        url: "https://open.spotify.com/oembed?url=" + encodeURIComponent(url),
+        throw: false,
+      });
+      if (res && res.status === 200) {
+        let data = null;
+        try {
+          data = res.json;
+        } catch (e) {
+          data = null;
+        }
+        if (data && typeof data.title === "string" && data.title) {
+          entry = Object.assign({}, entry, {
+            title: data.title,
+            thumb: typeof data.thumbnail_url === "string" ? data.thumbnail_url : "",
+          });
+          store[url] = entry;
+          saveSoon();
+        }
+      }
+    }
+    if (wantThumb && entry && entry.thumb && !state.thumbs.has(url) && !state.disposed) {
+      // Obsidian's CSP blocks remote images, so the cover becomes a data url.
+      const res = await obsidian.requestUrl({ url: entry.thumb, throw: false });
+      if (res && res.status === 200 && res.arrayBuffer) {
+        let mime = "image/jpeg";
+        const headers = res.headers || {};
+        for (const k of Object.keys(headers)) {
+          if (k.toLowerCase() === "content-type" && /^image\//i.test(headers[k])) mime = String(headers[k]).split(";")[0];
+        }
+        if (state.thumbs.size >= 40) state.thumbs.delete(state.thumbs.keys().next().value);
+        state.thumbs.set(url, "data:" + mime + ";base64," + arrayBufferToBase64(res.arrayBuffer));
+      }
+    }
+    scheduleRender();
+  }
+
+  // Asks for a song's title (and optionally cover). Never blocks; failures only
+  // leave the "Song" fallback in place.
+  function wantMeta(song, wantThumb) {
+    if (state.disposed || !song) return;
+    const url = radioPublicUrl(song);
+    const key = url + (wantThumb ? "#t" : "");
+    if (state.metaSeen.has(key)) return;
+    const cached = cachedMeta(song);
+    const needText = !cached || !cached.title;
+    const needThumb = wantThumb && (!cached || !cached.thumb || !state.thumbs.has(url));
+    if (!needText && !needThumb) return;
+    state.metaSeen.add(key);
+    state.metaQueue.push(() => loadMeta(song, wantThumb));
+    pumpMeta();
+  }
+
+  // ---------- index ----------
+
+  function mayHaveSongs(file) {
+    const cache = app.metadataCache.getFileCache(file);
+    if (!cache) return true; // not cached yet: read it to be sure
+    const heads = cache.headings;
+    if (!heads) return false;
+    return heads.some((h) => RADIO_SECTION_NAMES.includes(String(h.heading || "").trim().toLowerCase()));
+  }
+
+  async function indexFile(file, fresh) {
+    if (!file || file.extension !== "md" || radioExcluded(file.path, excludedFolders())) {
+      if (file) state.index.delete(file.path);
+      return;
+    }
+    let text;
+    try {
+      text = fresh ? await app.vault.read(file) : await app.vault.cachedRead(file);
+    } catch (e) {
+      fail("could not read " + file.path, e);
+      return;
+    }
+    const songs = radioParseSongs(text);
+    if (songs.length) state.index.set(file.path, { file: file, songs: songs });
+    else state.index.delete(file.path);
+  }
+
+  function ensureIndexed() {
+    if (state.indexPromise) return state.indexPromise;
+    state.indexing = true;
+    state.indexPromise = (async () => {
+      const files = app.vault.getMarkdownFiles();
+      let n = 0;
+      for (const file of files) {
+        if (state.disposed) return;
+        if (radioExcluded(file.path, excludedFolders())) continue;
+        if (!mayHaveSongs(file)) continue;
+        await indexFile(file, false);
+        // Yield now and then so a large vault never freezes the window.
+        if (++n % 40 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+      state.indexed = true;
+    })()
+      .catch((e) => fail("indexing failed", e))
+      .finally(() => {
+        state.indexing = false;
+        onIndexChanged();
+      });
+    return state.indexPromise;
+  }
+
+  function onIndexChanged() {
+    scheduleRender();
+  }
+
+  function indexEntries() {
+    const out = [];
+    for (const [path, rec] of state.index) {
+      const category = categoryOfPath(path);
+      for (const s of rec.songs) out.push({ kind: s.kind, id: s.id, path: path, category: category });
+    }
+    return out;
+  }
+
+  // Incremental refresh: one timer, only the files that changed.
+  function queueIndexPath(path) {
+    if (state.disposed || !state.indexPromise) return;
+    state.pending.add(path);
+    if (state.timers.index) clearTimeout(state.timers.index);
+    state.timers.index = setTimeout(() => {
+      state.timers.index = null;
+      const paths = Array.from(state.pending);
+      state.pending.clear();
+      (async () => {
+        for (const p of paths) {
+          if (state.disposed) return;
+          const f = app.vault.getAbstractFileByPath(p);
+          if (f && f.extension === "md") await indexFile(f, true);
+          else state.index.delete(p);
+        }
+        onIndexChanged();
+        refreshNoteDot();
+      })().catch((e) => fail("index update failed", e));
+    }, 800);
+  }
+
+  function onVaultChange(file, oldPath) {
+    if (!file) return;
+    if (typeof oldPath === "string") queueIndexPath(oldPath);
+    if (file.extension === "md") {
+      queueIndexPath(file.path);
+    } else if (file.extension === undefined) {
+      // A folder was removed or renamed: refresh every indexed note under it.
+      const prefix = (typeof oldPath === "string" ? oldPath : file.path) + "/";
+      for (const p of Array.from(state.index.keys())) {
+        if (p.startsWith(prefix)) queueIndexPath(p);
+      }
+    }
+  }
+
+  // ---------- stations and queue ----------
+
+  async function songsOf(file) {
+    if (!file) return [];
+    try {
+      return radioParseSongs(await app.vault.cachedRead(file));
+    } catch (e) {
+      fail("could not read note songs", e);
+      return [];
+    }
+  }
+
+  function stationList() {
+    const cats = new Set();
+    if (state.indexed) {
+      for (const e of indexEntries()) if (e.category) cats.add(e.category);
+    }
+    const list = [
+      { value: "note", label: "This note" },
+      { value: "all", label: "All songs" },
+    ];
+    Array.from(cats).sort((a, b) => a.localeCompare(b)).forEach((c) => list.push({ value: "cat:" + c, label: "Category: " + c }));
+    return list;
+  }
+
+  function resolveStation() {
+    const saved = plugin.settings.radioStation;
+    const entries = indexEntries();
+    if (typeof saved === "string") {
+      if (saved === "note") return "note";
+      if (saved === "all" && entries.length) return "all";
+      if (saved.startsWith("cat:") && entries.some((e) => e.category === saved.slice(4))) return saved;
+    }
+    return entries.length ? "all" : "note";
+  }
+
+  async function buildQueueNow(avoidFirst) {
+    let entries = [];
+    let notePath;
+    if (state.station === "note") {
+      const file = activeFile();
+      notePath = file ? file.path : undefined;
+      const cat = file ? categoryOfPath(file.path) : "";
+      entries = (await songsOf(file)).map((s) => ({ kind: s.kind, id: s.id, path: file.path, category: cat }));
+    } else {
+      await ensureIndexed();
+      entries = indexEntries();
+    }
+    return radioBuildQueue(entries, {
+      station: state.station,
+      shuffle: state.shuffle,
+      rng: Math.random,
+      avoidFirst: avoidFirst,
+      notePath: notePath,
+    });
+  }
+
+  // Builds the queue for the current station and plays its first song.
+  async function startStation(autoplay) {
+    const token = ++state.qseq;
+    const q = await buildQueueNow(null);
+    if (token !== state.qseq || state.disposed) return false;
+    if (!q.length) {
+      renderAll();
+      return false;
+    }
+    state.queue = q;
+    state.pos = 0;
+    state.current = q[0];
+    loadCurrent(autoplay);
+    return true;
+  }
+
+  async function setStation(value, persist) {
+    const prev = state.station;
+    state.station = value;
+    const ok = await startStation(true);
+    if (!ok) {
+      state.station = prev;
+      new obsidian.Notice("Radio: no songs found for that station.");
+      renderStations();
+      return;
+    }
+    if (persist) {
+      plugin.settings.radioStation = value;
+      saveSoon();
+    }
+    renderAll();
+  }
+
+  async function setShuffle(on) {
+    state.shuffle = !!on;
+    plugin.settings.radioShuffle = state.shuffle;
+    saveSoon();
+    const cur = state.current;
+    if (cur) {
+      const q = await buildQueueNow(null);
+      const i = q.findIndex((s) => radioSameSong(s, cur));
+      if (state.shuffle) {
+        // Keep the playing song first and reorder the rest.
+        if (i >= 0) q.splice(i, 1);
+        q.unshift(cur);
+        state.queue = q;
+        state.pos = 0;
+      } else if (i >= 0) {
+        state.queue = q;
+        state.pos = i;
+      } else {
+        q.unshift(cur);
+        state.queue = q;
+        state.pos = 0;
+      }
+    }
+    renderAll();
+  }
+
+  async function goNext(autoplay) {
+    if (!state.queue.length || state.pos < 0) {
+      await startStation(true);
+      return;
+    }
+    if (state.pos + 1 < state.queue.length) {
+      state.pos++;
+    } else {
+      // Loop: rebuild (reshuffled) and avoid opening with the song that just played.
+      const last = state.current;
+      let q = await buildQueueNow(last);
+      if (!q.length) {
+        q = radioBuildQueue(
+          state.queue.map((s) => ({ kind: s.kind, id: s.id, path: s.sourcePath })),
+          { station: "all", shuffle: state.shuffle, rng: Math.random, avoidFirst: last }
+        );
+      }
+      if (!q.length) return;
+      state.queue = q;
+      state.pos = 0;
+    }
+    state.current = state.queue[state.pos];
+    loadCurrent(autoplay !== false);
+  }
+
+  function goPrevious() {
+    if (!state.queue.length || state.pos < 0) {
+      startStation(true).catch((e) => fail("start failed", e));
+      return;
+    }
+    // Like a CD player: late in a song, Previous restarts it first.
+    if (state.pos > 0 && !(state.position > 3)) state.pos--;
+    state.current = state.queue[state.pos];
+    loadCurrent(true);
+  }
+
+  function jumpTo(index) {
+    if (index < 0 || index >= state.queue.length) return;
+    state.pos = index;
+    state.current = state.queue[index];
+    loadCurrent(true);
+  }
+
+  // ---------- engine ----------
+
+  function execView(code) {
+    if (!state.webview || !state.view || !state.ready) return Promise.resolve(undefined);
+    try {
+      return Promise.resolve(state.view.executeJavaScript(code)).catch(() => undefined);
+    } catch (e) {
+      return Promise.resolve(undefined);
+    }
+  }
+
+  function navigate(url) {
+    const v = state.view;
+    if (!v) return;
+    if (state.webview && state.ready) {
+      try {
+        const p = v.loadURL(url);
+        if (p && typeof p.catch === "function") p.catch(() => {});
+        return;
+      } catch (e) {
+        // fall through to the src attribute
+      }
+    }
+    v.setAttribute("src", url);
+  }
+
+  function loadCurrent(autoplay) {
+    const song = state.current;
+    if (!song || !state.view) return;
+    state.autoplay = !!autoplay;
+    state.playing = false;
+    state.position = 0;
+    state.duration = 0;
+    wantMeta(song, true);
+    if (!state.login) navigate(radioEmbedUrl(song));
+    renderAll();
+  }
+
+  function setPlaying(p) {
+    if (state.playing === p) return;
+    state.playing = p;
+    renderPlayState();
+    renderStatus();
+  }
+
+  function onEnded() {
+    const now = Date.now();
+    if (now - state.lastEnded < 3000) return; // ignore a second ended right after
+    state.lastEnded = now;
+    const cur = state.current;
+    if (!cur || (cur.kind !== "track" && cur.kind !== "episode")) return;
+    goNext(true).catch((e) => fail("advance failed", e));
+  }
+
+  function onConsole(ev) {
+    const msg = ev && typeof ev.message === "string" ? ev.message : "";
+    if (msg.lastIndexOf("azur-radio:", 0) !== 0) return;
+    if (state.login) return;
+    let data;
+    try {
+      data = JSON.parse(msg.slice("azur-radio:".length));
+    } catch (e) {
+      return;
+    }
+    if (!data) return;
+    const t = Number(data.t);
+    const d = Number(data.d);
+    if (isFinite(t)) state.position = t;
+    if (isFinite(d) && d > 0) state.duration = d;
+    if (data.e === "play") setPlaying(true);
+    else if (data.e === "pause") setPlaying(false);
+    else if (data.e === "ended") {
+      setPlaying(false);
+      onEnded();
+    }
+    renderProgress();
+  }
+
+  function finishLogin() {
+    state.login = false;
+    applyViewMode();
+    renderButtons();
+  }
+
+  function onDomReady() {
+    state.ready = true;
+    const view = state.view;
+    if (!view) return;
+    let url = "";
+    try {
+      url = String(view.getURL());
+    } catch (e) {
+      url = "";
+    }
+    const isEmbed = url.indexOf("https://open.spotify.com/embed/") === 0;
+    if (state.login) {
+      // While the login page is shown: no injection, no auto advance.
+      if (isEmbed) {
+        finishLogin();
+        state.autoplay = true;
+      } else if (url.indexOf("https://open.spotify.com/") === 0) {
+        finishLogin();
+        if (state.current) {
+          state.autoplay = true;
+          navigate(radioEmbedUrl(state.current));
+        }
+        return;
+      } else {
+        return;
+      }
+    } else if (!isEmbed) {
+      return;
+    }
+    const code = radioInjectCode(state.autoplay);
+    try {
+      Promise.resolve(view.executeJavaScript(code)).catch(() => {});
+    } catch (e) {
+      fail("inject failed", e);
+    }
+  }
+
+  async function togglePlay() {
+    if (!state.open) {
+      await setOpen(true, false, true);
+      return;
+    }
+    if (!state.current) {
+      await startStation(true);
+      return;
+    }
+    if (!state.webview || state.login) return;
+    const ok = await execView("!!(window.__azurRadioToggle && window.__azurRadioToggle())");
+    if (ok !== true) {
+      new obsidian.Notice("Radio: could not find the play button yet. Try Show player and press play there.");
+    }
+  }
+
+  // Spotify login: the same view goes to Spotify's own login page and, once the
+  // user is signed in, on to the player. The login lives in the view's own cookie
+  // jar. Full tracks also need Widevine support in the Obsidian build.
+  async function radioLogin() {
+    if (!state.open) await setOpen(true, false, false);
+    if (!state.view) return;
+    if (!state.webview) {
+      new obsidian.Notice("Spotify login needs the desktop app.");
+      return;
+    }
+    if (state.login) {
+      // Second press cancels the login and returns to the player.
+      finishLogin();
+      if (state.current) loadCurrent(false);
+      return;
+    }
+    state.login = true;
+    state.playing = false;
+    if (state.mini) setMini(false);
+    const target = state.current ? radioEmbedUrl(state.current) : "https://open.spotify.com/";
+    applyViewMode();
+    renderAll();
+    navigate("https://accounts.spotify.com/en/login?continue=" + encodeURIComponent(target));
+    new obsidian.Notice("Sign in to Spotify in the radio panel. It hides again once the player loads.");
+  }
+  plugin.radioLogin = radioLogin;
+
+  // ---------- DOM helpers ----------
+
+  function h(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function setIconOnce(el, name) {
+    if (!el || el.dataset.icon === name) return;
+    el.dataset.icon = name;
+    obsidian.setIcon(el, name);
+  }
+
+  function makeBtn(icon, label, onClick, cls) {
+    const b = h("button", "azur-radio-btn" + (cls ? " " + cls : ""));
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    setIconOnce(b, icon);
+    b.addEventListener("click", safe(onClick, label + " failed"));
+    return b;
+  }
+
+  function setLabel(btn, label) {
+    if (btn && btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
+  }
+
+  function setCover(box, url) {
+    if (!box) return;
+    const img = box.querySelector("img");
+    if (box.dataset.url === url) return;
+    box.dataset.url = url;
+    box.classList.toggle("has-img", !!url);
+    if (img) {
+      if (url) img.setAttribute("src", url);
+      else img.removeAttribute("src");
+    }
+  }
+
+  function makeCover(cls) {
+    const box = h("div", "azur-radio-cover " + cls);
+    const ph = h("span", "azur-radio-cover-ph");
+    setIconOnce(ph, "music");
+    const img = h("img", "azur-radio-img");
+    img.alt = "";
+    box.append(ph, img);
+    return box;
+  }
+
+  // ---------- dock ----------
+
+  function buildDock() {
+    if (state.dock) return;
+    const els = {};
+    state.els = els;
+
+    const dock = h("div", "azur-radio");
+    dock.setAttribute("role", "region");
+    dock.setAttribute("aria-label", "Radio");
+    dock.dataset.state = state.mini ? "mini" : "full";
+
+    // The player view. Created first so we know whether we are on desktop.
+    const view = azurSpotifyView("about:blank", 1);
+    view.classList.add("azur-radio-view");
+    view.setAttribute("title", "Spotify player");
+    state.view = view;
+    state.webview = !!view.dataset.azurWebview;
+    state.ready = false;
+    if (!state.webview) dock.classList.add("is-embed");
+
+    // Mini strip.
+    const mini = h("div", "azur-radio-mini");
+    els.miniCover = makeCover("azur-radio-cover-mini");
+    els.miniTitle = h("span", "azur-radio-mini-title", "Radio");
+    els.miniPlay = makeBtn("play", "Play", togglePlay, "azur-radio-engine");
+    els.miniNext = makeBtn("skip-forward", "Next song", () => goNext(true), "azur-radio-engine");
+    els.miniExpand = makeBtn("chevron-up", "Expand radio", () => setMini(false), "azur-radio-collapse");
+    mini.append(els.miniCover, els.miniTitle, els.miniPlay, els.miniNext, els.miniExpand);
+
+    // Expanded layout.
+    const full = h("div", "azur-radio-full");
+
+    const head = h("div", "azur-radio-head");
+    head.append(h("span", "azur-radio-label", "Radio"));
+    const select = h("select", "azur-radio-select");
+    select.setAttribute("aria-label", "Station");
+    select.addEventListener("change", safe(() => setStation(select.value, true), "station change failed"));
+    els.select = select;
+    els.collapse = makeBtn("chevron-down", "Minimise radio", () => setMini(true), "azur-radio-collapse");
+    head.append(select, els.collapse);
+
+    const now = h("div", "azur-radio-now");
+    els.cover = makeCover("azur-radio-cover-main");
+    const info = h("div", "azur-radio-info");
+    els.title = h("div", "azur-radio-title", "No song yet");
+    els.from = h("div", "azur-radio-from");
+    els.fromWord = h("span", "azur-radio-from-word", "from ");
+    els.fromLink = h("a", "azur-radio-link");
+    els.fromLink.setAttribute("href", "#");
+    els.fromLink.addEventListener("click", safe((ev) => {
+      ev.preventDefault();
+      if (state.current) return openNote(state.current);
+    }, "open note failed"));
+    els.from.append(els.fromWord, els.fromLink);
+    els.cat = h("div", "azur-radio-cat");
+    info.append(els.title, els.from, els.cat);
+    now.append(els.cover, info);
+
+    const progress = h("div", "azur-radio-progress azur-radio-engine");
+    els.elapsed = h("span", "azur-radio-time", "0:00");
+    els.bar = h("div", "azur-radio-bar");
+    els.bar.setAttribute("role", "progressbar");
+    els.bar.setAttribute("aria-label", "Playback position");
+    els.bar.setAttribute("aria-valuemin", "0");
+    els.bar.setAttribute("aria-valuemax", "100");
+    els.bar.setAttribute("aria-valuenow", "0");
+    els.fill = h("div", "azur-radio-fill");
+    els.bar.appendChild(els.fill);
+    els.total = h("span", "azur-radio-time azur-radio-time-total", "0:00");
+    progress.append(els.elapsed, els.bar, els.total);
+
+    const transport = h("div", "azur-radio-transport");
+    const left = h("div", "azur-radio-tgroup azur-radio-engine");
+    els.prev = makeBtn("skip-back", "Previous song", goPrevious);
+    els.play = makeBtn("play", "Play", togglePlay, "azur-radio-btn-play");
+    els.next = makeBtn("skip-forward", "Next song", () => goNext(true));
+    left.append(els.prev, els.play, els.next);
+    const right = h("div", "azur-radio-tgroup azur-radio-tright");
+    els.shuffle = makeBtn("shuffle", "Shuffle", () => setShuffle(!state.shuffle));
+    els.eye = makeBtn("eye", "Show player", () => {
+      state.showPlayer = !state.showPlayer;
+      applyViewMode();
+      renderButtons();
+    }, "azur-radio-engine");
+    els.login = makeBtn("log-in", "Log in to Spotify", radioLogin, "azur-radio-engine");
+    els.close = makeBtn("x", "Close radio", () => setOpen(false, true, false));
+    right.append(els.shuffle, els.eye, els.login, els.close);
+    transport.append(left, right);
+
+    const up = h("div", "azur-radio-upnext");
+    els.disclose = h("button", "azur-radio-disclose");
+    els.disclose.type = "button";
+    els.discloseIcon = h("span", "azur-radio-disclose-icon");
+    setIconOnce(els.discloseIcon, "list-music");
+    els.discloseText = h("span", "azur-radio-disclose-text", "Up next");
+    els.discloseChevron = h("span", "azur-radio-disclose-chevron");
+    setIconOnce(els.discloseChevron, "chevron-down");
+    els.disclose.append(els.discloseIcon, els.discloseText, els.discloseChevron);
+    els.disclose.addEventListener("click", safe(() => {
+      state.upOpen = !state.upOpen;
+      renderUpNext();
+    }));
+    els.list = h("ol", "azur-radio-list");
+    els.list.hidden = true;
+    up.append(els.disclose, els.list);
+
+    full.append(head, now, progress, transport, up);
+    dock.append(mini, full, view);
+
+    if (state.webview) {
+      view.addEventListener("dom-ready", safe(onDomReady, "dom-ready failed"));
+      view.addEventListener("console-message", safe(onConsole, "console message failed"));
+    } else {
+      // Mobile fallback: iframe only, shown visibly, no remote control.
+      state.mini = false;
+      dock.dataset.state = "full";
+    }
+
+    document.body.appendChild(dock);
+    state.dock = dock;
+    applyViewMode();
+  }
+
+  function destroyDock() {
+    if (state.dock) state.dock.remove();
+    state.dock = null;
+    state.view = null;
+    state.els = {};
+    state.ready = false;
+    state.playing = false;
+    state.login = false;
+    state.showPlayer = false;
+  }
+
+  function setMini(mini) {
+    if (!state.dock || !state.webview) return;
+    state.mini = !!mini;
+    state.dock.dataset.state = state.mini ? "mini" : "full";
+    plugin.settings.radioMini = state.mini;
+    saveSoon();
+    applyViewMode();
+  }
+
+  // The engine view is hidden unless logging in or "Show player" is on.
+  function applyViewMode() {
+    const v = state.view;
+    if (!v || !state.dock) return;
+    const full = state.dock.dataset.state !== "mini";
+    const visible = !state.webview || ((state.login || state.showPlayer) && full);
+    v.classList.toggle("is-hidden", !visible);
+    v.classList.toggle("is-peek", visible && !state.login);
+    const kind = state.current ? state.current.kind : "track";
+    azurSetSpotifyViewHeight(v, visible ? (state.login ? 520 : radioHeight(kind)) : 1);
+  }
+
+  async function openNote(song) {
+    const path = song.sourcePath || song.source;
+    let file = path ? app.vault.getAbstractFileByPath(path) : null;
+    if (!file || file.extension !== "md") file = app.metadataCache.getFirstLinkpathDest(radioNoteName(path), "");
+    if (file) await app.workspace.getLeaf(false).openFile(file);
+  }
+
+  // ---------- rendering ----------
+
+  function scheduleRender() {
+    if (state.disposed || state.timers.render) return;
+    state.timers.render = setTimeout(() => {
+      state.timers.render = null;
+      try {
+        renderAll();
+      } catch (e) {
+        fail("render failed", e);
+      }
+    }, 60);
+  }
+
+  function renderAll() {
+    if (state.disposed) return;
+    renderNow();
+    renderPlayState();
+    renderProgress();
+    renderStations();
+    renderButtons();
+    renderUpNext();
+    renderStatus();
+  }
+
+  function renderNow() {
+    const els = state.els;
+    if (!state.dock) return;
+    const cur = state.current;
+    let title;
+    if (cur) title = titleOf(cur);
+    else if (state.indexing) title = "Gathering songs...";
+    else title = "No song yet";
+    setText(els.title, title);
+    els.title.setAttribute("title", title);
+    setText(els.miniTitle, title);
+    if (cur) {
+      setText(els.fromLink, radioNoteName(cur.sourcePath || cur.source));
+      els.from.hidden = false;
+      setText(els.cat, categoryOfPath(cur.sourcePath || cur.source));
+      wantMeta(cur, true);
+    } else {
+      els.from.hidden = true;
+      setText(els.cat, "");
+    }
+    const thumb = thumbOf(cur);
+    setCover(els.cover, thumb);
+    setCover(els.miniCover, thumb);
+  }
+
+  function renderPlayState() {
+    const els = state.els;
+    if (!state.dock) return;
+    const icon = state.playing ? "pause" : "play";
+    const label = state.playing ? "Pause" : "Play";
+    setIconOnce(els.play, icon);
+    setLabel(els.play, label);
+    setIconOnce(els.miniPlay, icon);
+    setLabel(els.miniPlay, label);
+    state.dock.classList.toggle("is-playing", state.playing);
+  }
+
+  function renderProgress() {
+    const els = state.els;
+    if (!state.dock) return;
+    const d = state.duration;
+    const pct = d > 0 ? Math.max(0, Math.min(100, (state.position / d) * 100)) : 0;
+    els.fill.style.width = pct.toFixed(1) + "%";
+    els.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+    setText(els.elapsed, radioFormatTime(state.position));
+    setText(els.total, radioFormatTime(d));
+  }
+
+  function renderStations() {
+    const els = state.els;
+    if (!state.dock || !els.select) return;
+    const list = stationList();
+    const want = state.station || "note";
+    if (!list.some((s) => s.value === want)) list.push({ value: want, label: want.startsWith("cat:") ? "Category: " + want.slice(4) : want });
+    const sig = list.map((s) => s.value + "|" + s.label).join("\n");
+    if (els.select.dataset.sig !== sig) {
+      els.select.dataset.sig = sig;
+      els.select.textContent = "";
+      for (const s of list) {
+        const opt = document.createElement("option");
+        opt.value = s.value;
+        opt.textContent = s.label;
+        els.select.appendChild(opt);
+      }
+    }
+    if (els.select.value !== want) els.select.value = want;
+  }
+
+  function renderButtons() {
+    const els = state.els;
+    if (!state.dock) return;
+    els.shuffle.setAttribute("aria-pressed", String(state.shuffle));
+    els.eye.setAttribute("aria-pressed", String(state.showPlayer));
+    els.login.setAttribute("aria-pressed", String(state.login));
+    setLabel(els.login, state.login ? "Cancel Spotify login" : "Log in to Spotify");
+    state.dock.classList.toggle("is-login", state.login);
+  }
+
+  function renderUpNext() {
+    const els = state.els;
+    if (!state.dock || !els.list) return;
+    els.disclose.setAttribute("aria-expanded", String(state.upOpen));
+    els.disclose.classList.toggle("is-open", state.upOpen);
+    els.list.hidden = !state.upOpen;
+    if (!state.upOpen) return;
+    const items = state.pos >= 0 ? state.queue.slice(state.pos + 1, state.pos + 1 + RADIO_UPNEXT_COUNT) : [];
+    els.list.textContent = "";
+    if (!items.length) {
+      const empty = h("li", "azur-radio-empty", state.queue.length ? "The round ends here and restarts in a new order." : "No songs queued yet.");
+      els.list.appendChild(empty);
+      return;
+    }
+    items.forEach((song, i) => {
+      wantMeta(song, false);
+      const li = h("li", "azur-radio-li");
+      const b = h("button", "azur-radio-item");
+      b.type = "button";
+      const num = h("span", "azur-radio-num", String(i + 1));
+      const text = h("span", "azur-radio-item-text");
+      text.append(
+        h("span", "azur-radio-item-title", titleOf(song)),
+        h("span", "azur-radio-item-note", radioNoteName(song.sourcePath || song.source))
+      );
+      b.append(num, text);
+      const target = state.pos + 1 + i;
+      b.addEventListener("click", safe(() => jumpTo(target), "jump failed"));
+      li.appendChild(b);
+      els.list.appendChild(li);
+    });
+  }
+
+  function renderStatus() {
+    const st = state.statusEl;
+    if (!st) return;
+    const text = state.statusText;
+    let label = "Radio";
+    if (state.playing && state.current) label = radioTruncate(titleOf(state.current), 24);
+    setText(text, label);
+    st.classList.toggle("is-playing", state.playing);
+    st.classList.toggle("has-songs", !state.open && state.noteHasSongs);
+  }
+
+  // ---------- following the active note ----------
+
+  function refreshNoteDot() {
+    songsOf(activeFile())
+      .then((songs) => {
+        state.noteHasSongs = songs.length > 0;
+        renderStatus();
+      })
+      .catch((e) => fail("dot refresh failed", e));
+  }
+
+  async function syncNote() {
+    const file = activeFile();
+    const songs = await songsOf(file);
+    if (state.disposed) return;
+    state.noteHasSongs = songs.length > 0;
+    renderStatus();
+    if (!state.open || state.station !== "note" || !songs.length) return;
+    if (state.current && songs.some((s) => radioSameSong(s, state.current))) return;
+    // The "This note" station follows the note being read. Keep playing if music
+    // was already on; otherwise just line the first song up.
+    await startStation(state.playing);
+  }
+
+  function scheduleNoteSync() {
+    if (state.disposed) return;
+    if (state.timers.note) clearTimeout(state.timers.note);
+    state.timers.note = setTimeout(() => {
+      state.timers.note = null;
+      syncNote().catch((e) => fail("sync failed", e));
+    }, 400);
+  }
+
+  // ---------- open and close ----------
+
+  async function begin(autoplay) {
+    const token = ++state.bseq;
+    if (state.current) {
+      loadCurrent(autoplay);
+      ensureIndexed();
+      return;
+    }
+    if (plugin.settings.radioStation === "note") {
+      state.station = "note";
+      ensureIndexed(); // in the background, for the station list
+    } else {
+      renderAll();
+      await ensureIndexed();
+      if (token !== state.bseq || !state.open) return;
+      state.station = resolveStation();
+    }
+    if (token !== state.bseq || !state.open) return;
+    renderStations();
+    await startStation(autoplay);
+  }
+
+  async function setOpen(open, persist, autoplay) {
+    const was = state.open;
+    state.open = !!open;
+    if (state.open && !was) {
+      buildDock();
+      renderAll();
+      if (persist) persistOpen(true);
+      await begin(!!autoplay);
+    } else if (!state.open && was) {
+      state.bseq++;
+      state.qseq++;
+      destroyDock();
+      if (persist) persistOpen(false);
+    }
+    renderStatus();
+  }
+
+  // ---------- status bar item ----------
+
+  const statusEl = plugin.addStatusBarItem();
+  statusEl.classList.add("azur-radio-status");
+  statusEl.setAttribute("aria-label", "Toggle radio");
+  const statusIcon = document.createElement("span");
+  statusIcon.className = "azur-radio-status-icon";
+  obsidian.setIcon(statusIcon, "music");
+  const statusText = document.createElement("span");
+  statusText.className = "azur-radio-status-text";
+  statusText.textContent = "Radio";
+  statusEl.append(statusIcon, statusText);
+  statusEl.addEventListener("click", safe(() => setOpen(!state.open, true, true), "status click failed"));
+  state.statusEl = statusEl;
+  state.statusText = statusText;
+
+  // ---------- events and commands ----------
+
+  plugin.registerEvent(app.workspace.on("file-open", scheduleNoteSync));
+  plugin.registerEvent(app.workspace.on("active-leaf-change", scheduleNoteSync));
+  plugin.registerEvent(app.vault.on("modify", safe((f) => onVaultChange(f), "modify handler failed")));
+  plugin.registerEvent(app.vault.on("delete", safe((f) => onVaultChange(f), "delete handler failed")));
+  plugin.registerEvent(app.vault.on("rename", safe((f, oldPath) => onVaultChange(f, oldPath), "rename handler failed")));
+
+  async function ensureOpen() {
+    if (!state.open) await setOpen(true, false, true);
+  }
+
+  // Always available, regardless of plugin.settings.radio.
+  plugin.addCommand({
+    id: "toggle-radio",
+    name: "Toggle radio",
+    callback: safe(() => setOpen(!state.open, false, true)),
+  });
+  plugin.addCommand({
+    id: "radio-play-pause",
+    name: "Radio: play or pause",
+    callback: safe(() => togglePlay()),
+  });
+  plugin.addCommand({
+    id: "radio-next",
+    name: "Radio: next song",
+    callback: safe(async () => {
+      const wasOpen = state.open;
+      await ensureOpen();
+      if (wasOpen) await goNext(true);
+    }),
+  });
+  plugin.addCommand({
+    id: "radio-previous",
+    name: "Radio: previous song",
+    callback: safe(async () => {
+      const wasOpen = state.open;
+      await ensureOpen();
+      if (wasOpen) goPrevious();
+    }),
+  });
+  plugin.addCommand({
+    id: "radio-shuffle-all",
+    name: "Radio: shuffle all songs",
+    callback: safe(async () => {
+      await ensureOpen();
+      state.shuffle = true;
+      plugin.settings.radioShuffle = true;
+      state.station = "all";
+      plugin.settings.radioStation = "all";
+      saveSoon();
+      await ensureIndexed();
+      await startStation(true);
+      renderAll();
+    }),
+  });
+  plugin.addCommand({
+    id: "radio-login",
+    name: "Log in to Spotify (radio)",
+    callback: safe(() => radioLogin()),
+  });
+
+  // Reopen at startup only when the feature is enabled and the dock was left
+  // open. A passive reopen lines up a song but does not start playing it.
+  app.workspace.onLayoutReady(() => {
+    if (state.disposed) return;
+    if (plugin.settings.radio === true && plugin.settings.radioOpen === true) {
+      setOpen(true, false, false).catch((e) => fail("startup open failed", e));
+    }
+    refreshNoteDot();
+  });
+
+  plugin.register(() => {
+    state.disposed = true;
+    const pendingSave = !!state.timers.save;
+    for (const k of Object.keys(state.timers)) {
+      if (state.timers[k]) clearTimeout(state.timers[k]);
+      state.timers[k] = null;
+    }
+    if (pendingSave) flushSave();
+    state.open = false;
+    destroyDock();
+    statusEl.remove();
+    state.statusEl = null;
+    state.index.clear();
+    state.thumbs.clear();
+    state.metaQueue.length = 0;
+    state.pending.clear();
+    state.queue = [];
+    state.current = null;
+    if (plugin.radioLogin === radioLogin) delete plugin.radioLogin;
+  });
+}
 
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
     const saved = (await this.loadData()) || {};
     const defaults = LOREBOOK_DEFAULT_SETTINGS;
     this.settings = Object.assign({}, defaults, saved);
+    AZUR_COVER_SYNC = this.settings.coverSync !== false;
     this.settings.entryFolders = Object.assign({}, defaults.entryFolders, saved.entryFolders || {});
     if (!this.settings.songCache || typeof this.settings.songCache !== "object") this.settings.songCache = {};
     // Lists fall back to a fresh copy of the default when the saved value is missing or malformed.
@@ -2771,6 +4938,8 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.coverShape !== false) try { azurRecordShelf(this); } catch (e) { console.error("Lorebook: azurRecordShelf failed to start", e); }
     try { azurColours(this); } catch (e) { console.error("Lorebook: azurColours failed to start", e); }
     try { azurSpotify(this); } catch (e) { console.error("Lorebook: azurSpotify failed to start", e); }
+    try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
+    try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
 
     this.addCommand({
@@ -2864,4 +5033,13 @@ module.exports = class LorebookPlugin extends Plugin {
       return false;
     }
   }
+};
+
+// Pure text helpers, exposed for test/smoke.js.
+module.exports.editorHelpers = { applySongs, applySummary, readSongs, readSummary };
+
+// Pure radio helpers, exposed for test/smoke.js.
+module.exports.radioHelpers = {
+  radioParseSongs, radioShuffle, radioBuildQueue, radioMakeRng, radioFormatTime,
+  radioTruncate, radioExcluded, radioCategory, radioHeight, radioEmbedUrl, radioPublicUrl,
 };

@@ -1,5 +1,5 @@
 /*
- * Smoke test for main.js. Run with: node plugin/smoke.js
+ * Smoke test for main.js. Run with: node test/smoke.js
  *
  * It replaces require("obsidian") with a small stub, loads the plugin, and checks
  * the parts that do not need a real Obsidian window: loading, settings handling,
@@ -27,6 +27,7 @@ class Plugin {
   register() {}
 }
 class Modal { constructor(app) { this.app = app; } open() {} close() {} }
+class FuzzySuggestModal extends Modal { setPlaceholder() {} }
 class Setting {
   constructor() {}
   setName() { return this; } setDesc() { return this; } setHeading() { return this; }
@@ -63,7 +64,7 @@ function parseYaml(text) {
   return out;
 }
 
-const stub = { Plugin, Modal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml };
+const stub = { Plugin, Modal, FuzzySuggestModal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml };
 const realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "obsidian") return stub;
@@ -100,7 +101,7 @@ function makeApp(files) {
 }
 
 (async () => {
-  const Lorebook = require(path.join(__dirname, "main.js"));
+  const Lorebook = require(path.join(__dirname, "..", "main.js"));
 
   check("main.js exports a class", () => {
     assert.strictEqual(typeof Lorebook, "function");
@@ -189,6 +190,112 @@ function makeApp(files) {
     for (const k of ["entryTypes", "excludedFolders", "months", "monthsEnabled", "dateKeys", "extraRelations", "worldName"]) {
       assert.ok(k in p2._data, "missing " + k);
     }
+  });
+
+  // cover picture sync
+  const coverNote = (cover, body) => [
+    "---", "type: Location", "category: City", "population: 1200", "cover_image: " + cover, "---", ...body,
+  ].join("\n");
+  const app4 = makeApp({
+    "Add.md": coverNote("Town.png", ["# Add", "", "Text.", ""]),
+    "Swap.md": coverNote("New.png", ["# Swap", "![[Old.png|200]]", "", "Text.", ""]),
+    "Empty.md": coverNote('""', ["# Empty", "", "Text.", ""]),
+  });
+  const p4 = new Lorebook(app4);
+  await p4.loadSettings();
+  for (const f of Object.values(app4.tfiles)) await p4.refresh(f, false);
+  check("syncCover adds a missing picture line and swaps the file keeping its width", () => {
+    assert.ok(app4.files["Add.md"].includes("# Add\n![[Town.png|300]]\n"), "picture line not added under the title");
+    assert.ok(app4.files["Swap.md"].includes("# Swap\n![[New.png|200]]\n"), "file not swapped with width kept");
+    assert.ok(!app4.files["Swap.md"].includes("Old.png"), "old picture still present");
+  });
+  check("an empty cover_image leaves the text unchanged", () => {
+    assert.ok(!app4.files["Empty.md"].includes("![["), "a picture line was added");
+    assert.ok(app4.files["Empty.md"].includes("# Empty\n\nText."), "text around the title changed");
+  });
+
+  // guided editor helpers
+  const { applySongs, applySummary, readSongs, readSummary } = Lorebook.editorHelpers;
+  const editNote = ["---", "type: Location", "---", "# Town", "", "Body text.", ""].join("\n");
+  check("applySongs adds a Theme song section and reads it back", () => {
+    const out = applySongs(editNote, ["https://open.spotify.com/track/abc123?si=x", "not a link"]);
+    assert.ok(out.includes('## Theme song\n\n<iframe src="https://open.spotify.com/embed/track/abc123"'), "section missing");
+    assert.deepStrictEqual(readSongs(out), ["https://open.spotify.com/track/abc123"]);
+    assert.ok(!applySongs(out, []).includes("Theme song"), "section not removed");
+  });
+  check("applySummary adds, changes and removes the summary callout", () => {
+    const added = applySummary(editNote, "A quiet town.");
+    assert.ok(added.includes("# Town\n\n> [!summary]\n> A quiet town.\n"), "callout not added under the title");
+    assert.strictEqual(readSummary(added), "A quiet town.");
+    const changed = applySummary(added, "Changed.");
+    assert.ok(changed.includes("> Changed.") && !changed.includes("quiet"), "callout not changed");
+    assert.ok(!applySummary(added, "").includes("summary"), "callout not removed");
+  });
+
+  // radio helpers (pure)
+  const R = Lorebook.radioHelpers;
+  check("radio parser reads links, embeds and iframes from song sections only", () => {
+    const note = [
+      "# Town", "",
+      "Intro https://open.spotify.com/track/NOTINSECTION1", "",
+      "## Theme song", "",
+      "https://open.spotify.com/track/AAA111?si=x",
+      '<iframe src="https://open.spotify.com/embed/album/BBB222"></iframe>',
+      "https://open.spotify.com/intl-de/playlist/CCC333",
+      "https://open.spotify.com/track/AAA111",
+      "",
+      "## Other", "https://open.spotify.com/track/OUT444",
+    ].join("\n");
+    assert.deepStrictEqual(R.radioParseSongs(note), [
+      { kind: "track", id: "AAA111" }, { kind: "album", id: "BBB222" }, { kind: "playlist", id: "CCC333" },
+    ]);
+    assert.deepStrictEqual(R.radioParseSongs(""), []);
+  });
+  const radioEntries = [
+    { kind: "track", id: "a", path: "B.md", category: "City" },
+    { kind: "track", id: "b", path: "A.md", category: "City" },
+    { kind: "track", id: "c", path: "A.md", category: "Person" },
+    { kind: "track", id: "a", path: "C.md", category: "City" },
+    { kind: "album", id: "d", path: "C.md", category: "Person" },
+  ];
+  check("radio shuffle is deterministic for a seed and keeps every song", () => {
+    const list = [1, 2, 3, 4, 5, 6, 7, 8];
+    const one = R.radioShuffle(list, R.radioMakeRng(42));
+    const two = R.radioShuffle(list, R.radioMakeRng(42));
+    assert.deepStrictEqual(one, two);
+    assert.deepStrictEqual(one.slice().sort((x, y) => x - y), list);
+    assert.deepStrictEqual(list, [1, 2, 3, 4, 5, 6, 7, 8], "input was changed");
+  });
+  check("radio queue: unshuffled order, de-duplication and stations", () => {
+    const all = R.radioBuildQueue(radioEntries, { station: "all", shuffle: false });
+    assert.deepStrictEqual(all.map((s) => s.id), ["b", "c", "a", "d"]);
+    const cat = R.radioBuildQueue(radioEntries, { station: "cat:City", shuffle: false });
+    assert.deepStrictEqual(cat.map((s) => s.id), ["b", "a"]);
+    const note = R.radioBuildQueue(radioEntries, { station: "note", notePath: "C.md", shuffle: false });
+    assert.deepStrictEqual(note.map((s) => s.id), ["a", "d"]);
+    assert.strictEqual(all[0].sourcePath, "A.md");
+  });
+  check("radio queue: seeded shuffle is repeatable and avoids repeating the last song", () => {
+    const a = R.radioBuildQueue(radioEntries, { rng: R.radioMakeRng(7) });
+    const b = R.radioBuildQueue(radioEntries, { rng: R.radioMakeRng(7) });
+    assert.deepStrictEqual(a, b);
+    assert.strictEqual(a.length, 4);
+    for (let seed = 1; seed <= 30; seed++) {
+      const q = R.radioBuildQueue(radioEntries, { rng: R.radioMakeRng(seed), avoidFirst: "track/a" });
+      assert.notStrictEqual(q[0].kind + "/" + q[0].id, "track/a", "seed " + seed);
+    }
+  });
+  check("radio small helpers", () => {
+    assert.strictEqual(R.radioFormatTime(65), "1:05");
+    assert.strictEqual(R.radioFormatTime(3725), "1:02:05");
+    assert.strictEqual(R.radioFormatTime(NaN), "0:00");
+    assert.strictEqual(R.radioExcluded("Templates/x.md", ["Templates/"]), true);
+    assert.strictEqual(R.radioExcluded("TemplatesX/x.md", ["Templates"]), false);
+    assert.strictEqual(R.radioCategory("[[City]]"), "City");
+    assert.strictEqual(R.radioCategory(["Town", "x"]), "Town");
+    assert.strictEqual(R.radioEmbedUrl({ kind: "track", id: "z" }), "https://open.spotify.com/embed/track/z");
+    assert.strictEqual(R.radioHeight("track"), 152);
+    assert.strictEqual(R.radioHeight("album"), 352);
   });
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));

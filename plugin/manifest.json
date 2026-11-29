@@ -1,9 +1,0 @@
-{
-  "id": "lorebook",
-  "name": "Lorebook",
-  "version": "1.0.0",
-  "minAppVersion": "1.5.0",
-  "description": "Worldbuilding tools for Obsidian: auto-generated record blocks, two-way ties, in-world dates, guided new entries, contents list, song cards.",
-  "author": "Lorebook contributors",
-  "isDesktopOnly": false
-}

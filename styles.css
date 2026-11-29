@@ -3733,3 +3733,590 @@ body:not(.azur-no-grain) .canvas-background {
 .azur-record-shelf .azur-record-shelf-head:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .azur-record-shelf .azur-record-shelf-chevron { transition: none; } }
 @media print { .azur-record-shelf { display: none; } }
+
+/* Live Preview: the editor wraps each embed in its own block with spacing, so
+   the card needs less margin of its own, and neighbouring cards sit close. */
+.markdown-source-view.mod-cm6 .azur-song { margin: .2em 0; }
+.markdown-source-view.mod-cm6 .cm-embed-block:has(> .azur-song),
+.markdown-source-view.mod-cm6 .cm-html-embed:has(.azur-song) {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+}
+/* the line that holds the cards adds no line spacing of its own, so two cards
+   written one after the other sit close together */
+.markdown-source-view.mod-cm6 .cm-line:has(.azur-song) { line-height: 0; }
+.markdown-source-view.mod-cm6 .cm-html-embed:has(> .azur-song) { display: block; }
+.markdown-source-view.mod-cm6 .azur-song { line-height: 1.4; }
+/* Reading view: cards written one after another share one paragraph, so the
+   paragraph adds no line spacing and the cards keep a small gap of their own. */
+.markdown-rendered :is(p, div):has(> .azur-song) { line-height: 0; margin-block: 0; }
+.markdown-rendered .azur-song { line-height: 1.4; margin: .35em 0; }
+/* CodeMirror puts tiny spacer images around a widget so the cursor can sit
+   beside it. Beside a card they only add empty lines above and below it. */
+.markdown-source-view.mod-cm6 .cm-line:has(.azur-song) > img.cm-widgetBuffer { height: 0; width: 0; vertical-align: top; }
+
+/* ==========================================================================
+   31  RADIO (Azur Record plugin)
+   ========================================================================== */
+/* Azur Radio: docked player. A folio card on parchment, hard edges, no rounded corners. */
+
+/* Dock: fixed bottom right, above the status bar. */
+.azur-radio {
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  width: 360px;
+  max-height: calc(100vh - 48px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  box-sizing: border-box;
+  z-index: 40;
+  background: var(--az-card);
+  border: 1px solid var(--az-hair);
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 35%, transparent);
+  outline-offset: -5px;
+  box-shadow: var(--az-shadow);
+  color: var(--az-ink);
+  border-radius: 0;
+}
+
+.azur-radio *,
+.azur-radio *::before,
+.azur-radio *::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+/* Two states: full folio and a single 44px strip. */
+.azur-radio[data-state="mini"] .azur-radio-full {
+  display: none;
+}
+
+.azur-radio[data-state="full"] .azur-radio-mini {
+  display: none;
+}
+
+/* Buttons: rectangular, rubric outline, filled on hover. */
+.azur-radio .azur-radio-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  height: auto;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--az-rubric);
+  border-radius: 0;
+  background: transparent;
+  color: var(--az-rubric);
+  box-shadow: none;
+  font-family: var(--az-label);
+  cursor: pointer;
+}
+
+.azur-radio .azur-radio-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.azur-radio .azur-radio-btn:hover {
+  background: var(--az-rubric);
+  color: var(--az-card);
+}
+
+.azur-radio .azur-radio-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--az-rubric) 16%, var(--az-card));
+  box-shadow: inset 0 -2px 0 var(--az-rubric);
+}
+
+.azur-radio .azur-radio-btn[aria-pressed="true"]:hover {
+  background: var(--az-rubric);
+  color: var(--az-card);
+}
+
+.azur-radio .azur-radio-btn:focus-visible,
+.azur-radio .azur-radio-select:focus-visible,
+.azur-radio .azur-radio-disclose:focus-visible,
+.azur-radio .azur-radio-item:focus-visible,
+.azur-radio .azur-radio-link:focus-visible {
+  outline: 1px solid var(--az-rubric);
+  outline-offset: 2px;
+}
+
+/* Mini strip. */
+.azur-radio-mini {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 8px 0 10px;
+}
+
+.azur-radio-mini-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--az-display);
+  font-size: 0.9em;
+  color: var(--az-rubric);
+}
+
+/* Expanded: label row with the station select. */
+.azur-radio-full {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 0;
+}
+
+.azur-radio-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--az-hair);
+}
+
+.azur-radio-label {
+  font-family: var(--az-label);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.1em;
+  font-size: 0.9em;
+  color: var(--az-muted);
+}
+
+.azur-radio .azur-radio-select {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  height: auto;
+  margin: 0 0 0 auto;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  background-color: var(--az-card-2);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--az-rubric) 50%),
+    linear-gradient(135deg, var(--az-rubric) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--az-ink);
+  font-family: var(--az-label);
+  font-size: 0.85em;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.azur-radio .azur-radio-select:hover {
+  border-color: var(--az-rubric);
+}
+
+/* Now playing. */
+.azur-radio-now {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.azur-radio-cover {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--az-card-2);
+  border: 1px solid var(--az-gold);
+  color: var(--az-faint);
+  overflow: hidden;
+}
+
+.azur-radio-cover-main {
+  width: 84px;
+  height: 84px;
+  margin: 3px;
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 40%, transparent);
+  outline-offset: 2px;
+}
+
+.azur-radio-cover-mini {
+  width: 28px;
+  height: 28px;
+}
+
+.azur-radio-cover-ph {
+  display: inline-flex;
+}
+
+.azur-radio-cover-ph svg {
+  width: 28px;
+  height: 28px;
+}
+
+.azur-radio-cover-mini .azur-radio-cover-ph svg {
+  width: 14px;
+  height: 14px;
+}
+
+.azur-radio-img {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.azur-radio-cover.has-img .azur-radio-img {
+  display: block;
+}
+
+.azur-radio-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.azur-radio-title {
+  font-family: var(--az-display);
+  font-size: 1.05em;
+  line-height: 1.3;
+  color: var(--az-rubric);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.azur-radio-from {
+  font-size: 0.85em;
+  color: var(--az-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.azur-radio-link {
+  color: var(--az-ink);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--az-gold);
+  cursor: pointer;
+}
+
+.azur-radio-link:hover {
+  color: var(--az-rubric);
+  border-bottom-color: var(--az-rubric);
+}
+
+.azur-radio-cat {
+  font-family: var(--az-label);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.1em;
+  font-size: 0.8em;
+  color: var(--az-muted);
+}
+
+.azur-radio-cat:empty {
+  display: none;
+}
+
+/* Progress: elapsed, thin bar, total. */
+.azur-radio-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.azur-radio-time {
+  min-width: 34px;
+  font-family: var(--az-label);
+  font-size: 0.75em;
+  font-variant-numeric: tabular-nums;
+  color: var(--az-muted);
+}
+
+.azur-radio-time-total {
+  text-align: right;
+}
+
+.azur-radio-bar {
+  flex: 1;
+  height: 3px;
+  background: var(--az-hair);
+}
+
+.azur-radio-fill {
+  height: 100%;
+  width: 0;
+  background: var(--az-rubric);
+}
+
+/* Transport row. */
+.azur-radio-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.azur-radio-tgroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.azur-radio-tright {
+  margin-left: auto;
+}
+
+.azur-radio .azur-radio-btn-play {
+  min-width: 44px;
+  min-height: 40px;
+  border-width: 1px;
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 40%, transparent);
+  outline-offset: 2px;
+}
+
+.azur-radio .azur-radio-btn-play svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Up next disclosure. */
+.azur-radio-upnext {
+  margin: 0 -14px;
+  border-top: 1px solid var(--az-hair);
+}
+
+.azur-radio .azur-radio-disclose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--az-ink);
+  font-family: var(--az-label);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.1em;
+  font-size: 0.9em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.azur-radio .azur-radio-disclose:hover {
+  background: var(--az-card-2);
+  color: var(--az-rubric);
+}
+
+.azur-radio-disclose-icon svg,
+.azur-radio-disclose-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.azur-radio-disclose-icon,
+.azur-radio-disclose-chevron {
+  display: inline-flex;
+}
+
+.azur-radio-disclose-text {
+  flex: 1;
+}
+
+.azur-radio-disclose.is-open .azur-radio-disclose-chevron {
+  transform: rotate(180deg);
+}
+
+.azur-radio-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+}
+
+.azur-radio-list[hidden] {
+  display: none;
+}
+
+.azur-radio-li {
+  margin: 0;
+  padding: 0;
+}
+
+.azur-radio .azur-radio-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  height: auto;
+  margin: 0;
+  padding: 4px 14px;
+  border: 0;
+  border-top: 1px dotted var(--az-hair);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--az-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.azur-radio .azur-radio-item:hover {
+  background: var(--az-card-2);
+}
+
+.azur-radio-num {
+  flex: none;
+  min-width: 14px;
+  font-family: var(--az-display);
+  color: var(--az-rubric);
+  font-variant-numeric: tabular-nums;
+}
+
+.azur-radio-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.azur-radio-item-title,
+.azur-radio-item-note {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.azur-radio-item-note {
+  font-size: 0.8em;
+  color: var(--az-muted);
+}
+
+.azur-radio-empty {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 0.85em;
+  color: var(--az-muted);
+}
+
+/* Engine view: hidden by default, shown only for login or "Show player". */
+.azur-radio-view {
+  display: block;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+
+.azur-radio-view.is-hidden {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.azur-radio-view.is-peek {
+  filter: sepia(0.35) saturate(0.8);
+  border-top: 1px solid var(--az-hair);
+}
+
+/* Mobile iframe fallback: no remote control, so no transport or progress. */
+.azur-radio.is-embed .azur-radio-engine {
+  display: none;
+}
+
+.azur-radio.is-embed .azur-radio-collapse {
+  display: none;
+}
+
+/* Status bar item. */
+.azur-radio-status {
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.azur-radio-status:focus-visible {
+  outline: 1px solid var(--az-rubric);
+  outline-offset: 2px;
+}
+
+.azur-radio-status-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+.azur-radio-status-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.azur-radio-status.is-playing .azur-radio-status-text {
+  font-family: var(--az-label);
+  color: var(--az-rubric);
+}
+
+/* Rubric square when the active note has songs and the dock is closed. */
+.azur-radio-status.has-songs::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  background: var(--az-rubric);
+}
+
+/* Motion only when the user has not asked for less. */
+@media (prefers-reduced-motion: no-preference) {
+  .azur-radio .azur-radio-btn,
+  .azur-radio .azur-radio-select,
+  .azur-radio .azur-radio-disclose,
+  .azur-radio .azur-radio-item {
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .azur-radio-fill {
+    transition: width 0.9s linear;
+  }
+
+  .azur-radio-disclose-chevron {
+    transition: transform 0.15s ease;
+  }
+}
+
+/* Narrow windows: full width dock. */
+@media (max-width: 419px) {
+  .azur-radio {
+    left: 0;
+    right: 0;
+    width: auto;
+  }
+}
+
+@media print {
+  .azur-radio,
+  .azur-radio-status {
+    display: none !important;
+  }
+}

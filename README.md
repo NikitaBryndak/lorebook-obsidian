@@ -1,56 +1,67 @@
 # Lorebook
 
-Lorebook is a theme and a plugin for Obsidian, made for people who keep a fictional world in their vault.
+Lorebook is a plugin for Obsidian, made for people who keep a fictional world in their vault. It turns notes into a chronicle: a parchment look modelled on Kievan Rus manuscripts, and tools that write and connect the notes of a world.
 
-The theme is a parchment style modelled on Kievan Rus chronicles: warm vellum paper, brown ink, red rubrics, and Church Slavonic letterforms. The plugin adds tools for worldbuilding notes: a generated summary of each note's relations, two-way links between entries, in-world dates, and a guided form for new entries.
+The look comes inside the plugin. While Lorebook is enabled, Obsidian loads its `styles.css`, so there is no separate theme to install.
 
-The theme and the plugin are separate. The theme works alone, but several of its features need the plugin.
+## What you get
 
-## Features
-
+- Chronicle look: warm vellum paper, brown ink, red rubrics and Church Slavonic letterforms, in a light and a dark mode. The plugin applies it through `styles.css` while it is enabled.
+- Guided New entry and Edit entry forms: create a note with consistent properties in the right folder, or open an existing entry in the same form and change it. Both support a cover picture and theme songs.
 - Record block: a collapsed callout at the end of each entry, rebuilt from the note's properties as plain sentences with links.
 - Ties panel: shows an entry's relations in both directions, including the ones other notes name back to it.
-- In-world dates: shows a date such as 1204-05-15 beside the property in your own calendar, with your own month names.
-- New entry (guided): a form that creates a note with consistent properties, in the right folder.
-- Chronicle audit: lists missing entries, one-sided ties, malformed dates, unfinished entries and missing pieces.
-- Contents list (reading view and Live Preview): a numbered list of the note's sections in the margin.
-- Record shelf under portrait covers: the Record folds under the cover picture of portrait notes.
+- Contents list: a numbered list of the note's sections in the margin.
+- Record shelf: the Record folds under the cover picture of portrait notes.
 - Spotify song cards: replaces embedded Spotify players with a light card that loads the player on request.
+- Radio: a docked player for the Spotify songs in your notes. Off by default; see "Radio" below.
+- In-world dates: shows a date such as 1204-05-15 beside the property in your own calendar, with your own month names.
+- Cover sync: the picture under the note title follows the `cover_image` property.
+- Vault setup button: creates the standard folders and four default bases, and never overwrites anything.
 - Colour picker: sets the paper and accent colours for light and dark mode.
-- Cover shape: detects whether a cover picture is landscape, portrait or square, and the theme lays the page out to match.
-- Category marks in the file list: a small letter before each entry's name.
-- Fold properties: folds the Properties panel when a note opens.
+- Also: a chronicle audit that lists missing entries, one-sided ties, malformed dates and unfinished entries; cover shape detection (landscape, portrait or square); category marks in the file list; folding of the Properties panel.
 
 ## Install
 
-The repository holds the plugin in `plugin/` and the theme in `theme/`. Install both for the full result.
+### Community plugins
+
+Once Lorebook is listed in the directory, open Settings, Community plugins, Browse, search for Lorebook, then Install and Enable.
 
 ### With BRAT
 
-BRAT installs plugins and themes straight from a GitHub repository.
-
 1. Install the BRAT plugin from Obsidian's community plugins and enable it.
 2. Open the BRAT settings and choose "Add beta plugin". Enter this repository's address, `OWNER/lorebook-obsidian`, and confirm.
-3. Choose "Add beta theme" and enter the same address.
-4. Enable Lorebook under Community plugins, and pick Lorebook under Settings, Appearance, Themes.
-
-BRAT downloads from the repository's releases. For this to work, each release must carry `main.js` and `manifest.json` from `plugin/` and `theme.css` and `manifest.json` from `theme/` as attached files. Because both folders contain a file called `manifest.json`, you may need to publish the plugin and the theme as separate releases or repositories. See the BRAT documentation for the details.
+3. Enable Lorebook under Community plugins.
 
 ### By hand
 
-1. Copy the `plugin/` folder to `.obsidian/plugins/lorebook/` in your vault. `main.js` and `manifest.json` must sit directly inside it. `smoke.js` and `versions.json` are not needed there.
-2. Copy the `theme/` folder to `.obsidian/themes/Lorebook/`. `theme.css` and `manifest.json` must sit directly inside it.
+1. Download `main.js`, `manifest.json` and `styles.css` from the latest release.
+2. Put the three files in `.obsidian/plugins/lorebook/` in your vault. Create the folder if it does not exist.
 3. In Obsidian, open Settings, Community plugins, turn on community plugins if you have not, and enable Lorebook.
-4. Open Settings, Appearance, and choose Lorebook under Themes.
 
 The `.obsidian` folder is hidden on some systems. Show hidden files in your file manager to find it.
+
+## A note on the look
+
+The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
+
+## Fonts
+
+All four typefaces are embedded inside `styles.css` as base64 woff2, in the Latin, Latin-extended, Cyrillic and Cyrillic-extended subsets. Nothing is downloaded, the look works offline, and anyone who installs the plugin gets the fonts with it. This is why `styles.css` is large, about 750 KB.
+
+- Monomakh for headings
+- Ponomar for labels and small interface text
+- Alegreya for body text
+- Underdog for the note title and the initial of the summary
+
+All four are released under the SIL Open Font License 1.1.
 
 ## Quick start
 
 1. Run "New entry (guided)" from the command palette, or click the feather icon in the left ribbon.
-2. Pick a type and category, give the entry a name, and fill in any fields you know. Everything except the name is optional.
+2. Pick a type and category, give the entry a name, and fill in any fields you know. Everything except the name is optional. Theme songs are Spotify links, one per line.
 3. Create the note. It opens with its properties filled in, and a Record block appears at its end a moment later.
-4. Open a second entry and list the first one in a relation property such as `allies`. The Ties panel on the first entry now shows the second.
+4. To change an entry later, open it and run "Edit this entry (guided)", or right-click it in the file list and choose "Edit entry".
+5. Open a second entry and list the first one in a relation property such as `allies`. The Ties panel on the first entry now shows the second.
 
 The `examples/` folder holds three small notes you can copy into a vault to see the result: a character, a faction and a location. They link to each other by file name, so copy all three together. When you copy an entry for real use, rename the file to the entry's name, because the Record uses the file name in its sentences.
 
@@ -58,11 +69,11 @@ The `examples/` folder holds three small notes you can copy into a vault to see 
 
 Open Settings, Lorebook. The options are in four groups.
 
-**Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the theme's own colour.
+**Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the default colour.
 
 **Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, and cover shape detection. After changing a switch, reload Obsidian.
 
-**New entries.** The folder where the guided command saves each type of note.
+**New entries.** The folder where the guided command saves each type of note, the folder for pictures added from the computer, and a switch that keeps the cover picture in step with the `cover_image` property.
 
 **World.** These settings describe your own vault, and they apply as soon as you change them:
 
@@ -76,33 +87,72 @@ Open Settings, Lorebook. The options are in four groups.
 
 An invalid entry in a text field is not saved. When you leave the field, you see a message and the previous value returns.
 
+**Vault setup.** A button that creates the standard folders and default bases. See the next section.
+
+## Radio
+
+An optional docked player that plays the Spotify songs listed in the "Theme song" sections of your notes. It is off by default. Turn on "Open the radio at start" in the settings, or open it from the Radio item in the status bar or from the command palette.
+
+- Stations: This note (the songs of the open note), All songs (every song in the vault), or a Category (the songs of notes with that `category` property). Notes in your excluded folders are left out.
+- Shuffle and loop: the queue is shuffled by default and starts again when it ends. Turn shuffle off to play in note order.
+- Player: it uses the Lorebook look, with a progress bar, transport buttons and an up next list.
+- Spotify login: an optional "Log in" button in the settings and in the panel signs you in to Spotify. The login is kept in the player's own storage, not in your notes or in the plugin settings.
+- Mobile: the features that need a desktop webview (remote control, progress, auto advance) are not there. On mobile the radio falls back to a plain Spotify player.
+
+Limits:
+
+- Full tracks need a Spotify login and an Obsidian build that supports protected audio. Without them Spotify plays 30 second previews.
+- Autoplay and play button detection rely on Spotify's embed page. If Spotify changes that page, they may stop working. The "Show player" option then lets you press play yourself.
+- Auto advance applies to tracks and episodes. For albums, playlists and shows, Spotify moves between the parts itself, so use Next.
+- Closing the dock stops playback. Use the mini strip to keep music going while the dock is out of the way.
+- The radio only reads your notes. It never writes to them.
+
+## Vault setup
+
+To start a vault with the standard layout, open Settings, Lorebook, Vault setup and press "Create" under "Create folders and default bases". You can also run the command "Create folders and default bases" from the command palette.
+
+It creates the folders `01 - Campaigns`, `02 - MOC`, `03 - Atlas`, `04 - Encyclopedia` and `05 - Files`, plus the folders you set for new entries and new pictures. It also writes the bases `Encyclopedia.base`, `Atlas.base`, `Timeline.base` and `Here.base` into `02 - MOC`. It never overwrites: anything that already exists is skipped, and a notice tells you what was created.
+
 ## Note properties
 
-The plugin and the theme read a small set of properties: `type`, `category`, `status`, `start`, `end`, `era`, `cover_image`, `complete`, and a group of relation properties such as `allies` and `members`. Only `type` is required. The full list, with allowed values and what each one does, is in [docs/properties.md](docs/properties.md). The guided command is described in [docs/new-notes.md](docs/new-notes.md).
+The plugin and its styling read a small set of properties: `type`, `category`, `status`, `start`, `end`, `era`, `cover_image`, `complete`, and a group of relation properties such as `allies` and `members`. Only `type` is required. The full list, with allowed values and what each one does, is in [docs/properties.md](docs/properties.md). The guided command is described in [docs/new-notes.md](docs/new-notes.md).
 
 ## Compatibility
 
-- Obsidian 1.5.0 or later. The plugin is not marked desktop-only, but it has been used mainly on desktop. Check mobile before relying on it.
+- Obsidian 1.10.0 or later. The plugin is not marked desktop-only, but it has been used mainly on desktop. Check mobile before relying on it.
 - The card styling for Bases applies only in versions of Obsidian that have Bases.
-- The Style Settings plugin is optional. The theme offers extra options when it is installed.
-- Spotify cards need network access. Titles and pictures come from Spotify's public oEmbed address and are cached in the plugin's settings.
+- The Style Settings plugin is optional. The look offers extra options when it is installed.
+- Spotify cards need network access. See "Network use and writes" below.
 
 ## Known limits
 
-- The Record block is the only thing the plugin writes into your notes. Everything else is display only. The Record sentences are in English.
-- The guided form knows two types, Encyclopedia and Location, with fixed categories and fields. The entry types setting changes which notes count as entries, not which forms exist.
+- The Record sentences are in English.
+- The guided forms know two types, Encyclopedia and Location, with fixed categories and fields. The entry types setting changes which notes count as entries, not which forms exist.
 - The built-in relation properties are fixed. Add your own with the Extra relations setting.
 - There are always twelve months.
 - Category marks in the file list use an internal part of Obsidian's file explorer. A future Obsidian update could stop them from showing. Nothing else depends on it.
 - The contents list appears in reading view only, and only for notes with at least three level-2 headings.
 - Changes to the Record sentences, such as the world name, reach existing notes only when you run "Refresh record blocks in all notes".
 - The excluded folders setting does not stop the Record writer. Notes of an entry type get a Record block wherever they are.
-- The CSS classes and callout type that the plugin adds keep the prefix `azur`, for example `azur-auto`. The theme depends on those names.
+
+## Network use and writes
+
+Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
+
+Writes. The plugin writes to your notes only in three ways:
+
+- the Record block at the end of entry notes, including the "Refresh record blocks in all notes" command;
+- cover sync, which adds or swaps the picture line under the title to follow `cover_image`, unless you turn it off;
+- the guided editor, when you press Create or Save. Save writes only the parts you changed.
+
+Vault setup creates folders and bases that do not yet exist, and never overwrites. The plugin does not read or write anything outside your vault, other than its own settings file.
 
 ## Tests
 
-`plugin/smoke.js` loads the plugin against a small stand-in for the Obsidian API and checks that settings load and that the Record writer works. Run it with `node plugin/smoke.js`. It does not test anything that draws in the Obsidian window.
+`test/smoke.js` loads the plugin against a small stand-in for the Obsidian API and checks that settings load, that the Record writer and cover sync work, that the editor's song and summary helpers work, and that the radio's song parser, shuffle and queue builder work. Run it with `node test/smoke.js`. It does not test anything that draws in the Obsidian window.
 
-## License
+## Credits and license
 
-The plugin and theme code are released under the MIT license. The fonts embedded in the theme are under the SIL Open Font License 1.1.
+Lorebook is released under the MIT license; see `LICENSE`. The look is modelled on Kievan Rus chronicles and Church Slavonic manuscripts. The embedded fonts, Monomakh, Ponomar, Alegreya and Underdog, are under the SIL Open Font License 1.1, and their copyright belongs to their authors.
+
+To publish the plugin to the community directory, see [docs/PUBLISHING.md](docs/PUBLISHING.md).
