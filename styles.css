@@ -6585,3 +6585,184 @@ body.is-phone .azur-entry-actions { width: 100%; justify-content: flex-end; }
 /* lovers in the family tree: a dotted rose line with a small heart */
 .azur-family-edge.is-couple.is-lover { stroke: var(--az-madder); stroke-width: 1.8; stroke-dasharray: 1.5 4.5; stroke-linecap: round; }
 .azur-family-heart { fill: var(--az-madder); stroke: none; }
+
+
+/* ==========================================================================
+   41  WORLD GRAPH
+   The whole world as a network of portraits: square medallions in a gilt frame,
+   threads in the relation colours, folio chips for the filters, a vellum stage.
+   ========================================================================== */
+.azur-wg {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--az-paper);
+  color: var(--az-ink);
+  font-family: var(--az-body);
+  overflow: hidden;
+}
+.azur-wg-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  background: var(--az-card-2);
+  border-bottom: 1px solid var(--az-line);
+  font-family: var(--az-label);
+}
+.azur-wg-title { font-family: var(--az-display); color: var(--az-rubric); font-size: 1.15em; letter-spacing: .06em; margin-right: 6px; }
+.azur-wg-search {
+  flex: 1 1 11rem;
+  min-width: 0;
+  max-width: 18rem;
+  border-radius: 0;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  font-family: var(--az-label);
+  box-shadow: none;
+}
+.azur-wg-btn {
+  height: auto;
+  padding: 3px 12px;
+  border-radius: 0;
+  border: 1px solid var(--az-line);
+  background: var(--az-card);
+  color: var(--az-ink);
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: .06em;
+  box-shadow: none;
+  cursor: pointer;
+}
+.azur-wg-btn:hover { border-color: var(--az-gold); background: var(--az-card-2); }
+.azur-wg-btn.is-on { background: var(--az-rubric); border-color: var(--az-rubric); color: var(--az-card); }
+.azur-wg-zoom { min-width: 2.2em; padding-inline: .5em; }
+
+.azur-wg-chips {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--az-hair);
+  background: color-mix(in srgb, var(--az-card) 55%, transparent);
+}
+.azur-wg-chipgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.azur-wg-chiplabel { font-family: var(--az-label); font-size: .72em; letter-spacing: .12em; text-transform: uppercase; color: var(--az-faint); margin-right: 2px; }
+.azur-wg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  padding: 2px 9px;
+  border-radius: 0;
+  border: 1px solid var(--az-hair);
+  background: var(--az-card);
+  color: var(--az-ink);
+  font-family: var(--az-body);
+  font-size: .85em;
+  box-shadow: none;
+  cursor: pointer;
+}
+.azur-wg-chip:hover { border-color: var(--az-gold); }
+.azur-wg-chip.is-off { opacity: .45; text-decoration: line-through; }
+.azur-wg-swatch { width: 10px; height: 10px; background: var(--wgc); border: 1px solid color-mix(in srgb, var(--wgc) 60%, #000); }
+.azur-wg-chip .azur-wg-line { width: 18px; height: 0; border-top: 3px solid var(--azr-c); }
+.azur-wg-chip.azur-relations-k-afraid_of .azur-wg-line { border-top-style: dashed; }
+.azur-wg-chip.azur-relations-k-complicated .azur-wg-line { border-top-style: dotted; }
+
+.azur-wg-status {
+  flex: 0 0 auto;
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  background: var(--az-gold-soft);
+  border-bottom: 1px solid var(--az-hair);
+  font-family: var(--az-label);
+}
+.azur-wg-status.is-on { display: flex; }
+.azur-wg-chain { font-family: var(--az-display); color: var(--az-rubric); overflow-wrap: anywhere; }
+.azur-wg-steps { color: var(--az-muted); }
+
+.azur-wg-stage { position: relative; flex: 1 1 0; min-height: 12rem; overflow: hidden; cursor: grab; }
+.azur-wg-stage.is-dragging { cursor: grabbing; }
+.azur-wg-svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.azur-wg-empty { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; padding: 30px; text-align: center; color: var(--az-muted); font-family: var(--az-display); pointer-events: none; }
+.azur-wg-empty.is-on { display: flex; }
+
+/* threads */
+.azur-wg-thread { stroke: var(--azr-c); stroke-width: 2; stroke-opacity: .8; stroke-linecap: round; fill: none; transition: stroke-opacity .15s; }
+.azur-wg-edge.azur-relations-k-afraid_of .azur-wg-thread { stroke-dasharray: 7 4; }
+.azur-wg-edge.azur-relations-k-complicated .azur-wg-thread { stroke-dasharray: 2 4; }
+.azur-wg-arrow { fill: var(--azr-c); stroke: none; }
+
+/* medallions */
+.azur-wg-node { cursor: pointer; outline: none; }
+.azur-wg-frame { fill: var(--az-card); stroke: var(--wgc, var(--az-gold)); stroke-width: 2; filter: drop-shadow(0 2px 3px rgba(60, 35, 5, .35)); }
+.azur-wg-edge-line { fill: none; stroke: color-mix(in srgb, var(--az-gold) 70%, transparent); stroke-width: 1; }
+.azur-wg-plain { fill: var(--az-card-2); }
+.azur-wg-initial { font-family: var(--az-display); fill: var(--wgc, var(--az-muted)); }
+.azur-wg-label {
+  font-family: var(--az-label);
+  font-size: 11px;
+  fill: var(--az-ink);
+  paint-order: stroke;
+  stroke: var(--az-paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.azur-wg-svg.is-far .azur-wg-label { display: none; }
+.azur-wg-node:focus-visible .azur-wg-frame,
+.azur-wg-node:hover .azur-wg-frame { stroke: var(--az-rubric); stroke-width: 3; }
+
+/* what is not hovered, matched or on the chain steps back */
+.azur-wg-svg.has-hot .azur-wg-node:not(.is-hot),
+.azur-wg-svg.has-hot .azur-wg-edge:not(.is-hot) { opacity: .16; }
+.azur-wg-svg.has-hot .azur-wg-edge.is-hot .azur-wg-thread { stroke-opacity: 1; stroke-width: 3; }
+.azur-wg-svg.has-match .azur-wg-node:not(.is-match) { opacity: .22; }
+.azur-wg-svg.has-match .azur-wg-edge { opacity: .25; }
+.azur-wg-node.is-match .azur-wg-frame { stroke: var(--az-rubric); stroke-width: 3.5; }
+.azur-wg-svg.has-path .azur-wg-node:not(.is-path),
+.azur-wg-svg.has-path .azur-wg-edge:not(.is-path) { opacity: .12; }
+.azur-wg-svg.has-path .azur-wg-edge.is-path .azur-wg-thread { stroke-width: 4.5; stroke-opacity: 1; }
+.azur-wg-node.is-path .azur-wg-frame,
+.azur-wg-node.is-from .azur-wg-frame { stroke: var(--az-rubric); stroke-width: 4; }
+.azur-wg-node.is-from .azur-wg-edge-line { stroke: var(--az-rubric); stroke-width: 2; }
+
+/* the dossier card on hover */
+.azur-wg-card {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  width: 17rem;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  padding: 10px 14px 12px;
+  background: var(--az-card);
+  border: 1px solid var(--az-hair);
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 35%, transparent);
+  outline-offset: -4px;
+  box-shadow: var(--az-shadow-l);
+  pointer-events: none;
+}
+.azur-wg-card.is-open { display: block; }
+.azur-wg-cardname { font-family: var(--az-display); font-size: 1.15em; color: var(--az-rubric); line-height: 1.15; }
+.azur-wg-cardcat { font-family: var(--az-label); font-size: .8em; color: var(--az-muted); margin: 2px 0 6px; }
+.azur-wg-cardsum { font-size: .88em; line-height: 1.35; color: var(--az-ink); }
+.azur-wg-cardsum:empty { display: none; }
+.azur-wg-cardrel { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--az-hair); font-size: .82em; }
+.azur-wg-cardrow { display: flex; align-items: center; gap: 7px; line-height: 1.5; }
+.azur-wg-cardrow .azur-wg-line { flex: 0 0 auto; width: 14px; border-top: 3px solid var(--azr-c); }
+.azur-wg-cardmore { color: var(--az-faint); margin-top: 2px; }
+
+body.is-phone .azur-wg-search { max-width: none; flex-basis: 100%; }
+body.is-phone .azur-wg-card { display: none !important; }  /* no hover on a phone; tap opens the note */
+@media (pointer: coarse) { .azur-wg-btn, .azur-wg-chip { min-block-size: 2.5rem; } }
+@media (prefers-reduced-motion: reduce) { .azur-wg-thread { transition: none; } }

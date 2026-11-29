@@ -533,6 +533,93 @@ function makeApp(files) {
     assert.ok(/livePreviewCover: true/.test(js) && /azur-lp-no-float/.test(js), "setting and class");
   });
 
+  // The world graph: the network, its layout, chains between two entries, filters.
+  const wgEntries = () => {
+    const q = (n, cat, fm) => ({ path: n + ".md", name: n, category: cat, type: "Encyclopedia", fm: fm || {} });
+    return [
+      q("Shah", "Character", { allies: ["[[Daiyta]]"], enemies: ["[[Fulcrum|the Fulcrum]]"], lovers: ["[[Itako]] 0210"], members: ["[[Chancellery]]"] }),
+      q("Daiyta", "Character", { friends: ["[[Itako]]"] }),
+      q("Itako", "Character", {}),
+      q("Fulcrum", "Character", { parents: ["[[Many-Faced]]"] }),
+      q("Many-Faced", "Character", {}),
+      q("Chancellery", "Faction", { creators: ["[[Fulcrum]]"] }),
+      q("Lonely", "Character", {}),
+    ];
+  };
+  const wgResolve = (target) => (target.endsWith(".md") ? target : target + ".md");
+  check("world graph: entries become nodes, relations become coloured edges", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const g = W.buildWorldGraph(wgEntries(), wgResolve);
+    assert.strictEqual(g.nodes.size, 7);
+    const kinds = Object.fromEntries(g.edges.map((e) => [e.a.replace(".md", "") + ">" + e.b.replace(".md", ""), e.kind]));
+    assert.strictEqual(kinds["Itako>Shah"], "romantic", "a lover is a romantic tie: " + JSON.stringify(kinds));
+    assert.strictEqual(kinds["Fulcrum>Shah"], "enemies");
+    assert.strictEqual(kinds["Chancellery>Shah"], "respect");
+    assert.strictEqual(g.nodes.get("Lonely.md").degree, 0);
+    assert.ok(g.edges.every((e) => e.a < e.b), "one edge per pair, ordered");
+    // a pair tied twice keeps one line, with the strongest kind
+    const twice = W.buildWorldGraph([{ path: "A.md", name: "A", category: "C", fm: { enemies: ["[[B]]"], friends: ["[[B]]"] } }, { path: "B.md", name: "B", category: "C", fm: {} }], wgResolve);
+    assert.strictEqual(twice.edges.length, 1);
+    assert.strictEqual(twice.edges[0].kind, "friends");
+  });
+  check("world graph: the layout is finite, deterministic and keeps cards apart", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const lay = () => { const g = W.buildWorldGraph(wgEntries(), wgResolve); W.seedPositions(g); W.forceLayout(g); return g; };
+    const g1 = lay(), g2 = lay();
+    const list = Array.from(g1.nodes.values());
+    assert.ok(list.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)), "finite");
+    assert.deepStrictEqual(list.map((n) => [Math.round(n.x * 100), Math.round(n.y * 100)]), Array.from(g2.nodes.values()).map((n) => [Math.round(n.x * 100), Math.round(n.y * 100)]), "deterministic");
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const d = Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y);
+      assert.ok(d > W.radiusOf(list[i]) + W.radiusOf(list[j]), list[i].name + " and " + list[j].name + " overlap at " + Math.round(d));
+    }
+    // a pinned card stays where it was put
+    const g = W.buildWorldGraph(wgEntries(), wgResolve);
+    W.seedPositions(g);
+    const shah = g.nodes.get("Shah.md"); shah.x = 500; shah.y = -300; shah.fixed = true;
+    W.forceLayout(g);
+    assert.ok(shah.x === 500 && shah.y === -300, "pinned");
+    // a bigger world lays out in good time
+    const many = []; for (let i = 0; i < 300; i++) many.push({ path: "N" + i + ".md", name: "N" + i, category: i % 3 ? "Character" : "Faction", fm: { allies: ["[[N" + ((i * 7 + 1) % 300) + "]]"], enemies: ["[[N" + ((i * 11 + 3) % 300) + "]]"] } });
+    const big = W.buildWorldGraph(many, wgResolve);
+    const t0 = Date.now(); W.seedPositions(big); W.forceLayout(big);
+    assert.ok(Date.now() - t0 < 4000, "300 entries took " + (Date.now() - t0) + " ms");
+    assert.ok(Array.from(big.nodes.values()).every((n) => Number.isFinite(n.x)));
+  });
+  check("world graph: the shortest chain between two entries, filters and search", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const g = W.buildWorldGraph(wgEntries(), wgResolve);
+    const path = W.shortestPath(g, "Daiyta.md", "Many-Faced.md");
+    assert.deepStrictEqual(path.nodes, ["Daiyta.md", "Shah.md", "Fulcrum.md", "Many-Faced.md"]);
+    assert.strictEqual(path.edges.length, 3);
+    assert.strictEqual(W.shortestPath(g, "Daiyta.md", "Lonely.md"), null, "no chain to an unconnected entry");
+    // without enemies and family, Daiyta cannot reach Many-Faced
+    assert.strictEqual(W.shortestPath(g, "Daiyta.md", "Many-Faced.md", new Set(["friends"])), null);
+    assert.deepStrictEqual(W.shortestPath(g, "Shah.md", "Shah.md"), { nodes: ["Shah.md"], edges: [] });
+    const all = W.filterGraph(g, {});
+    assert.ok(!all.nodes.has("Lonely.md") && all.nodes.has("Shah.md"), "entries without a relation are hidden");
+    assert.ok(W.filterGraph(g, { everyone: true }).nodes.has("Lonely.md"));
+    const noFaction = W.filterGraph(g, { hiddenCategories: new Set(["Faction"]) });
+    assert.ok(!noFaction.nodes.has("Chancellery.md") && noFaction.edges.every((e) => e.a !== "Chancellery.md" && e.b !== "Chancellery.md"));
+    const noEnemies = W.filterGraph(g, { hiddenKinds: new Set(["enemies"]) });
+    assert.ok(noEnemies.edges.every((e) => e.kind !== "enemies"));
+    assert.deepStrictEqual(Array.from(W.filterGraph(g, { query: "ita" }).match), ["Itako.md"]);
+    assert.strictEqual(W.targetOf("[[Name|alias]] m. 0176"), "Name");
+    assert.strictEqual(W.catColourVar("Character", []), "--az-rubric");
+  });
+  check("world graph: a chain becomes a board with labelled threads in the relation colours", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const g = W.buildWorldGraph(wgEntries(), wgResolve);
+    const path = W.shortestPath(g, "Daiyta.md", "Fulcrum.md");
+    const board = W.pathBoard(g, path);
+    assert.strictEqual(board.nodes.filter((n) => n.type === "file").length, 3);
+    assert.strictEqual(board.edges.length, 2);
+    assert.ok(board.edges.every((e) => e.color && e.label));
+    const ids = new Set(board.nodes.map((n) => n.id));
+    assert.ok(board.edges.every((e) => ids.has(e.fromNode) && ids.has(e.toNode)));
+    JSON.stringify(board);
+  });
+
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");

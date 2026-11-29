@@ -1995,7 +1995,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", worldGraph: true, worldGraphPos: {}, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2112,6 +2112,7 @@ function azurMakeSettingTab(plugin) {
   const TOGGLES = [
     { key: "storyThreads", name: "Story Threads", desc: "Causes, consequences, participants and places behind an event." },
     { key: "livingAtlas", name: "Living Atlas", desc: "Offline maps with location pins and linked lore." },
+    { key: "worldGraph", name: "World graph", desc: "The whole world as a network of portraits, with filters, hover dossiers and chains between two entries." },
     { key: "familyTree", name: "Family tree", desc: "Parents, children and partners of an entry, drawn as a tree." },
     { key: "locationTree", name: "Location tree", desc: "Places nested by what they belong to, with the people in each." },
     { key: "factionChart", name: "Faction chart", desc: "A chain-of-command pyramid built from a faction's Ranks table." },
@@ -8499,6 +8500,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "Explore", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "Explore", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
+  { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "Explore", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "Explore", id: "board-from-family", ctx: true, icon: "network", label: "Board from family", desc: "An editable canvas of the family, by generation" },
   { sec: "Explore", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
@@ -8518,6 +8520,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "refresh-record", ctx: true, icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
+  { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
   { sec: "Set up", id: "toggle-look", icon: "palette", label: "Switch the look on or off", desc: "The parchment look is recommended" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
@@ -10535,6 +10538,17 @@ function describeUnions(tree) {
   return out;
 }
 
+// Write a board next to an entry's home: the Boards folder, or the excluded folder the entry lives in (the demo).
+async function writeBoard(plugin, anyPath, name, board) {
+  const app = plugin.app;
+  const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
+  const folder = ex.find((p) => anyPath.startsWith(p + "/")) || (plugin.settings.boardFolder || "Boards");
+  if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
+  let path = folder + "/" + name + ".canvas";
+  for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + name + " " + i + ".canvas";
+  return app.vault.create(path, JSON.stringify(board, null, "	"));
+}
+
 function azurBoardsSetup(plugin) {
   const obsidian = require("obsidian");
   const { TFile, Notice } = obsidian;
@@ -10602,8 +10616,719 @@ function azurBoardsSetup(plugin) {
     },
   });
 }
-azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, KIND_COLOUR, KIND_LABEL };
+azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, writeBoard, KIND_COLOUR, KIND_LABEL };
 return azurBoardsSetup;
+})();
+
+// ---------- World graph: the whole world as a network of portraits ----------
+// A view of every entry that has a relation, drawn as face-cropped medallions joined by threads in the
+// relation colours (the same as the relations wheel). Filter by category and kind, find a name, hover for a
+// small dossier, drag a card where you want it, and ask for the shortest chain of relations between two
+// entries. Display only: it reads the entries and never writes to a note. A board made from a chain is a
+// new .canvas file. The second command colours Obsidian's own graph view by category.
+const azurWorldGraph = (function () {
+"use strict";
+
+const VIEW_TYPE = "azur-worldgraph";
+// When two entries are tied in several ways the line takes the strongest kind.
+const KIND_PRIORITY = ["romantic", "family", "friends", "enemies", "deep_hatred", "afraid_of", "respect", "complicated"];
+// Known categories keep their pigment; anything else takes the next free one.
+const CAT_FIXED = { character: "--az-rubric", faction: "--az-lapis", location: "--az-verdigris", species: "--az-murex", item: "--az-ochre", "historical event": "--az-madder", event: "--az-madder", concept: "--az-gold" };
+const CAT_CYCLE = ["--az-rubric", "--az-lapis", "--az-verdigris", "--az-murex", "--az-ochre", "--az-madder", "--az-gold"];
+const MIN_ZOOM = 0.15, MAX_ZOOM = 3;
+
+// ---------- pure helpers ----------
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined ? [] : [String(v)]);
+// "[[Name|alias]] m. 0176" -> "Name"
+function targetOf(raw) {
+  const m = /\[\[([^\]|#]+)/.exec(String(raw));
+  return (m ? m[1] : String(raw)).trim();
+}
+
+// entries: [{ path, name, category, type, fm }]; resolve(target, sourcePath) -> a path or undefined.
+function buildWorldGraph(entries, resolve) {
+  const km = azurRelations.helpers.KIND_MAP;
+  const nodes = new Map();
+  for (const e of entries) nodes.set(e.path, { id: e.path, name: e.name, category: e.category || e.type || "", type: e.type || "", fm: e.fm || {}, degree: 0, x: 0, y: 0 });
+  const raw = new Map();
+  for (const e of entries) {
+    for (const key of Object.keys(km)) {
+      for (const item of flat(e.fm && e.fm[key])) {
+        const to = resolve(targetOf(item), e.path);
+        if (!to || to === e.path || !nodes.has(to)) continue;
+        const a = e.path < to ? e.path : to, b = e.path < to ? to : e.path, k = a + "\u0000" + b;
+        let ed = raw.get(k);
+        if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set() }; raw.set(k, ed); }
+        ed.kinds.add(km[key]);
+        ed.keys.add(key);
+        ed.dirs.add(e.path === a ? "ab" : "ba");
+      }
+    }
+  }
+  const edges = [];
+  for (const ed of raw.values()) {
+    const kind = KIND_PRIORITY.find((k) => ed.kinds.has(k)) || Array.from(ed.kinds)[0];
+    edges.push({ id: ed.a + "\u0000" + ed.b, a: ed.a, b: ed.b, kind, kinds: Array.from(ed.kinds), keys: Array.from(ed.keys), dir: ed.dirs.size === 2 ? "both" : Array.from(ed.dirs)[0] });
+    nodes.get(ed.a).degree++;
+    nodes.get(ed.b).degree++;
+  }
+  edges.sort((x, y) => (x.id < y.id ? -1 : 1));
+  const adj = new Map();
+  for (const id of nodes.keys()) adj.set(id, []);
+  for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
+  return { nodes, edges, adj };
+}
+
+function hash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+const radiusOf = (n) => 15 + Math.min(12, n.degree * 1.5); // half the side of a medallion
+
+// Each category gets a place on a ring.
+function categoryCentres(graph) {
+  const cats = Array.from(new Set(Array.from(graph.nodes.values()).map((n) => n.category))).sort();
+  const R = 120 + cats.length * 50;
+  return new Map(cats.map((c, i) => [c, { x: R * Math.cos((2 * Math.PI * i) / cats.length - Math.PI / 2), y: R * Math.sin((2 * Math.PI * i) / cats.length - Math.PI / 2) }]));
+}
+// Starting places: the entries of a category sit scattered around its place.
+function seedPositions(graph) {
+  const centre = categoryCentres(graph);
+  for (const n of graph.nodes.values()) {
+    if (n.fixed) continue;
+    const c = centre.get(n.category), a = hash(n.id) * 2 * Math.PI, r = 30 + hash(n.id + "r") * 110;
+    n.x = c.x + r * Math.cos(a);
+    n.y = c.y + r * Math.sin(a);
+  }
+  return centre;
+}
+
+// A Fruchterman-Reingold layout with a pull towards each category's place. Deterministic. Pinned nodes stay put.
+function forceLayout(graph, opts) {
+  opts = opts || {};
+  const list = Array.from(graph.nodes.values());
+  const n = list.length;
+  if (!n) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  const centre = opts.centre || categoryCentres(graph);
+  const k = opts.k || 110;
+  const iterations = opts.iterations || (n > 500 ? 90 : n > 250 ? 160 : 260);
+  const idx = new Map(list.map((x, i) => [x.id, i]));
+  const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
+  const dx = new Float64Array(n), dy = new Float64Array(n);
+  for (let it = 0; it < iterations; it++) {
+    const t = (opts.temp || k * 0.6) * (1 - it / iterations) + 0.5;
+    dx.fill(0); dy.fill(0);
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = list[j];
+        let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
+        if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }
+        const d = Math.sqrt(d2), need = radiusOf(a) + radiusOf(b) + 22;
+        if (d > k * 5 && d > need) continue;
+        let f = (k * k) / d;
+        if (d < need) f += (need - d) * 3;
+        dx[i] += (ex / d) * f; dy[i] += (ey / d) * f;
+        dx[j] -= (ex / d) * f; dy[j] -= (ey / d) * f;
+      }
+    }
+    for (const [i, j] of pairs) {
+      const a = list[i], b = list[j];
+      const ex = a.x - b.x, ey = a.y - b.y, d = Math.sqrt(ex * ex + ey * ey) || 0.01;
+      const f = (d * d) / k * 0.85;
+      dx[i] -= (ex / d) * f; dy[i] -= (ey / d) * f;
+      dx[j] += (ex / d) * f; dy[j] += (ey / d) * f;
+    }
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      const c = centre.get(a.category);
+      if (c) { dx[i] += (c.x - a.x) * 0.9; dy[i] += (c.y - a.y) * 0.9; }
+      dx[i] += -a.x * 0.12; dy[i] += -a.y * 0.12; // keep the whole from drifting
+      if (a.fixed) continue;
+      const d = Math.sqrt(dx[i] * dx[i] + dy[i] * dy[i]) || 0.01, s = Math.min(d, t) / d;
+      a.x += dx[i] * s; a.y += dy[i] * s;
+    }
+  }
+  return bounds(list);
+}
+function bounds(list) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of list) { const r = radiusOf(n) + 14; minX = Math.min(minX, n.x - r); minY = Math.min(minY, n.y - r); maxX = Math.max(maxX, n.x + r); maxY = Math.max(maxY, n.y + r + 14); }
+  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+}
+
+// Breadth first: the shortest chain of relations between two entries. kinds (a Set) limits the lines it may use.
+function shortestPath(graph, from, to, kinds) {
+  if (!graph.nodes.has(from) || !graph.nodes.has(to)) return null;
+  if (from === to) return { nodes: [from], edges: [] };
+  const prev = new Map([[from, null]]);
+  const queue = [from];
+  for (let h = 0; h < queue.length; h++) {
+    const cur = queue[h];
+    for (const { to: nx, edge } of graph.adj.get(cur)) {
+      if (kinds && !edge.kinds.some((k) => kinds.has(k))) continue;
+      if (prev.has(nx)) continue;
+      prev.set(nx, { from: cur, edge });
+      if (nx === to) {
+        const nodes = [to], edges = [];
+        for (let at = to; prev.get(at); at = prev.get(at).from) { edges.unshift(prev.get(at).edge); nodes.unshift(prev.get(at).from); }
+        return { nodes, edges };
+      }
+      queue.push(nx);
+    }
+  }
+  return null;
+}
+
+// What is shown: hidden categories and kinds, a name search, and whether entries without a relation appear.
+function filterGraph(graph, f) {
+  f = f || {};
+  const q = String(f.query || "").trim().toLowerCase();
+  const hideCat = f.hiddenCategories || new Set(), hideKind = f.hiddenKinds || new Set();
+  const nodes = new Set(), edges = [];
+  for (const e of graph.edges) {
+    if (hideKind.has(e.kind)) continue;
+    const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
+    if (hideCat.has(a.category) || hideCat.has(b.category)) continue;
+    edges.push(e);
+    nodes.add(e.a); nodes.add(e.b);
+  }
+  if (f.everyone) for (const n of graph.nodes.values()) if (!hideCat.has(n.category)) nodes.add(n.id);
+  const match = new Set();
+  if (q) for (const id of nodes) if (graph.nodes.get(id).name.toLowerCase().includes(q)) match.add(id);
+  return { nodes, edges, match };
+}
+
+function catColourVar(category, known) {
+  const c = String(category || "").toLowerCase();
+  if (CAT_FIXED[c]) return CAT_FIXED[c];
+  const list = known || [];
+  const i = Math.max(0, list.indexOf(category));
+  return CAT_CYCLE[i % CAT_CYCLE.length];
+}
+
+// A canvas from a chain of entries: the cards left to right, a labelled thread between each pair.
+function pathBoard(graph, path, opts) {
+  opts = opts || {};
+  const id = opts.id || (() => { let n = 0; return () => { n++; return (n.toString(16).padStart(4, "0") + Math.random().toString(16).slice(2) + "0000000000000000").slice(0, 16); }; })();
+  const colour = azurBoards.helpers.KIND_COLOUR;
+  const nodes = [], edges = [], ids = [];
+  const W = 300, H = 200, GAP = 140;
+  path.nodes.forEach((p, i) => {
+    const nid = id();
+    ids.push(nid);
+    nodes.push({ id: nid, type: "file", file: p, x: i * (W + GAP), y: 0, width: W, height: H });
+  });
+  path.edges.forEach((e, i) => {
+    const forward = graph.nodes.get(path.nodes[i]).id === e.a;
+    const edge = { id: id(), fromNode: ids[i], fromSide: "right", toNode: ids[i + 1], toSide: "left", color: colour[e.kind], label: e.keys[0].replace(/_/g, " "), toEnd: e.dir === "both" ? "arrow" : "none" };
+    if (e.dir === "both") edge.fromEnd = "arrow";
+    else if (e.dir === "ab" && !forward) { edge.fromEnd = "arrow"; edge.toEnd = "none"; }
+    else if (e.dir === "ba" && forward) { edge.fromEnd = "arrow"; edge.toEnd = "none"; }
+    else edge.toEnd = "arrow";
+    edges.push(edge);
+  });
+  const a = graph.nodes.get(path.nodes[0]), b = graph.nodes.get(path.nodes[path.nodes.length - 1]);
+  nodes.push({
+    id: id(), type: "text", x: 0, y: -240, width: 460, height: 170,
+    text: "# " + a.name + " to " + b.name + "\n> [!evidence] Chain of relations\n> " + (path.edges.length === 1 ? "One step" : path.edges.length + " steps") + " between them, found in the world graph.\n\n#confirmed",
+  });
+  return { nodes, edges };
+}
+
+// ---------- the view ----------
+
+function defineView(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = (parent, tag, attrs, text) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const catOf = (fm) => { const c = flat(fm && fm.category)[0]; return c ? String(c) : ""; };
+  const kindLabel = (k) => (azurRelations.helpers.radioKinds.find((x) => x.id === k) || { label: k }).label;
+  const summaries = new Map();
+
+  class WorldGraphView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.graph = null;
+      this.pinned = new Map();                 // path -> [x, y], the cards you dragged
+      this.view = { x: 0, y: 0, k: 1 };
+      this.hiddenCats = new Set();
+      this.hiddenKinds = new Set();
+      this.query = "";
+      this.everyone = false;
+      this.pathMode = false;
+      this.pathFrom = null;
+      this.path = null;
+      this.nodeEls = new Map();
+      this.edgeEls = new Map();
+      this.fitted = false;
+      this.timer = 0;
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "World graph"; }
+    getIcon() { return "share-2"; }
+
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-wg");
+      const saved = plugin.settings && plugin.settings.worldGraphPos;
+      if (saved && typeof saved === "object") for (const p of Object.keys(saved)) if (Array.isArray(saved[p])) this.pinned.set(p, saved[p]);
+
+      const bar = root.createDiv({ cls: "azur-wg-toolbar" });
+      bar.createDiv({ cls: "azur-wg-title", text: "World graph" });
+      const search = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
+      search.addEventListener("input", () => { this.query = search.value; this.applyState(); });
+      const btn = (text, fn, cls, label) => { const b = bar.createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
+      this.everyoneBtn = btn("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); });
+      btn("Tidy", () => this.tidy(), "", "Lay the cards out again; the ones you moved stay where you put them");
+      btn("Fit", () => this.fit());
+      btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out");
+      btn("+", () => this.zoomStep(1.25), "azur-wg-zoom", "Zoom in");
+
+      this.chipsEl = root.createDiv({ cls: "azur-wg-chips" });
+      this.statusEl = root.createDiv({ cls: "azur-wg-status" });
+      this.stageEl = root.createDiv({ cls: "azur-wg-stage" });
+      this.svgEl = svg(null, "svg", { class: "azur-wg-svg", width: "100%", height: "100%" });
+      this.stageEl.appendChild(this.svgEl);
+      this.worldEl = svg(this.svgEl, "g", { class: "azur-wg-world" });
+      this.edgesEl = svg(this.worldEl, "g", { class: "azur-wg-edges" });
+      this.nodesEl = svg(this.worldEl, "g", { class: "azur-wg-nodes" });
+      this.cardEl = this.stageEl.createDiv({ cls: "azur-wg-card" });
+      this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
+
+      this.registerDomEvent(this.svgEl, "wheel", (ev) => {
+        ev.preventDefault();
+        this.zoomAt(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX, ev.clientY);
+      }, { passive: false });
+      this.registerDomEvent(this.svgEl, "pointerdown", (ev) => this.onDown(ev));
+      azurPinch(this.svgEl, (f, x, y) => this.zoomAt(f, x, y), (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
+      const again = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { if (this.containerEl && this.containerEl.isConnected) this.refresh(false); }, 900); };
+      this.registerEvent(app.metadataCache.on("changed", again));
+      this.registerEvent(app.vault.on("delete", again));
+      this.registerEvent(app.vault.on("rename", again));
+      this.refresh(true);
+    }
+    async onClose() { clearTimeout(this.timer); clearTimeout(this.focusTimer); this.savePins(true); }
+
+    // ----- data -----
+    collect() {
+      const f = app.workspace.getActiveFile();
+      if (f && f.extension === "md") this.scopePath = f.path;
+      const inScope = azurScope(plugin.settings, this.scopePath);
+      const out = [];
+      for (const file of app.vault.getMarkdownFiles()) {
+        if (!inScope(file.path)) continue;
+        const c = app.metadataCache.getFileCache(file), fm = c && c.frontmatter;
+        if (!azurIsEntryFm(fm)) continue;
+        out.push({ path: file.path, name: file.basename, category: catOf(fm), type: String(fm.type || ""), fm });
+      }
+      return out;
+    }
+    refresh(relayout) {
+      const entries = this.collect();
+      const old = this.graph;
+      this.graph = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      for (const n of this.graph.nodes.values()) {
+        const p = this.pinned.get(n.id), o = old && old.nodes.get(n.id);
+        if (p) { n.x = p[0]; n.y = p[1]; n.fixed = true; } else if (o && !relayout) { n.x = o.x; n.y = o.y; n.placed = true; }
+      }
+      this.cats = Array.from(new Set(Array.from(this.graph.nodes.values()).map((n) => n.category))).sort();
+      const fresh = Array.from(this.graph.nodes.values()).filter((n) => !n.placed && !n.fixed);
+      if (relayout) {
+        seedPositions(this.graph);
+        forceLayout(this.graph);
+      } else if (fresh.length) {
+        // a new entry starts beside the entries it is tied to, or on its category's place
+        const centre = categoryCentres(this.graph);
+        for (const n of fresh) {
+          const near = this.graph.adj.get(n.id).map((x) => this.graph.nodes.get(x.to)).filter((x) => x.placed || x.fixed);
+          const c = centre.get(n.category) || { x: 0, y: 0 };
+          n.x = (near.length ? near.reduce((t, x) => t + x.x, 0) / near.length : c.x) + (hash(n.id) - 0.5) * 80;
+          n.y = (near.length ? near.reduce((t, x) => t + x.y, 0) / near.length : c.y) + (hash(n.id + "y") - 0.5) * 80;
+        }
+        forceLayout(this.graph, { centre, iterations: 80, temp: 14 });
+      }
+      this.buildChips();
+      this.render();
+      if (!this.fitted) { this.fitted = true; setTimeout(() => this.fit(), 30); }
+    }
+    tidy() {
+      for (const n of this.graph.nodes.values()) if (!n.fixed) n.placed = false;
+      seedPositions(this.graph);
+      forceLayout(this.graph);
+      this.render();
+      this.fit();
+    }
+    savePins(now) {
+      const write = () => {
+        if (!plugin.settings) return;
+        const o = {};
+        for (const [p, v] of this.pinned) o[p] = [Math.round(v[0]), Math.round(v[1])];
+        plugin.settings.worldGraphPos = o;
+        if (plugin.saveSettings) plugin.saveSettings();
+      };
+      clearTimeout(this.saveTimer);
+      if (now) write(); else this.saveTimer = setTimeout(write, 800);
+    }
+
+    // ----- toolbar chips: categories and relation kinds, which also act as the legend -----
+    buildChips() {
+      const el = this.chipsEl;
+      el.empty();
+      const cg = el.createDiv({ cls: "azur-wg-chipgroup" });
+      cg.createSpan({ cls: "azur-wg-chiplabel", text: "Category" });
+      for (const c of this.cats) {
+        const b = cg.createEl("button", { cls: "azur-wg-chip is-cat", attr: { type: "button" } });
+        b.style.setProperty("--wgc", "var(" + catColourVar(c, this.cats) + ")");
+        b.createSpan({ cls: "azur-wg-swatch" });
+        b.createSpan({ text: c || "Other" });
+        b.toggleClass("is-off", this.hiddenCats.has(c));
+        b.addEventListener("click", () => { if (this.hiddenCats.has(c)) this.hiddenCats.delete(c); else this.hiddenCats.add(c); b.toggleClass("is-off", this.hiddenCats.has(c)); this.render(); });
+      }
+      const kg = el.createDiv({ cls: "azur-wg-chipgroup" });
+      kg.createSpan({ cls: "azur-wg-chiplabel", text: "Kind" });
+      const used = new Set(this.graph.edges.map((e) => e.kind));
+      for (const k of azurRelations.helpers.radioKinds) {
+        if (!used.has(k.id)) continue;
+        const b = kg.createEl("button", { cls: "azur-wg-chip azur-relations-k-" + k.id, attr: { type: "button" } });
+        b.createSpan({ cls: "azur-wg-line" });
+        b.createSpan({ text: k.label });
+        b.toggleClass("is-off", this.hiddenKinds.has(k.id));
+        b.addEventListener("click", () => { if (this.hiddenKinds.has(k.id)) this.hiddenKinds.delete(k.id); else this.hiddenKinds.add(k.id); b.toggleClass("is-off", this.hiddenKinds.has(k.id)); this.render(); });
+      }
+    }
+
+    // ----- drawing -----
+    render() {
+      const g = this.graph;
+      const shown = filterGraph(g, { hiddenCategories: this.hiddenCats, hiddenKinds: this.hiddenKinds, everyone: this.everyone, query: this.query });
+      this.shown = shown;
+      this.edgesEl.replaceChildren();
+      this.nodesEl.replaceChildren();
+      this.nodeEls.clear();
+      this.edgeEls.clear();
+      this.emptyEl.toggleClass("is-on", shown.nodes.size === 0);
+      this.emptyEl.setText(g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : "Nothing matches the filters.");
+      this.everyoneBtn.toggleClass("is-on", this.everyone);
+      this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      for (const e of shown.edges) this.drawEdge(e);
+      const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
+      for (const n of order) this.drawNode(n);
+      this.applyTransform();
+      this.applyState();
+    }
+    drawEdge(e) {
+      const g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
+      const grp = svg(this.edgesEl, "g", { class: "azur-wg-edge azur-relations-k-" + e.kind });
+      svg(grp, "title", {}, a.name + " and " + b.name + ": " + e.keys.map((k) => k.replace(/_/g, " ")).join(", "));
+      svg(grp, "line", { class: "azur-wg-thread azur-relations-line", x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      let head = null;
+      if (e.dir !== "both") head = svg(grp, "path", { class: "azur-wg-arrow azur-relations-arrowhead", d: "M-5 -4 L5 0 L-5 4 Z" });
+      this.edgeEls.set(e.id, { grp, edge: e, head });
+      this.placeEdge(this.edgeEls.get(e.id));
+    }
+    placeEdge(rec) {
+      const e = rec.edge, g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
+      const line = rec.grp.querySelector("line");
+      line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
+      if (rec.head) {
+        const to = e.dir === "ab" ? b : a, from = e.dir === "ab" ? a : b;
+        const ang = Math.atan2(to.y - from.y, to.x - from.x), r = radiusOf(to) + 9;
+        rec.head.setAttribute("transform", "translate(" + (to.x - Math.cos(ang) * r) + " " + (to.y - Math.sin(ang) * r) + ") rotate(" + (ang * 180 / Math.PI) + ")");
+      }
+    }
+    drawNode(n) {
+      const r = radiusOf(n), size = r * 2;
+      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node", transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
+      grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
+      svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
+      const cover = flat(n.fm.cover_image)[0], dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), n.id);
+      const src = dest ? app.vault.getResourcePath(dest) : null;
+      if (src) {
+        const inner = svg(grp, "svg", { x: -r, y: -r, width: size, height: size });
+        let placed = false;
+        const af = plugin.azurFocus;
+        try {
+          const sz = af && af.size ? af.size(n.fm, n.id) : null;
+          if (sz && sz.w > 0 && sz.h > 0) { const c = af.crop(sz.w, sz.h, size, size, af.get(n.fm, n.id)); svg(inner, "image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" }); placed = true; }
+        } catch (err) { /* fall back below */ }
+        if (!placed) svg(inner, "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMin slice" });
+        try { if (af && af.ensure) Promise.resolve(af.ensure(n.fm, n.id)).then(() => this.focusSoon()).catch(() => {}); } catch (err) { /* ignore */ }
+      } else {
+        svg(grp, "rect", { class: "azur-wg-plain", x: -r, y: -r, width: size, height: size });
+        svg(grp, "text", { class: "azur-wg-initial", x: 0, y: r * 0.36, "text-anchor": "middle", "font-size": Math.round(r * 1.1) }, (n.name.trim()[0] || "?").toUpperCase());
+      }
+      svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
+      svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
+      grp.addEventListener("pointerenter", (ev) => this.hover(n.id, ev));
+      grp.addEventListener("pointermove", (ev) => this.placeCard(ev));
+      grp.addEventListener("pointerleave", () => this.hover(null));
+      grp.addEventListener("focus", () => this.hover(n.id));
+      grp.addEventListener("blur", () => this.hover(null));
+      grp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.choose(n.id, ev); });
+      this.nodeEls.set(n.id, { grp, node: n });
+    }
+    // a picture was measured: draw again after things settle, keeping the view
+    focusSoon() {
+      clearTimeout(this.focusTimer);
+      this.focusTimer = setTimeout(() => { if (this.containerEl && this.containerEl.isConnected) this.render(); }, 400);
+    }
+
+    // classes that depend on the search, the hovered entry and the found chain
+    applyState() {
+      if (!this.shown) return;
+      const q = this.query.trim();
+      this.svgEl.classList.toggle("has-match", !!q);
+      for (const [id, rec] of this.nodeEls) {
+        rec.grp.classList.toggle("is-match", !!q && rec.node.name.toLowerCase().includes(q.toLowerCase()));
+        rec.grp.classList.toggle("is-path", !!this.path && this.path.nodes.includes(id));
+        rec.grp.classList.toggle("is-from", this.pathFrom === id);
+      }
+      const onPath = this.path ? new Set(this.path.edges.map((e) => e.id)) : null;
+      for (const [id, rec] of this.edgeEls) rec.grp.classList.toggle("is-path", !!onPath && onPath.has(id));
+      this.svgEl.classList.toggle("has-path", !!this.path);
+      this.pathBtn.toggleClass("is-on", this.pathMode);
+      this.pathBtn.setAttribute("aria-pressed", String(this.pathMode));
+      this.renderStatus();
+    }
+    hover(id, ev) {
+      const hot = new Set(), hotEdges = new Set();
+      if (id) {
+        hot.add(id);
+        for (const { to, edge } of this.graph.adj.get(id)) { if (this.shown.nodes.has(to)) { hot.add(to); hotEdges.add(edge.id); } }
+      }
+      this.svgEl.classList.toggle("has-hot", !!id);
+      for (const [nid, rec] of this.nodeEls) rec.grp.classList.toggle("is-hot", hot.has(nid));
+      for (const [eid, rec] of this.edgeEls) rec.grp.classList.toggle("is-hot", hotEdges.has(eid));
+      if (!id || this.dragging) { this.cardEl.classList.remove("is-open"); this.cardId = null; return; }
+      this.showCard(id, ev);
+    }
+
+    // ----- the dossier card -----
+    showCard(id, ev) {
+      const n = this.graph.nodes.get(id), c = this.cardEl;
+      this.cardId = id;
+      c.empty();
+      c.createDiv({ cls: "azur-wg-cardname", text: n.name });
+      const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
+      c.createDiv({ cls: "azur-wg-cardcat", text: [n.category || n.type, when].filter(Boolean).join(" · ") });
+      const sum = c.createDiv({ cls: "azur-wg-cardsum" });
+      const rel = c.createDiv({ cls: "azur-wg-cardrel" });
+      const lines = this.graph.adj.get(id).slice().sort((a, b) => KIND_PRIORITY.indexOf(a.edge.kind) - KIND_PRIORITY.indexOf(b.edge.kind)).slice(0, 5);
+      for (const { to, edge } of lines) {
+        const row = rel.createDiv({ cls: "azur-wg-cardrow azur-relations-k-" + edge.kind });
+        row.createSpan({ cls: "azur-wg-line" });
+        row.createSpan({ text: kindLabel(edge.kind) + ": " + this.graph.nodes.get(to).name });
+      }
+      if (this.graph.adj.get(id).length > lines.length) rel.createDiv({ cls: "azur-wg-cardmore", text: "and " + (this.graph.adj.get(id).length - lines.length) + " more" });
+      c.classList.add("is-open");
+      this.placeCard(ev);
+      const set = (t) => { if (this.cardId === id) { sum.setText(t); this.placeCard(ev); } };
+      if (summaries.has(id)) { set(summaries.get(id)); return; }
+      const file = app.vault.getAbstractFileByPath(id);
+      if (!(file instanceof obsidian.TFile)) return;
+      app.vault.cachedRead(file).then((md) => {
+        const s = azurRelations.helpers.firstSentence(azurRelations.helpers.extractSummary(md), 160) || "";
+        summaries.set(id, s);
+        set(s);
+      }).catch(() => {});
+    }
+    placeCard(ev) {
+      if (!ev || !this.cardEl.classList.contains("is-open")) return;
+      const r = this.stageEl.getBoundingClientRect(), c = this.cardEl;
+      let x = ev.clientX - r.left + 16, y = ev.clientY - r.top + 16;
+      if (x + c.offsetWidth > r.width) x = Math.max(4, ev.clientX - r.left - c.offsetWidth - 16);
+      if (y + c.offsetHeight > r.height) y = Math.max(4, r.height - c.offsetHeight - 4);
+      c.style.left = x + "px"; c.style.top = y + "px";
+    }
+
+    // ----- choosing: open a note, or take part in a path -----
+    choose(id, ev) {
+      if (this.pathMode) return this.pickForPath(id);
+      const file = app.vault.getAbstractFileByPath(id);
+      if (!(file instanceof obsidian.TFile)) return;
+      const ws = app.workspace;
+      const leaf = ws.getLeaf(obsidian.Keymap.isModEvent(ev));
+      (leaf === this.leaf ? ws.getLeaf("tab") : leaf).openFile(file).catch((e) => console.error("Lorebook World graph: open failed", e));
+    }
+    togglePath() {
+      this.pathMode = !this.pathMode;
+      this.pathFrom = null;
+      this.path = null;
+      this.applyState();
+    }
+    pickForPath(id) {
+      if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
+      if (id === this.pathFrom) return;
+      this.path = shortestPath(this.graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))));
+      this.pathTo = id;
+      this.applyState();
+    }
+    renderStatus() {
+      const s = this.statusEl;
+      s.empty();
+      s.toggleClass("is-on", this.pathMode);
+      if (!this.pathMode) return;
+      const name = (id) => this.graph.nodes.get(id).name;
+      if (!this.pathFrom) { s.createSpan({ text: "Click the first entry." }); return; }
+      if (!this.path && !this.pathTo) { s.createSpan({ text: "From " + name(this.pathFrom) + ". Click the second entry." }); return; }
+      if (!this.path) {
+        s.createSpan({ text: "No chain of relations joins " + name(this.pathFrom) + " and " + name(this.pathTo) + "." });
+        s.createEl("button", { cls: "azur-wg-btn", text: "Try again", attr: { type: "button" } }).addEventListener("click", () => { this.pathFrom = null; this.pathTo = null; this.applyState(); });
+        return;
+      }
+      const steps = this.path.edges.length;
+      s.createSpan({ cls: "azur-wg-chain", text: this.path.nodes.map(name).join("  →  ") });
+      s.createSpan({ cls: "azur-wg-steps", text: steps === 1 ? "1 step" : steps + " steps" });
+      s.createEl("button", { cls: "azur-wg-btn", text: "Make a board", attr: { type: "button" } }).addEventListener("click", () => this.makeBoard());
+      s.createEl("button", { cls: "azur-wg-btn", text: "Clear", attr: { type: "button" } }).addEventListener("click", () => { this.pathFrom = null; this.pathTo = null; this.path = null; this.applyState(); });
+    }
+    async makeBoard() {
+      try {
+        const board = pathBoard(this.graph, this.path);
+        const a = this.graph.nodes.get(this.path.nodes[0]), b = this.graph.nodes.get(this.path.nodes[this.path.nodes.length - 1]);
+        const made = await azurBoards.helpers.writeBoard(plugin, a.id, a.name + " to " + b.name + " chain", board);
+        await app.workspace.getLeaf("tab").openFile(made);
+        new obsidian.Notice("Made " + made.basename + ". It is an ordinary canvas: change it freely.");
+      } catch (e) { console.error("Lorebook World graph: board failed", e); new obsidian.Notice("Could not make the board: " + e.message); }
+    }
+
+    // ----- pan, zoom and dragging a card -----
+    applyTransform() {
+      this.worldEl.setAttribute("transform", "translate(" + this.view.x + " " + this.view.y + ") scale(" + this.view.k + ")");
+      this.svgEl.classList.toggle("is-far", this.view.k < 0.55);
+    }
+    zoomAt(f, cx, cy) {
+      const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
+      const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.k * f)), s = k / v.k;
+      v.x = px - (px - v.x) * s; v.y = py - (py - v.y) * s; v.k = k;
+      this.applyTransform();
+    }
+    zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
+    fit() {
+      const r = this.svgEl.getBoundingClientRect(), list = Array.from(this.shown ? this.shown.nodes : []).map((id) => this.graph.nodes.get(id));
+      if (!list.length || !r.width) return;
+      const b = bounds(list), w = b.maxX - b.minX, h = b.maxY - b.minY;
+      const k = Math.max(MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
+      this.view = { k, x: (r.width - w * k) / 2 - b.minX * k, y: (r.height - h * k) / 2 - b.minY * k };
+      this.applyTransform();
+    }
+    onDown(ev) {
+      if (ev.button !== 0 || (ev.pointerType === "touch" && ev.isPrimary === false)) return;
+      const target = ev.target.closest ? ev.target.closest(".azur-wg-node") : null;
+      const rec = target ? Array.from(this.nodeEls.values()).find((r) => r.grp === target) : null;
+      const start = { x: ev.clientX, y: ev.clientY }, v0 = { x: this.view.x, y: this.view.y };
+      const n = rec ? rec.node : null, p0 = n ? { x: n.x, y: n.y } : null;
+      let moved = false;
+      const move = (e) => {
+        const dx = e.clientX - start.x, dy = e.clientY - start.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+        moved = true;
+        if (n) {
+          this.dragging = true;
+          this.cardEl.classList.remove("is-open");
+          n.x = p0.x + dx / this.view.k; n.y = p0.y + dy / this.view.k;
+          rec.grp.setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
+          for (const { edge } of this.graph.adj.get(n.id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
+        } else {
+          this.view.x = v0.x + dx; this.view.y = v0.y + dy;
+          this.applyTransform();
+        }
+      };
+      const up = (e) => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+        this.dragging = false;
+        this.stageEl.classList.remove("is-dragging");
+        if (!moved && n) this.choose(n.id, e);
+        else if (moved && n) { n.fixed = true; this.pinned.set(n.id, [n.x, n.y]); this.savePins(false); }
+      };
+      this.stageEl.classList.add("is-dragging");
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    }
+  }
+  return WorldGraphView;
+}
+
+// ---------- colour Obsidian's own graph by category ----------
+function hexToInt(hex) { return parseInt(String(hex).replace("#", ""), 16); }
+function cssHex(name) {
+  const probe = document.createElement("span");
+  probe.style.color = "var(" + name + ")";
+  document.body.appendChild(probe);
+  const rgb = getComputedStyle(probe).color;
+  probe.remove();
+  const m = /(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(rgb);
+  return m ? "#" + [m[1], m[2], m[3]].map((x) => Number(x).toString(16).padStart(2, "0")).join("") : null;
+}
+
+function azurWorldGraphSetup(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const View = defineView(plugin);
+  plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+  const open = async () => {
+    try {
+      const ws = app.workspace;
+      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+      if (!leaf) { leaf = ws.getLeaf("tab"); await leaf.setViewState({ type: VIEW_TYPE, active: true }); }
+      ws.revealLeaf(leaf);
+    } catch (e) { console.error("Lorebook World graph: open failed", e); }
+  };
+  plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: open });
+
+  plugin.addCommand({
+    id: "colour-graph",
+    name: "Colour the graph by category",
+    callback: async () => {
+      try {
+        const ws = app.workspace;
+        let leaf = ws.getLeavesOfType("graph")[0];
+        if (!leaf && app.commands && app.commands.executeCommandById) {
+          app.commands.executeCommandById("graph:open");
+          await new Promise((r) => setTimeout(r, 600));
+          leaf = ws.getLeavesOfType("graph")[0];
+        }
+        const engine = leaf && leaf.view && leaf.view.dataEngine;
+        if (!engine || typeof engine.getOptions !== "function" || typeof engine.setOptions !== "function") {
+          new obsidian.Notice("Open Obsidian's graph view first, then run this command again.");
+          return;
+        }
+        const entries = [];
+        for (const f of app.vault.getMarkdownFiles()) {
+          const c = app.metadataCache.getFileCache(f), fm = c && c.frontmatter;
+          if (azurIsEntryFm(fm)) entries.push(flat(fm.category)[0] || "");
+        }
+        const cats = Array.from(new Set(entries.filter(Boolean))).sort();
+        const groups = cats.map((c) => {
+          const hex = cssHex(catColourVar(c, cats));
+          return hex ? { query: "[category:" + c + "]", color: { a: 1, rgb: hexToInt(hex) } } : null;
+        }).filter(Boolean);
+        const opts = engine.getOptions();
+        const mine = (g) => /^\[category:/.test(String(g && g.query));
+        opts.colorGroups = groups.concat((opts.colorGroups || []).filter((g) => !mine(g)));
+        engine.setOptions(opts);
+        new obsidian.Notice("Coloured the graph: " + groups.length + " categories. Your own colour groups were kept.");
+      } catch (e) { console.error("Lorebook: graph colours failed", e); new obsidian.Notice("Could not colour the graph: " + e.message); }
+    },
+  });
+}
+azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf };
+return azurWorldGraphSetup;
 })();
 
 
@@ -10889,6 +11614,7 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
+    if (this.settings.worldGraph !== false) try { azurWorldGraph(this); } catch (e) { console.error("Lorebook: azurWorldGraph failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
@@ -11001,6 +11727,7 @@ module.exports.viewHelpers = {
 // Pure view helpers for the family and location trees, exposed for test/smoke.js.
 module.exports.familyHelpers = azurFamily.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
+module.exports.worldGraphHelpers = azurWorldGraph.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 
 module.exports.worldHelpers = {
