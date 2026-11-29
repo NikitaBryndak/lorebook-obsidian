@@ -4950,7 +4950,9 @@ body:not(.azur-no-grain) .canvas-background {
 /* ==========================================================================
    35  LOREBOOK MENU (Azur Record plugin)
    ========================================================================== */
-.azur-hub { min-width: min(560px, 90vw); }
+/* the dialog is wide enough for two columns of cards, and never wider than the window */
+.modal:has(.azur-hub) { width: min(640px, 94vw); max-width: 94vw; }
+.azur-hub { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .azur-hub-title { font-family: var(--az-display); color: var(--az-rubric); letter-spacing: 0.06em; margin: 0 0 8px; }
 .azur-hub-search {
   width: 100%; margin: 0 0 12px; padding: 6px 10px; border-radius: 0;
@@ -4958,15 +4960,16 @@ body:not(.azur-no-grain) .canvas-background {
   font-family: var(--az-label); box-shadow: none; height: auto;
 }
 .azur-hub-search:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 1px; }
-.azur-hub-body { display: flex; flex-direction: column; gap: 14px; max-height: 65vh; overflow-y: auto; padding-right: 4px; }
+.azur-hub-body { display: flex; flex-direction: column; gap: 14px; max-height: 65vh; overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
 .azur-hub-section.is-hidden, .azur-hub-item.is-hidden { display: none; }
 .azur-hub-heading {
   font-family: var(--az-label); font-size: 0.75em; letter-spacing: 0.12em; text-transform: uppercase;
   color: var(--az-faint); border-bottom: 1px solid var(--az-hair); padding-bottom: 3px; margin-bottom: 8px;
 }
-.azur-hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.azur-hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 8px; min-width: 0; }
 .azur-hub-item {
   font-family: var(--az-body);
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%;
   display: flex; align-items: flex-start; justify-content: flex-start; gap: 10px; text-align: left;
   height: auto; padding: 8px 10px; border-radius: 0; cursor: pointer;
   background: var(--az-card); color: var(--az-ink);
@@ -4981,3 +4984,9 @@ body:not(.azur-no-grain) .canvas-background {
 .azur-hub-text { display: flex; flex-direction: column; min-width: 0; }
 .azur-hub-label { font-family: var(--az-display); font-size: 0.95em; color: var(--az-ink); }
 .azur-hub-desc { font-size: 0.8em; color: var(--az-muted); line-height: 1.3; white-space: normal; }
+
+/* the Lorebook button in the status bar */
+.azur-hub-status { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.azur-hub-status:hover { color: var(--az-rubric); }
+.azur-hub-status-icon { display: inline-flex; }
+.azur-hub-status-icon svg { width: 1em; height: 1em; }

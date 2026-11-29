@@ -7498,6 +7498,48 @@ function azurHub(plugin) {
   const open = () => new HubModal(plugin.app).open();
   plugin.addCommand({ id: "menu", name: "Lorebook menu", callback: open });
   plugin.addRibbonIcon("library", "Lorebook", open);
+
+  // A button at the top right of every note (and of the Lorebook views), next to
+  // the usual note buttons, so the menu is always one click away.
+  const app = plugin.app;
+  const acted = new WeakSet();
+  const actionEls = [];
+  function ensureActions() {
+    try {
+      app.workspace.iterateAllLeaves((leaf) => {
+        const v = leaf.view;
+        if (!v || acted.has(v) || typeof v.addAction !== "function") return;
+        const type = typeof v.getViewType === "function" ? String(v.getViewType()) : "";
+        if (type !== "markdown" && type.indexOf("azur-") !== 0) return;
+        acted.add(v);
+        const el = v.addAction("library", "Lorebook menu", open);
+        if (el) actionEls.push(el);
+      });
+    } catch (e) {
+      console.error("Azur: menu button failed", e);
+    }
+  }
+  plugin.registerEvent(app.workspace.on("layout-change", ensureActions));
+  plugin.registerEvent(app.workspace.on("active-leaf-change", ensureActions));
+  plugin.registerEvent(app.workspace.on("file-open", ensureActions));
+  app.workspace.onLayoutReady(ensureActions);
+
+  // And one in the status bar, beside the radio.
+  const status = plugin.addStatusBarItem();
+  status.addClass("azur-hub-status");
+  status.setAttribute("aria-label", "Lorebook menu");
+  const sIcon = document.createElement("span");
+  sIcon.className = "azur-hub-status-icon";
+  obsidian.setIcon(sIcon, "library");
+  const sText = document.createElement("span");
+  sText.textContent = "Lorebook";
+  status.append(sIcon, sText);
+  status.addEventListener("click", open);
+
+  plugin.register(() => {
+    for (const el of actionEls) el.remove();
+    status.remove();
+  });
 }
 
 
