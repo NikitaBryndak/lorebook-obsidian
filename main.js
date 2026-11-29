@@ -1991,98 +1991,6 @@ function azurMarginContents(plugin) {
   scheduleRender();
 }
 
-// Portrait notes, reading view: shows the Record as a small folding shelf under the
-// cover picture instead of at the foot of the note. The original block is only
-// hidden by the theme; this builds a copy. Display only, never writes to a note.
-function azurRecordShelf(plugin) {
-  const obsidian = require("obsidian");
-  const app = plugin.app;
-  const timers = [];
-
-  function build(content) {
-    const shelf = document.createElement("div");
-    shelf.className = "azur-record-shelf is-collapsed";
-    const head = document.createElement("button");
-    head.type = "button";
-    head.className = "azur-record-shelf-head";
-    head.setAttribute("aria-expanded", "false");
-    const chev = document.createElement("span");
-    chev.className = "azur-record-shelf-chevron";
-    try { obsidian.setIcon(chev, "chevron-down"); } catch (e) { chev.textContent = "›"; }
-    const label = document.createElement("span");
-    label.textContent = "Record";
-    head.append(chev, label);
-    const body = document.createElement("div");
-    body.className = "azur-record-shelf-body";
-    body.appendChild(content.cloneNode(true));
-    head.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      const open = shelf.classList.toggle("is-collapsed") === false;
-      head.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-    shelf.append(head, body);
-    return shelf;
-  }
-
-  function pass() {
-    app.workspace.iterateAllLeaves((leaf) => {
-      const view = leaf.view;
-      if (!(view instanceof obsidian.MarkdownView) || !view.file || !view.containerEl) return;
-      const root = view.containerEl.querySelector(".markdown-reading-view > .markdown-preview-view");
-      if (!root) return;
-      const sizer = root.querySelector(":scope > .markdown-preview-sizer");
-      if (!sizer) return;
-      const picture = sizer.querySelector(":scope > div:has(> h1) + div > p:has(> .image-embed)");
-      const record = sizer.querySelector(':scope > div > .callout[data-callout="azur-auto"]');
-      const content = record && record.querySelector(".callout-content");
-      const wanted = root.classList.contains("azur-cover-portrait") && picture && content;
-      const old = sizer.querySelector(".azur-record-shelf");
-      if (!wanted) {
-        if (old) old.remove();
-        root.classList.remove("azur-has-shelf");
-        return;
-      }
-      // Rebuild only when the Record text changed or the shelf sits in another picture.
-      if (old && old.parentElement === picture && old.dataset.sig === content.textContent) return;
-      if (old) old.remove();
-      const shelf = build(content);
-      shelf.dataset.sig = content.textContent;
-      picture.appendChild(shelf);
-      root.classList.add("azur-has-shelf");
-    });
-  }
-
-  function run() {
-    timers.splice(0).forEach(clearTimeout);
-    [350, 1200, 3000].forEach((ms) => timers.push(setTimeout(() => {
-      try { pass(); } catch (e) { console.error("[lorebook] record shelf", e); }
-    }, ms)));
-  }
-
-  // Reading view draws sections one by one; each draw can mean the Record or the
-  // picture has just appeared, so look again shortly after the last one.
-  let drawTimer = null;
-  plugin.registerMarkdownPostProcessor(() => {
-    clearTimeout(drawTimer);
-    drawTimer = setTimeout(() => {
-      try { pass(); } catch (e) { console.error("[lorebook] record shelf", e); }
-    }, 250);
-  });
-
-  plugin.registerEvent(app.workspace.on("file-open", run));
-  plugin.registerEvent(app.workspace.on("active-leaf-change", run));
-  plugin.registerEvent(app.workspace.on("layout-change", run));
-  plugin.registerEvent(app.metadataCache.on("changed", run));
-  plugin.register(() => {
-    clearTimeout(drawTimer);
-    timers.splice(0).forEach(clearTimeout);
-    document.querySelectorAll(".azur-record-shelf").forEach((n) => n.remove());
-    document.querySelectorAll(".azur-has-shelf").forEach((n) => n.classList.remove("azur-has-shelf"));
-  });
-  plugin.recordShelfPass = pass;
-  run();
-}
-
 const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
@@ -10970,7 +10878,6 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.explorerMarks !== false) try { azurExplorerMarks(this); } catch (e) { console.error("Lorebook: azurExplorerMarks failed to start", e); }
     if (this.settings.contents !== false) try { azurMarginContents(this); } catch (e) { console.error("Lorebook: azurMarginContents failed to start", e); }
     if (this.settings.foldProperties !== false) try { azurFoldProperties(this); } catch (e) { console.error("Lorebook: azurFoldProperties failed to start", e); }
-    if (this.settings.coverShape !== false) try { azurRecordShelf(this); } catch (e) { console.error("Lorebook: azurRecordShelf failed to start", e); }
     try { azurColours(this); } catch (e) { console.error("Lorebook: azurColours failed to start", e); }
     try { azurSpotify(this); } catch (e) { console.error("Lorebook: azurSpotify failed to start", e); }
     if (this.settings.relations !== false) try { azurRelations(this); } catch (e) { console.error("Lorebook: azurRelations failed to start", e); }

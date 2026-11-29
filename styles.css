@@ -1023,8 +1023,7 @@ settings:
   text-align: left;       /* a narrow column justified leaves wide gaps */
   hyphens: auto;
 }
-/* portrait: the picture floats right, the Argumentum wraps on its left, and the
-   plugin hangs a small Record shelf from the picture (see .azur-record-shelf). */
+/* portrait: the picture floats right and the Argumentum wraps on its left. The auto-generated Record always stays at the end of the note. */
 
 
 /* ==========================================================================
@@ -3944,49 +3943,6 @@ settings:
   }
 }
 
-
-/* ==========================================================================
-   30  RECORD SHELF (portrait notes, reading view)
-   The Record callout is hidden at the foot of the note and shown again as a
-   small folding card under the cover picture.
-   ========================================================================== */
-.markdown-preview-view.azur-has-shelf div:has(> .callout[data-callout="azur-auto"]) { display: none; }
-.azur-record-shelf {
-  margin: .6em 0 0;
-  background: var(--az-card);
-  border-top: 1px solid var(--az-hair);
-  box-shadow: var(--az-shadow);
-  text-align: left;
-  font-size: .85em;
-}
-.azur-record-shelf .azur-record-shelf-head {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: .35em;
-  width: 100%;
-  height: auto;
-  min-height: 2.2rem;
-  margin: 0;
-  padding: 0 .6em;
-  background: none;
-  box-shadow: none;
-  border: 0;
-  border-radius: 0;
-  font-family: var(--az-display);
-  letter-spacing: .12em;
-  color: var(--az-rubric);
-  cursor: pointer;
-}
-.azur-record-shelf .azur-record-shelf-chevron { display: inline-flex; transition: rotate .15s ease; }
-.azur-record-shelf .azur-record-shelf-chevron svg { width: 1em; height: 1em; }
-.azur-record-shelf.is-collapsed .azur-record-shelf-chevron { rotate: -90deg; }
-.azur-record-shelf.is-collapsed .azur-record-shelf-body { display: none; }
-.azur-record-shelf .azur-record-shelf-body { padding: .2em .8em .7em; color: var(--az-muted); line-height: 1.45; }
-.azur-record-shelf .azur-record-shelf-body ul { margin: 0; padding-left: 1.1em; }
-.azur-record-shelf .azur-record-shelf-head:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: -2px; }
-@media (prefers-reduced-motion: reduce) { .azur-record-shelf .azur-record-shelf-chevron { transition: none; } }
-@media print { .azur-record-shelf { display: none; } }
 
 /* Live Preview: the editor wraps each embed in its own block with spacing, so
    the card needs less margin of its own, and neighbouring cards sit close. */
