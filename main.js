@@ -83,6 +83,7 @@ const RELATION_PHRASES = {
   children: "has as children",
   spouses: "is married to",
   partners: "is partnered with",
+  lovers: "is the lover of",
 };
 
 // Short on purpose: it is the callout title, shown in a narrow column. The block is rebuilt from properties, so edit those, not this.
@@ -613,6 +614,7 @@ function azurTies(plugin) {
     children: "Child of",
     spouses: "Married to",
     partners: "Partner of",
+    lovers: "Lover of",
   };
 
   // Set by the toggle command. Default: shown.
@@ -2085,7 +2087,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", boardFolder: "Boards", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2857,6 +2859,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple." },
           { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Add a date after a name, for example: [[Name]] m. 0192. Used by the family tree. Shown purple." },
           { key: "partners", label: "Partners", kind: "links", hint: "Unmarried partners, in order. Used by the family tree. Shown purple." },
+          { key: "lovers", label: "Lovers", kind: "links", hint: "Lovers who are neither married nor partnered, for example a secret affair. Used by the family tree. Shown pink." },
           { key: "allies", label: "Allies", kind: "links", hint: "Allies. Shown green." },
           { key: "friends", label: "Friends", kind: "links", hint: "Friends. Shown green." },
           { key: "respect", label: "Respect", kind: "links", hint: "Admired or followed. Shown gold." },
@@ -6490,6 +6493,7 @@ const KIND_MAP = {
   rivals: "enemies", enemies: "enemies",
   deep_hatred: "deep_hatred",
   family: "family", parents: "family", children: "family", spouses: "family", partners: "family",
+  lovers: "romantic",
   mentors: "respect", subordinates: "respect", respect: "respect",
   parent_factions: "respect", members: "respect",
   afraid_of: "afraid_of",
@@ -6500,7 +6504,7 @@ const KIND_MAP = {
 const INVERSE_KIND = {
   mentors: "respect", subordinates: "respect", respect: "respect",
   creators: "complicated", complicated: "complicated",
-  parents: "family", children: "family", spouses: "family", partners: "family",
+  parents: "family", children: "family", spouses: "family", partners: "family", lovers: "romantic",
 };
 // Tooltip phrases: "<source> <phrase> <target>".
 const PHRASE = {
@@ -6508,7 +6512,7 @@ const PHRASE = {
   deep_hatred: "deeply hates", family: "is family of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
   romantic: "is romantically tied to", creators: "was created by", counterparts: "is the counterpart of",
-  complicated: "has a complicated bond with",
+  complicated: "has a complicated bond with", lovers: "is the lover of",
 };
 const INV_PHRASE = {
   mentors: "mentors", subordinates: "serves", respect: "is respected by",
@@ -8525,6 +8529,8 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "Explore", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "Explore", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
+  { sec: "Explore", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
+  { sec: "Explore", id: "board-from-family", ctx: true, icon: "network", label: "Board from family", desc: "An editable canvas of the family, by generation" },
   { sec: "Explore", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
   { sec: "Explore", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
@@ -9357,7 +9363,7 @@ const azurFamily = (function () {
 
 const VIEW_TYPE = "azur-family";
 const ENTRY_TYPES = ["encyclopedia", "location"];
-const REL_KEYS = ["parents", "children", "spouses", "partners", "family"];
+const REL_KEYS = ["parents", "children", "spouses", "partners", "lovers", "family"];
 const ELL = "…";
 
 // ---------- pure helpers ----------
@@ -9468,6 +9474,7 @@ function buildFamilyGraph(entries) {
     let u = unions.get(key);
     if (!u) { u = { a: a.path < b.path ? a.path : b.path, b: a.path < b.path ? b.path : a.path, kind, start: null, end: null, startKey: null, endKey: null, divorced: false }; unions.set(key, u); }
     if (kind === "marriage") u.kind = "marriage";
+    else if (kind === "partner" && u.kind === "lover") u.kind = "partner";
     if (u.startKey === null && info.startKey !== null) { u.start = info.start; u.startKey = info.startKey; }
     if (u.endKey === null && info.endKey !== null) { u.end = info.end; u.endKey = info.endKey; }
     if (info.divorced) u.divorced = true;
@@ -9477,6 +9484,7 @@ function buildFamilyGraph(entries) {
     children: (a, b) => { a.children.add(b.path); b.parents.add(a.path); },
     spouses: (a, b, t) => addUnion(a, b, "marriage", t),
     partners: (a, b, t) => addUnion(a, b, "partner", t),
+    lovers: (a, b, t) => addUnion(a, b, "lover", t),
     family: (a, b) => { a.kin.add(b.path); b.kin.add(a.path); },
   };
   // A name that has no note yet still appears in the tree, as a "missing" card, so
@@ -9544,7 +9552,7 @@ function describeUnion(graph, a, b, only) {
 function unionYears(u) {
   if (!u) return [];
   const out = [];
-  if (u.start !== null && u.start !== undefined) out.push((u.kind === "partner" ? "p. " : "m. ") + u.start);
+  if (u.start !== null && u.start !== undefined) out.push((u.kind === "partner" ? "p. " : u.kind === "lover" ? "l. " : "m. ") + u.start);
   if (u.end !== null && u.end !== undefined) out.push("to " + u.end + (u.endKind === "divorce" ? " div." : ""));
   else if (u.endKind === "divorce") out.push("div.");
   return out;
@@ -9568,7 +9576,7 @@ function describeEdge(graph, e) {
     const u = e.u || {}, s = u.start !== null && u.start !== undefined ? pad(u.start) : "", en = u.end !== null && u.end !== undefined ? pad(u.end) : "";
     const when = s && en ? s + " to " + en : s ? "from " + s : en ? "until " + en : "";
     const how = u.endKind === "divorce" ? "divorced" : u.endKind === "death" ? "ended by death" : "";
-    return (u.kind === "partner" ? "Partners: " : "Marriage: ") + nm(e.from) + " and " + nm(e.to) + (when ? ", " + when : "") + (how ? ", " + how : "");
+    return (u.kind === "partner" ? "Partners: " : u.kind === "lover" ? "Lovers: " : "Marriage: ") + nm(e.from) + " and " + nm(e.to) + (when ? ", " + when : "") + (how ? ", " + how : "");
   }
   if (e.kind === "kin") return "Kin: " + nm(e.from) + " and " + nm(e.to);
   const ps = (e.parents || []).map(nm).join(" and ");
@@ -9936,7 +9944,7 @@ function relationOf(graph, focusPath, path, ctx) {
   const f = graph.nodes.get(focusPath), n = graph.nodes.get(path);
   if (!f || !n) return "";
   if (focusPath === path) return "focus";
-  for (const [set, label] of [[f.parents, "parent"], [f.children, "child"], [f.spouses, "spouse"]]) if (set.has(path)) return label === "spouse" && (unionOf(graph, focusPath, path) || {}).kind === "partner" ? "partner" : label;
+  for (const [set, label] of [[f.parents, "parent"], [f.children, "child"], [f.spouses, "spouse"]]) if (set.has(path)) return label === "spouse" ? (["partner", "lover"].includes((unionOf(graph, focusPath, path) || {}).kind) ? unionOf(graph, focusPath, path).kind : label) : label;
   if (Array.from(f.parents).some((p) => n.parents.has(p))) return "sibling";
   if (f.kin.has(path)) return "kin";
   if (((ctx && ctx.up) || walk(graph, [focusPath], (x) => x.parents)).has(path)) return "ancestor";
@@ -9979,7 +9987,10 @@ function defineView(plugin) {
   const pathD = (pts) => pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
   // The small sign in the middle of a bar: two interlocked rings for a marriage, a filled dot for partners.
   function glyph(parent, kind) {
-    if (kind === "partner") {
+    if (kind === "lover") {
+      svg(parent, "rect", { class: "azur-family-mark-bg", x: -6, y: -5.5, width: 12, height: 11 });
+      svg(parent, "path", { class: "azur-family-heart", d: "M0 3.6 C-.3 2 -4 1.4 -4 -1.2 C-4 -2.9 -1.6 -3.8 0 -1.8 C1.6 -3.8 4 -2.9 4 -1.2 C4 1.4 .3 2 0 3.6 Z" });
+    } else if (kind === "partner") {
       svg(parent, "rect", { class: "azur-family-mark-bg", x: -5, y: -5, width: 10, height: 10 });
       svg(parent, "circle", { class: "azur-family-dot", cx: 0, cy: 0, r: 3 });
     } else {
@@ -10180,7 +10191,7 @@ function defineView(plugin) {
         el.empty();
         if (!this.legend) return;
         el.createDiv({ cls: "azur-family-legend-title", text: "Lines" });
-        const rows = [["marriage", "Marriage"], ["partner", "Partners"], ["death", "Ended by death"], ["parent", "Parent to child"]];
+        const rows = [["marriage", "Marriage"], ["partner", "Partners"], ["lover", "Lovers"], ["death", "Ended by death"], ["parent", "Parent to child"]];
         if (this.showKin) rows.push(["kin", "Kin"]);
         rows.forEach(([k, t]) => {
           const row = el.createDiv({ cls: "azur-family-legend-row" });
@@ -10193,6 +10204,9 @@ function defineView(plugin) {
           } else if (k === "partner") {
             svg(s, "path", { class: "azur-family-edge is-couple is-partner", d: "M2 8 H50" });
             glyph(svg(s, "g", { transform: "translate(26 8)" }), "partner");
+          } else if (k === "lover") {
+            svg(s, "path", { class: "azur-family-edge is-couple is-lover", d: "M2 8 H50" });
+            glyph(svg(s, "g", { transform: "translate(26 8)" }), "lover");
           } else if (k === "parent") {
             svg(s, "path", { class: "azur-family-edge is-leg", d: "M26 1 V10" });
             svg(s, "path", { class: "azur-family-arrow", d: "M22.5 9 L29.5 9 L26 15 Z" });
@@ -10220,7 +10234,7 @@ function defineView(plugin) {
         this.drawProblems(t.problems);
         if (t.empty) {
           return this.message("No family recorded for " + this.file.basename, [
-            "Add the properties parents, children, spouses or partners to this entry. Each one is a list of links.",
+            "Add the properties parents, children, spouses, partners or lovers to this entry. Each one is a list of links.",
             "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button. After a spouse or partner you can write the years, for example \"[[Mira]] m. 0201, div. 0209\".",
           ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]] m. 0170\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
@@ -10256,7 +10270,7 @@ function defineView(plugin) {
       const d = pathD(e.pts), gr = svg(parent, "g", { class: "azur-family-edgeg" });
       svg(gr, "title", {}, describeEdge(graph, e));
       if (e.kind === "couple") {
-        const k = e.u && e.u.kind === "partner" ? "partner" : "marriage";
+        const k = e.u && (e.u.kind === "partner" || e.u.kind === "lover") ? e.u.kind : "marriage";
         svg(gr, "path", { class: "azur-family-edge is-couple is-" + k + " is-" + (e.style || "line"), d });
         if (k === "marriage") svg(gr, "path", { class: "azur-family-edge-core", d });
       } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind, d });
@@ -10268,7 +10282,7 @@ function defineView(plugin) {
     }
     // the ring or dot at the middle of a bar, the numerals of later marriages, the years and the break mark of a death
     mark(parent, e, graph) {
-      const u = e.u, kind = u && u.kind === "partner" ? "partner" : "marriage", [mx, my] = e.mid;
+      const u = e.u, kind = u && (u.kind === "partner" || u.kind === "lover") ? u.kind : "marriage", [mx, my] = e.mid;
       const gm = svg(parent, "g", { class: "azur-family-mark", transform: "translate(" + mx + " " + my + ")" });
       svg(gm, "title", {}, describeEdge(graph, e));
       const bracket = e.style === "bracket", left = (bracket ? e.pts[1][0] : e.pts[0][0]) - mx, right = (bracket ? e.pts[2][0] : e.pts[1][0]) - mx;
@@ -10379,6 +10393,247 @@ function azurFamily(plugin) {
 }
 azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, orderPartners, layoutMarriages, halfSiblings };
 return azurFamily;
+})();
+
+// ---------- Boards: Obsidian canvases made from the entries ----------
+// A board is an ordinary .canvas file that you can move around, add notes to and draw on. Two kinds can
+// be made for the open entry: its relations (grouped by kind, threads coloured and labelled) and its family
+// (generations as rows). Nothing in your notes changes; a new canvas file is written.
+const azurBoards = (function () {
+"use strict";
+
+// Canvas colour presets: 1 red, 2 orange, 3 yellow, 4 green, 5 cyan, 6 purple. The look maps them onto the pigments.
+const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247" };
+const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated" };
+const CARD_W = 280, CARD_H = 200, GAP = 24, PAD = 36, HEAD = 28;
+
+function makeIds() {
+  let n = 0;
+  return () => { n++; return (n.toString(16).padStart(4, "0") + Math.random().toString(16).slice(2) + "0000000000000000").slice(0, 16); };
+}
+
+function overlaps(a, b, margin) {
+  return a.x < b.x + b.w + margin && b.x < a.x + a.w + margin && a.y < b.y + b.h + margin && b.y < a.y + a.h + margin;
+}
+
+// wheel: the result of buildWheel for the open entry. Returns { nodes, edges } for a canvas file.
+function relationBoard(wheel, opts) {
+  opts = opts || {};
+  const id = opts.id || makeIds();
+  const nodes = [], edges = [];
+  const centre = wheel && wheel.center;
+  if (!centre) return { nodes, edges };
+  const cw = 380, ch = 280;
+  const cId = id();
+  nodes.push({ id: cId, type: "file", file: centre.path, x: -cw / 2, y: -ch / 2, width: cw, height: ch });
+
+  const byKind = new Map();
+  for (const n of wheel.nodes) {
+    const k = n.out || n.in;
+    if (!k) continue;
+    if (!byKind.has(k)) byKind.set(k, []);
+    byKind.get(k).push(n);
+  }
+  const kinds = Array.from(byKind.keys()).sort((a, b) => byKind.get(b).length - byKind.get(a).length || String(a).localeCompare(String(b)));
+  const groups = kinds.map((k) => {
+    const n = byKind.get(k).length, cols = n > 6 ? 3 : n > 1 ? 2 : 1, rows = Math.ceil(n / cols);
+    return { k, list: byKind.get(k), cols, w: cols * CARD_W + (cols - 1) * GAP + 2 * PAD, h: rows * CARD_H + (rows - 1) * GAP + 2 * PAD + HEAD };
+  });
+
+  // Groups sit round the entry on an ellipse, pushed outwards until none touch.
+  const maxW = Math.max(0, ...groups.map((g) => g.w)), maxH = Math.max(0, ...groups.map((g) => g.h));
+  let scale = 1;
+  const place = (s) => groups.map((g, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, groups.length);
+    const rx = (cw / 2 + maxW / 2 + 160) * s, ry = (ch / 2 + maxH / 2 + 160) * s;
+    return { x: rx * Math.cos(a) - g.w / 2, y: ry * Math.sin(a) - g.h / 2, w: g.w, h: g.h };
+  });
+  let boxes = place(scale);
+  const clash = (bs) => {
+    const c = { x: -cw / 2, y: -ch / 2, w: cw, h: ch };
+    for (let i = 0; i < bs.length; i++) {
+      if (overlaps(bs[i], c, 60)) return true;
+      for (let j = i + 1; j < bs.length; j++) if (overlaps(bs[i], bs[j], 60)) return true;
+    }
+    return false;
+  };
+  for (let t = 0; t < 60 && clash(boxes); t++) { scale *= 1.08; boxes = place(scale); }
+
+  groups.forEach((g, i) => {
+    const b = boxes[i];
+    nodes.push({ id: id(), type: "group", label: KIND_LABEL[g.k] || g.k, color: KIND_COLOUR[g.k], x: Math.round(b.x), y: Math.round(b.y), width: g.w, height: g.h });
+    g.list.forEach((n, j) => {
+      const nx = Math.round(b.x + PAD + (j % g.cols) * (CARD_W + GAP)), ny = Math.round(b.y + PAD + HEAD + Math.floor(j / g.cols) * (CARD_H + GAP));
+      const nId = id();
+      nodes.push({ id: nId, type: "file", file: n.path, x: nx, y: ny, width: CARD_W, height: CARD_H });
+      const dx = nx + CARD_W / 2, dy = ny + CARD_H / 2;
+      const horizontal = Math.abs(dx) / cw > Math.abs(dy) / ch;
+      const fromSide = horizontal ? (dx > 0 ? "right" : "left") : (dy > 0 ? "bottom" : "top");
+      const toSide = { right: "left", left: "right", bottom: "top", top: "bottom" }[fromSide];
+      const key = String(n.outKey || n.inKey || g.k).replace(/_/g, " ");
+      const edge = { id: id(), fromNode: cId, fromSide, toNode: nId, toSide, color: KIND_COLOUR[g.k], label: key };
+      if (!n.out && n.in) { edge.fromNode = nId; edge.fromSide = toSide; edge.toNode = cId; edge.toSide = fromSide; }
+      else if (n.out && n.in) edge.fromEnd = "arrow";
+      edges.push(edge);
+    });
+  });
+
+  // a casefile card above everything, written with the card kinds the look knows
+  const all = nodes.filter((n) => n.type !== "file" || n.id === cId);
+  const minX = Math.min(...all.map((n) => n.x)), minY = Math.min(...all.map((n) => n.y));
+  nodes.push({
+    id: id(), type: "text", x: minX, y: minY - 220, width: 440, height: 170,
+    text: "# " + centre.name + "\n> [!evidence] Casefile\n> Made from the relations of " + centre.name + ". Move the cards, add notes, draw new threads.\n\n#unverified",
+  });
+  return { nodes, edges };
+}
+
+// tree: the result of computeTree (not empty). Generations are rows; the order inside a row comes from the family layout.
+function familyBoard(tree, opts) {
+  opts = opts || {};
+  const id = opts.id || makeIds();
+  const nodes = [], edges = [];
+  if (!tree || tree.empty || !tree.layout) return { nodes, edges };
+  const { graph, layers, layout } = tree;
+  const unions = opts.unions || describeUnions(tree);
+  const W = 280, H = 170, VGAP = 150;
+  // spread the layout's x positions so that neighbours in a row clear one card width
+  let minDx = Infinity;
+  for (const row of layers) {
+    const xs = row.map((p) => layout.nodes.get(p)).filter(Boolean).map((n) => n.x + n.w / 2).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > 1) minDx = Math.min(minDx, xs[i] - xs[i - 1]);
+  }
+  const k = Number.isFinite(minDx) ? Math.max(1, (W + 50) / minDx) : 1;
+  const ids = new Map(), pos = new Map();
+  layers.forEach((row, gi) => {
+    for (const p of row) {
+      const ln = layout.nodes.get(p), gnode = graph.nodes.get(p);
+      if (!ln || !gnode) continue;
+      const x = Math.round((ln.x + ln.w / 2) * k - W / 2), y = gi * (H + VGAP);
+      const nid = id();
+      ids.set(p, nid);
+      pos.set(p, { x, y });
+      if (gnode.missing) nodes.push({ id: nid, type: "text", x, y, width: W, height: 90, text: "## " + gnode.name + "\nNo note yet.\n\n#unverified" });
+      else nodes.push({ id: nid, type: "file", file: p, x, y, width: W, height: H });
+    }
+  });
+  // parent to child threads
+  for (const [p, n] of graph.nodes) {
+    if (!ids.has(p)) continue;
+    for (const c of n.children) {
+      if (!ids.has(c)) continue;
+      edges.push({ id: id(), fromNode: ids.get(p), fromSide: "bottom", toNode: ids.get(c), toSide: "top" });
+    }
+  }
+  // unions: a thread between the two, labelled with the years
+  for (const u of unions) {
+    if (!ids.has(u.a) || !ids.has(u.b)) continue;
+    const pa = pos.get(u.a), pb = pos.get(u.b);
+    const sameRow = pa.y === pb.y;
+    let fromNode = ids.get(u.a), toNode = ids.get(u.b), from = pa, to = pb;
+    if (pa.x > pb.x) { fromNode = ids.get(u.b); toNode = ids.get(u.a); from = pb; to = pa; }
+    const adjacent = sameRow && Math.abs(to.x - from.x) < 2 * (W + 80);
+    const e = {
+      id: id(), fromNode, fromSide: adjacent ? "right" : "bottom", toNode, toSide: adjacent ? "left" : "bottom",
+      color: u.kind === "partner" ? "5" : u.kind === "lover" ? "#8f3247" : "3", toEnd: "none",
+    };
+    if (u.label) e.label = u.label;
+    edges.push(e);
+  }
+  const xs = nodes.map((n) => n.x);
+  nodes.push({
+    id: id(), type: "text", x: Math.min(...xs), y: -260, width: 440, height: 170,
+    text: "# Family of " + (opts.name || "the entry") + "\n> [!evidence] Family board\n> Rows are generations. Gold threads join married couples, cyan ones partners, rose ones lovers.\n\n#confirmed",
+  });
+  return { nodes, edges };
+}
+
+function describeUnions(tree) {
+  const out = [];
+  const set = tree.set;
+  const seen = new Set();
+  for (const u of tree.graph.unions.values()) {
+    if (set && !(set.has(u.a) && set.has(u.b))) continue;
+    const key = u.a + "|" + u.b;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const years = [u.start, u.end].map((y) => (y === null || y === undefined ? "" : String(y)));
+    let label = u.kind === "partner" ? "partners" : u.kind === "lover" ? "lovers" : "married";
+    if (years[0]) label = (u.kind === "partner" ? "p. " : u.kind === "lover" ? "l. " : "m. ") + years[0] + (years[1] ? ", " + (u.divorced ? "div. " : "to ") + years[1] : "");
+    out.push({ a: u.a, b: u.b, kind: u.kind, label });
+  }
+  return out;
+}
+
+function azurBoardsSetup(plugin) {
+  const obsidian = require("obsidian");
+  const { TFile, Notice } = obsidian;
+  const app = plugin.app;
+  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
+  const catOf = (fm) => { const c = fm && fm.category; const v = Array.isArray(c) ? c[0] : c; return v ? String(v) : ""; };
+  const activeEntry = () => {
+    const f = app.workspace.getActiveFile();
+    if (!(f instanceof TFile) || f.extension !== "md" || !azurIsEntryFm(fmOf(f))) { new Notice("Open a Lorebook entry first."); return null; }
+    return f;
+  };
+  const entriesFor = (focusPath) => {
+    const inScope = azurScope(plugin.settings, focusPath);
+    const out = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (!inScope(f.path)) continue;
+      const fm = fmOf(f);
+      if (!azurIsEntryFm(fm)) continue;
+      out.push({ path: f.path, name: f.basename, category: catOf(fm), type: String(fm.type), fm, summary: "", quote: "" });
+    }
+    return out;
+  };
+  // boards of an entry in an excluded folder (the demo) stay in that folder
+  const folderFor = (path) => {
+    const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
+    const home = ex.find((p) => path.startsWith(p + "/"));
+    return home || (plugin.settings.boardFolder || "Boards");
+  };
+  async function write(file, name, board) {
+    const folder = folderFor(file.path);
+    if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
+    let path = folder + "/" + name + ".canvas";
+    for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + name + " " + i + ".canvas";
+    const made = await app.vault.create(path, JSON.stringify(board, null, "\t"));
+    await app.workspace.getLeaf("tab").openFile(made);
+    new Notice("Made " + made.basename + ". It is an ordinary canvas: change it freely.");
+  }
+  plugin.addCommand({
+    id: "board-from-entry",
+    name: "Make a board from this entry's relations",
+    callback: async () => {
+      try {
+        const file = activeEntry();
+        if (!file) return;
+        const entries = entriesFor(file.path);
+        const wheel = azurRelations.helpers.buildWheel(file.path, entries, {
+          max: 24, resolvePath: (target, source) => { const t = app.metadataCache.getFirstLinkpathDest(target, source); return t ? t.path : undefined; },
+        });
+        if (!wheel.nodes.length) { new Notice(file.basename + " has no relations to draw yet."); return; }
+        await write(file, file.basename + " board", relationBoard(wheel));
+      } catch (e) { console.error("Lorebook: board failed", e); new Notice("Could not make the board: " + e.message); }
+    },
+  });
+  plugin.addCommand({
+    id: "board-from-family",
+    name: "Make a board from this entry's family",
+    callback: async () => {
+      try {
+        const file = activeEntry();
+        if (!file) return;
+        const tree = azurFamily.helpers.computeTree(entriesFor(file.path), file.path, "whole", false);
+        if (tree.empty) { new Notice(file.basename + " has no family recorded yet."); return; }
+        await write(file, file.basename + " family board", familyBoard(tree, { name: file.basename }));
+      } catch (e) { console.error("Lorebook: family board failed", e); new Notice("Could not make the board: " + e.message); }
+    },
+  });
+}
+azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, KIND_COLOUR, KIND_LABEL };
+return azurBoardsSetup;
 })();
 
 
@@ -10664,6 +10919,7 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.storyThreads !== false) azurStoryThreads(this);
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
+    try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
@@ -10775,6 +11031,7 @@ module.exports.viewHelpers = {
 
 // Pure view helpers for the family and location trees, exposed for test/smoke.js.
 module.exports.familyHelpers = azurFamily.helpers;
+module.exports.boardHelpers = azurBoards.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 
 module.exports.worldHelpers = {

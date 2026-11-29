@@ -2672,6 +2672,202 @@ settings:
 }
 
 
+/* ----- the board, richer: card kinds written in the card's own text ----- */
+/* Write a card as a callout and it becomes a different piece of paper:
+     > [!clue]      a sticky note held by tape
+     > [!evidence]  an exhibit, with a double frame and a label
+     > [!suspect]   a wanted notice with a heavy red frame
+   Add a tag and the card is stamped: #confirmed  #unverified  #redacted  #rumour
+   Colour a card or a group and its pin, ribbon, frame and thread follow that colour. Nothing is rotated,
+   so every card keeps its true hit-box; only the stamp, which is decoration, is tilted. */
+
+:where(:root:not(.lorebook-plain)) .theme-light { --az-sticky: #f2dc7c; --az-sticky-ink: #3b2c08; }
+:where(:root:not(.lorebook-plain)) .theme-dark { --az-sticky: #7a6620; --az-sticky-ink: #f6ecc4; }
+
+/* coloured cards: a ribbon at the top and a tint, in the colour chosen for the card */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[class*="mod-canvas-color-"] .canvas-node-container,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[style*="--canvas-color"] .canvas-node-container {
+  background: color-mix(in srgb, rgb(var(--canvas-color)) 9%, var(--az-card));
+  border: 1px solid color-mix(in srgb, rgb(var(--canvas-color)) 45%, var(--az-hair));
+  border-top: 4px solid rgb(var(--canvas-color));
+  border-radius: 2px;
+  box-shadow: var(--az-shadow);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[class*="mod-canvas-color-"]::before,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[style*="--canvas-color"]::before {
+  background: radial-gradient(circle at 35% 30%, var(--az-card) 0 14%, rgb(var(--canvas-color)) 45%, color-mix(in srgb, rgb(var(--canvas-color)) 70%, #000) 100%);
+}
+
+/* coloured groups: a faint wash, a solid dashed frame and a label in the same colour */
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[class*="mod-canvas-color-"] .canvas-node-container,
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[style*="--canvas-color"] .canvas-node-container {
+  background: color-mix(in srgb, rgb(var(--canvas-color)) 6%, transparent);
+  border: 1px dashed color-mix(in srgb, rgb(var(--canvas-color)) 70%, transparent);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[class*="mod-canvas-color-"] .canvas-group-label,
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[style*="--canvas-color"] .canvas-group-label {
+  color: rgb(var(--canvas-color));
+  border: 1px solid color-mix(in srgb, rgb(var(--canvas-color)) 45%, transparent);
+}
+
+/* text on a card: headings are rubrics, the first one sits tight to the top */
+:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h1,
+:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h2,
+:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h3 {
+  font-family: var(--az-display);
+  color: var(--az-rubric);
+  margin-block: .15em .3em;
+}
+
+/* inline code on a card: a quiet inked mark, not a dark block */
+:where(:root:not(.lorebook-plain)) .canvas-node-content code:not(pre code) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  padding: 0 .3em;
+  border-radius: 0;
+}
+
+/* the callout markers are only labels on a board card: no box of their own */
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"],
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"],
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  mix-blend-mode: normal;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-icon { display: none; }
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-title,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-title,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-title {
+  padding: 0 0 .25em;
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: .12em;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-content,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-content,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-content { padding: 0; }
+
+/* clue: a sticky note, held by a strip of tape instead of a pin */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-container {
+  background: var(--az-sticky);
+  border: 0;
+  border-radius: 0;
+  box-shadow: 2px 7px 12px rgba(60, 40, 0, .24);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-content { color: var(--az-sticky-ink); }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-title { color: var(--az-sticky-ink); opacity: .7; }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-content { font-style: italic; }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"])::before {
+  top: -9px;
+  width: 64px;
+  height: 18px;
+  margin-left: -32px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--az-card-2) 62%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--az-gold) 25%, transparent);
+  transform: rotate(-2.5deg);
+}
+
+/* evidence: an exhibit under a double frame, labelled by the callout title */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .canvas-node-container {
+  background: var(--az-card-2);
+  border: 1px solid var(--az-line-2);
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 55%, transparent);
+  outline-offset: -6px;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .callout-title { color: var(--az-gold); border-bottom: 1px solid var(--az-hair); margin-bottom: .35em; }
+
+/* suspect: a wanted notice */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .canvas-node-container {
+  background: var(--az-card-2);
+  border: 3px double var(--az-rubric);
+  border-top-width: 3px;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .callout-title {
+  justify-content: center;
+  text-align: center;
+  color: var(--az-rubric);
+  font-family: var(--az-display);
+  font-size: 1.2em;
+  font-variant: normal;
+  text-transform: uppercase;
+  letter-spacing: .3em;
+  border-bottom: 1px solid var(--az-rubric);
+  margin-bottom: .4em;
+}
+
+/* a picture on the board is a print with a wide foot, like a photograph pinned up */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.canvas-node-content.media-embed) .canvas-node-container {
+  background: var(--az-card-2);
+  border: 7px solid var(--az-card-2);
+  border-bottom-width: 30px;
+  box-shadow: var(--az-shadow-l);
+  outline: 1px solid var(--az-hair);
+}
+
+/* stamps: a tag in the card text prints a word on the card, and the tag itself is hidden */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):is(
+  :has(a.tag[href="#confirmed"]), :has(a.tag[href="#unverified"]), :has(a.tag[href="#redacted"]),
+  :has(a.tag[href="#rumour"]), :has(a.tag[href="#rumor"])
+)::after {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 2;
+  padding: 1px 9px 0;
+  border: 2px solid var(--stamp);
+  color: var(--stamp);
+  font-family: var(--az-display);
+  font-size: .78em;
+  letter-spacing: .22em;
+  line-height: 1.7;
+  opacity: .78;
+  transform: rotate(-7deg);
+  pointer-events: none;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#confirmed"])::after { content: "CONFIRMED"; --stamp: var(--az-verdigris); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#unverified"])::after { content: "UNVERIFIED"; --stamp: var(--az-gold); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"])::after { content: "REDACTED"; --stamp: var(--az-ink); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumour"])::after,
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumor"])::after { content: "RUMOUR"; --stamp: var(--az-madder); }
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#confirmed"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#unverified"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#redacted"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumour"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumor"] { display: none; }
+
+/* a redacted card hides its words behind a black bar until it is hovered */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content p,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content li {
+  background: var(--az-ink);
+  color: transparent;
+  transition: color .2s, background-color .2s;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content p,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content li {
+  background: transparent;
+  color: inherit;
+}
+
+/* lift a card a little when the pointer rests on it (never on a touch screen) */
+@media (hover: hover) {
+  :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):hover .canvas-node-container { box-shadow: var(--az-shadow-l); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"]) .callout-content p,
+  :where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"]) .callout-content li { transition: none; }
+}
+
+/* threads: a label sits on a chip with a hairline so it reads over any colour */
+:where(:root:not(.lorebook-plain)) .canvas-path-label { border: 1px solid var(--az-hair); }
+
+
 /* [look-end] From here on: the plugin's own panels and views, which always apply. */
 /* ==========================================================================
    22  MISSING ENTRIES, CATEGORY LAYOUTS (classes from the Azur Record plugin)
@@ -6351,3 +6547,8 @@ body.is-phone .azur-entry-row { flex-direction: column; gap: 4px; }
 body.is-phone .azur-entry-body { max-height: 55vh; }
 body.is-phone .azur-entry-actions { width: 100%; justify-content: flex-end; }
 @media (pointer: coarse) { .azur-entry-chip, .azur-entry-section-head, .azur-entry-actions button { min-block-size: 2.5rem; } }
+
+
+/* lovers in the family tree: a dotted rose line with a small heart */
+.azur-family-edge.is-couple.is-lover { stroke: var(--az-madder); stroke-width: 1.8; stroke-dasharray: 1.5 4.5; stroke-linecap: round; }
+.azur-family-heart { fill: var(--az-madder); stroke: none; }

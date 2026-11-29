@@ -442,6 +442,72 @@ function makeApp(files) {
     assert.strictEqual(R.radioParseApiReason({ error: "x" }), "");
   });
 
+  // Lovers are a third kind of union in the family tree, and a romantic tie on the relations wheel.
+  check("family: lovers make a rose union, a marriage or partnership outranks them", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const g = F.buildFamilyGraph([
+      q("A", { spouses: ["[[B]] m. 0100"], lovers: ["[[C]] 0110"] }),
+      q("B", {}), q("C", { children: ["[[D]]"] }), q("D", {}), q("E", { lovers: ["[[F]]"] }), q("F", { partners: ["[[E]]"] }),
+    ]);
+    const kind = (x, y) => (g.unions.get([x + ".md", y + ".md"].sort().join("\u0000")) || {}).kind;
+    assert.ok(g.nodes.get("A.md").spouses.has("C.md"), "a lover is a partner in the layout");
+    const kinds = Array.from(g.unions.values()).map((u) => u.a + ">" + u.b + ":" + u.kind).sort();
+    assert.deepStrictEqual(kinds, ["A.md>B.md:marriage", "A.md>C.md:lover", "E.md>F.md:partner"], kinds.join(" "));
+    const t = F.computeTree([q("A", { lovers: ["[[C]]"] }), q("C", { children: ["[[D]]"] }), q("D", {})], "D.md", "whole", false);
+    assert.ok(!t.empty && t.layout.nodes.has("A.md"), "the lover of a parent is drawn");
+    assert.strictEqual(F.relationOf(t.graph, "C.md", "A.md", {}), "lover");
+  });
+  check("relations: lovers is a romantic tie with its own phrase", () => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(/lovers: "romantic"/.test(text) && /lovers: "is the lover of"/.test(text) && /lovers: "Lover of"/.test(text));
+  });
+  check("boards: relations board groups by kind, colours the threads, and nothing overlaps", () => {
+    const B = Lorebook.boardHelpers;
+    for (const K of [1, 2, 5, 8]) {
+      const kinds = Object.keys(B.KIND_COLOUR).slice(0, K);
+      const nodes = [];
+      kinds.forEach((k, i) => { for (let j = 0; j < 1 + ((i * 3) % 7); j++) nodes.push({ path: k + j + ".md", name: k + j, out: k, in: null, outKey: k, inKey: null }); });
+      const board = B.relationBoard({ center: { path: "Hero.md", name: "Hero" }, nodes });
+      const groups = board.nodes.filter((n) => n.type === "group");
+      assert.strictEqual(groups.length, K, "one group per kind");
+      assert.strictEqual(board.edges.length, nodes.length, "one thread per card");
+      assert.ok(board.edges.every((e) => e.color && e.label && e.fromNode && e.toNode), "coloured and labelled");
+      const boxes = groups.map((g) => ({ x: g.x, y: g.y, w: g.width, h: g.height }));
+      const centre = board.nodes.find((n) => n.file === "Hero.md");
+      boxes.push({ x: centre.x, y: centre.y, w: centre.width, h: centre.height });
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), "boxes " + i + " and " + j + " overlap with " + K + " groups");
+      }
+      const ids = new Set(board.nodes.map((n) => n.id).concat(board.edges.map((e) => e.id)));
+      assert.strictEqual(ids.size, board.nodes.length + board.edges.length, "ids are unique");
+      JSON.stringify(board);
+    }
+  });
+  check("boards: family board has a card per person, parent threads and labelled union threads", () => {
+    const F = Lorebook.familyHelpers, B = Lorebook.boardHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("M", { spouses: ["[[W1]] 0163-0173", "[[W2]] m. 0176, div. 0184"], lovers: ["[[L]] 0190"], children: ["[[C1]]", "[[C2]]"] }),
+      q("W1", { children: ["[[C1]]"] }), q("W2", { children: ["[[C2]]"] }), q("L", {}), q("C1", {}), q("C2", { spouses: ["[[Ghost]]"] }),
+    ];
+    const tree = F.computeTree(entries, "M.md", "whole", false);
+    const board = B.familyBoard(tree, { name: "M" });
+    const files = board.nodes.filter((n) => n.type === "file").map((n) => n.file).sort();
+    assert.deepStrictEqual(files, ["C1.md", "C2.md", "L.md", "M.md", "W1.md", "W2.md"]);
+    assert.ok(board.nodes.some((n) => n.type === "text" && /Ghost/.test(n.text) && /No note yet/.test(n.text)), "a missing person gets a text card");
+    const parentEdges = board.edges.filter((e) => e.fromSide === "bottom" && e.toSide === "top");
+    assert.ok(parentEdges.length >= 4, "parent threads " + parentEdges.length);
+    const labels = board.edges.map((e) => e.label).filter(Boolean).join("|");
+    assert.ok(/m\. 176/.test(labels) && /div\. 184/.test(labels) && /l\. 190/.test(labels), labels);
+    const lover = board.edges.find((e) => /l\. 190/.test(e.label || ""));
+    assert.strictEqual(lover.color, "#8f3247");
+    const rows = new Set(board.nodes.filter((n) => n.type === "file").map((n) => n.y));
+    assert.ok(rows.size >= 2, "generations are rows");
+    JSON.stringify(board);
+  });
+
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");

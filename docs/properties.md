@@ -70,6 +70,7 @@ The Record block turns each relation into one sentence. The Ties panel shows the
 | `children` | has as children | Child of |
 | `spouses` | is married to | Married to |
 | `partners` | is partnered with | Partner of |
+| `lovers` | is the lover of | Lover of |
 | `subordinates` | has as subordinates | Answers to |
 | `creators` | was created by | Created |
 | `parent_factions` | is part of | Contains |
