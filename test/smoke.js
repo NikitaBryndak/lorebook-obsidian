@@ -214,6 +214,32 @@ function makeApp(files) {
     assert.ok(app4.files["Empty.md"].includes("# Empty\n\nText."), "text around the title changed");
   });
 
+  // view helpers (relations wheel, mentions, timeline, faction chart)
+  const V = Lorebook.viewHelpers;
+  check("relationKind maps relation keys to a colour kind", () => {
+    assert.strictEqual(typeof V.relationKind, "function");
+    assert.strictEqual(V.relationKind("rivals"), "enemies");
+    assert.strictEqual(V.relationKind("deep_hatred"), "deep_hatred");
+    assert.strictEqual(V.relationKind("nonsense"), null);
+  });
+  check("findMention finds the name being typed", () => {
+    assert.strictEqual(typeof V.findMention, "function");
+    const m = V.findMention("She met Saltreach", ["saltreach"]);
+    assert.ok(m && m.text === "Saltreach" && m.start === 8, "mention not found");
+    assert.strictEqual(V.findMention("She met nobody", ["saltreach"]), null);
+  });
+  check("parseWorldDate reads YYYY-MM-DD and rejects bad dates", () => {
+    assert.strictEqual(typeof V.parseWorldDate, "function");
+    const d = V.parseWorldDate("1204-05-15");
+    assert.ok(d && d.year === 1204 && d.month === 5 && d.day === 15, "date not parsed");
+    assert.strictEqual(V.parseWorldDate("1204-13-01"), null);
+  });
+  check("parseRankTable reads a Ranks table", () => {
+    assert.strictEqual(typeof V.parseRankTable, "function");
+    const ranks = V.parseRankTable(["### Ranks", "", "| Rank | Number of Members |", "| --- | --- |", "| Captain | 3 |", "| Sailor | 40 |", ""].join("\n"));
+    assert.deepStrictEqual(ranks.map((r) => [r.rank, r.count]), [["Captain", 3], ["Sailor", 40]]);
+  });
+
   // guided editor helpers
   const { applySongs, applySummary, readSongs, readSummary } = Lorebook.editorHelpers;
   const editNote = ["---", "type: Location", "---", "# Town", "", "Body text.", ""].join("\n");
@@ -296,6 +322,28 @@ function makeApp(files) {
     assert.strictEqual(R.radioEmbedUrl({ kind: "track", id: "z" }), "https://open.spotify.com/embed/track/z");
     assert.strictEqual(R.radioHeight("track"), 152);
     assert.strictEqual(R.radioHeight("album"), 352);
+  });
+
+  // The PKCE challenge is async, so it is computed here and checked below.
+  const rfcChallenge = await R.radioPkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+  check("radio PKCE challenge matches the RFC 7636 example", () => {
+    assert.strictEqual(rfcChallenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    assert.ok(/^[A-Za-z0-9\-._~]{43,128}$/.test(R.radioPkceVerifier()));
+  });
+  check("radio Spotify app helpers: uri, play body window, context, api reason", () => {
+    assert.strictEqual(R.radioSpotifyUri({ kind: "track", id: "abc" }), "spotify:track:abc");
+    const q = Array.from({ length: 150 }, (_, i) => ({ kind: "track", id: "t" + i }));
+    const body = R.radioBuildPlayBody(q, 10, 100);
+    assert.strictEqual(body.uris.length, 100);
+    assert.strictEqual(body.uris[0], "spotify:track:t10");
+    assert.strictEqual(R.radioBuildPlayBody(q, 140, 100).uris.length, 10);
+    const mixed = [{ kind: "album", id: "al" }, { kind: "track", id: "x" }, { kind: "playlist", id: "p" }];
+    assert.deepStrictEqual(R.radioBuildPlayBody(mixed, 0, 100), { context_uri: "spotify:album:al" });
+    assert.deepStrictEqual(R.radioBuildPlayBody(mixed, 1, 100), { uris: ["spotify:track:x"] });
+    assert.strictEqual(R.radioBuildPlayBody([], 0, 100), null);
+    assert.strictEqual(R.radioParseApiReason({ error: { status: 404, reason: "NO_ACTIVE_DEVICE" } }), "NO_ACTIVE_DEVICE");
+    assert.strictEqual(R.radioParseApiReason(null), "");
+    assert.strictEqual(R.radioParseApiReason({ error: "x" }), "");
   });
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));

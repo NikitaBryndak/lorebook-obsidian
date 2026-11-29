@@ -46,6 +46,13 @@ const RELATION_PHRASES = {
   led_to: "led to",
   related_to: "is related to",
   other_relations: "is related to",
+  enemies: "is an enemy of",
+  deep_hatred: "deeply hates",
+  respect: "respects",
+  friends: "is friends with",
+  afraid_of: "is afraid of",
+  romantic: "is romantically involved with",
+  complicated: "has a complicated bond with",
 };
 
 // Short on purpose: it is the callout title, shown in a narrow column. The block is rebuilt from properties, so edit those, not this.
@@ -378,6 +385,13 @@ function azurTies(plugin) {
     led_to: "Followed from",
     related_to: "Related",
     other_relations: "Related",
+    enemies: "Enemy of",
+    deep_hatred: "Hated by",
+    respect: "Respected by",
+    friends: "Friends with",
+    afraid_of: "Feared by",
+    romantic: "Romantically tied to",
+    complicated: "Complicated with",
   };
 
   // Set by the toggle command. Default: shown.
@@ -1867,8 +1881,10 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
+  relations: true, mentions: true, timeline: true, factionChart: true,
   coverSync: true, imageFolder: "05 - Files",
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
+  radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
   entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: "03 - Atlas" },
   songCache: {},
   // Which `type` values count as entries (Record block, Ties panel, audit).
@@ -1943,6 +1959,10 @@ function azurMakeSettingTab(plugin) {
   ];
 
   const TOGGLES = [
+    { key: "factionChart", name: "Faction chart", desc: "A chain-of-command pyramid built from a faction's Ranks table." },
+    { key: "timeline", name: "In-world timeline", desc: "A chronological chart of every entry with a start date." },
+    { key: "mentions", name: "Mentions as you type", desc: "Offers a link when you type the name of an entry. Nothing changes until you accept." },
+    { key: "relations", name: "Relations wheel", desc: "A radial diagram of how an entry relates to the others. Open it from the command palette." },
     { key: "spotifyCards", name: "Spotify cards", desc: "Replaces embedded Spotify players with a light card. The player loads when you press Play." },
     { key: "foldProperties", name: "Fold Properties when a note opens" },
     { key: "foldTies", name: "Start the Ties panel folded" },
@@ -2170,7 +2190,29 @@ function azurMakeSettingTab(plugin) {
           })
         );
       new obsidian.Setting(containerEl)
-        .setName("Spotify login")
+        .setName("Spotify app (full tracks)")
+        .setDesc("Obsidian cannot play full Spotify tracks itself, so the radio can control your Spotify app instead. This needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add this redirect address to it: obsidian://lorebook-spotify , then paste its Client ID here and press Connect.")
+        .addText((text) =>
+          text
+            .setPlaceholder("Client ID")
+            .setValue(plugin.settings.spotifyClientId || "")
+            .onChange(async (value) => {
+              plugin.settings.spotifyClientId = value.trim();
+              await plugin.saveSettings();
+            })
+        )
+        .addButton((b) =>
+          b.setButtonText(plugin.spotifyConnected && plugin.spotifyConnected() ? "Disconnect" : "Connect").setCta().onClick(async () => {
+            if (plugin.spotifyConnected && plugin.spotifyConnected()) {
+              if (plugin.disconnectSpotify) plugin.disconnectSpotify();
+            } else if (plugin.connectSpotify) {
+              await plugin.connectSpotify();
+            }
+            this.display();
+          })
+        );
+      new obsidian.Setting(containerEl)
+        .setName("Spotify login (Preview only)")
         .setDesc("Sign in to Spotify in the radio panel. The login is kept in the player's own storage. Full tracks also need an Obsidian build with audio decryption support; without it Spotify plays previews.")
         .addButton((b) =>
           b.setButtonText("Log in").onClick(async () => {
@@ -3696,6 +3738,61 @@ function azurSetSpotifyViewHeight(view, height) {
   else view.setAttribute("height", String(height));
 }
 
+// ---------- Spotify app engine: pure helpers ----------
+
+const RADIO_APP_REDIRECT = "obsidian://lorebook-spotify";
+const RADIO_APP_SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+const RADIO_APP_WINDOW = 100;
+
+/** Random PKCE code verifier, 64 characters from the unreserved set. */
+function radioPkceVerifier() {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  const bytes = new Uint8Array(64);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += chars[bytes[i] % chars.length];
+  return out;
+}
+
+/** base64url(SHA-256(verifier)), as the PKCE S256 method asks. */
+async function radioPkceChallenge(verifier) {
+  const data = new TextEncoder().encode(verifier);
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", data));
+  let bin = "";
+  for (let i = 0; i < digest.length; i++) bin += String.fromCharCode(digest[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** The Spotify URI of a song: spotify:track:ID and so on. */
+function radioSpotifyUri(song) {
+  return "spotify:" + song.kind + ":" + song.id;
+}
+
+/**
+ * The body of PUT /me/player/play for a queue. Tracks and episodes go out as a
+ * window of up to `max` uris starting at `index`. Albums, playlists, shows and
+ * artists play on their own as a context.
+ */
+function radioBuildPlayBody(queue, index, max) {
+  const cur = queue[index];
+  if (!cur) return null;
+  if (cur.kind !== "track" && cur.kind !== "episode") return { context_uri: radioSpotifyUri(cur) };
+  const uris = [];
+  for (let i = index; i < queue.length && uris.length < (max || RADIO_APP_WINDOW); i++) {
+    const s = queue[i];
+    if (s.kind === "track" || s.kind === "episode") uris.push(radioSpotifyUri(s));
+  }
+  return { uris };
+}
+
+/** The `reason` of a Spotify API error body, e.g. NO_ACTIVE_DEVICE or PREMIUM_REQUIRED. */
+function radioParseApiReason(json) {
+  if (!json || typeof json !== "object") return "";
+  const err = json.error;
+  if (err && typeof err === "object" && typeof err.reason === "string") return err.reason;
+  return "";
+}
+
 function azurRadio(plugin) {
   const obsidian = require("obsidian");
   const app = plugin.app;
@@ -3730,7 +3827,11 @@ function azurRadio(plugin) {
     webview: false,
     els: {},
     statusEl: null,
-    timers: { save: null, render: null, note: null, index: null },
+    timers: { save: null, render: null, note: null, index: null, poll: null, tick: null },
+    appSeq: 0, // newest play request of the Spotify app engine
+    appStart: 0, // queue index where the window sent to Spotify starts
+    appLoaded: false, // the Spotify app holds our queue
+    pkce: "",
     pending: new Set(),
     thumbs: new Map(), // public url -> data url
     metaSeen: new Set(),
@@ -4189,7 +4290,19 @@ function azurRadio(plugin) {
 
   function loadCurrent(autoplay) {
     const song = state.current;
-    if (!song || !state.view) return;
+    if (!song) return;
+    if (appMode()) {
+      // The Spotify app plays it; this panel is the remote control.
+      state.position = 0;
+      state.duration = 0;
+      if (autoplay) state.playing = true;
+      wantMeta(song, true);
+      renderAll();
+      appPlayCurrent(!!autoplay).catch((e) => fail("play failed", e));
+      if (!autoplay) appPollSoon(600);
+      return;
+    }
+    if (!state.view) return;
     state.autoplay = !!autoplay;
     state.playing = false;
     state.position = 0;
@@ -4291,6 +4404,10 @@ function azurRadio(plugin) {
       await startStation(true);
       return;
     }
+    if (appMode()) {
+      await appToggle();
+      return;
+    }
     if (!state.webview || state.login) return;
     const ok = await execView("!!(window.__azurRadioToggle && window.__azurRadioToggle())");
     if (ok !== true) {
@@ -4302,6 +4419,10 @@ function azurRadio(plugin) {
   // user is signed in, on to the player. The login lives in the view's own cookie
   // jar. Full tracks also need Widevine support in the Obsidian build.
   async function radioLogin() {
+    if (appMode()) {
+      new obsidian.Notice("Radio: the Spotify app is already connected, so no login is needed here.");
+      return;
+    }
     if (!state.open) await setOpen(true, false, false);
     if (!state.view) return;
     if (!state.webview) {
@@ -4324,6 +4445,371 @@ function azurRadio(plugin) {
     new obsidian.Notice("Sign in to Spotify in the radio panel. It hides again once the player loads.");
   }
   plugin.radioLogin = radioLogin;
+
+  // ---------- Spotify app engine ----------
+  // Controls the user's own Spotify app through the Spotify Web API. Obsidian has
+  // no Widevine, so full tracks cannot play in the Preview engine; here the sound
+  // comes from the Spotify app, and this panel is only the remote control.
+  // Needs Spotify Premium (the API refuses playback control otherwise).
+
+  function appSettings() {
+    return plugin.settings;
+  }
+
+  function spotifyConnected() {
+    const a = appSettings().spotifyAuth;
+    return !!(a && a.refresh);
+  }
+
+  function appMode() {
+    return appSettings().radioEngine !== "preview" && spotifyConnected();
+  }
+
+  function openExternal(url) {
+    try {
+      const electron = window.require && window.require("electron");
+      if (electron && electron.shell) {
+        electron.shell.openExternal(url);
+        return;
+      }
+    } catch (e) {
+      // fall through
+    }
+    window.open(url);
+  }
+
+  async function tokenRequest(params) {
+    const res = await obsidian.requestUrl({
+      url: "https://accounts.spotify.com/api/token",
+      method: "POST",
+      contentType: "application/x-www-form-urlencoded",
+      body: new URLSearchParams(params).toString(),
+      throw: false,
+    });
+    return { status: res.status, json: res.json };
+  }
+
+  function storeTokens(json, keepRefresh) {
+    const prev = appSettings().spotifyAuth || {};
+    appSettings().spotifyAuth = {
+      access: json.access_token,
+      refresh: json.refresh_token || keepRefresh || prev.refresh || "",
+      expires: Date.now() + (Number(json.expires_in) || 3600) * 1000,
+    };
+    saveSoon();
+  }
+
+  async function ensureToken() {
+    const a = appSettings().spotifyAuth;
+    if (!a || !a.refresh) return "";
+    if (a.access && a.expires - Date.now() > 60000) return a.access;
+    const r = await tokenRequest({
+      grant_type: "refresh_token",
+      refresh_token: a.refresh,
+      client_id: appSettings().spotifyClientId || "",
+    });
+    if (r.status !== 200 || !r.json || !r.json.access_token) {
+      if (r.status === 400 || r.status === 401) {
+        appSettings().spotifyAuth = null;
+        saveSoon();
+        new obsidian.Notice("Radio: the Spotify connection ended. Connect again in the plugin settings.");
+        rebuildForEngine();
+      }
+      return "";
+    }
+    storeTokens(r.json, a.refresh);
+    return appSettings().spotifyAuth.access;
+  }
+
+  // One API call with the bearer token. Refreshes once on 401 and waits once on 429.
+  async function spotifyApi(method, path, opts) {
+    const o = opts || {};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await ensureToken();
+      if (!token) return { status: 0, json: null };
+      let url = "https://api.spotify.com/v1" + path;
+      if (o.query) url += "?" + new URLSearchParams(o.query).toString();
+      const req = { url, method, headers: { Authorization: "Bearer " + token }, throw: false };
+      if (o.body !== undefined) {
+        req.contentType = "application/json";
+        req.body = JSON.stringify(o.body);
+      }
+      const res = await obsidian.requestUrl(req);
+      if (res.status === 401 && attempt === 0) {
+        const a = appSettings().spotifyAuth;
+        if (a) a.expires = 0;
+        continue;
+      }
+      if (res.status === 429 && attempt === 0) {
+        const wait = Math.min(5, Number(res.headers && res.headers["retry-after"]) || 1);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        continue;
+      }
+      let json = null;
+      try {
+        json = res.text ? res.json : null;
+      } catch (e) {
+        json = null;
+      }
+      return { status: res.status, json };
+    }
+    return { status: 0, json: null };
+  }
+
+  async function connectSpotify() {
+    const clientId = (appSettings().spotifyClientId || "").trim();
+    if (!clientId) {
+      new obsidian.Notice("Radio: paste your Spotify Client ID in the plugin settings first.");
+      return;
+    }
+    const verifier = radioPkceVerifier();
+    try {
+      window.localStorage.setItem("azur-spotify-verifier", verifier);
+    } catch (e) {
+      // memory only
+    }
+    state.pkce = verifier;
+    const challenge = await radioPkceChallenge(verifier);
+    const url = "https://accounts.spotify.com/authorize?" + new URLSearchParams({
+      client_id: clientId,
+      response_type: "code",
+      redirect_uri: RADIO_APP_REDIRECT,
+      code_challenge_method: "S256",
+      code_challenge: challenge,
+      scope: RADIO_APP_SCOPES,
+    }).toString();
+    openExternal(url);
+    new obsidian.Notice("Radio: approve access in your browser. Obsidian will take you back.");
+  }
+
+  async function onSpotifyRedirect(params) {
+    let verifier = state.pkce;
+    if (!verifier) {
+      try {
+        verifier = window.localStorage.getItem("azur-spotify-verifier") || "";
+      } catch (e) {
+        verifier = "";
+      }
+    }
+    if (!params || !params.code || !verifier) {
+      new obsidian.Notice("Radio: Spotify did not return a code. Try Connect again.");
+      return;
+    }
+    const r = await tokenRequest({
+      grant_type: "authorization_code",
+      code: params.code,
+      redirect_uri: RADIO_APP_REDIRECT,
+      client_id: (appSettings().spotifyClientId || "").trim(),
+      code_verifier: verifier,
+    });
+    if (r.status !== 200 || !r.json || !r.json.access_token) {
+      new obsidian.Notice("Radio: Spotify refused the connection. Check the Client ID and the redirect address.");
+      return;
+    }
+    storeTokens(r.json, "");
+    state.pkce = "";
+    try {
+      window.localStorage.removeItem("azur-spotify-verifier");
+    } catch (e) {
+      // ignore
+    }
+    appSettings().radioEngine = "app";
+    saveSoon();
+    new obsidian.Notice("Radio: Spotify connected.");
+    rebuildForEngine();
+  }
+
+  function disconnectSpotify() {
+    appSettings().spotifyAuth = null;
+    appSettings().radioEngine = "preview";
+    saveSoon();
+    appPollStop();
+    new obsidian.Notice("Radio: Spotify disconnected.");
+    rebuildForEngine();
+  }
+
+  plugin.connectSpotify = connectSpotify;
+  plugin.disconnectSpotify = disconnectSpotify;
+  plugin.spotifyConnected = spotifyConnected;
+  try {
+    plugin.registerObsidianProtocolHandler("lorebook-spotify", safe(onSpotifyRedirect, "spotify redirect failed"));
+  } catch (e) {
+    fail("could not register the Spotify redirect handler", e);
+  }
+
+  // Switch engines: rebuild the dock so the webview exists only in Preview.
+  function rebuildForEngine() {
+    if (state.disposed) return;
+    appPollStop();
+    const wasOpen = state.open;
+    if (state.dock) destroyDock();
+    if (wasOpen) {
+      buildDock();
+      renderAll();
+      if (appMode()) appPollStart();
+      else if (state.current) loadCurrent(false);
+    }
+  }
+
+  async function setEngine(engine) {
+    if (engine === "app" && !spotifyConnected()) {
+      new obsidian.Notice("Radio: connect Spotify in the plugin settings to use the Spotify app.");
+      return;
+    }
+    appSettings().radioEngine = engine;
+    saveSoon();
+    rebuildForEngine();
+  }
+
+  // ----- device handling and playback -----
+
+  async function findDevice() {
+    const r = await spotifyApi("GET", "/me/player/devices");
+    const list = r.json && Array.isArray(r.json.devices) ? r.json.devices : [];
+    const usable = list.filter((d) => !d.is_restricted);
+    return usable.find((d) => d.is_active) || usable.find((d) => d.type === "Computer") || usable[0] || null;
+  }
+
+  function handlePlayError(res) {
+    const reason = radioParseApiReason(res.json);
+    if (res.status === 403 && reason === "PREMIUM_REQUIRED") {
+      new obsidian.Notice("Radio: Spotify Premium is needed to control playback. Using Preview instead.");
+      appSettings().radioEngine = "preview";
+      saveSoon();
+      rebuildForEngine();
+      return true;
+    }
+    return false;
+  }
+
+  // Sends the queue (from the current song) to the Spotify app.
+  async function appPlayCurrent(autoplay) {
+    const seq = ++state.appSeq;
+    const body = radioBuildPlayBody(state.queue, state.pos, RADIO_APP_WINDOW);
+    if (!body) return;
+    state.appStart = state.pos;
+    if (autoplay === false) {
+      // Not asked to start sound: only make sure the queue is ready on the next play.
+      state.appLoaded = false;
+      return;
+    }
+    let res = await spotifyApi("PUT", "/me/player/play", { body });
+    if (seq !== state.appSeq) return;
+    if (res.status === 404 && radioParseApiReason(res.json) === "NO_ACTIVE_DEVICE") {
+      const dev = await findDevice();
+      if (!dev) {
+        new obsidian.Notice("Radio: open the Spotify app on this computer once, then press play again.");
+        return;
+      }
+      await spotifyApi("PUT", "/me/player", { body: { device_ids: [dev.id], play: false } });
+      res = await spotifyApi("PUT", "/me/player/play", { query: { device_id: dev.id }, body });
+      if (seq !== state.appSeq) return;
+    }
+    if (res.status >= 400) {
+      if (!handlePlayError(res)) new obsidian.Notice("Radio: Spotify could not start playback (" + res.status + ").");
+      return;
+    }
+    state.appLoaded = true;
+    state.playing = true;
+    renderPlayState();
+    renderStatus();
+    // The queue is already shuffled here, so Spotify must not shuffle again, and
+    // repeat keeps the window looping.
+    await spotifyApi("PUT", "/me/player/shuffle", { query: { state: "false" } });
+    await spotifyApi("PUT", "/me/player/repeat", { query: { state: "context" } });
+    appPollSoon(900);
+  }
+
+  async function appToggle() {
+    if (!state.current) {
+      await startStation(true);
+      return;
+    }
+    if (!state.appLoaded) {
+      await appPlayCurrent(true);
+      return;
+    }
+    const wasPlaying = state.playing;
+    state.playing = !wasPlaying;
+    renderPlayState();
+    renderStatus();
+    const res = await spotifyApi("PUT", wasPlaying ? "/me/player/pause" : "/me/player/play");
+    if (res.status >= 400 && !handlePlayError(res)) {
+      state.playing = wasPlaying;
+      renderPlayState();
+      renderStatus();
+    }
+    appPollSoon(700);
+  }
+
+  // ----- state polling: chained timeouts, only while the dock is open -----
+
+  function appPollStop() {
+    if (state.timers.poll) clearTimeout(state.timers.poll);
+    state.timers.poll = null;
+    if (state.timers.tick) clearTimeout(state.timers.tick);
+    state.timers.tick = null;
+  }
+
+  function appPollStart() {
+    appPollSoon(800);
+  }
+
+  function appPollSoon(ms) {
+    if (state.disposed || !state.open || !appMode()) return;
+    if (state.timers.poll) clearTimeout(state.timers.poll);
+    state.timers.poll = setTimeout(safe(appPoll, "poll failed"), ms);
+  }
+
+  function appTick() {
+    state.timers.tick = null;
+    if (state.disposed || !state.open || !state.playing || !appMode()) return;
+    if (state.dock && state.dock.dataset.state !== "mini") {
+      state.position += 1;
+      renderProgress();
+    }
+    state.timers.tick = setTimeout(appTick, 1000);
+  }
+
+  async function appPoll() {
+    state.timers.poll = null;
+    if (state.disposed || !state.open || !appMode()) return;
+    const res = await spotifyApi("GET", "/me/player");
+    if (state.disposed || !state.open || !appMode()) return;
+    const data = res.status === 200 ? res.json : null;
+    if (data && data.item) {
+      const id = data.item.id;
+      let j = state.queue.findIndex((s, i) => s.id === id && i >= Math.max(0, state.pos - 1));
+      if (j < 0) j = state.queue.findIndex((s) => s.id === id);
+      if (j >= 0 && j !== state.pos) {
+        state.pos = j;
+        state.current = state.queue[j];
+        wantMeta(state.current, true);
+        renderAll();
+        // a long queue is sent in windows: send the next one before this one runs out
+        if (state.pos - state.appStart >= RADIO_APP_WINDOW - 10) appPlayCurrent(true).catch((e) => fail("window failed", e));
+      }
+      state.duration = (Number(data.item.duration_ms) || 0) / 1000;
+      state.position = (Number(data.progress_ms) || 0) / 1000;
+      state.playing = !!data.is_playing;
+      state.appLoaded = true;
+      renderPlayState();
+      renderProgress();
+      renderStatus();
+      if (state.playing && !state.timers.tick) state.timers.tick = setTimeout(appTick, 1000);
+    } else if (data === null && res.status === 204) {
+      state.playing = false;
+      renderPlayState();
+      renderStatus();
+    }
+    appPollSoon(state.playing ? 4000 : 12000);
+  }
+
+  function openInSpotify() {
+    const song = state.current;
+    if (!song) return;
+    openExternal(radioSpotifyUri(song));
+  }
 
   // ---------- DOM helpers ----------
 
@@ -4391,14 +4877,23 @@ function azurRadio(plugin) {
     dock.setAttribute("aria-label", "Radio");
     dock.dataset.state = state.mini ? "mini" : "full";
 
-    // The player view. Created first so we know whether we are on desktop.
-    const view = azurSpotifyView("about:blank", 1);
-    view.classList.add("azur-radio-view");
-    view.setAttribute("title", "Spotify player");
-    state.view = view;
-    state.webview = !!view.dataset.azurWebview;
+    // The player view exists only in the Preview engine. In Spotify app mode
+    // there is no web page at all, which saves a whole browser process.
+    const appModeNow = appMode();
+    dock.dataset.engine = appModeNow ? "app" : "preview";
+    let view = null;
+    if (appModeNow) {
+      state.view = null;
+      state.webview = false;
+    } else {
+      view = azurSpotifyView("about:blank", 1);
+      view.classList.add("azur-radio-view");
+      view.setAttribute("title", "Spotify player");
+      state.view = view;
+      state.webview = !!view.dataset.azurWebview;
+      if (!state.webview) dock.classList.add("is-embed");
+    }
     state.ready = false;
-    if (!state.webview) dock.classList.add("is-embed");
 
     // Mini strip.
     const mini = h("div", "azur-radio-mini");
@@ -4463,10 +4958,12 @@ function azurRadio(plugin) {
       state.showPlayer = !state.showPlayer;
       applyViewMode();
       renderButtons();
-    }, "azur-radio-engine");
-    els.login = makeBtn("log-in", "Log in to Spotify", radioLogin, "azur-radio-engine");
+    }, "azur-radio-engine azur-radio-preview-only");
+    els.login = makeBtn("log-in", "Log in to Spotify", radioLogin, "azur-radio-engine azur-radio-preview-only");
+    els.external = makeBtn("external-link", "Open this song in the Spotify app", safe(openInSpotify, "open in spotify failed"));
+    els.engine = makeBtn("headphones", "Engine", safe(() => setEngine(appMode() ? "preview" : "app"), "engine switch failed"));
     els.close = makeBtn("x", "Close radio", () => setOpen(false, true, false));
-    right.append(els.shuffle, els.eye, els.login, els.close);
+    right.append(els.shuffle, els.external, els.engine, els.eye, els.login, els.close);
     transport.append(left, right);
 
     const up = h("div", "azur-radio-upnext");
@@ -4487,12 +4984,13 @@ function azurRadio(plugin) {
     up.append(els.disclose, els.list);
 
     full.append(head, now, progress, transport, up);
-    dock.append(mini, full, view);
+    dock.append(mini, full);
+    if (view) dock.append(view);
 
     if (state.webview) {
       view.addEventListener("dom-ready", safe(onDomReady, "dom-ready failed"));
       view.addEventListener("console-message", safe(onConsole, "console message failed"));
-    } else {
+    } else if (!appModeNow) {
       // Mobile fallback: iframe only, shown visibly, no remote control.
       state.mini = false;
       dock.dataset.state = "full";
@@ -4504,6 +5002,7 @@ function azurRadio(plugin) {
   }
 
   function destroyDock() {
+    appPollStop();
     if (state.dock) state.dock.remove();
     state.dock = null;
     state.view = null;
@@ -4515,7 +5014,7 @@ function azurRadio(plugin) {
   }
 
   function setMini(mini) {
-    if (!state.dock || !state.webview) return;
+    if (!state.dock || (!state.webview && state.dock.dataset.engine !== "app")) return;
     state.mini = !!mini;
     state.dock.dataset.state = state.mini ? "mini" : "full";
     plugin.settings.radioMini = state.mini;
@@ -4641,6 +5140,10 @@ function azurRadio(plugin) {
     els.shuffle.setAttribute("aria-pressed", String(state.shuffle));
     els.eye.setAttribute("aria-pressed", String(state.showPlayer));
     els.login.setAttribute("aria-pressed", String(state.login));
+    const viaApp = appMode();
+    setIconOnce(els.engine, viaApp ? "monitor-speaker" : "headphones");
+    setLabel(els.engine, viaApp ? "Playing through the Spotify app. Switch to Preview" : "Preview only. Switch to the Spotify app");
+    els.engine.setAttribute("aria-pressed", String(viaApp));
     setLabel(els.login, state.login ? "Cancel Spotify login" : "Log in to Spotify");
     state.dock.classList.toggle("is-login", state.login);
   }
@@ -4752,6 +5255,7 @@ function azurRadio(plugin) {
       buildDock();
       renderAll();
       if (persist) persistOpen(true);
+      if (appMode()) appPollSoon(1200);
       await begin(!!autoplay);
     } else if (!state.open && was) {
       state.bseq++;
@@ -4835,6 +5339,21 @@ function azurRadio(plugin) {
     }),
   });
   plugin.addCommand({
+    id: "radio-connect",
+    name: "Connect Spotify (radio)",
+    callback: safe(() => connectSpotify()),
+  });
+  plugin.addCommand({
+    id: "radio-disconnect",
+    name: "Disconnect Spotify (radio)",
+    callback: safe(() => disconnectSpotify()),
+  });
+  plugin.addCommand({
+    id: "radio-open-in-spotify",
+    name: "Radio: open this song in the Spotify app",
+    callback: safe(() => openInSpotify()),
+  });
+  plugin.addCommand({
     id: "radio-login",
     name: "Log in to Spotify (radio)",
     callback: safe(() => radioLogin()),
@@ -4871,6 +5390,1963 @@ function azurRadio(plugin) {
     if (plugin.radioLogin === radioLogin) delete plugin.radioLogin;
   });
 }
+
+const azurRelations = (function () {
+"use strict";
+// Lorebook relations wheel: radial diagram of how one entry relates to the others.
+// Pure logic lives at the top (testable in node); the Obsidian view is built lazily.
+
+const VIEW_TYPE = "azur-relations";
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const radioKinds = [
+  { id: "enemies", label: "Enemies" },
+  { id: "deep_hatred", label: "Deep hatred" },
+  { id: "respect", label: "Respect" },
+  { id: "family", label: "Family" },
+  { id: "friends", label: "Friends" },
+  { id: "afraid_of", label: "Afraid of" },
+  { id: "romantic", label: "Romantic" },
+  { id: "complicated", label: "Complicated" },
+];
+const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
+
+// Single place where relation property keys map to a colour kind.
+const KIND_MAP = {
+  allies: "friends", friends: "friends",
+  rivals: "enemies", enemies: "enemies",
+  deep_hatred: "deep_hatred",
+  family: "family",
+  mentors: "respect", subordinates: "respect", respect: "respect",
+  parent_factions: "respect", members: "respect",
+  afraid_of: "afraid_of",
+  romantic: "romantic",
+  creators: "complicated", counterparts: "complicated", complicated: "complicated",
+};
+// When A lists B under key K, the arrow B->A (if B does not list A) gets this kind.
+const INVERSE_KIND = {
+  mentors: "respect", subordinates: "respect", respect: "respect",
+  creators: "complicated", complicated: "complicated",
+};
+// Tooltip phrases: "<source> <phrase> <target>".
+const PHRASE = {
+  allies: "is allied with", friends: "is friends with", rivals: "rivals", enemies: "is the enemy of",
+  deep_hatred: "deeply hates", family: "is family of", mentors: "is mentored by", subordinates: "commands",
+  respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
+  romantic: "is romantically tied to", creators: "was created by", counterparts: "is the counterpart of",
+  complicated: "has a complicated bond with",
+};
+const INV_PHRASE = {
+  mentors: "mentors", subordinates: "serves", respect: "is respected by",
+  creators: "created", complicated: "has a complicated bond with",
+};
+
+function relationKind(key) {
+  return Object.prototype.hasOwnProperty.call(KIND_MAP, key) ? KIND_MAP[key] : null;
+}
+
+function flatten(v, out) {
+  if (v == null) return out;
+  if (Array.isArray(v)) v.forEach((x) => flatten(x, out));
+  else if (typeof v === "string" || typeof v === "number") out.push(String(v));
+  return out;
+}
+
+// "[[Folder/Name#Head|Alias]]" -> "Name"
+function linkName(s) {
+  let t = String(s == null ? "" : s).trim();
+  const m = t.match(/\[\[([^\]]*)\]\]/);
+  if (m) t = m[1];
+  t = t.split("|")[0].split("#")[0].trim();
+  const i = t.lastIndexOf("/");
+  if (i >= 0) t = t.slice(i + 1);
+  return t.replace(/\.md$/i, "").trim();
+}
+
+function makeResolver(entries) {
+  const byName = new Map();
+  const byAlias = new Map();
+  for (const e of entries) {
+    const n = String(e.name || "").toLowerCase();
+    if (n && !byName.has(n)) byName.set(n, e);
+    const fm = e.fm || {};
+    for (const a of flatten(fm.aliases != null ? fm.aliases : fm.alias, [])) {
+      const k = a.trim().toLowerCase();
+      if (k && !byAlias.has(k)) byAlias.set(k, e);
+    }
+  }
+  return (raw) => {
+    const n = linkName(raw).toLowerCase();
+    return n ? byName.get(n) || byAlias.get(n) || null : null;
+  };
+}
+
+function firstSentence(text, maxChars) {
+  let t = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  const m = t.match(/^.*?[.!?](?=\s|$)/);
+  if (m) t = m[0];
+  const max = maxChars > 0 ? maxChars : 140;
+  if (t.length > max) {
+    let cut = t.slice(0, max - 1);
+    const sp = cut.lastIndexOf(" ");
+    if (sp > max * 0.5) cut = cut.slice(0, sp);
+    t = cut.replace(/[\s,;:.]+$/, "") + "…";
+  }
+  return t;
+}
+
+function cleanMd(t) {
+  return String(t)
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`]+/g, "").replace(/\s+/g, " ").trim();
+}
+
+// Body of the first "> [!summary]" callout (or its title when the body is empty).
+function extractSummary(content) {
+  const lines = String(content || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*>\s*\[!summary\][+-]?\s*(.*)$/i);
+    if (!m) continue;
+    const body = [];
+    for (let j = i + 1; j < lines.length && /^\s*>/.test(lines[j]); j++) body.push(lines[j].replace(/^\s*>\s?/, ""));
+    return cleanMd(body.join(" ").trim() || m[1]);
+  }
+  return "";
+}
+
+function wrapText(text, maxChars, maxLines) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    if (cur && (cur + " " + w).length > maxChars) { lines.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = kept[maxLines - 1].replace(/[\s,;:.]+$/, "").slice(0, Math.max(1, maxChars - 1)) + "…";
+    return kept;
+  }
+  return lines;
+}
+
+function layoutRing(count, cx, cy, r, ry) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const angle = -Math.PI / 2 + (2 * Math.PI * i) / count; // top, then clockwise on screen
+    out.push({ i, angle, x: cx + r * Math.cos(angle), y: cy + (ry || r) * Math.sin(angle) });
+  }
+  return out;
+}
+
+function buildWheel(centerPath, entries, opts) {
+  opts = opts || {};
+  const max = opts.max > 0 ? opts.max : 24;
+  const list = entries || [];
+  const center = list.find((e) => e.path === centerPath);
+  if (!center) return { center: null, nodes: [], bubbles: [] };
+  const resolve = makeResolver(list);
+  const byPath = new Map(list.map((e) => [e.path, e]));
+  const edges = new Map();
+  for (const e of list) {
+    for (const key of Object.keys(KIND_MAP)) {
+      const raw = e.fm && e.fm[key];
+      if (raw == null) continue;
+      for (const item of flatten(raw, [])) {
+        const t = resolve(item);
+        if (!t || t.path === e.path) continue;
+        const k = e.path + "\u0000" + t.path;
+        if (!edges.has(k)) edges.set(k, { key, kind: KIND_MAP[key] });
+      }
+    }
+  }
+  const nodes = [];
+  for (const o of list) {
+    if (o.path === center.path) continue;
+    if (opts.category && o.category !== opts.category) continue;
+    const eo = edges.get(center.path + "\u0000" + o.path);
+    const ei = edges.get(o.path + "\u0000" + center.path);
+    const n = {
+      path: o.path, name: o.name, category: o.category || "", out: null, in: null,
+      outKey: null, inKey: null, outInferred: false, inInferred: false, strength: (eo ? 1 : 0) + (ei ? 1 : 0),
+    };
+    if (eo) { n.out = eo.kind; n.outKey = eo.key; }
+    else if (ei && INVERSE_KIND[ei.key]) { n.out = INVERSE_KIND[ei.key]; n.outKey = ei.key; n.outInferred = true; }
+    if (ei) { n.in = ei.kind; n.inKey = ei.key; }
+    else if (eo && INVERSE_KIND[eo.key]) { n.in = INVERSE_KIND[eo.key]; n.inKey = eo.key; n.inInferred = true; }
+    if (!n.out && !n.in && !opts.showAll) continue;
+    nodes.push(n);
+  }
+  nodes.sort((a, b) => b.strength - a.strength || String(a.name).localeCompare(String(b.name)));
+  nodes.length = Math.min(nodes.length, max);
+  const cand = [];
+  for (const n of nodes) {
+    const e = byPath.get(n.path);
+    const kind = n.out || n.in;
+    if (!e || !kind) continue;
+    const quote = String(e.quote || "").trim();
+    const text = quote || firstSentence(e.summary, 110);
+    if (text) cand.push({ path: n.path, name: n.name, kind, text, q: quote ? 0 : 1 });
+  }
+  cand.sort((a, b) => a.q - b.q);
+  const bubbles = cand.slice(0, 3).map(({ path, name, kind, text }) => ({ path, name, kind, text }));
+  return { center: { path: center.path, name: center.name, category: center.category || "" }, nodes, bubbles };
+}
+
+// Tooltip lines naming both directions.
+function describeEdges(centerName, node) {
+  const lines = [];
+  if (node.out) lines.push(`${centerName} ${(node.outInferred ? INV_PHRASE : PHRASE)[node.outKey]} ${node.name}`);
+  if (node.in) lines.push(`${node.name} ${(node.inInferred ? INV_PHRASE : PHRASE)[node.inKey]} ${centerName}`);
+  return lines;
+}
+
+// ---------------------------------------------------------------- view side
+
+const summaryCache = new Map(); // path -> {mtime, text}
+
+function svgEl(tag, attrs, parent, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, String(attrs[k]));
+  if (text != null) n.textContent = text;
+  if (parent) parent.appendChild(n);
+  return n;
+}
+const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
+const logErr = (msg, e) => console.error("Lorebook Relations: " + msg, e);
+
+function entryCategory(fm) {
+  const c = flatten(fm.category, [])[0];
+  return c ? String(c) : "";
+}
+function isEntryFm(fm) { return !!fm && /^(encyclopedia|location)$/i.test(String(fm.type || "")); }
+function excludedPrefixes(plugin) {
+  const ex = plugin.settings && plugin.settings.excludedFolders;
+  return Array.isArray(ex) ? ex.filter(Boolean).map((p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "") + "/") : [];
+}
+function isExcluded(plugin, path) { return excludedPrefixes(plugin).some((p) => path.startsWith(p)); }
+
+function makeViewClass() {
+  const obsidian = require("obsidian");
+  return class RelationsView extends obsidian.ItemView {
+    constructor(leaf, plugin) {
+      super(leaf);
+      this.plugin = plugin;
+      this.centerPath = null;
+      this.history = [];
+      this.showAll = false;
+      this.category = "";
+      this.timers = {};
+      this.involved = new Set();
+      this.ignorePath = null;
+      this.token = 0;
+      this.catKey = null;
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Relations"; }
+    getIcon() { return "network"; }
+
+    later(name, ms, fn) {
+      clearTimeout(this.timers[name]);
+      this.timers[name] = setTimeout(() => {
+        try { const r = fn(); if (r && r.catch) r.catch((e) => logErr("task failed", e)); } catch (e) { logErr("task failed", e); }
+      }, ms);
+    }
+
+    async onOpen() {
+      try {
+        const root = this.contentEl;
+        root.empty();
+        root.addClass("azur-relations-root");
+        this.buildToolbar(root);
+        this.boardEl = root.createDiv({ cls: "azur-relations-board" });
+        const ws = this.app.workspace;
+        this.registerEvent(ws.on("active-leaf-change", (leaf) => {
+          const v = leaf && leaf.view;
+          if (v === this) return;
+          if (v instanceof obsidian.MarkdownView && v.file) this.queueFollow(v.file);
+        }));
+        this.registerEvent(ws.on("file-open", (file) => {
+          if (file && ws.getActiveViewOfType(obsidian.ItemView) !== this) this.queueFollow(file);
+        }));
+        this.registerEvent(this.app.metadataCache.on("changed", (file) => {
+          if (this.involved.has(file.path)) this.later("render", 500, () => this.render());
+        }));
+        const f = ws.getActiveFile();
+        if (f && !this.centerPath && this.isEntry(f)) this.centerPath = f.path;
+        await this.render();
+      } catch (e) { logErr("open failed", e); }
+    }
+    async onClose() {
+      for (const k in this.timers) clearTimeout(this.timers[k]);
+      this.token++;
+    }
+
+    isEntry(file) {
+      if (!file || file.extension !== "md" || isExcluded(this.plugin, file.path)) return false;
+      const c = this.app.metadataCache.getFileCache(file);
+      return isEntryFm(c && c.frontmatter);
+    }
+    queueFollow(file) {
+      this.later("follow", 300, () => {
+        if (!file || this.ignorePath === file.path) { this.ignorePath = null; return; }
+        if (this.isEntry(file) && file.path !== this.centerPath) return this.goTo(file.path);
+      });
+    }
+    goTo(path) {
+      if (this.centerPath && this.centerPath !== path) {
+        this.history.push(this.centerPath);
+        if (this.history.length > 20) this.history.shift();
+      }
+      this.centerPath = path;
+      return this.render();
+    }
+    setCenter(path) { return this.goTo(path); }
+    back() {
+      const p = this.history.pop();
+      if (p) { this.centerPath = p; return this.render(); }
+    }
+
+    buildToolbar(root) {
+      const bar = root.createDiv({ cls: "azur-relations-toolbar" });
+      this.backBtn = bar.createEl("button", { text: "Back", cls: "azur-relations-btn" });
+      this.backBtn.addEventListener("click", () => this.back());
+      const lbl = bar.createEl("label", { cls: "azur-relations-toggle" });
+      const cb = lbl.createEl("input", { type: "checkbox" });
+      lbl.createSpan({ text: "Show everyone" });
+      cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
+      this.catSel = bar.createEl("select", { cls: "azur-relations-select" });
+      this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
+    }
+    refreshToolbar(entries) {
+      this.backBtn.disabled = !this.history.length;
+      const cats = [...new Set(entries.map((e) => e.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      const key = cats.join("\u0000");
+      if (key !== this.catKey) {
+        this.catKey = key;
+        this.catSel.empty();
+        this.catSel.createEl("option", { value: "", text: "All categories" });
+        for (const c of cats) this.catSel.createEl("option", { value: c, text: c });
+      }
+      this.catSel.value = cats.includes(this.category) ? this.category : "";
+      if (this.catSel.value !== this.category) this.category = "";
+    }
+
+    collectEntries() {
+      const out = [];
+      const ex = excludedPrefixes(this.plugin);
+      for (const f of this.app.vault.getMarkdownFiles()) {
+        if (ex.some((p) => f.path.startsWith(p))) continue;
+        const c = this.app.metadataCache.getFileCache(f);
+        const fm = c && c.frontmatter;
+        if (!isEntryFm(fm)) continue;
+        out.push({ path: f.path, name: f.basename, category: entryCategory(fm), type: String(fm.type), fm, summary: "", quote: fm.quote ? String(fm.quote) : "", file: f });
+      }
+      return out;
+    }
+    async loadSummaries(list) {
+      for (const e of list.slice(0, 30)) {
+        if (!e || !e.file) continue;
+        const mtime = e.file.stat ? e.file.stat.mtime : 0;
+        let hit = summaryCache.get(e.path);
+        if (!hit || hit.mtime !== mtime) {
+          let text = "";
+          try { text = extractSummary(await this.app.vault.cachedRead(e.file)); } catch (err) { logErr("read failed " + e.path, err); }
+          hit = { mtime, text };
+          summaryCache.set(e.path, hit);
+        }
+        e.summary = hit.text;
+      }
+    }
+
+    async render() {
+      const tok = ++this.token;
+      try {
+        const entries = this.collectEntries();
+        this.refreshToolbar(entries);
+        const byPath = new Map(entries.map((e) => [e.path, e]));
+        if (!this.centerPath || !byPath.has(this.centerPath)) {
+          this.involved = new Set();
+          this.boardEl.empty();
+          this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open an entry (an Encyclopedia or Location note) to see its relations." });
+          return;
+        }
+        const opts = { max: 24, showAll: this.showAll, category: this.category || null };
+        let wheel = buildWheel(this.centerPath, entries, opts);
+        await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));
+        if (tok !== this.token) return;
+        wheel = buildWheel(this.centerPath, entries, opts);
+        this.involved = new Set([wheel.center.path, ...wheel.nodes.map((n) => n.path)]);
+        this.draw(wheel, byPath);
+      } catch (e) { logErr("render failed", e); }
+    }
+
+    portrait(e) {
+      try {
+        const raw = e && e.fm && flatten(e.fm.cover_image, [])[0];
+        if (!raw) return null;
+        const name = String(raw).replace(/^!?\[\[|\]\]$/g, "").split("|")[0].trim();
+        const f = this.app.metadataCache.getFirstLinkpathDest(name, e.path);
+        return f ? this.app.vault.getResourcePath(f) : null;
+      } catch (err) { logErr("portrait failed", err); return null; }
+    }
+
+    medallion(parent, cx, cy, size, name, url, cls) {
+      const g = svgEl("g", { class: cls, transform: `translate(${cx} ${cy})` }, parent);
+      const h = size / 2;
+      svgEl("rect", { class: "azur-relations-frame-outer", x: -h - 5, y: -h - 5, width: size + 10, height: size + 10 }, g);
+      svgEl("rect", { class: "azur-relations-frame-inner", x: -h - 2, y: -h - 2, width: size + 4, height: size + 4 }, g);
+      if (url) {
+        const s = svgEl("svg", { x: -h, y: -h, width: size, height: size }, g);
+        svgEl("image", { href: url, width: size, height: size, preserveAspectRatio: "xMidYMid slice" }, s);
+      } else {
+        svgEl("rect", { class: "azur-relations-plain", x: -h, y: -h, width: size, height: size }, g);
+        svgEl("text", { class: "azur-relations-initial", x: 0, y: size * 0.18, "text-anchor": "middle", "font-size": Math.round(size * 0.5) }, g, (String(name).trim()[0] || "?").toUpperCase());
+      }
+      return g;
+    }
+
+    // Make a group focusable and clickable. Ctrl/Cmd/Shift re-centres, plain opens the note.
+    wire(g, path, label, allowRecentre) {
+      g.setAttribute("tabindex", "0");
+      g.setAttribute("role", "link");
+      g.setAttribute("aria-label", label);
+      const act = (re) => (re && allowRecentre ? this.goTo(path) : this.openNote(path));
+      g.addEventListener("click", (ev) => act(ev.ctrlKey || ev.metaKey));
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); act(ev.ctrlKey || ev.metaKey || ev.shiftKey); }
+      });
+      g.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        const m = new obsidian.Menu();
+        m.addItem((i) => i.setTitle("Open note").setIcon("file").onClick(() => this.openNote(path)));
+        if (allowRecentre) m.addItem((i) => i.setTitle("Re-centre").setIcon("network").onClick(() => this.goTo(path)));
+        m.showAtMouseEvent(ev);
+      });
+    }
+
+    async openNote(path) {
+      try {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (!(f instanceof obsidian.TFile)) return;
+        const ws = this.app.workspace;
+        this.ignorePath = path;
+        this.later("ign", 1000, () => { this.ignorePath = null; });
+        const leaf = ws.getLeavesOfType("markdown")[0] || ws.getLeaf("tab");
+        await leaf.openFile(f);
+        ws.revealLeaf(leaf);
+      } catch (e) { logErr("open note failed", e); }
+    }
+
+    draw(wheel, byPath) {
+      const W = 1000, H = 760, cx = 370, cy = 402, R = 270;
+      const c = wheel.center;
+      this.boardEl.empty();
+      const svg = svgEl("svg", { class: "azur-relations-svg", viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `Relations of ${c.name}` }, this.boardEl);
+      const defs = svgEl("defs", {}, svg);
+      for (const k of radioKinds) {
+        const mk = svgEl("marker", { id: `azur-relations-mk-${k.id}`, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: "userSpaceOnUse", orient: "auto" }, defs);
+        svgEl("path", { d: "M0,0 L10,5 L0,10 z", class: `azur-relations-arrowhead azur-relations-k-${k.id}` }, mk);
+      }
+      svgEl("rect", { class: "azur-relations-bg", x: 0, y: 0, width: W, height: H }, svg);
+      svgEl("rect", { class: "azur-relations-rule", x: 14, y: 14, width: W - 28, height: H - 28 }, svg);
+      svgEl("rect", { class: "azur-relations-rule", x: 22, y: 22, width: W - 44, height: H - 44 }, svg);
+      svgEl("text", { class: "azur-relations-title", x: W / 2, y: 68, "text-anchor": "middle" }, svg, clip(`Relations of ${c.name}`, 44));
+
+      // Wreath of hard-edged leaves behind the centre medallion.
+      for (let i = 0; i < 36; i++) {
+        const a = (2 * Math.PI * i) / 36;
+        svgEl("rect", { class: "azur-relations-leaf", x: -8, y: -2.5, width: 16, height: 5,
+          transform: `translate(${(cx + Math.cos(a) * 116).toFixed(1)} ${(cy + Math.sin(a) * 116).toFixed(1)}) rotate(${((a * 180) / Math.PI + 90 + (i % 2 ? 30 : -30)).toFixed(1)})` }, svg);
+      }
+
+      const pos = layoutRing(wheel.nodes.length, cx, cy, R);
+      const arrows = svgEl("g", { class: "azur-relations-arrows" }, svg);
+      const line = (a, b, kind) => svgEl("line", { class: `azur-relations-line azur-relations-k-${kind}`, x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1), "marker-end": `url(#azur-relations-mk-${kind})` }, arrows);
+      wheel.nodes.forEach((n, i) => {
+        const p = pos[i];
+        const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
+        const ux = dx / d, uy = dy / d, nx = -uy, ny = ux;
+        const s1 = 36 / Math.max(Math.abs(ux), Math.abs(uy)) + 3;
+        const off = n.out && n.in ? 4.5 : 0;
+        const a = { x: cx + ux * 128, y: cy + uy * 128 }, b = { x: p.x - ux * s1, y: p.y - uy * s1 };
+        if (n.out) line({ x: a.x + nx * off, y: a.y + ny * off }, { x: b.x + nx * off, y: b.y + ny * off }, n.out);
+        if (n.in) line({ x: b.x - nx * off, y: b.y - ny * off }, { x: a.x - nx * off, y: a.y - ny * off }, n.in);
+      });
+
+      wheel.nodes.forEach((n, i) => {
+        const g = this.medallion(svg, pos[i].x, pos[i].y, 62, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node");
+        const tip = describeEdges(c.name, n);
+        const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
+        svgEl("title", {}, g, title);
+        svgEl("text", { class: "azur-relations-label", x: 0, y: 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        this.wire(g, n.path, title.replace(/\n/g, ". "), true);
+      });
+
+      const cg = this.medallion(svg, cx, cy, 150, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center");
+      svgEl("title", {}, cg, `${c.name}\nClick opens the note`);
+      svgEl("rect", { class: "azur-relations-plate", x: -75, y: 46, width: 150, height: 26 }, cg);
+      svgEl("text", { class: "azur-relations-plate-text", x: 0, y: 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
+      this.wire(cg, c.path, `Open ${c.name}`, false);
+
+      // Speech bubbles on the right.
+      const bx = 700, bw = 262, bh = 120;
+      wheel.bubbles.forEach((b, i) => {
+        const by = 92 + i * 130;
+        const g = svgEl("g", { class: `azur-relations-bubble azur-relations-k-${b.kind}` }, svg);
+        svgEl("polygon", { class: "azur-relations-bubble-box", points: `${bx},${by + 34} ${bx - 14},${by + 46} ${bx},${by + 58}` }, g);
+        svgEl("rect", { class: "azur-relations-bubble-box", x: bx, y: by, width: bw, height: bh }, g);
+        this.medallion(g, bx + 32, by + 34, 40, b.name, this.portrait(byPath.get(b.path)), "azur-relations-mini");
+        svgEl("text", { class: "azur-relations-bubble-name", x: bx + 66, y: by + 32 }, g, clip(b.name, 24));
+        svgEl("text", { class: "azur-relations-bubble-kind", x: bx + 66, y: by + 48 }, g, KIND_LABEL[b.kind]);
+        wrapText(`“${b.text}”`, 36, 3).forEach((ln, j) => svgEl("text", { class: "azur-relations-quote", x: bx + 14, y: by + 78 + j * 15 }, g, ln));
+        svgEl("title", {}, g, `${b.name}: ${b.text}`);
+        this.wire(g, b.path, `Open ${b.name}`, true);
+      });
+
+      // Legend: only kinds that occur.
+      const used = radioKinds.filter((k) => wheel.nodes.some((n) => n.out === k.id || n.in === k.id));
+      if (used.length) {
+        const ly = 92 + wheel.bubbles.length * 130 + 14;
+        svgEl("text", { class: "azur-relations-legend-title", x: bx, y: ly }, svg, "Legend");
+        used.forEach((k, i) => {
+          const y = ly + 22 + i * 22;
+          svgEl("line", { class: `azur-relations-line azur-relations-k-${k.id}`, x1: bx, y1: y - 4, x2: bx + 40, y2: y - 4, "marker-end": `url(#azur-relations-mk-${k.id})` }, svg);
+          svgEl("text", { class: "azur-relations-legend-text", x: bx + 54, y }, svg, k.label);
+        });
+      }
+    }
+  };
+}
+
+async function activateView(plugin, path) {
+  try {
+    const ws = plugin.app.workspace;
+    const active = path ? null : ws.getActiveFile();
+    let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    }
+    ws.revealLeaf(leaf);
+    const v = leaf.view;
+    if (!v || typeof v.setCenter !== "function") return;
+    const target = path || (active && active.path);
+    const f = target && plugin.app.vault.getAbstractFileByPath(target);
+    if (f && v.isEntry(f)) await v.setCenter(f.path);
+    else await v.render();
+  } catch (e) { logErr("activate failed", e); }
+}
+
+function azurRelations(plugin) {
+  try {
+    if (plugin.settings && plugin.settings.relations === false) return;
+    const obsidian = require("obsidian");
+    const View = makeViewClass();
+    plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf, plugin));
+    plugin.addCommand({ id: "open-relations", name: "Open relations wheel", callback: () => activateView(plugin) });
+    plugin.addRibbonIcon("network", "Relations wheel", () => activateView(plugin));
+    plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
+      try {
+        if (!(file instanceof obsidian.TFile) || file.extension !== "md" || isExcluded(plugin, file.path)) return;
+        const c = plugin.app.metadataCache.getFileCache(file);
+        if (!isEntryFm(c && c.frontmatter)) return;
+        menu.addItem((i) => i.setTitle("Relations wheel").setIcon("network").onClick(() => activateView(plugin, file.path)));
+      } catch (e) { logErr("file menu failed", e); }
+    }));
+  } catch (e) { logErr("setup failed", e); }
+}
+
+
+azurRelations.helpers = {
+  azurRelations, radioKinds, relationKind, buildWheel, layoutRing, firstSentence,
+  extractSummary, wrapText, describeEdges, KIND_MAP, VIEW_TYPE,
+};
+return azurRelations;
+})();
+
+const azurMentions = (function () {
+// Lorebook Mentions: while typing, offer to turn the name of an existing
+// Encyclopedia or Location note into a [[link]]. It only offers; nothing
+// changes until the user accepts a suggestion (Enter or click).
+// CommonJS, no build step. `obsidian` is required inside functions only,
+// so the pure helpers load and test in plain node.
+
+const WORD = "[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*";
+const MAX_WORDS = 4;
+const MIN_NAME = 3;
+const MIN_PREFIX = 4;
+const MAX_SUGGESTIONS = 4;
+const DEBOUNCE_MS = 800;
+const CATEGORY = new Map([["encyclopedia", "Encyclopedia"], ["location", "Location"]]);
+
+// WORD_GROUPS[n - 1] matches the last n words before the cursor, preceded by
+// a non-letter or the line start. Words are separated by single spaces, so a
+// trailing space never matches.
+const WORD_GROUPS = [];
+for (let n = 1; n <= MAX_WORDS; n++) {
+  WORD_GROUPS.push(new RegExp("(?:^|[^\\p{L}])(" + WORD + "(?: " + WORD + "){" + (n - 1) + "})$", "iu"));
+}
+
+// Pure. names: array of lowercased names. The longest word group wins.
+// Returns { text, start } (text keeps the user's casing, start is an index
+// into linePrefix) or null.
+function findMention(linePrefix, names) {
+  if (typeof linePrefix !== "string" || !linePrefix || !Array.isArray(names) || !names.length) return null;
+  if (/\s$/.test(linePrefix)) return null;
+  for (let i = MAX_WORDS - 1; i >= 0; i--) {
+    const m = WORD_GROUPS[i].exec(linePrefix);
+    if (!m) continue;
+    const text = m[1];
+    const key = text.toLowerCase();
+    const exact = names.includes(key);
+    const prefix = !exact && key.length >= MIN_PREFIX &&
+      names.some(nm => nm.length > key.length && nm.startsWith(key));
+    if (exact || prefix) return { text, start: m.index + m[0].length - text.length };
+  }
+  return null;
+}
+
+// Pure. True when the cursor sits inside a [[wiki link]], inline code,
+// a markdown link target, or on a code fence line.
+function isSkippedContext(linePrefix, lineText) {
+  const line = typeof lineText === "string" ? lineText : linePrefix;
+  if (/^\s*(```|~~~)/.test(line)) return true;
+  if (linePrefix.lastIndexOf("[[") > linePrefix.lastIndexOf("]]")) return true;
+  if ((linePrefix.match(/`/g) || []).length % 2 === 1) return true;
+  if (linePrefix.lastIndexOf("](") > linePrefix.lastIndexOf(")")) return true;
+  return false;
+}
+
+// Pure. getLine(i) returns line i. True when lineNo is inside a frontmatter
+// block: line 0 is "---" and no closing "---" appears before lineNo.
+function inFrontmatter(getLine, lineNo) {
+  if (lineNo < 1 || getLine(0).trim() !== "---") return false;
+  for (let i = 1; i < lineNo; i++) {
+    if (getLine(i).trim() === "---") return false;
+  }
+  return true;
+}
+
+// Names index: lowercased name or alias -> { name, path, category }.
+// Built lazily on first use. Changed files are re-read per path after one
+// debounce timer (800 ms) on metadataCache changed, vault rename and delete.
+function createIndex(plugin) {
+  const entries = new Map();  // key -> entry
+  const byPath = new Map();   // path -> Set of keys owned by that file
+  const pending = new Set();  // paths to re-read after the debounce
+  let keys = null;            // cached key array for findMention
+  let built = false;
+  let timer = null;
+
+  function excluded(path) {
+    const ex = plugin.settings && plugin.settings.excludedFolders;
+    return Array.isArray(ex) && ex.some(p => typeof p === "string" && p && path.startsWith(p));
+  }
+
+  function namesOf(file) {
+    if (!file || file.extension !== "md" || excluded(file.path)) return [];
+    const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
+    const type = fm && typeof fm.type === "string" ? fm.type.trim().toLowerCase() : "";
+    const category = CATEGORY.get(type);
+    if (!category) return [];
+    const aliases = Array.isArray(fm.aliases) ? fm.aliases : [fm.aliases];
+    const out = [];
+    for (const raw of [file.basename, ...aliases]) {
+      if (typeof raw !== "string") continue;
+      const key = raw.trim().toLowerCase();
+      if (key.length >= MIN_NAME) out.push([key, { name: file.basename, path: file.path, category }]);
+    }
+    return out;
+  }
+
+  function setPath(path, file) {
+    const old = byPath.get(path);
+    if (old) {
+      for (const k of old) {
+        const e = entries.get(k);
+        if (e && e.path === path) entries.delete(k);
+      }
+    }
+    byPath.delete(path);
+    const mine = new Set();
+    for (const [k, e] of namesOf(file)) {
+      if (!entries.has(k)) {
+        entries.set(k, e);
+        mine.add(k);
+      }
+    }
+    if (mine.size) byPath.set(path, mine);
+    keys = null;
+  }
+
+  function ensureBuilt() {
+    if (built) return;
+    built = true;
+    pending.clear();
+    for (const f of plugin.app.vault.getMarkdownFiles()) setPath(f.path, f);
+  }
+
+  function flush() {
+    timer = null;
+    if (!built) {
+      pending.clear();
+      return;
+    }
+    for (const p of pending) setPath(p, plugin.app.vault.getAbstractFileByPath(p));
+    pending.clear();
+  }
+
+  function schedule(...paths) {
+    for (const p of paths) {
+      if (typeof p === "string") pending.add(p);
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, DEBOUNCE_MS);
+  }
+
+  function cancel() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  }
+
+  function names() {
+    ensureBuilt();
+    if (!keys) keys = Array.from(entries.keys());
+    return keys;
+  }
+
+  function map() {
+    ensureBuilt();
+    return entries;
+  }
+
+  return { names, map, schedule, cancel };
+}
+
+function azurMentions(plugin) {
+  if (!plugin || (plugin.settings && plugin.settings.mentions === false)) return;
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const index = createIndex(plugin);
+  const guard = (label, fn) => (...args) => {
+    try {
+      fn(...args);
+    } catch (err) {
+      console.error("Lorebook Mentions: " + label + " failed", err);
+    }
+  };
+
+  plugin.registerEvent(app.metadataCache.on("changed", guard("changed", f => index.schedule(f.path))));
+  plugin.registerEvent(app.vault.on("rename", guard("rename", (f, oldPath) => index.schedule(oldPath, f.path))));
+  plugin.registerEvent(app.vault.on("delete", guard("delete", f => index.schedule(f.path))));
+  plugin.register(() => index.cancel());
+
+  class MentionSuggest extends obsidian.EditorSuggest {
+    constructor(appRef, pluginRef) {
+      super(appRef);
+      this.plugin = pluginRef;
+    }
+
+    onTrigger(cursor, editor, file) {
+      try {
+        const line = editor.getLine(cursor.line);
+        const prefix = line.slice(0, cursor.ch);
+        if (isSkippedContext(prefix, line)) return null;
+        if (inFrontmatter(i => editor.getLine(i), cursor.line)) return null;
+        const m = findMention(prefix, index.names());
+        if (!m) return null;
+        if (file && file.basename && m.text.toLowerCase() === file.basename.toLowerCase()) return null;
+        return { start: { line: cursor.line, ch: m.start }, end: cursor, query: m.text };
+      } catch (err) {
+        console.error("Lorebook Mentions: onTrigger failed", err);
+        return null;
+      }
+    }
+
+    getSuggestions(ctx) {
+      try {
+        const q = ctx.query.toLowerCase();
+        const entries = index.map();
+        const out = [];
+        const seen = new Set();
+        const exact = entries.get(q);
+        if (exact) {
+          out.push(exact);
+          seen.add(exact.path);
+        }
+        if (q.length >= MIN_PREFIX) {
+          const longer = [];
+          for (const [k, e] of entries) {
+            if (k !== q && k.startsWith(q)) longer.push([k, e]);
+          }
+          longer.sort((a, b) => (a[0].length - b[0].length) || (a[0] < b[0] ? -1 : 1));
+          for (const [, e] of longer) {
+            if (!seen.has(e.path)) {
+              out.push(e);
+              seen.add(e.path);
+            }
+          }
+        }
+        return out.slice(0, MAX_SUGGESTIONS).map(e => ({ name: e.name, path: e.path, category: e.category }));
+      } catch (err) {
+        console.error("Lorebook Mentions: getSuggestions failed", err);
+        return [];
+      }
+    }
+
+    renderSuggestion(s, el) {
+      el.createEl("b", { text: s.name });
+      el.createEl("span", { text: "  " + s.category, attr: { style: "opacity:0.6;font-size:0.85em" } });
+    }
+
+    selectSuggestion(s) {
+      try {
+        const ctx = this.context;
+        if (!ctx || !ctx.editor) return;
+        const typed = ctx.query;
+        const link = typed === s.name ? "[[" + s.name + "]]" : "[[" + s.name + "|" + typed + "]]";
+        ctx.editor.replaceRange(link, ctx.start, ctx.end);
+        ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + link.length });
+      } catch (err) {
+        console.error("Lorebook Mentions: selectSuggestion failed", err);
+      }
+    }
+  }
+
+  plugin.registerEditorSuggest(new MentionSuggest(app, plugin));
+}
+azurMentions.helpers = { findMention, isSkippedContext, inFrontmatter };
+return azurMentions;
+})();
+
+const azurTimeline = (function () {
+"use strict";
+// Lorebook Timeline module. Pure helpers are exported for tests; obsidian is required inside functions only.
+
+const VIEW_TYPE = "azur-timeline";
+const DEFAULT_MONTHS = ["Prosinets", "Sechen", "Berezozol", "Kveten", "Traven", "Cherven", "Lipets", "Serpen", "Veresen", "Listopad", "Gruden", "Studen"];
+const ROW_H = 26, BAR_H = 22, LABEL_W = 120, AXIS_H = 30, POINT = 10, MARGIN = 400, LANE_PAD = 6;
+
+// ---------- pure helpers ----------
+
+function parseWorldDate(str) {
+  if (typeof str !== "string") return null;
+  const m = /^(\d{3,4})-(\d{2})-(\d{2})$/.exec(str.trim());
+  if (!m) return null;
+  const year = +m[1], month = +m[2], day = +m[3];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day, t: year + (month - 1) / 12 + (day - 1) / 365 };
+}
+
+function formatWorldDate(d, months) {
+  if (!d) return "";
+  const names = Array.isArray(months) && months.length === 12 ? months : DEFAULT_MONTHS;
+  return `${d.day} ${names[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${d.year}`;
+}
+
+function flatList(v) {
+  if (v == null) return [];
+  return (Array.isArray(v) ? v.flat(Infinity) : [v]).filter((x) => x != null);
+}
+
+function linkName(v) {
+  const m = /\[\[([^\]|#]+)/.exec(String(v));
+  return (m ? m[1] : String(v)).trim();
+}
+
+// Every note name an entry links to, from any property (lowercase).
+function linkSet(fm) {
+  const out = new Set();
+  for (const v of Object.values(fm || {})) {
+    for (const x of flatList(v)) {
+      const re = /\[\[([^\]|#]+)/g;
+      let m;
+      const str = String(x);
+      while ((m = re.exec(str)) !== null) out.add(m[1].trim().toLowerCase());
+    }
+  }
+  return out;
+}
+
+function categoryRank(c) {
+  return c === "Faction" ? 0 : c === "Character" ? 1 : 2;
+}
+
+function buildTimeline(entries, opts) {
+  const problems = [], recs = [], byName = new Map();
+  for (const e of entries || []) {
+    const fm = e.fm || {};
+    if (fm.start == null || fm.start === "") continue;
+    const start = parseWorldDate(String(fm.start));
+    if (!start) {
+      problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed start date "${fm.start}"` });
+      continue;
+    }
+    const hasEnd = fm.end != null && fm.end !== "";
+    let end = null;
+    if (hasEnd) {
+      end = parseWorldDate(String(fm.end));
+      if (!end) problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed end date "${fm.end}"` });
+      else if (end.t < start.t) {
+        problems.push({ kind: "end-before-start", path: e.path, message: `${e.name}: end is before start` });
+        end = null;
+      }
+    }
+    const status = fm.status == null ? "" : String(fm.status);
+    const item = {
+      path: e.path, name: e.name, category: e.category || "Other",
+      start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
+      type: e.type || "", links: linkSet(fm),
+    };
+    items_push(recs, byName, item, fm);
+  }
+  const items = recs.map((r) => r.item).sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name));
+  for (const r of recs) {
+    const it = r.item;
+    for (const l of flatList(r.fm.mentors)) {
+      const mentor = byName.get(linkName(l).toLowerCase());
+      // For a character the start date is the birth date, so this only says the
+      // mentor is younger than the student. Entries of other kinds are not compared.
+      if (mentor && mentor.item.category === "Character" && it.category === "Character" && mentor.item.start.t > it.start.t) {
+        problems.push({ kind: "mentor-younger-than-student", severity: "warning", path: it.path, message: `${mentor.item.name} is younger than ${it.name}, who lists them as a mentor` });
+      }
+    }
+  }
+  const groups = new Map();
+  for (const it of items) {
+    if (!groups.has(it.category)) groups.set(it.category, []);
+    groups.get(it.category).push(it);
+  }
+  const lanes = [...groups.keys()]
+    .sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b))
+    .map((category) => ({ category, items: groups.get(category) }));
+  let min = 0, max = 0;
+  if (items.length) {
+    min = Math.min(...items.map((i) => i.start.t));
+    max = Math.max(...items.map((i) => (i.end ? i.end.t : i.start.t)));
+  }
+  return { items, lanes, min, max, problems };
+}
+
+function items_push(recs, byName, item, fm) {
+  const rec = { item, fm };
+  recs.push(rec);
+  byName.set(item.name.toLowerCase(), rec);
+}
+
+function scale(min, max, width) {
+  const span = max - min || 1;
+  return (t) => ((t - min) / span) * width;
+}
+
+function niceTicks(min, max, maxTicks) {
+  if (!(max > min) || !(maxTicks >= 1)) return [Math.ceil(min)];
+  for (let k = 0; k < 15; k++) {
+    for (const m of [1, 2, 5]) {
+      const step = m * Math.pow(10, k);
+      const first = Math.ceil(min / step);
+      const last = Math.floor(max / step);
+      if (last - first + 1 <= maxTicks) {
+        const out = [];
+        for (let i = first; i <= last; i++) out.push(i * step);
+        return out;
+      }
+    }
+  }
+  return [];
+}
+
+function packLane(items, rangeOf, gap) {
+  const rg = rangeOf || ((it) => [it.start.t, it.end ? it.end.t : it.open ? Infinity : it.start.t]);
+  const g = gap || 0;
+  const order = items.map((_, i) => i).sort((a, b) => rg(items[a])[0] - rg(items[b])[0]);
+  const ends = [], rows = new Array(items.length);
+  for (const i of order) {
+    const [lo, hi] = rg(items[i]);
+    let r = ends.findIndex((e) => e + g <= lo);
+    if (r < 0) { r = ends.length; ends.push(hi); } else ends[r] = hi;
+    rows[i] = r;
+  }
+  return rows;
+}
+
+function extractSummary(md) {
+  const body = String(md || "").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const callouts = [];
+  let cur = null;
+  for (const ln of body.split(/\r?\n/)) {
+    const h = /^>\s*\[!([\w-]+)\][+-]?\s*(.*)$/.exec(ln);
+    if (h) { cur = { type: h[1].toLowerCase(), text: [] }; callouts.push(cur); if (h[2]) cur.text.push(h[2]); }
+    else if (cur && /^>/.test(ln)) cur.text.push(ln.replace(/^>\s?/, ""));
+    else cur = null;
+  }
+  const pick = callouts.find((c) => /^(summary|abstract|tldr)$/.test(c.type)) || callouts[0];
+  if (!pick) return "";
+  const text = pick.text.join(" ").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+  const s = /^.*?[.!?](\s|$)/.exec(text);
+  const out = (s ? s[0] : text).trim();
+  return out.length > 240 ? out.slice(0, 237) + "..." : out;
+}
+
+// ---------- obsidian layer ----------
+
+// What the start and end dates mean depends on the kind of entry.
+function dateWords(category) {
+  if (category === "Character") return ["Born", "Died"];
+  if (category === "Faction") return ["Founded", "Ended"];
+  return ["Start", "End"];
+}
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function ckey(c) { return c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
+
+function makeView(obsidian, plugin) {
+  const { ItemView, TFile, debounce } = obsidian;
+  return class TimelineView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
+      this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
+      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.saveSoon = debounce(() => {
+        try { plugin.settings.timelineState = this.state; plugin.saveSettings(); } catch (e) { console.error("Lorebook Timeline: save failed", e); }
+      }, 1000, true);
+      this.refreshSoon = debounce(() => this.refresh(), 600, true);
+      this.relayoutSoon = debounce(() => this.safe(() => this.relayout()), 150, true);
+      this.afterFilterSoon = debounce(() => this.afterFilter(), 250, true);
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Timeline"; }
+    getIcon() { return "gantt-chart"; }
+    safe(fn) { try { fn(); } catch (e) { console.error("Lorebook Timeline: render failed", e); } }
+    months() {
+      const m = plugin.settings && plugin.settings.months;
+      return Array.isArray(m) && m.length === 12 && m.every((x) => typeof x === "string") ? m : DEFAULT_MONTHS;
+    }
+
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-timeline");
+      this.buildHeader(root);
+      this.problemsEl = root.createDiv({ cls: "azur-timeline-problems" });
+      this.body = root.createDiv({ cls: "azur-timeline-body" });
+      this.inner = this.body.createDiv({ cls: "azur-timeline-inner" });
+      this.card = root.createDiv({ cls: "azur-timeline-card" });
+      this.registerDomEvent(this.body, "scroll", () => this.schedule());
+      this.registerDomEvent(this.body, "wheel", (ev) => {
+        if (!ev.ctrlKey) return;
+        ev.preventDefault();
+        this.zf *= Math.exp(-ev.deltaY * 0.0015);
+        this.za = ev.clientX - this.body.getBoundingClientRect().left;
+        this.schedule();
+      }, { passive: false });
+      this.registerDomEvent(this.body, "mousedown", (ev) => this.startDrag(ev));
+      const app = plugin.app;
+      this.registerEvent(app.metadataCache.on("changed", () => this.refreshSoon()));
+      this.registerEvent(app.vault.on("delete", () => this.refreshSoon()));
+      this.registerEvent(app.vault.on("rename", () => this.refreshSoon()));
+      this.refresh();
+    }
+    async onClose() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+    onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
+
+    buildHeader(root) {
+      const h = root.createDiv({ cls: "azur-timeline-head" });
+      h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
+      const z = h.createDiv({ cls: "azur-timeline-zoom" });
+      const btn = (parent, text, fn, cls) => {
+        const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
+        b.setAttribute("aria-label", text);
+        b.addEventListener("click", fn);
+        return b;
+      };
+      btn(z, "Zoom in", () => this.zoom(1.5));
+      btn(z, "Zoom out", () => this.zoom(1 / 1.5));
+      btn(z, "Fit", () => { this.state.ppy = 0; this.safe(() => { this.relayout(); this.body.scrollLeft = 0; this.renderVisible(); }); this.saveSoon(); });
+      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
+      s.value = this.state.text || "";
+      s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      this.chipsEl = h.createDiv({ cls: "azur-timeline-chips" });
+      this.probBtn = btn(h, "Problems (0)", () => {
+        this.showProblems = !this.showProblems;
+        this.problemsEl.toggleClass("is-open", this.showProblems);
+      }, "azur-timeline-probbtn");
+
+      // Second row: how to sort, group and filter.
+      const f = root.createDiv({ cls: "azur-timeline-filters" });
+      const field = (label) => {
+        const w = f.createDiv({ cls: "azur-timeline-field" });
+        w.createSpan({ cls: "azur-timeline-fieldlabel", text: label });
+        return w;
+      };
+      const select = (label, key, options) => {
+        const w = field(label);
+        const el = w.createEl("select", { cls: "azur-timeline-select" });
+        for (const [v, text] of options) el.createEl("option", { value: v, text });
+        el.value = this.state[key] || options[0][0];
+        el.addEventListener("change", () => { this.state[key] = el.value; this.afterFilter(); });
+        return el;
+      };
+      this.controls = {};
+      this.controls.sort = select("Sort", "sort", [
+        ["packed", "Packed by date"], ["start", "Start, oldest first"], ["start-desc", "Start, newest first"],
+        ["end", "End, earliest first"], ["name", "Name A to Z"], ["name-desc", "Name Z to A"],
+        ["span", "Longest span first"], ["links", "Most linked first"],
+      ]);
+      this.controls.group = select("Group", "group", [["category", "Category"], ["status", "Status"], ["type", "Type"], ["none", "No grouping"]]);
+      this.controls.type = select("Type", "type", [["", "All types"], ["encyclopedia", "Encyclopedia"], ["location", "Location"]]);
+      this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
+      const year = (label, key) => {
+        const w = field(label);
+        const el = w.createEl("input", { cls: "azur-timeline-year", type: "number", attr: { placeholder: "year" } });
+        el.value = this.state[key] === "" || this.state[key] == null ? "" : String(this.state[key]);
+        el.addEventListener("input", () => { this.state[key] = el.value === "" ? "" : Number(el.value); this.afterFilterSoon(); });
+        return el;
+      };
+      this.controls.from = year("From year", "from");
+      this.controls.to = year("To year", "to");
+      const rw = field("Linked to");
+      this.relatedInput = rw.createEl("input", { cls: "azur-timeline-related", type: "text", attr: { placeholder: "entry name", list: "azur-timeline-names" } });
+      this.relatedInput.value = this.state.related || "";
+      this.relatedInput.addEventListener("input", () => { this.state.related = this.relatedInput.value; this.afterFilterSoon(); });
+      this.namesList = rw.createEl("datalist", { attr: { id: "azur-timeline-names" } });
+      this.statusEl = f.createDiv({ cls: "azur-timeline-chips azur-timeline-statuses" });
+      btn(f, "Reset filters", () => this.resetFilters(), "azur-timeline-reset");
+    }
+
+    afterFilter() {
+      this.safe(() => this.relayout());
+      this.saveSoon();
+    }
+
+    resetFilters() {
+      Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", statuses: [], type: "", show: "", from: "", to: "", related: "" });
+      for (const k of ["sort", "group", "type", "show"]) this.controls[k].value = this.state[k];
+      this.controls.from.value = ""; this.controls.to.value = ""; this.relatedInput.value = "";
+      const search = this.contentEl.querySelector(".azur-timeline-search");
+      if (search) search.value = "";
+      this.updateChips();
+      this.updateExtra();
+      this.afterFilter();
+    }
+
+    collect() {
+      const app = plugin.app, out = [];
+      const ex = Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders.map((p) => String(p).replace(/^\/+/, "")).filter(Boolean) : [];
+      for (const f of app.vault.getMarkdownFiles()) {
+        if (ex.some((p) => f.path.startsWith(p))) continue;
+        const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
+        if (!fm) continue;
+        const type = String(flatList(fm.type)[0] || "").toLowerCase();
+        if (type !== "encyclopedia" && type !== "location") continue;
+        if (fm.start == null || fm.start === "") continue;
+        const cat = flatList(fm.category)[0];
+        out.push({ path: f.path, name: f.basename, category: cat ? String(cat) : (type === "location" ? "Location" : "Other"), type, fm });
+      }
+      return out;
+    }
+
+    refresh() {
+      this.safe(() => {
+        this.model = buildTimeline(this.collect());
+        this.updateChips();
+        this.updateExtra();
+        this.updateProblems();
+        this.relayout();
+      });
+    }
+
+    updateChips() {
+      this.chipsEl.empty();
+      for (const lane of this.model.lanes) {
+        const c = this.chipsEl.createEl("button", { cls: "azur-timeline-chip", text: lane.category });
+        c.dataset.ck = ckey(lane.category);
+        c.toggleClass("is-on", this.state.cats.includes(lane.category));
+        c.addEventListener("click", () => {
+          const i = this.state.cats.indexOf(lane.category);
+          if (i >= 0) this.state.cats.splice(i, 1); else this.state.cats.push(lane.category);
+          c.toggleClass("is-on", i < 0);
+          this.safe(() => this.relayout());
+          this.saveSoon();
+        });
+      }
+    }
+
+    // Status chips and the list of entry names, rebuilt when the data changes.
+    updateExtra() {
+      const items = this.model.items;
+      this.statusEl.empty();
+      const statuses = [...new Set(items.map((it) => it.status || "(none)"))].sort((a, b) => a.localeCompare(b));
+      for (const name of statuses) {
+        const c = this.statusEl.createEl("button", { cls: "azur-timeline-chip azur-timeline-statuschip", text: name });
+        c.toggleClass("is-on", this.state.statuses.includes(name));
+        c.addEventListener("click", () => {
+          const i = this.state.statuses.indexOf(name);
+          if (i >= 0) this.state.statuses.splice(i, 1); else this.state.statuses.push(name);
+          c.toggleClass("is-on", i < 0);
+          this.afterFilter();
+        });
+      }
+      this.namesList.empty();
+      for (const it of items) this.namesList.createEl("option", { value: it.name });
+    }
+
+    updateProblems() {
+      const ps = this.model.problems;
+      this.probBtn.setText(`Problems (${ps.length})`);
+      this.problemsEl.empty();
+      if (!ps.length) this.problemsEl.createDiv({ cls: "azur-timeline-empty", text: "No problems found." });
+      for (const p of ps) {
+        const row = this.problemsEl.createDiv({ cls: "azur-timeline-problem" });
+        row.createSpan({ cls: "azur-timeline-kind", text: p.kind });
+        row.createSpan({ text: p.message });
+        const a = row.createEl("a", { text: "open", cls: "azur-timeline-link" });
+        a.addEventListener("click", (ev) => { ev.preventDefault(); this.openNote(p.path, ev.ctrlKey || ev.metaKey); });
+      }
+    }
+
+    // The entries that pass every filter.
+    filtered() {
+      const st = this.state, m = this.model;
+      const text = (st.text || "").trim().toLowerCase();
+      const cats = st.cats || [], sts = st.statuses || [];
+      const from = st.from === "" || st.from == null ? null : Number(st.from);
+      const to = st.to === "" || st.to == null ? null : Number(st.to);
+      const rel = (st.related || "").trim().toLowerCase();
+      const relItem = rel ? m.items.find((x) => x.name.toLowerCase() === rel) : null;
+      return m.items.filter((it) => {
+        if (text && !it.name.toLowerCase().includes(text)) return false;
+        if (cats.length && !cats.includes(it.category)) return false;
+        if (sts.length && !sts.includes(it.status || "(none)")) return false;
+        if (st.type && it.type !== st.type) return false;
+        if (st.show === "ongoing" && it.end) return false;
+        if (st.show === "ended" && !it.end) return false;
+        const last = it.end ? it.end.t : it.open ? Infinity : it.start.t;
+        if (from !== null && last < from) return false;
+        if (to !== null && it.start.t > to + 1) return false;
+        if (rel) {
+          const self = it.name.toLowerCase() === rel;
+          const linked = it.links.has(rel) || (relItem && relItem.links.has(it.name.toLowerCase()));
+          if (!self && !linked) return false;
+        }
+        return true;
+      });
+    }
+
+    groupKey(it) {
+      const g = this.state.group;
+      if (g === "status") return it.status || "(none)";
+      if (g === "type") return it.type ? it.type.charAt(0).toUpperCase() + it.type.slice(1) : "Other";
+      if (g === "none") return "All entries";
+      return it.category;
+    }
+
+    sortItems(list) {
+      const span = (it) => (it.end ? it.end.t - it.start.t : it.open ? 1e6 : 0);
+      const by = {
+        packed: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
+        start: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
+        "start-desc": (a, b) => b.start.t - a.start.t || a.name.localeCompare(b.name),
+        end: (a, b) => (a.end ? a.end.t : Infinity) - (b.end ? b.end.t : Infinity) || a.name.localeCompare(b.name),
+        name: (a, b) => a.name.localeCompare(b.name),
+        "name-desc": (a, b) => b.name.localeCompare(a.name),
+        span: (a, b) => span(b) - span(a) || a.name.localeCompare(b.name),
+        links: (a, b) => b.links.size - a.links.size || a.name.localeCompare(b.name),
+      };
+      return list.slice().sort(by[this.state.sort] || by.packed);
+    }
+
+    // Build the lane skeleton and per-item pixel geometry; items themselves are created lazily.
+    relayout() {
+      const m = this.model, st = this.state;
+      if (!m || !this.body) return;
+      const shown = this.filtered();
+      let lo = m.min, hi = m.max;
+      if (shown.length) {
+        lo = Math.min(...shown.map((i) => i.start.t));
+        hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
+      }
+      if (st.from !== "" && st.from != null) lo = Number(st.from);
+      if (st.to !== "" && st.to != null) hi = Number(st.to) + 1;
+      if (!(hi > lo)) hi = lo + 1;
+      const pad = Math.max((hi - lo) * 0.03, 1);
+      this.dMin = lo - pad; this.dMax = hi + pad;
+      const span = this.dMax - this.dMin;
+      this.fitPpy = Math.max((this.body.clientWidth || 900) - LABEL_W - 30, 200) / span;
+      this.ppy = clamp(st.ppy || this.fitPpy, this.fitPpy, Math.max(this.fitPpy, 4000));
+      const ppy = this.ppy, contentW = Math.ceil(span * ppy);
+      this.sx = (t) => (t - this.dMin) * ppy;
+      this.inner.empty();
+      this.inner.style.width = LABEL_W + contentW + "px";
+      const axis = this.inner.createDiv({ cls: "azur-timeline-axis" });
+      axis.style.height = AXIS_H + "px";
+      axis.createDiv({ cls: "azur-timeline-corner", text: "Year" }).style.width = LABEL_W + "px";
+      this.axisTrack = axis.createDiv({ cls: "azur-timeline-axistrack" });
+      this.axisTrack.style.width = contentW + "px";
+      this.grid = this.inner.createDiv({ cls: "azur-timeline-grid" });
+      this.grid.style.left = LABEL_W + "px";
+      this.grid.style.width = contentW + "px";
+      this.ticks = niceTicks(this.dMin, this.dMax, Math.max(2, Math.floor(contentW / 90)));
+      this.lanes = [];
+      const groups = new Map();
+      for (const it of shown) {
+        const key = this.groupKey(it);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(it);
+      }
+      const keys = [...groups.keys()].sort((a, b) =>
+        st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
+      for (const key of keys) {
+        const list = this.sortItems(groups.get(key));
+        const entries = list.map((it) => {
+          const x = this.sx(it.start.t);
+          const bar = !!it.end || it.open;
+          let w = POINT;
+          if (it.end) w = Math.max(this.sx(it.end.t) - x, 6);
+          else if (it.open) w = Math.max(contentW - x, POINT);
+          const lab = Math.ceil(it.name.length * 6.8) + 4;
+          const inside = bar && w >= lab + 12;
+          return { it, x, w, bar, inside, hi: inside ? x + w : x + w + 8 + lab };
+        });
+        // Packed: share rows when entries do not overlap. Any other sort puts each
+        // entry on its own row, in the chosen order.
+        const rows = st.sort === "packed" ? packLane(entries, (e) => [e.x, e.hi], 4) : entries.map((_, i) => i);
+        entries.forEach((e, i) => { e.row = rows[i]; });
+        const nrows = Math.max(1, ...rows.map((r) => r + 1));
+        const el = this.inner.createDiv({ cls: "azur-timeline-lane" });
+        el.dataset.ck = st.group === "category" ? ckey(key) : "other";
+        el.style.height = nrows * ROW_H + LANE_PAD * 2 + "px";
+        const label = el.createDiv({ cls: "azur-timeline-label" });
+        label.style.width = LABEL_W + "px";
+        label.createDiv({ cls: "azur-timeline-labelname", text: key });
+        label.createDiv({ cls: "azur-timeline-labelcount", text: String(list.length) });
+        const track = el.createDiv({ cls: "azur-timeline-track" });
+        track.style.width = contentW + "px";
+        this.lanes.push({ el, track, entries, els: new Map(), ck: ckey(key) });
+      }
+      if (!this.lanes.length) this.inner.createDiv({ cls: "azur-timeline-empty", text: "No entries match these filters." });
+      this.renderVisible();
+    }
+
+    schedule() {
+      if (this.raf) return;
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0;
+        this.safe(() => {
+          if (this.zf !== 1) { const f = this.zf; this.zf = 1; this.zoom(f, this.za); } else this.renderVisible();
+        });
+      });
+    }
+
+    renderVisible() {
+      if (!this.lanes) return;
+      const b = this.body;
+      const lo = b.scrollLeft - LABEL_W - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
+      this.axisTrack.empty(); this.grid.empty();
+      for (const y of this.ticks) {
+        const x = this.sx(y);
+        if (x < lo || x > hi) continue;
+        this.axisTrack.createDiv({ cls: "azur-timeline-tick" }).style.left = x + "px";
+        this.axisTrack.lastChild.createSpan({ text: String(y) });
+        this.grid.createDiv({ cls: "azur-timeline-gridline" }).style.left = x + "px";
+      }
+      for (const L of this.lanes) {
+        const want = new Set();
+        for (const e of L.entries) {
+          if (e.hi < lo || e.x > hi) continue;
+          want.add(e);
+          if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
+        }
+        for (const [e, el] of L.els) if (!want.has(e)) { el.remove(); L.els.delete(e); }
+      }
+    }
+
+    makeItem(L, e) {
+      const it = e.it;
+      const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") });
+      el.dataset.ck = ckey(it.category);
+      el.style.left = e.x + "px"; el.style.width = e.w + "px";
+      el.style.top = LANE_PAD + e.row * ROW_H + "px";
+      el.createDiv({ cls: "azur-timeline-mark" });
+      el.createSpan({ cls: "azur-timeline-name", text: it.name });
+      el.addEventListener("mouseenter", (ev) => this.showCard(it, ev));
+      el.addEventListener("mousemove", (ev) => this.placeCard(ev));
+      el.addEventListener("mouseleave", () => { this.cardPath = null; this.card.removeClass("is-open"); });
+      el.addEventListener("click", (ev) => { if (!this.dragged) this.openNote(it.path, ev.ctrlKey || ev.metaKey); });
+      return el;
+    }
+
+    zoom(factor, anchorX) {
+      const b = this.body;
+      if (!this.ppy) return;
+      const ax = anchorX == null ? b.clientWidth / 2 : anchorX;
+      const t = this.dMin + (b.scrollLeft + ax - LABEL_W) / this.ppy;
+      this.state.ppy = clamp(this.ppy * factor, this.fitPpy, Math.max(this.fitPpy, 4000));
+      this.relayout();
+      b.scrollLeft = (t - this.dMin) * this.ppy + LABEL_W - ax;
+      this.renderVisible();
+      this.saveSoon();
+    }
+
+    startDrag(ev) {
+      if (ev.button !== 0 || ev.target === this.body) return;
+      const x0 = ev.clientX, l0 = this.body.scrollLeft;
+      this.dragged = false;
+      const mv = (e) => {
+        if (Math.abs(e.clientX - x0) > 4) { this.dragged = true; this.body.addClass("is-dragging"); }
+        if (this.dragged) this.body.scrollLeft = l0 - (e.clientX - x0);
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", mv);
+        document.removeEventListener("mouseup", up);
+        this.body.removeClass("is-dragging");
+        setTimeout(() => { this.dragged = false; }, 0);
+      };
+      document.addEventListener("mousemove", mv);
+      document.addEventListener("mouseup", up);
+    }
+
+    showCard(it, ev) {
+      if (this.dragged) return;
+      const c = this.card, mo = this.months();
+      c.empty();
+      c.createDiv({ cls: "azur-timeline-cardname", text: it.name });
+      c.createDiv({ cls: "azur-timeline-cardcat", text: it.category + (it.status ? " / " + it.status : "") });
+      const words = dateWords(it.category);
+      c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo) });
+      if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo) });
+      const sum = c.createDiv({ cls: "azur-timeline-cardsum" });
+      this.cardPath = it.path;
+      c.addClass("is-open");
+      this.placeCard(ev);
+      if (this.summaries.has(it.path)) { sum.setText(this.summaries.get(it.path)); return; }
+      const file = plugin.app.vault.getAbstractFileByPath(it.path);
+      if (!(file instanceof TFile)) return;
+      plugin.app.vault.cachedRead(file).then((md) => {
+        const s = extractSummary(md);
+        this.summaries.set(it.path, s);
+        if (this.cardPath === it.path) { sum.setText(s); this.placeCard(ev); }
+      }).catch((e) => console.error("Lorebook Timeline: summary read failed", e));
+    }
+
+    placeCard(ev) {
+      const r = this.contentEl.getBoundingClientRect(), c = this.card;
+      let x = ev.clientX - r.left + 14;
+      const y = ev.clientY - r.top + 16;
+      if (x + c.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - c.offsetWidth - 14);
+      c.style.left = x + "px";
+      c.style.top = Math.min(y, Math.max(0, r.height - c.offsetHeight - 4)) + "px";
+    }
+
+    openNote(path, newTab) {
+      const ws = plugin.app.workspace;
+      const file = plugin.app.vault.getAbstractFileByPath(path);
+      if (!(file instanceof TFile)) return;
+      const leaf = newTab ? ws.getLeaf("tab") : (ws.getLeavesOfType("markdown")[0] || ws.getLeaf("tab"));
+      leaf.openFile(file).catch((e) => console.error("Lorebook Timeline: open failed", e));
+    }
+  };
+}
+
+async function openTimeline(plugin) {
+  const ws = plugin.app.workspace;
+  let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+  if (!leaf) {
+    leaf = ws.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+  }
+  ws.revealLeaf(leaf);
+}
+
+function azurTimeline(plugin) {
+  try {
+    const obsidian = require("obsidian");
+    if (plugin.settings && plugin.settings.timeline === false) return;
+    const View = makeView(obsidian, plugin);
+    plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)) });
+    plugin.addRibbonIcon("gantt-chart", "Open timeline", () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)));
+  } catch (e) {
+    console.error("Lorebook Timeline: setup failed", e);
+  }
+}
+azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords };
+return azurTimeline;
+})();
+
+const azurFactions = (function () {
+"use strict";
+// Lorebook Factions: chain-of-command chart for faction entries.
+// Pure helpers are exported for tests; obsidian is required lazily inside functions.
+
+const VIEW_TYPE = "azur-faction";
+
+// ---------- pure helpers ----------
+
+function flat(v) {
+  if (v === null || v === undefined || v === "") return [];
+  if (Array.isArray(v)) return v.reduce((a, x) => a.concat(flat(x)), []);
+  return [String(v)];
+}
+
+// "[[Folder/Note#Head|Alias]]" -> "Folder/Note"
+function linkTarget(raw) {
+  let s = String(raw === null || raw === undefined ? "" : raw).trim();
+  s = s.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
+  s = s.split("|")[0].split("#")[0];
+  return s.trim();
+}
+
+// "[[Folder/Note#Head|Alias]]" -> "Note"
+function linkName(raw) {
+  const t = linkTarget(raw);
+  const base = t.split("/").pop();
+  return base.replace(/\.md$/i, "").trim();
+}
+
+function cleanCell(c) {
+  return String(c || "")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/\[\[([^\]]*)\]\]/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .trim();
+}
+
+// "~2000", "2,000", "17.000", "1 200" -> number; anything else -> null
+function parseCount(cell) {
+  let t = cleanCell(cell).replace(/^[~≈><≥≤]+\s*/, "").trim();
+  t = t.replace(/(\d)[\s ](?=\d{3}(\D|$))/g, "$1");
+  if (!/^\d[\d.,]*$/.test(t)) return null;
+  if (/^\d{1,3}([.,]\d{3})+$/.test(t)) return parseInt(t.replace(/[.,]/g, ""), 10);
+  if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(",", "."));
+  return null;
+}
+
+function splitRow(line) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map((c) => c.trim());
+}
+
+function isSepRow(line) {
+  return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line || "") && /-/.test(line);
+}
+
+function parseRankTable(markdownText) {
+  let lines = String(markdownText || "").replace(/\r/g, "").split("\n");
+  if (lines.length && lines[0].trim() === "---") {
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim() === "---") { lines = lines.slice(i + 1); break; }
+    }
+  }
+  const isRow = (l) => /^\s*\|/.test(l || "");
+  const headingRe = /^(#{1,6})\s+(.*)$/;
+  const tableAt = (i) => {
+    if (!isRow(lines[i]) || i + 1 >= lines.length || !isSepRow(lines[i + 1])) return null;
+    const rows = [];
+    let j = i + 2;
+    while (j < lines.length && isRow(lines[j])) { rows.push(splitRow(lines[j])); j++; }
+    return { header: splitRow(lines[i]), rows };
+  };
+  let table = null;
+  for (let i = 0; i < lines.length && !table; i++) {
+    const m = headingRe.exec(lines[i]);
+    if (!m || !/rank/i.test(m[2])) continue;
+    for (let k = i + 1; k < lines.length; k++) {
+      const hm = headingRe.exec(lines[k]);
+      if (hm && hm[1].length <= m[1].length) break;
+      const t = tableAt(k);
+      if (t) { table = t; break; }
+    }
+  }
+  if (!table) {
+    for (let k = 0; k < lines.length; k++) {
+      const t = tableAt(k);
+      if (t && /^ranks?$/i.test(cleanCell(t.header[0]))) { table = t; break; }
+    }
+  }
+  if (!table) return [];
+  const out = [];
+  for (const cells of table.rows) {
+    const rank = cleanCell(cells[0]);
+    if (!rank) continue;
+    const count = parseCount(cells[1]);
+    const rest = cells.slice(count === null ? 1 : 2).map(cleanCell).filter(Boolean);
+    out.push({ rank, count, extra: rest.join(", ") });
+  }
+  return out;
+}
+
+function assignMembers(ranks, members) {
+  const byRank = new Map();
+  for (const r of ranks || []) byRank.set(String(r.rank).toLowerCase(), []);
+  const unranked = [];
+  for (const m of members || []) {
+    const roles = (m.roles || []).map((x) => linkName(x).toLowerCase());
+    let hit = null;
+    for (const r of ranks || []) {
+      const k = String(r.rank).toLowerCase();
+      if (roles.includes(k)) { hit = k; break; } // highest matching rank wins
+    }
+    if (hit) byRank.get(hit).push(m);
+    else unranked.push(m);
+  }
+  return { byRank, unranked };
+}
+
+function chartRows(ranks, assigned, opts) {
+  const maxNames = opts && opts.maxNames > 0 ? opts.maxNames : 8;
+  const counts = (ranks || []).map((r) => r.count).filter((c) => typeof c === "number" && c > 0);
+  const hi = counts.length ? Math.log10(Math.max.apply(null, counts)) : 0;
+  return (ranks || []).map((r) => {
+    const list = (assigned && assigned.byRank.get(String(r.rank).toLowerCase())) || [];
+    let w;
+    if (typeof r.count !== "number" || !(r.count > 0)) w = 40;
+    else if (hi <= 0) w = 100;
+    else w = 28 + 72 * (Math.log10(Math.max(r.count, 1)) / hi);
+    w = Math.max(28, Math.min(100, w));
+    return {
+      rank: r.rank,
+      count: r.count,
+      extra: r.extra || "",
+      shown: list.slice(0, maxNames),
+      more: Math.max(0, list.length - maxNames),
+      widthPct: Math.round(w * 10) / 10,
+    };
+  });
+}
+
+// entries: [{path, name, parents:[raw links]}] -> [{path,name}] nearest parent first
+function parentChain(path, entries) {
+  const byPath = new Map();
+  const byName = new Map();
+  for (const e of entries || []) {
+    byPath.set(e.path, e);
+    const k = String(e.name || "").toLowerCase();
+    if (!byName.has(k)) byName.set(k, e);
+  }
+  const out = [];
+  const seen = new Set([path]);
+  let cur = byPath.get(path);
+  while (cur && out.length < 4) {
+    let next = null;
+    for (const raw of cur.parents || []) {
+      const n = linkName(raw).toLowerCase();
+      const hit = n && byName.get(n);
+      if (hit && !seen.has(hit.path)) { next = hit; break; }
+    }
+    if (!next) break;
+    seen.add(next.path);
+    out.push({ path: next.path, name: next.name });
+    cur = next;
+  }
+  return out;
+}
+
+function makeDebounce(fn, ms) {
+  let t = null;
+  const f = () => { clearTimeout(t); t = setTimeout(() => { t = null; fn(); }, ms); };
+  f.cancel = () => { clearTimeout(t); t = null; };
+  return f;
+}
+
+function fmtCount(n) {
+  return typeof n === "number" ? n.toLocaleString("en-US") : "?";
+}
+
+// ---------- view ----------
+
+function defineView(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const excluded = () => {
+    const ex = plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [];
+    return (p) => ex.some((x) => x && p.startsWith(x));
+  };
+  const fmOf = (f) => {
+    const c = app.metadataCache.getFileCache(f);
+    return (c && c.frontmatter) || null;
+  };
+  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => c.trim().toLowerCase() === "faction");
+  const isFactionFile = (f) => f instanceof obsidian.TFile && f.extension === "md" && isFactionFm(fmOf(f));
+
+  function collectFactions() {
+    const skip = excluded();
+    const out = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (skip(f.path)) continue;
+      const fm = fmOf(f);
+      if (!isFactionFm(fm)) continue;
+      out.push({ file: f, path: f.path, name: f.basename, parents: flat(fm.parent_factions), fm });
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }
+
+  function scanMembers(faction) {
+    const skip = excluded();
+    const want = faction.basename.toLowerCase();
+    const out = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (f.path === faction.path || skip(f.path)) continue;
+      const fm = fmOf(f);
+      if (!fm || !fm.members) continue;
+      const hit = flat(fm.members).some((m) => {
+        const dest = app.metadataCache.getFirstLinkpathDest(linkTarget(m), f.path);
+        return dest ? dest.path === faction.path : linkName(m).toLowerCase() === want;
+      });
+      if (!hit) continue;
+      out.push({
+        path: f.path,
+        name: f.basename,
+        roles: flat(fm.role).map((x) => linkName(x)).filter(Boolean),
+        cover: fm.cover_image ? flat(fm.cover_image)[0] : "",
+      });
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }
+
+  class FactionView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.file = null;
+      this.tok = 0;
+      this.memberPaths = new Set();
+      this.followSoon = makeDebounce(() => this.follow(), 300);
+      this.renderSoon = makeDebounce(() => this.render(), 600);
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Faction chart"; }
+    getIcon() { return "network"; }
+    getState() { return { path: this.file ? this.file.path : null }; }
+
+    async setState(state, result) {
+      if (state && state.path) {
+        const f = app.vault.getAbstractFileByPath(state.path);
+        if (f instanceof obsidian.TFile) this.file = f;
+      }
+      await super.setState(state, result);
+      this.render();
+    }
+
+    async onOpen() {
+      this.contentEl.addClass("azur-faction");
+      const ws = app.workspace;
+      this.registerEvent(ws.on("file-open", () => this.followSoon()));
+      this.registerEvent(ws.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
+      this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
+        if (!this.file) return;
+        const fm = cache && cache.frontmatter;
+        if (file.path === this.file.path || this.memberPaths.has(file.path) || (fm && (fm.members || fm.parent_factions))) this.renderSoon();
+      }));
+      if (!this.file) this.follow(true);
+      this.render();
+    }
+
+    async onClose() {
+      this.followSoon.cancel();
+      this.renderSoon.cancel();
+      this.tok++;
+    }
+
+    follow(silent) {
+      try {
+        const mv = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
+        const f = mv && mv.file;
+        if (!f || !isFactionFile(f)) return;
+        if (this.file && this.file.path === f.path) return;
+        this.file = f;
+        if (!silent) this.render();
+      } catch (e) { console.error("Lorebook Factions: follow failed", e); }
+    }
+
+    setFile(f) { this.file = f; this.render(); }
+
+    openNote(path, ev) {
+      const f = app.vault.getAbstractFileByPath(path);
+      if (!(f instanceof obsidian.TFile)) return;
+      let leaf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
+      if (leaf === this.leaf) leaf = app.workspace.getLeaf("tab");
+      leaf.openFile(f).catch((e) => console.error("Lorebook Factions: open failed", e));
+    }
+
+    gotoFaction(path, ev) {
+      if (obsidian.Keymap.isModEvent(ev)) return this.openNote(path, ev);
+      const f = app.vault.getAbstractFileByPath(path);
+      if (f instanceof obsidian.TFile) this.setFile(f);
+    }
+
+    coverUrl(m) {
+      if (!m.cover) return null;
+      const dest = app.metadataCache.getFirstLinkpathDest(linkTarget(m.cover), m.path);
+      return dest ? app.vault.getResourcePath(dest) : null;
+    }
+
+    chip(parent, m) {
+      const b = parent.createEl("button", { cls: "azur-faction-chip", attr: { title: m.name, "aria-label": m.name } });
+      const p = b.createDiv({ cls: "azur-faction-portrait" });
+      const src = this.coverUrl(m);
+      if (src) p.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
+      else p.createSpan({ text: (m.name.trim()[0] || "?").toUpperCase() });
+      b.createDiv({ cls: "azur-faction-cname", text: m.name });
+      b.addEventListener("click", (ev) => this.openNote(m.path, ev));
+    }
+
+    async render() {
+      const token = ++this.tok;
+      const root = this.contentEl;
+      try {
+        const file = this.file;
+        const ents = collectFactions();
+        let text = "";
+        if (file) text = await app.vault.cachedRead(file);
+        if (token !== this.tok) return;
+        const scroll = root.scrollTop;
+        root.empty();
+        root.addClass("azur-faction");
+        this.buildToolbar(root, ents, file);
+        if (!file) {
+          const e = root.createDiv({ cls: "azur-faction-empty" });
+          e.createEl("h3", { text: "No faction selected" });
+          e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
+          return;
+        }
+        const fm = fmOf(file) || {};
+        const members = scanMembers(file);
+        this.memberPaths = new Set(members.map((m) => m.path));
+        const ranks = parseRankTable(text);
+        const assigned = assignMembers(ranks, members);
+        const rows = chartRows(ranks, assigned, { maxNames: 8 });
+        const chain = parentChain(file.path, ents.map((e) => ({ path: e.path, name: e.name, parents: e.parents })));
+        const subs = ents.filter((e) => e.path !== file.path && e.parents.some((p) => linkName(p).toLowerCase() === file.basename.toLowerCase()));
+
+        const head = root.createDiv({ cls: "azur-faction-head" });
+        if (chain.length) {
+          const bc = head.createDiv({ cls: "azur-faction-crumbs" });
+          chain.slice().reverse().forEach((c) => {
+            const a = bc.createEl("button", { cls: "azur-faction-crumb", text: c.name });
+            a.addEventListener("click", (ev) => this.gotoFaction(c.path, ev));
+          });
+        }
+        const title = head.createEl("h2", { cls: "azur-faction-title", text: file.basename });
+        title.addEventListener("click", (ev) => this.openNote(file.path, ev));
+        const meta = [fm.faction_type, fm.status].filter((x) => x).map(String);
+        if (meta.length) head.createDiv({ cls: "azur-faction-meta", text: meta.join("  /  ") });
+
+        if (!ranks.length) {
+          const e = root.createDiv({ cls: "azur-faction-empty" });
+          e.createEl("h3", { text: "No ranks table found" });
+          e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
+          e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
+        } else {
+          const pyr = root.createDiv({ cls: "azur-faction-pyramid" });
+          rows.forEach((r, i) => {
+            if (i > 0) pyr.createDiv({ cls: "azur-faction-link" });
+            const tier = pyr.createDiv({ cls: "azur-faction-tier" });
+            const bar = tier.createDiv({ cls: "azur-faction-bar" + (i % 2 ? " is-alt" : "") });
+            bar.style.width = r.widthPct + "%";
+            const top = bar.createDiv({ cls: "azur-faction-bar-head" });
+            top.createSpan({ cls: "azur-faction-rank", text: r.rank });
+            top.createSpan({ cls: "azur-faction-count", text: fmtCount(r.count) });
+            if (r.extra) bar.createDiv({ cls: "azur-faction-extra", text: r.extra });
+            if (r.shown.length) {
+              const chips = bar.createDiv({ cls: "azur-faction-chips" });
+              r.shown.forEach((m) => this.chip(chips, m));
+              if (r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
+            }
+          });
+        }
+
+        if (assigned.unranked.length) {
+          const sec = root.createDiv({ cls: "azur-faction-section" });
+          sec.createEl("h3", { text: "Unranked members" });
+          const chips = sec.createDiv({ cls: "azur-faction-chips" });
+          assigned.unranked.forEach((m) => this.chip(chips, m));
+        }
+        if (subs.length) {
+          const sec = root.createDiv({ cls: "azur-faction-section" });
+          sec.createEl("h3", { text: "Sub-factions" });
+          const list = sec.createDiv({ cls: "azur-faction-subs" });
+          subs.forEach((s) => {
+            const b = list.createEl("button", { cls: "azur-faction-sub" });
+            b.createSpan({ cls: "azur-faction-subname", text: s.name });
+            if (s.fm.faction_type) b.createSpan({ cls: "azur-faction-subtype", text: String(s.fm.faction_type) });
+            b.addEventListener("click", (ev) => this.gotoFaction(s.path, ev));
+          });
+        }
+        root.scrollTop = scroll;
+      } catch (e) {
+        console.error("Lorebook Factions: render failed", e);
+      }
+    }
+
+    buildToolbar(root, ents, file) {
+      const bar = root.createDiv({ cls: "azur-faction-toolbar" });
+      bar.createSpan({ cls: "azur-faction-toolbar-label", text: "Faction" });
+      const sel = bar.createEl("select", { cls: "azur-faction-select dropdown" });
+      sel.createEl("option", { text: "Choose a faction", attr: { value: "" } });
+      ents.forEach((e) => sel.createEl("option", { text: e.name, attr: { value: e.path } }));
+      if (file && !ents.some((e) => e.path === file.path)) sel.createEl("option", { text: file.basename, attr: { value: file.path } });
+      sel.value = file ? file.path : "";
+      sel.addEventListener("change", () => {
+        const f = app.vault.getAbstractFileByPath(sel.value);
+        if (f instanceof obsidian.TFile) this.setFile(f);
+      });
+    }
+  }
+  return { FactionView, isFactionFile };
+}
+
+// ---------- plugin hook ----------
+
+function azurFactions(plugin) {
+  try {
+    if (plugin.settings && plugin.settings.factionChart === false) return;
+    const obsidian = require("obsidian");
+    const { FactionView, isFactionFile } = defineView(plugin);
+    plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
+
+    const open = async (file) => {
+      try {
+        const ws = plugin.app.workspace;
+        let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+        if (!leaf) {
+          leaf = ws.getRightLeaf(false) || ws.getLeaf("tab");
+          await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
+        } else if (file && leaf.view && typeof leaf.view.setFile === "function") {
+          leaf.view.setFile(file);
+        }
+        ws.revealLeaf(leaf);
+      } catch (e) { console.error("Lorebook Factions: open failed", e); }
+    };
+
+    plugin.addCommand({
+      id: "open-faction-chart",
+      name: "Open faction chart",
+      callback: () => {
+        const f = plugin.app.workspace.getActiveFile();
+        open(f && isFactionFile(f) ? f : null);
+      },
+    });
+
+    plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
+      try {
+        if (!isFactionFile(file)) return;
+        menu.addItem((item) => item.setTitle("Faction chart").setIcon("network").onClick(() => open(file)));
+      } catch (e) { console.error("Lorebook Factions: menu failed", e); }
+    }));
+    void obsidian;
+  } catch (e) {
+    console.error("Lorebook Factions: init failed", e);
+  }
+}
+azurFactions.helpers = { parseRankTable };
+return azurFactions;
+})();
 
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
@@ -4938,6 +7414,10 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.coverShape !== false) try { azurRecordShelf(this); } catch (e) { console.error("Lorebook: azurRecordShelf failed to start", e); }
     try { azurColours(this); } catch (e) { console.error("Lorebook: azurColours failed to start", e); }
     try { azurSpotify(this); } catch (e) { console.error("Lorebook: azurSpotify failed to start", e); }
+    if (this.settings.relations !== false) try { azurRelations(this); } catch (e) { console.error("Lorebook: azurRelations failed to start", e); }
+    if (this.settings.mentions !== false) try { azurMentions(this); } catch (e) { console.error("Lorebook: azurMentions failed to start", e); }
+    if (this.settings.timeline !== false) try { azurTimeline(this); } catch (e) { console.error("Lorebook: azurTimeline failed to start", e); }
+    if (this.settings.factionChart !== false) try { azurFactions(this); } catch (e) { console.error("Lorebook: azurFactions failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
@@ -5038,8 +7518,17 @@ module.exports = class LorebookPlugin extends Plugin {
 // Pure text helpers, exposed for test/smoke.js.
 module.exports.editorHelpers = { applySongs, applySummary, readSongs, readSummary };
 
+// Pure view helpers (relations wheel, mentions, timeline, faction chart), exposed for test/smoke.js.
+module.exports.viewHelpers = {
+  relationKind: azurRelations.helpers.relationKind,
+  findMention: azurMentions.helpers.findMention,
+  parseWorldDate: azurTimeline.helpers.parseWorldDate,
+  parseRankTable: azurFactions.helpers.parseRankTable,
+};
+
 // Pure radio helpers, exposed for test/smoke.js.
 module.exports.radioHelpers = {
   radioParseSongs, radioShuffle, radioBuildQueue, radioMakeRng, radioFormatTime,
   radioTruncate, radioExcluded, radioCategory, radioHeight, radioEmbedUrl, radioPublicUrl,
+  radioPkceVerifier, radioPkceChallenge, radioSpotifyUri, radioBuildPlayBody, radioParseApiReason,
 };

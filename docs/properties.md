@@ -41,7 +41,7 @@ The Record block leaves out the statuses `Alive` and `Active`, because they are 
 
 ## In-world dates
 
-`start` and `end` hold dates in your world's calendar, not real dates. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are not in this format, and any entry whose end is earlier than its start.
+`start` and `end` hold dates in your world's calendar, not real dates. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are not in this format, and any entry whose end is earlier than its start. For a character, `start` is the birth date and `end` the death date; for a faction, `start` is the founding and `end` the end.
 
 You can change the month names, switch the month text off, or apply it to other properties in the plugin settings (see the README).
 
@@ -75,6 +75,13 @@ The Record block turns each relation into one sentence. The Ties panel shows the
 | `caused_by` | was caused by | Caused |
 | `led_to` | led to | Followed from |
 | `related_to` | is related to | Related |
+| `enemies` | is an enemy of | Enemy of |
+| `deep_hatred` | deeply hates | Hated by |
+| `respect` | respects | Respected by |
+| `friends` | is friends with | Friends with |
+| `afraid_of` | is afraid of | Feared by |
+| `romantic` | is romantically involved with | Romantically tied to |
+| `complicated` | has a complicated bond with | Complicated with |
 
 Three more properties are handled in the same way with fixed wording:
 
@@ -85,6 +92,10 @@ Three more properties are handled in the same way with fixed wording:
 The audit treats `allies`, `rivals`, `family` and `counterparts` as symmetric. If A lists B under one of these, it reports it when B does not list A back.
 
 You can add your own relation properties with the "Extra relations" setting, as a JSON object from property name to phrase, for example `{"patrons": "is supported by"}`.
+
+The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
+
+`quote` is an optional property for the Relations wheel. It holds one short line of speech, as text, and is shown in the speech bubbles.
 
 ## Other properties used by the Record block
 

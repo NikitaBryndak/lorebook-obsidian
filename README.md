@@ -13,6 +13,10 @@ The look comes inside the plugin. While Lorebook is enabled, Obsidian loads its 
 - Contents list: a numbered list of the note's sections in the margin.
 - Record shelf: the Record folds under the cover picture of portrait notes.
 - Spotify song cards: replaces embedded Spotify players with a light card that loads the player on request.
+- Relations wheel: a radial diagram of how an entry relates to the others. See "Views" below.
+- Mentions as you type: offers a link when you type the name of an entry.
+- In-world timeline: a chronological chart of every entry with a start date.
+- Faction chart: a chain-of-command pyramid built from a faction's Ranks table.
 - Radio: a docked player for the Spotify songs in your notes. Off by default; see "Radio" below.
 - In-world dates: shows a date such as 1204-05-15 beside the property in your own calendar, with your own month names.
 - Cover sync: the picture under the note title follows the `cover_image` property.
@@ -71,7 +75,7 @@ Open Settings, Lorebook. The options are in four groups.
 
 **Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the default colour.
 
-**Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, and cover shape detection. After changing a switch, reload Obsidian.
+**Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, cover shape detection, and the four views (relations wheel, mentions, timeline, faction chart). After changing a switch, reload Obsidian.
 
 **New entries.** The folder where the guided command saves each type of note, the folder for pictures added from the computer, and a switch that keeps the cover picture in step with the `cover_image` property.
 
@@ -89,6 +93,18 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 **Vault setup.** A button that creates the standard folders and default bases. See the next section.
 
+## Views
+
+Four optional views read your notes and draw them. None of them changes a note. Each has its own switch under Features, on by default.
+
+**Relations wheel.** A radial diagram of how an entry relates to the others, with the entry in the middle. Open it from the command palette or the file menu. Lines are drawn in eight relation colours: enemies, deep hatred, respect, family, friends, afraid of, romantic and complicated. Besides the usual relation properties, these optional properties hold links to other entries: `enemies`, `deep_hatred`, `respect`, `friends`, `afraid_of`, `romantic` and `complicated`. An optional `quote` property holds a line of speech, shown in the speech bubbles. See `docs/properties.md`.
+
+**Mentions as you type.** When you type the name of an entry (or one of its aliases), a suggestion offers to turn it into a link. Nothing changes until you accept it with Enter or a click.
+
+**In-world timeline.** A chronological chart of every entry that has a `start` date, with an `end` date where there is one. Entries with a malformed date, or an end before the start, are listed as problems. The dates are your own calendar, with the month names from the settings.
+
+**Faction chart.** For a Faction entry, a chain-of-command pyramid built from a `### Ranks` table with the columns `| Rank | Number of Members |`. A member is placed on a rank when the `role` property of the member's note matches the rank name.
+
 ## Radio
 
 An optional docked player that plays the Spotify songs listed in the "Theme song" sections of your notes. It is off by default. Turn on "Open the radio at start" in the settings, or open it from the Radio item in the status bar or from the command palette.
@@ -96,12 +112,14 @@ An optional docked player that plays the Spotify songs listed in the "Theme song
 - Stations: This note (the songs of the open note), All songs (every song in the vault), or a Category (the songs of notes with that `category` property). Notes in your excluded folders are left out.
 - Shuffle and loop: the queue is shuffled by default and starts again when it ends. Turn shuffle off to play in note order.
 - Player: it uses the Lorebook look, with a progress bar, transport buttons and an up next list.
-- Spotify login: an optional "Log in" button in the settings and in the panel signs you in to Spotify. The login is kept in the player's own storage, not in your notes or in the plugin settings.
+- Two engines, switched with the headphones button in the panel:
+  - Spotify app (full tracks): the radio controls your own Spotify app through the Spotify Web API, so full tracks play. It needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add the redirect address `obsidian://lorebook-spotify` to it, paste its Client ID in the plugin settings ("Spotify app (full tracks)") and press Connect. The sign-in happens in your system browser. The tokens are kept in the plugin's `data.json`, so keep that file private. Disconnect removes them.
+  - Preview: 30 second previews in an isolated web view. Obsidian has no support for protected audio, so full tracks cannot play inside Obsidian. This engine is used when you are not connected to Spotify. An optional "Log in" button signs you in to Spotify in that web view; the login is kept in the web view's own storage.
 - Mobile: the features that need a desktop webview (remote control, progress, auto advance) are not there. On mobile the radio falls back to a plain Spotify player.
 
 Limits:
 
-- Full tracks need a Spotify login and an Obsidian build that supports protected audio. Without them Spotify plays 30 second previews.
+- Full tracks play only through the Spotify app engine. Inside Obsidian (Preview engine) Spotify plays 30 second previews.
 - Autoplay and play button detection rely on Spotify's embed page. If Spotify changes that page, they may stop working. The "Show player" option then lets you press play yourself.
 - Auto advance applies to tracks and episodes. For albums, playlists and shows, Spotify moves between the parts itself, so use Next.
 - Closing the dock stops playback. Use the mini strip to keep music going while the dock is out of the way.
@@ -137,7 +155,7 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 
 ## Network use and writes
 
-Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
+Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
 
 Writes. The plugin writes to your notes only in three ways:
 
