@@ -2169,9 +2169,7 @@ body.print,
    The h2 is a flex row, so this box sits before the title with the h2's own gap.
    The numeral uses Monomakh and the cinnabar pigment, a little larger. */
 body:not(.azur-no-numerals) .markdown-rendered h2:not(.callout h2):not(.markdown-embed h2)::before {
-  content: counter(azur-section, azur-cyrillic);
-  text-decoration: overline;   /* the titlo, drawn as a line: the combining mark crowded the letter */
-  text-decoration-thickness: 1px;
+  content: counter(azur-section, azur-cyrillic) "\0483";
   font-family: var(--az-display);   /* Monomakh has the old letters and the titlo */
   font-size: 1.15em;
   color: var(--az-rubric);
@@ -2191,9 +2189,7 @@ body:not(.azur-no-numerals) .markdown-rendered h2:not(.callout h2):not(.markdown
 }
 /* lines are inline here, not a flex row, so the numeral gets its own margin */
 body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(.HyperMD-quote)::before {
-  content: counter(azur-section, azur-cyrillic);
-  text-decoration: overline;   /* the titlo, drawn as a line: the combining mark crowded the letter */
-  text-decoration-thickness: 1px;
+  content: counter(azur-section, azur-cyrillic) "\0483";
   font-family: var(--az-display);   /* Monomakh has the old letters and the titlo */
   font-size: 1.15em;
   color: var(--az-rubric);
@@ -3193,7 +3189,6 @@ body:not(.azur-no-grain) .canvas-background {
 
 /* The old Cyrillic numeral, in the display face and cinnabar. */
 .azur-contents .azur-contents-num {
-  text-decoration: overline;   /* the titlo, as a line */
   flex: none;
   font-family: var(--az-display);
   font-size: 1.15em;
@@ -4995,3 +4990,12 @@ body:not(.azur-no-grain) .canvas-background {
 .azur-hub-status:hover { color: var(--az-rubric); }
 .azur-hub-status-icon { display: inline-flex; }
 .azur-hub-status-icon svg { width: 1em; height: 1em; }
+
+/* Fold arrow on section headings (Live Preview). The section numeral is drawn
+   before the arrow's anchor, so the arrow, which hangs 15px to the left of its
+   anchor, landed on top of the numeral. Anchoring it to the left edge of the line
+   puts it in the margin, clear of the numeral. */
+.markdown-source-view.mod-cm6 .cm-line.HyperMD-header-2 .cm-fold-indicator {
+  position: absolute;
+  left: 0;
+}

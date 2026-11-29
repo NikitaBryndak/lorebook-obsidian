@@ -1504,7 +1504,7 @@ function azurMarginContents(plugin) {
 
   // Old Cyrillic numeral for n (1 to 999), with the titlo after it.
   function numeral(n) {
-    if (!(n >= 1 && n <= 999)) return String(n);
+    if (!(n >= 1 && n <= 999)) return String(n) + "҃";
     let out = "";
     let left = n;
     for (const [value, letter] of CYRILLIC_TABLE) {
@@ -1513,7 +1513,7 @@ function azurMarginContents(plugin) {
         left -= value;
       }
     }
-    return out;
+    return out + "҃";
   }
 
   // Heading text as the reader sees it, with whitespace collapsed.
