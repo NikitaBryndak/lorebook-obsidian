@@ -128,6 +128,14 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 Open **Lorebook menu** from the command palette or the Lorebook ribbon icon. Search for a command by name, including **Story Threads**, **Living Atlas**, **Audit the chronicle** and **Manage entry templates**. Enter runs the first match.
 
+The menu is grouped by what you are doing:
+
+- **This note**: while a lore entry is open, its own functions come first (Edit this entry, Relations wheel, Family tree, Refresh this Record). The top right says which note is open.
+- **Create**, **Explore**, **Tools**: new entries and templates; the views and maps; the audit and Record refresh.
+- **Radio** and **Set up**: folded until you open them. Radio has a strip of play, skip and shuffle buttons. Set up has the look switch, the Lorebook settings and the vault setup.
+- The family tree and the faction chart have a small side-panel button on their card.
+- **Recent** shows the last four functions you used. Searching opens every section. Arrow keys move between buttons, and Enter in the search box runs the first match. The folded or open state of each section is remembered.
+
 The command palette lists the menu, New entry, Edit this entry, Toggle radio and Open Living Atlas by default. To list every command there, turn on "Show every command in the command palette" and reload Obsidian.
 
 ## Radio
