@@ -11,8 +11,8 @@ Either of these opens it:
 
 ## Fill in the form
 
-1. **Type.** Choose `Encyclopedia` or `Location`. Changing the type resets the category and the fields below it.
-2. **Category.** The list depends on the type. Encyclopedia offers Character, Faction, Species, Item, Event and Concept. Location offers Kingdom, Region, City and Landmark.
+1. **Type.** Choose `Encyclopedia`, `Location`, `History` or a custom template type. Changing the type resets the category and the fields below it.
+2. **Category.** Encyclopedia offers Character, Faction, Species, Item and Concept. Location offers Kingdom, Region, City and Landmark. Choose **History → Historical Event** for a new event. Existing Encyclopedia / Event notes can still be edited.
 3. **Name.** Required. This becomes the file name and the title of the note. Any of these characters is removed from it: `\ / : * ? " < > | # ^ [ ]`. Pressing Enter in this field creates the note.
 4. **Fields.** The form shows the fields for the chosen category. See the tables below. Leave any of them empty.
 5. **Cover picture.** Optional. "Choose from vault" lists the pictures already in the vault, searchable by name. "Add from computer" copies a picture into the pictures folder (see below) and chooses it. "Clear" removes the choice. A chosen picture is written to `cover_image` and shown as `![[name|300]]` on the line under the title.
@@ -26,8 +26,8 @@ Either of these opens it:
 | Field kind | What to type |
 | --- | --- |
 | List | Words separated by commas. Written as a YAML list. |
-| Links | Note names separated by commas. Each is written as a quoted wiki link, such as `"[[Saltreach]]"`. The target does not need to exist yet. |
-| Link | One note name. |
+| Links | Search for a note by title, alias or path and add it. You can also enter a name for a note that does not exist yet. Remove selections individually. |
+| Link | Works the same way but takes one note. |
 | Date | An in-world date as `YYYY-MM-DD`, or nothing. Any other format is refused with a message. |
 | Number | Stored as written. |
 | Choice | Pick from the list. The first, blank choice leaves it unset. |
@@ -61,7 +61,7 @@ Encyclopedia entries always have these common fields, written after the category
 | Faction | `faction_type`, `status`, `allies`, `rivals`, `creators`, `parent_factions`, `threat_level` |
 | Species | `status`, `related_to` |
 | Item | `owners`, `derived_from`, `used_by` |
-| Event | `participants`, `factions_involved`, `caused_by`, `led_to` |
+| Historical Event (and legacy Event) | `participants`, `factions_involved`, `caused_by`, `led_to`; also `era`, `start`, `end` and `associated_locations` |
 | Concept | `related_to` |
 | Kingdom, Region, City, Landmark | `part_of`, `governing_faction`, `population`, `safety_rating` |
 
@@ -107,18 +107,18 @@ The picture under the title follows `cover_image`. When you set or change the pr
 
 ## Where the note is saved
 
-Each type has its own folder, set in the plugin settings under New entries. The defaults are `04 - Encyclopedia` for Encyclopedia and `03 - Atlas` for Location. Change them to match your vault. If a folder setting is empty, the folder is named after the type. The folder is created when it does not exist.
+Each built-in type has a folder, set under **New entries**. The defaults are `04 - Encyclopedia`, `03 - Atlas` and `05 - Chronicle`. The folder is created when it does not exist. A custom template can override its type's folder.
 
-Pictures added from the computer are copied to the folder set under "Folder for new pictures". The default is `05 - Files`. If the file name is taken, a number is added to the new one, so nothing is overwritten.
+Cover pictures and map images added from your device are copied to **Folder for new pictures** (`06 - FILES` by default). If the file name is taken, Lorebook adds a number rather than overwriting it.
 
 If a note with the same name already exists in that folder, the command opens it and shows "already exists" instead of creating a second one.
 
-## Limits
+## Custom entry templates
 
-- The form knows two types, Encyclopedia and Location, with the categories and fields above. The "Entry types" setting controls which notes the plugin treats as entries, but it does not add new forms. A note of any other type can still be written by hand.
-- The edit form covers the same fields as the new entry form. Other properties and the body text are edited in the note as usual.
-- A schema for other types or fields can be supplied as a `schema` object in the plugin's `data.json`, in the same shape as the built-in one. This is not exposed in the settings tab and is not checked for mistakes.
+Open **Manage entry templates** from the Lorebook menu or Lorebook settings. Choose an existing type or enter a new one, name the category, and define the fields and optional starter Markdown. A folder override applies only to that template. Starter Markdown is inserted on creation, never on edit. Removing a template does not remove or rewrite any notes.
+
+Existing schema overrides in `data.json` are still read. The guided editor does not change note properties or body text outside the fields you edit.
 
 ## Relations in the form
 
-Characters and factions have a "Relations" section in the New entry and Edit entry forms. Each field takes comma separated note names and says in one line what it means and which colour it has on the relations wheel: family (purple), allies and friends (green), respect, mentors, subordinates and member of (gold), rivals and enemies (red), deep hatred (black), afraid of (orange), romantic (pink) and complicated (blue). Fields you leave empty are not written to the note.
+Characters and factions have a **Relations** section in the guided editor. Pick linked notes there; each field explains what the relation means and which colour it uses on the relations wheel. On creation, unused relation fields are omitted.

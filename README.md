@@ -20,9 +20,12 @@ The look comes inside the plugin. While Lorebook is enabled, Obsidian loads its 
 - Radio: a docked player for the Spotify songs in your notes. Off by default; see "Radio" below.
 - In-world dates: shows a date such as 1204-05-15 beside the property in your own calendar, with your own month names.
 - Cover sync: the picture under the note title follows the `cover_image` property.
+- Story Threads: see what led to an event, who took part, where it happened, and what followed. Open a character, faction or place to see its event history.
+- Living Atlas: use an image from your vault as an offline map; pin locations and browse their sublocations, governing factions and events.
+- Searchable link fields and custom entry templates: pick notes by title, alias or folder, and give your own categories fields, a folder and starter Markdown.
 - Vault setup button: creates the standard folders and four default bases, and never overwrites anything.
 - Colour picker: sets the paper and accent colours for light and dark mode.
-- Also: a chronicle audit that lists missing entries, one-sided ties, malformed dates and unfinished entries; cover shape detection (landscape, portrait or square); category marks in the file list; folding of the Properties panel.
+- Also: a chronicle audit that finds missing entries, one-sided ties, malformed dates, unfinished entries, and contradictions in event chronology and location hierarchies; cover shape detection, category marks and property folding.
 
 ## Install
 
@@ -69,19 +72,21 @@ All four are released under the SIL Open Font License 1.1.
 
 The `examples/` folder holds three small notes you can copy into a vault to see the result: a character, a faction and a location. They link to each other by file name, so copy all three together. When you copy an entry for real use, rename the file to the entry's name, because the Record uses the file name in its sentences.
 
+To try the new views, copy [the Lorebook showcase](examples/Lorebook%20showcase) into your vault's `00 - Theme demo` folder and open its landing note. Story Threads, Living Atlas and the audit use the demo rather than canon when opened from a demo note.
+
 ## Settings
 
 Open Settings, Lorebook. The options are in four groups.
 
 **Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the default colour.
 
-**Features.** Switches for the Spotify cards, folding of Properties, the Ties panel (and whether it starts folded), the contents list, category marks, in-world dates, cover shape detection, and the six views (relations wheel, mentions, timeline, faction chart, family tree, location tree). After changing a switch, reload Obsidian.
+**Features.** Switches for the readers, note styling and worldbuilding views, including Story Threads and Living Atlas. After changing a switch, reload Obsidian.
 
-**New entries.** The folder where the guided command saves each type of note, the folder for pictures added from the computer, and a switch that keeps the cover picture in step with the `cover_image` property.
+**New entries.** Where the guided command saves each type of note, including History (`05 - Chronicle` by default). Use **Manage** to create and change custom entry templates. This section also controls where to copy pictures and whether to sync `cover_image`.
 
 **World.** These settings describe your own vault, and they apply as soon as you change them:
 
-- Entry types: the `type` values that mark a note as an entry. Default: Encyclopedia, Location.
+- Entry types: which `type` values count as entries. Default: Encyclopedia, Location and History. History and types from custom templates are included automatically.
 - Excluded folders: folders whose notes are left out of the Ties panel and the audit. Default: `00 - Theme demo`.
 - World name: optional, added to the Record sentence for locations.
 - Use month names for in-world dates: turns the date text on or off.
@@ -95,7 +100,7 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 ## Views
 
-Six optional views read your notes and draw them. None of them changes a note. Each has its own switch under Features, on by default.
+The views read your notes. Living Atlas writes files only when you confirm map creation or save a pin.
 
 **Relations wheel.** A radial diagram of how an entry relates to the others, with the entry in the middle. Open it from the command palette or the file menu. Lines are drawn in eight relation colours: enemies, deep hatred, respect, family, friends, afraid of, romantic and complicated. Besides the usual relation properties, these optional properties hold links to other entries: `enemies`, `deep_hatred`, `respect`, `friends`, `afraid_of`, `romantic` and `complicated`. An optional `quote` property holds a line of speech, shown in the speech bubbles. See `docs/properties.md`.
 
@@ -109,11 +114,17 @@ Six optional views read your notes and draw them. None of them changes a note. E
 
 **Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
 
+**Story Threads.** Open an event and choose **Story Threads** in the Lorebook menu or the note's menu. It shows linked causes, consequences, participants, factions and locations. Open a character, faction or location for its dated event history. Existing Encyclopedia / Event notes work without migration; create new ones as History / Historical Event.
+
+**Living Atlas.** Run **Open Living Atlas** from the command palette or choose **Explore the map** in the showcase. Choose **New map**, select a vault image or import one, then **Create map**. Use **Add pin** to choose a Location note and place it on the image. Zoom, find a place by name, or follow its parent and sublocations without leaving the map. **Open location note** opens the entry separately. See [map properties](docs/properties.md#living-atlas).
+
+**Chronicle audit.** Its Continuity section compares linked events and characters with known dates, and follows `part_of` links to find location cycles. Reports link to the notes involved; neither missing dates nor warnings change your notes.
+
 ## Lorebook menu
 
-Every function of the plugin is in one searchable menu. Open it with the Lorebook icon in the left ribbon, or run the command "Lorebook menu". The menu lists notes (New entry, Edit this entry), views (Relations wheel, Timeline, Faction chart, Family tree, Location tree), the radio (open or close, play or pause, previous and next, shuffle, Spotify) and tools (audit, Record refresh, Ties, vault setup). Type in the search box to filter the list; Enter runs the first match.
+Open **Lorebook menu** from the command palette or the Lorebook ribbon icon. Search for a command by name, including **Story Threads**, **Living Atlas**, **Audit the chronicle** and **Manage entry templates**. Enter runs the first match.
 
-The command palette lists only the menu, New entry, Edit this entry and Toggle radio, so it stays short. To list every command there as well, turn on "Show every command in the command palette" in the settings and reload Obsidian. Every command is still reached from the menu either way.
+The command palette lists the menu, New entry, Edit this entry, Toggle radio and Open Living Atlas by default. To list every command there, turn on "Show every command in the command palette" and reload Obsidian.
 
 ## Radio
 
@@ -139,7 +150,7 @@ Limits:
 
 To start a vault with the standard layout, open Settings, Lorebook, Vault setup and press "Create" under "Create folders and default bases". You can also run the command "Create folders and default bases" from the command palette.
 
-It creates the folders `01 - Campaigns`, `02 - MOC`, `03 - Atlas`, `04 - Encyclopedia` and `05 - Files`, plus the folders you set for new entries and new pictures. It also writes the bases `Encyclopedia.base`, `Atlas.base`, `Timeline.base` and `Here.base` into `02 - MOC`. It never overwrites: anything that already exists is skipped, and a notice tells you what was created.
+It creates `01 - Campaigns`, `02 - MOC`, `03 - Atlas`, `04 - Encyclopedia`, `05 - Chronicle` and the configured picture folder (`06 - FILES` by default), plus configured entry folders. It writes `Encyclopedia.base`, `Atlas.base`, `Timeline.base` and `Here.base` into `02 - MOC`. Existing folders and files are not overwritten.
 
 ## Note properties
 
@@ -155,10 +166,10 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 ## Known limits
 
 - The Record sentences are in English.
-- The guided forms know two types, Encyclopedia and Location, with fixed categories and fields. The entry types setting changes which notes count as entries, not which forms exist.
+- Built-in forms cover Encyclopedia, Location and History. Use **Manage entry templates** to add categories or types and choose their fields; specialized views still use their documented property names.
 - The built-in relation properties are fixed. Add your own with the Extra relations setting.
 - There are always twelve months.
-- Category marks in the file list use an internal part of Obsidian's file explorer. A future Obsidian update could stop them from showing. Nothing else depends on it.
+- File explorer marks use an internal part of Obsidian's file explorer. Map notes show **M**, images **I**, and uncategorized notes use their type's initial or **N**. A future Obsidian update could affect the marks without affecting the notes.
 - The contents list appears in reading view only, and only for notes with at least three level-2 headings.
 - Changes to the Record sentences, such as the world name, reach existing notes only when you run "Refresh record blocks in all notes".
 - The excluded folders setting does not stop the Record writer. Notes of an entry type get a Record block wherever they are.
@@ -167,11 +178,14 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 
 Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
 
-Writes. The plugin writes to your notes only in three ways:
+Writes. Lorebook writes to existing entries only in these ways:
 
 - the Record block at the end of entry notes, including the "Refresh record blocks in all notes" command;
 - cover sync, which adds or swaps the picture line under the title to follow `cover_image`, unless you turn it off;
-- the guided editor, when you press Create or Save. Save writes only the parts you changed.
+- the guided editor, when you press Create or Save. Save writes only the parts you changed;
+- Living Atlas, when you explicitly save a location pin, which changes only `atlas_map`, `atlas_x` and `atlas_y`.
+
+**New map** creates a map note in `03 - Atlas`, even when started from **00 - Theme demo**. **Choose vault image** links to an existing image without moving it. **Import image** copies it to the configured picture folder (`06 - FILES` by default). Existing files are not replaced.
 
 Vault setup creates folders and bases that do not yet exist, and never overwrites. The plugin does not read or write anything outside your vault, other than its own settings file.
 

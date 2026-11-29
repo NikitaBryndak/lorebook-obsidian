@@ -8,7 +8,7 @@ Only `type` is required. Every other property is optional, and a missing propert
 
 | Property | Required | Meaning |
 | --- | --- | --- |
-| `type` | Yes | Marks the note as an entry. A note is treated as an entry only when its `type` is one of the entry types in the plugin settings. The defaults are `Encyclopedia` and `Location`. Notes with any other type, or none, get no Record block, no Ties panel and are skipped by the audit. |
+| `type` | Yes | Marks a note as an entry. The defaults are `Encyclopedia`, `Location` and `History`. History and custom template types are recognized automatically; other types can be allowed in settings. |
 | `category` | Recommended | What kind of entry it is. The theme uses it for layout (a Character gets a dossier layout, a Faction and a Location get their own), and the Record block uses it in its first sentence. Free text, but the guided form offers the values below. |
 | `status` | No | The entry's current state, for example `Alive` or `Active`. |
 | `threat_level` | No | A rating from `Low` to `Extreme`. It is shown by the theme and is not repeated in the Record. |
@@ -23,9 +23,11 @@ Only `type` is required. Every other property is optional, and a missing propert
 
 ### Values offered by the guided form
 
-Categories for `type: Encyclopedia`: `Character`, `Faction`, `Species`, `Item`, `Event`, `Concept`.
+Categories for new `type: Encyclopedia` entries: `Character`, `Faction`, `Species`, `Item`, `Concept`. Existing `category: Event` entries remain supported.
 
 Categories for `type: Location`: `Kingdom`, `Region`, `City`, `Landmark`.
+
+Category for `type: History`: `Historical Event`. New events go into `05 - Chronicle` by default. Story Threads treats both event categories the same.
 
 Values for `status`:
 
@@ -117,6 +119,20 @@ These are plain facts. The Record reports them as written.
 | `governing_faction` | For locations. A list of links. |
 | `start_point`, `end_point` | For routes. Both are needed for the sentence "runs from X to Y". |
 | `access_point` | For locations. Links to where it can be reached from. |
+
+## Living Atlas
+
+Use **New map** in Living Atlas to create a note in `03 - Atlas` and choose an existing image or import one. A map note stores its image as `atlas_image: "[[Map.png]]"`. In the map note, an empty `lorebook-atlas` fenced code block shows an **Explore the map** button; put a wiki link to the map note inside the block to launch it from another note.
+
+A pinned `type: Location` entry has:
+
+```yaml
+atlas_map: "[[Map note]]"
+atlas_x: 36.5
+atlas_y: 71
+```
+
+Coordinates are percentages (0–100) from the top-left of the image. Use Living Atlas to place or move a pin without editing YAML. A place's panel follows `part_of`, `governing_faction`, and events' `associated_locations`; the coordinates are only for drawing pins.
 
 ## Callouts
 

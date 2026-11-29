@@ -8,6 +8,7 @@
  */
 const Module = require("module");
 const path = require("path");
+const fs = require("fs");
 const assert = require("assert");
 
 class Plugin {
@@ -135,13 +136,14 @@ function makeApp(files) {
   await p1.loadSettings();
 
   check("default settings are loaded", () => {
-    assert.deepStrictEqual(p1.settings.entryTypes, ["Encyclopedia", "Location"]);
+    assert.deepStrictEqual(p1.settings.entryTypes, ["Encyclopedia", "Location", "History"]);
     assert.deepStrictEqual(p1.settings.excludedFolders, ["00 - Theme demo"]);
     assert.strictEqual(p1.settings.months.length, 12);
     assert.strictEqual(p1.settings.monthsEnabled, true);
     assert.deepStrictEqual(p1.settings.dateKeys, ["start", "end"]);
     assert.deepStrictEqual(p1.settings.extraRelations, {});
-    assert.deepStrictEqual(p1.settings.entryFolders, { Encyclopedia: "04 - Encyclopedia", Location: "03 - Atlas" });
+    assert.deepStrictEqual(p1.settings.entryFolders, { Encyclopedia: "04 - Encyclopedia", Location: "03 - Atlas", History: "05 - Chronicle" });
+    assert.strictEqual(p1.settings.imageFolder, "06 - FILES");
   });
 
   await p1.refresh(app1.tfiles["Town.md"], false);
@@ -250,6 +252,91 @@ function makeApp(files) {
     assert.strictEqual(typeof Lorebook.locationHelpers, "object");
     assert.strictEqual(typeof Lorebook.locationHelpers.buildLocationTree, "function");
   });
+
+  const W = Lorebook.worldHelpers;
+  const demoDir = path.join(__dirname, "..", "examples", "Lorebook showcase");
+  const demoFolder = "00 - Theme demo/Lorebook showcase";
+  const demoPath = (title) => `${demoFolder}/Brinescript - ${title}.md`;
+  const demoFiles = Object.fromEntries(fs.readdirSync(demoDir)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => [`${demoFolder}/${name}`, fs.readFileSync(path.join(demoDir, name), "utf8")]));
+  demoFiles["Canon/Private Event.md"] = "---\ntype: History\ncategory: Historical Event\nstart: \"1204-02-31\"\n---\n# Private Event\n";
+  const demoApp = makeApp(demoFiles);
+  demoApp.metadataCache = {
+    getFileCache: (file) => ({ frontmatter: parseYaml(demoFiles[file.path].match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] || "") }),
+    getFirstLinkpathDest: (target) => demoApp.tfiles[target] || demoApp.tfiles[`${target}.md`]
+      || Object.values(demoApp.tfiles).find((file) => file.basename === target),
+  };
+  const worldPlugin = new Lorebook(demoApp);
+  await worldPlugin.loadSettings();
+  const liveGraph = W.graphFor(worldPlugin);
+  const demoGraph = W.graphFor(worldPlugin, demoApp.tfiles[demoPath("Start Here")]);
+  check("the showcase and canon never share a graph", () => {
+    assert.deepStrictEqual(liveGraph.records.map(({ path }) => path), ["Canon/Private Event.md"]);
+    assert.ok(demoGraph.byPath.has(demoPath("Chart of the Ternwash")), "map note without type should be browsable");
+    assert.ok(!demoGraph.byPath.has("Canon/Private Event.md"), "canon leaked into the showcase");
+  });
+  check("the Night Survey shows causes, consequences, cast and locations without duplicate links", () => {
+    const story = W.storyModel(demoGraph, demoPath("The Night Survey"));
+    const pathsOf = (records) => records.map(({ path }) => path);
+    assert.strictEqual(story.kind, "event");
+    assert.deepStrictEqual(pathsOf(story.causes), [demoPath("Breach at Ternlock")]);
+    assert.deepStrictEqual(pathsOf(story.consequences), [demoPath("The Two-Key Accord")]);
+    assert.deepStrictEqual(pathsOf(story.cast), [demoPath("Ione Tessermere")]);
+    assert.deepStrictEqual(pathsOf(story.factions), [demoPath("Wickglass Wardens")]);
+    assert.deepStrictEqual(pathsOf(story.locations).sort(), [demoPath("Ternlock Weir"), demoPath("Wickglass Beacon")]);
+    assert.deepStrictEqual(pathsOf(W.storyModel(demoGraph, demoPath("Ione Tessermere")).relatedEvents), [
+      demoPath("Breach at Ternlock"), demoPath("The Night Survey"), demoPath("The Two-Key Accord"), demoPath("The Misdated Reopening"),
+    ]);
+  });
+  check("the atlas plots the three demo locations and keeps their hierarchy and rulership", () => {
+    const pins = W.atlasPins(demoGraph, demoPath("Chart of the Ternwash"));
+    assert.deepStrictEqual(pins.map(({ path, x, y }) => [path, x, y]), [
+      [demoPath("Ternlock Weir"), 53, 58], [demoPath("Ternwash Reach"), 38, 44], [demoPath("Wickglass Beacon"), 72.5, 39],
+    ]);
+    assert.deepStrictEqual(demoGraph.incoming(demoPath("Ternwash Reach"), "part_of").map(({ path }) => path).sort(),
+      [demoPath("Ternlock Weir"), demoPath("Wickglass Beacon")]);
+    assert.deepStrictEqual(demoGraph.outgoing(demoPath("Ternlock Weir"), "governing_faction").map(({ path }) => path),
+      [demoPath("Wickglass Wardens")]);
+  });
+  check("continuity finds the deliberately impossible participation without flagging the main story", () => {
+    assert.deepStrictEqual(W.continuityIssues(demoGraph).map((issue) =>
+      [issue.code, issue.note.path, issue.related[0].path]), [
+      ["participant-after-death", demoPath("The Misdated Reopening"), demoPath("Ione Tessermere")],
+    ]);
+  });
+  check("continuity respects explicit paths, normalized cause directions and every location parent", () => {
+    const record = (p, type, category, fm = {}) => ({ path: p, name: p.split("/").pop().slice(0, -3), type, category, fm });
+    const graph = W.graph([
+      record("North/Ada.md", "Encyclopedia", "Character", { end: "1200-01-01" }),
+      record("South/Ada.md", "Encyclopedia", "Character", { start: "1200-01-01" }),
+      record("Legacy.md", "Encyclopedia", "Event", { start: "1204-02-31", participants: ["[[South/Ada|Ada]]"] }),
+      record("Late.md", "History", "Historical Event", { start: "1204-03-01", led_to: "[[Legacy]]" }),
+      record("A.md", "Location", "City", { part_of: ["[[C]]", "[[B]]"] }),
+      record("B.md", "Location", "Region", { part_of: "[[A]]" }),
+      record("C.md", "Location", "Kingdom"),
+    ], (target) => target + ".md");
+    assert.deepStrictEqual(W.continuityIssues(graph).map((issue) =>
+      [issue.code, issue.note.path, issue.related[0].path]), [
+      ["cause-starts-later", "Legacy.md", "Late.md"],
+      ["location-cycle", "A.md", "B.md"],
+    ]);
+  });
+  await worldPlugin.refresh(demoApp.tfiles["Canon/Private Event.md"], false);
+  check("History receives a Record without migrating a note", () => {
+    assert.match(demoFiles["Canon/Private Event.md"], /Private Event is a historical event\./);
+    assert.match(demoFiles["Canon/Private Event.md"], /1204-02-31/);
+  });
+  const customPath = "Scriptorium/Litany.md";
+  const customApp = makeApp({ [customPath]: "---\ntype: Tradition\ncategory: Rite\n---\n# Litany\n" });
+  const customPlugin = new Lorebook(customApp);
+  customPlugin._data = { entryTypes: ["Encyclopedia", "Location"], entryTemplates: [
+    { type: "Tradition", category: "Rite", folder: "Scriptorium", fields: [{ key: "rubric", label: "Rubric", kind: "text" }], body: "## Liturgy" },
+  ] };
+  await customPlugin.loadSettings();
+  await customPlugin.refresh(customApp.tfiles[customPath], false);
+  check("notes of a custom template type participate in Record generation", () =>
+    assert.match(customApp.files[customPath], /Litany is a rite\./));
 
   const editNote = ["---", "type: Location", "---", "# Town", "", "Body text.", ""].join("\n");
   check("applySongs adds a Theme song section and reads it back", () => {

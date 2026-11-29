@@ -27,6 +27,10 @@ const { Plugin, TFile, Notice, parseYaml } = require("obsidian");
 
 const BLOCK_RE = /^> \[!azur-auto\][^\n]*(?:\n>[^\n]*)*\n?/m;
 const DEBOUNCE_MS = 1500;
+const LOREBOOK_ATLAS_FOLDER = "03 - Atlas";
+const LOREBOOK_HISTORY_FOLDER = "05 - Chronicle";
+const LOREBOOK_FILES_FOLDER = "06 - FILES";
+const LOREBOOK_DEMO_FOLDER = "00 - Theme demo";
 
 const RELATION_PHRASES = {
   allies: "is allied with",
@@ -72,8 +76,8 @@ const LOREBOOK_DEFAULT_MONTHS = [
 ];
 
 let CFG = {
-  entryTypes: new Set(["Encyclopedia", "Location"]),
-  excludedFolders: ["00 - Theme demo/"],
+  entryTypes: new Set(["Encyclopedia", "Location", "History"]),
+  excludedFolders: [LOREBOOK_DEMO_FOLDER + "/"],
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
   dateKeys: ["start", "end"],
@@ -105,14 +109,20 @@ function lbCleanRelations(value) {
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
-  const types = lbStrings(st.entryTypes);
+  const types = new Set(lbStrings(st.entryTypes));
+  if (!types.size) for (const type of LOREBOOK_DEFAULT_SETTINGS.entryTypes) types.add(type);
+  types.add("History");
+  for (const { type } of azurConfiguredTemplates(st)) types.add(type);
+  for (const type of Object.keys(st.schema?.types || {})) {
+    if (!Object.hasOwn(AZUR_DEFAULT_SCHEMA.types, type)) types.add(type);
+  }
   const folders = lbStrings(st.excludedFolders)
     .map((f) => f.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""))
     .filter(Boolean)
     .map((f) => f + "/");
   const months = lbStrings(st.months);
   CFG = {
-    entryTypes: new Set(types.length ? types : LOREBOOK_DEFAULT_SETTINGS.entryTypes),
+    entryTypes: types,
     excludedFolders: folders,
     months: months.length === 12 ? months : LOREBOOK_DEFAULT_MONTHS.slice(),
     monthsEnabled: st.monthsEnabled !== false,
@@ -124,10 +134,182 @@ function lorebookApplyConfig(settings) {
 
 // Files in an excluded folder (by default the theme demo) are not part of the
 // world, so the Ties index and the audit leave them out.
-const isWorldFile = (file) => {
-  const path = String(file && file.path);
+const isWorldFile = (file) => isWorldPath(String(file?.path));
+function isWorldPath(path) {
   return !CFG.excludedFolders.some((folder) => path.startsWith(folder));
-};
+}
+
+function azurIsEntryFm(fm) {
+  return !!fm && CFG.entryTypes.has(String(fm.type ?? "").trim());
+}
+
+function azurIsHistoricalEvent(record) {
+  return !!record && /^(?:event|historical event)$/i.test(record.category);
+}
+
+function azurIsLoreLocation(record) {
+  return !!record && /^location$/i.test(record.type);
+}
+
+function azurLorePathInScope(_plugin, sourceFile, path) {
+  const demo = LOREBOOK_DEMO_FOLDER + "/";
+  if (sourceFile?.path.startsWith(demo)) return path.startsWith(demo);
+  return !path.startsWith(demo) && isWorldPath(path);
+}
+
+// Read the fictional date components without applying Gregorian month lengths.
+function azurLoreDate(value) {
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) return null;
+    value = value.toISOString().slice(0, 10);
+  }
+  const m = /^(\d{3,4})-(\d{2})-(\d{2})$/.exec(String(value ?? "").trim());
+  if (!m) return null;
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day, ordinal: year * 10000 + month * 100 + day };
+}
+
+function azurLoreDateText(date) {
+  return [date.year, date.month, date.day].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-");
+}
+
+function azurLoreLinkTarget(value) {
+  if (typeof value !== "string") return "";
+  const link = /^\s*!?\[\[([^\]]+)\]\]\s*$/.exec(value);
+  return (link ? link[1].split("|", 1)[0] : value).split("#", 1)[0].trim();
+}
+
+function azurLoreGraph(records, resolve) {
+  const byPath = new Map(records.map((record) => [record.path, record]));
+  const indexes = new Map(), empty = Object.freeze([]);
+  function index(key) {
+    let result = indexes.get(key);
+    if (result) return result;
+    const out = new Map(), into = new Map();
+    for (const source of records) {
+      const raw = source.fm[key];
+      if (raw == null) continue;
+      const seen = new Set();
+      for (const item of Array.isArray(raw) ? raw : [raw]) {
+        const target = azurLoreLinkTarget(item);
+        if (!target) continue;
+        const destination = byPath.get(resolve(target, source.path));
+        if (!destination || seen.has(destination.path)) continue;
+        seen.add(destination.path);
+        if (!out.has(source.path)) out.set(source.path, []);
+        if (!into.has(destination.path)) into.set(destination.path, []);
+        out.get(source.path).push(destination);
+        into.get(destination.path).push(source);
+      }
+    }
+    result = { out, into };
+    indexes.set(key, result);
+    return result;
+  }
+  return {
+    records, byPath,
+    outgoing: (path, key) => index(key).out.get(path) || empty,
+    incoming: (path, key) => index(key).into.get(path) || empty,
+  };
+}
+
+function azurLoreGraphFor(plugin, sourceFile = null) {
+  const { vault, metadataCache } = plugin.app;
+  const records = [];
+  for (const file of vault.getMarkdownFiles()) {
+    if (!azurLorePathInScope(plugin, sourceFile, file.path)) continue;
+    const fm = metadataCache.getFileCache(file)?.frontmatter;
+    if (!fm || !(azurIsEntryFm(fm) || Object.hasOwn(fm, "atlas_image"))) continue;
+    records.push({ path: file.path, name: file.basename, type: String(fm.type ?? "").trim(),
+      category: String(fm.category ?? "").trim(), fm, file });
+  }
+  return azurLoreGraph(records, (target, sourcePath) => metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
+}
+
+function azurCausalEvents(graph, path, direction) {
+  const causes = direction === "causes";
+  const found = new Map();
+  for (const record of graph.outgoing(path, causes ? "caused_by" : "led_to")) {
+    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+  }
+  for (const record of graph.incoming(path, causes ? "led_to" : "caused_by")) {
+    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+  }
+  return Array.from(found.values());
+}
+
+function azurContinuityIssues(graph) {
+  const issues = [], dates = new Map();
+  const range = (entry) => {
+    if (!dates.has(entry.path)) {
+      const start = azurLoreDate(entry.fm.start), end = azurLoreDate(entry.fm.end);
+      dates.set(entry.path, { start, end, valid: !start || !end || end.ordinal >= start.ordinal });
+    }
+    return dates.get(entry.path);
+  };
+  const warn = (code, note, related, message) => issues.push({
+    kind: "continuity", code, severity: "warn", note, related, message,
+  });
+  for (const event of graph.records) {
+    if (!azurIsHistoricalEvent(event)) continue;
+    const time = range(event);
+    if (!time.valid) continue;
+    for (const cause of azurCausalEvents(graph, event.path, "causes")) {
+      if (cause.path === event.path) {
+        warn("event-causes-itself", event, [], `${event.name} is listed as its own cause.`);
+      } else {
+        const prior = range(cause);
+        if (time.start && prior.start && prior.valid && time.start.ordinal < prior.start.ordinal) {
+          warn("cause-starts-later", event, [cause], `${event.name} starts on ${azurLoreDateText(time.start)}, before its cause ${cause.name} (${azurLoreDateText(prior.start)}).`);
+        }
+      }
+    }
+    if (!time.start) continue;
+    for (const person of graph.outgoing(event.path, "participants")) {
+      if (!/^character$/i.test(person.category)) continue;
+      const life = range(person);
+      if (!life.valid) continue;
+      const last = time.end || (asText(event.fm.end) ? null : time.start);
+      if (life.end && time.start.ordinal > life.end.ordinal) {
+        warn("participant-after-death", event, [person], `${person.name} takes part in ${event.name} (${azurLoreDateText(time.start)}), after their recorded death (${azurLoreDateText(life.end)}).`);
+      } else if (life.start && last && last.ordinal < life.start.ordinal) {
+        warn("participant-before-birth", event, [person], `${person.name} takes part in ${event.name} before their recorded birth (${azurLoreDateText(life.start)}).`);
+      }
+    }
+  }
+
+  // Walk every part_of edge, not just the first parent the location tree displays.
+  const done = new Set(), active = new Map(), stack = [];
+  const push = (place) => {
+    active.set(place.path, stack.length);
+    stack.push({ place, parents: graph.outgoing(place.path, "part_of"), next: 0 });
+  };
+  for (const place of graph.records) {
+    if (!azurIsLoreLocation(place) || done.has(place.path)) continue;
+    push(place);
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.next === frame.parents.length) {
+        stack.pop();
+        active.delete(frame.place.path);
+        done.add(frame.place.path);
+        continue;
+      }
+      const parent = frame.parents[frame.next++];
+      if (!azurIsLoreLocation(parent) || done.has(parent.path)) continue;
+      const start = active.get(parent.path);
+      if (start === undefined) {
+        push(parent);
+      } else {
+        const cycle = stack.slice(start).map(({ place: member }) => member);
+        const chain = [...cycle, parent].map(({ name }) => name).join(" → ");
+        warn("location-cycle", parent, cycle.slice(1), `Circular location hierarchy: ${chain}.`);
+      }
+    }
+  }
+  return issues;
+}
 
 // Frontmatter field -> CSS class prefix for the open note's view.
 const TAG_FIELDS = [
@@ -275,7 +457,7 @@ function syncCover(text, fm) {
 /** Return the note text with its Record block rebuilt (or the same text if nothing changes). */
 function rebuild(text, title) {
   const fm = readFrontmatter(text);
-  if (!fm || !CFG.entryTypes.has(fm.type)) return text;
+  if (!azurIsEntryFm(fm)) return text;
   text = syncCover(text, fm);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = generate(fm, title);
@@ -628,7 +810,7 @@ function azurTies(plugin) {
       return;
     }
     const fm = app.metadataCache.getFileCache(file)?.frontmatter;
-    if (!fm || !CFG.entryTypes.has(fm.type)) {
+    if (!azurIsEntryFm(fm)) {
       ties_removeAll(el);
       return;
     }
@@ -732,12 +914,12 @@ function azurAudit(plugin) {
 
   // Keys where "A lists B" should mean "B lists A back".
   const audit_SYMMETRIC_KEYS = ["allies", "rivals", "family", "counterparts"];
-  const audit_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   // Section order in the modal, with the heading text shown.
   const audit_SECTIONS = [
     { kind: "missing", title: "Missing entries" },
     { kind: "ties", title: "One-sided ties" },
     { kind: "dates", title: "Dates" },
+    { kind: "continuity", title: "Continuity" },
     { kind: "unfinished", title: "Unfinished entries" },
     { kind: "pieces", title: "Missing pieces" },
   ];
@@ -776,39 +958,16 @@ function azurAudit(plugin) {
       .filter((v) => v && v !== "[]");
   }
 
-  function audit_pad(n, width) {
-    return String(n).padStart(width, "0");
-  }
-
   // Returns { empty: true }, { bad: raw } or { value: "YYYY-MM-DD" }.
   function audit_date(value) {
-    if (value === null || value === undefined) return { empty: true };
-    if (value instanceof Date) {
-      if (isNaN(value.getTime())) return { bad: String(value) };
-      return {
-        value:
-          audit_pad(value.getUTCFullYear(), 4) + "-" +
-          audit_pad(value.getUTCMonth() + 1, 2) + "-" +
-          audit_pad(value.getUTCDate(), 2),
-      };
-    }
-    const s = String(value).trim();
-    if (s === "" || s === "[]") return { empty: true };
-    if (!audit_DATE_RE.test(s)) return { bad: s };
-    const mo = Number(s.slice(5, 7));
-    const d = Number(s.slice(8, 10));
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) return { bad: s };
-    return { value: s };
+    if (value == null || ["", "[]"].includes(String(value).trim())) return { empty: true };
+    const date = azurLoreDate(value);
+    return date ? { value: azurLoreDateText(date) } : { bad: String(value).trim() };
   }
 
   function audit_fm(file) {
     const cache = plugin.app.metadataCache.getFileCache(file);
     return (cache && cache.frontmatter) || null;
-  }
-
-  function audit_isEntry(file) {
-    const fm = audit_fm(file);
-    return !!fm && CFG.entryTypes.has(fm.type == null ? "" : String(fm.type).trim());
   }
 
   function audit_resolve(link, sourcePath) {
@@ -817,9 +976,10 @@ function azurAudit(plugin) {
   }
 
   // Walk every entry and collect issues. Read-only: nothing is written.
-  async function audit_scan() {
+  async function audit_scan(sourceFile) {
     const app = plugin.app;
-    const entries = app.vault.getMarkdownFiles().filter(isWorldFile).filter(audit_isEntry);
+    const graph = azurLoreGraphFor(plugin, sourceFile);
+    const entries = graph.records.filter(({ fm }) => azurIsEntryFm(fm)).map(({ file }) => file);
     const missing = new Map(); // name -> { name, notes: Map(path -> TFile) }
     const issues = [];
 
@@ -916,7 +1076,7 @@ function azurAudit(plugin) {
 
     return {
       entryCount: entries.length,
-      items: [...missingItems, ...issues],
+      items: [...missingItems, ...issues, ...azurContinuityIssues(graph)],
     };
   }
 
@@ -1010,6 +1170,14 @@ function azurAudit(plugin) {
             audit_link(this, head, item.note);
             head.createSpan({ cls: "azur-audit-severity", text: item.severity });
             li.createDiv({ cls: "azur-audit-message", text: item.message });
+            if (item.related?.length) {
+              const refs = li.createDiv({ cls: "azur-audit-refs" });
+              refs.createSpan({ cls: "azur-audit-message", text: "Related: " });
+              item.related.forEach(({ file }, index) => {
+                if (index) refs.appendText(", ");
+                audit_link(this, refs, file);
+              });
+            }
           }
         }
       }
@@ -1024,7 +1192,7 @@ function azurAudit(plugin) {
     id: "audit-chronicle",
     name: "Audit the chronicle",
     callback: () => {
-      audit_scan()
+      audit_scan(plugin.app.workspace.getActiveFile())
         .then((report) => new AuditModal(plugin.app, report).open())
         .catch((err) => {
           console.error("Lorebook audit failed", err);
@@ -1192,18 +1360,13 @@ function azurWorldDates(plugin) {
   const app = plugin.app;
 
   // The month names and the property keys come from the settings (CFG), read on every pass.
-  const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
   // Builds the "D Month (MM), Y" text, or returns null for an empty or invalid value.
   const worldDateText = (raw) => {
     if (!CFG.monthsEnabled) return null;
-    if (raw == null) return null;
-    const m = DATE_RE.exec(String(raw).trim());
-    if (!m) return null;
-    const year = parseInt(m[1], 10);
-    const month = parseInt(m[2], 10);
-    const day = parseInt(m[3], 10);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const date = azurLoreDate(raw);
+    if (!date) return null;
+    const { year, month, day } = date;
     const mm = String(month).padStart(2, "0");
     return { day, name: CFG.months[month - 1], mm, year };
   };
@@ -1337,7 +1500,7 @@ function azurWorldDates(plugin) {
 
 // ===== module: explorer =====
 /**
- * Adds a small category mark before each note's name in the File Explorer.
+ * Adds a category or file-kind mark before the name in the File Explorer.
  * The mark is drawn by CSS from data attributes, so no text is added to the tree.
  */
 function azurExplorerMarks(plugin) {
@@ -1360,15 +1523,17 @@ function azurExplorerMarks(plugin) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "other";
 
-  // Read the category of a note by path. Arrays use their first item, empty values give "".
-  const explorer_category = (path) => {
-    const file = app.vault.getAbstractFileByPath(path);
-    if (!file || !(file instanceof obsidian.TFile)) return "";
-    const cache = app.metadataCache.getFileCache(file);
-    let value = cache && cache.frontmatter ? cache.frontmatter.category : null;
-    if (Array.isArray(value)) value = value[0];
-    if (value === null || value === undefined || typeof value === "object") return "";
-    return String(value).trim();
+  const firstText = (value) => {
+    if (Array.isArray(value)) value = value.find((item) => typeof item === "string" && item.trim());
+    return typeof value === "string" ? value.trim() : "";
+  };
+
+  const explorer_markFor = (file) => {
+    if (!(file instanceof obsidian.TFile)) return "";
+    if (file.extension.toLowerCase() !== "md") return COVER_IMAGE_RE.test(file.name) ? "Image" : "";
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    if (fm && Object.hasOwn(fm, "atlas_image")) return "Map";
+    return firstText(fm?.category) || firstText(fm?.type) || "Note";
   };
 
   // Set or clear the two attributes on one explorer row.
@@ -1378,7 +1543,7 @@ function azurExplorerMarks(plugin) {
       el.removeAttribute(ATTR_MARK);
       return;
     }
-    // The mark is the first character, uppercased: Character -> C, Faction -> F, Location -> L.
+    // Use the name's initial, whether it describes a category or a file kind.
     el.setAttribute(ATTR_CATEGORY, explorer_slug(category));
     el.setAttribute(ATTR_MARK, Array.from(category)[0].toUpperCase());
   };
@@ -1395,7 +1560,7 @@ function azurExplorerMarks(plugin) {
           const item = items[path];
           const row = item && item.selfEl;
           if (!row) return;
-          explorer_setRow(row, explorer_category(path));
+          explorer_setRow(row, explorer_markFor(app.vault.getAbstractFileByPath(path)));
         });
       });
     } catch (err) {
@@ -1888,15 +2053,15 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
   relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false,
-  coverSync: true, imageFolder: "05 - Files",
+  coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
-  entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: "03 - Atlas" },
+  entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: LOREBOOK_ATLAS_FOLDER, History: LOREBOOK_HISTORY_FOLDER },
   songCache: {},
   // Which `type` values count as entries (Record block, Ties panel, audit).
-  entryTypes: ["Encyclopedia", "Location"],
+  entryTypes: ["Encyclopedia", "Location", "History"],
   // Folders whose notes are left out of the Ties index and the audit.
-  excludedFolders: ["00 - Theme demo"],
+  excludedFolders: [LOREBOOK_DEMO_FOLDER],
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
@@ -1965,6 +2130,8 @@ function azurMakeSettingTab(plugin) {
   ];
 
   const TOGGLES = [
+    { key: "storyThreads", name: "Story Threads", desc: "Causes, consequences, participants and places behind an event." },
+    { key: "livingAtlas", name: "Living Atlas", desc: "Offline maps with location pins and linked lore." },
     { key: "familyTree", name: "Family tree", desc: "Parents, children and partners of an entry, drawn as a tree." },
     { key: "locationTree", name: "Location tree", desc: "Places nested by what they belong to, with the people in each." },
     { key: "factionChart", name: "Faction chart", desc: "A chain-of-command pyramid built from a faction's Ranks table." },
@@ -1975,7 +2142,7 @@ function azurMakeSettingTab(plugin) {
     { key: "foldProperties", name: "Fold Properties when a note opens" },
     { key: "foldTies", name: "Start the Ties panel folded" },
     { key: "contents", name: "Contents list" },
-    { key: "explorerMarks", name: "Category marks in the file list" },
+    { key: "explorerMarks", name: "File explorer marks", desc: "Shows category initials on lore entries and marks for maps, other notes and images." },
     { key: "worldDates", name: "In-world dates beside start and end" },
     { key: "coverShape", name: "Detect cover picture shape" },
     { key: "ties", name: "Ties panel" }
@@ -2034,7 +2201,7 @@ function azurMakeSettingTab(plugin) {
 
       new obsidian.Setting(containerEl)
         .setName("Show every command in the command palette")
-        .setDesc("Off by default: the palette lists only the Lorebook menu, New entry, Edit entry and Toggle radio, and the menu reaches everything else. Turn on to get every command and ribbon icon. Reload Obsidian to apply.")
+        .setDesc("Off by default: the palette lists the common actions, including Living Atlas. Everything else is in the Lorebook menu. Turn on to list every command and ribbon icon; reload to apply.")
         .addToggle((t) =>
           t.setValue(plugin.settings.allCommands === true).onChange(async (value) => {
             plugin.settings.allCommands = value;
@@ -2051,8 +2218,8 @@ function azurMakeSettingTab(plugin) {
       }
 
       // One folder per entry type of the guided form. Created when missing.
-      const schema = plugin.settings.schema || AZUR_DEFAULT_SCHEMA;
-      for (const typeName of Object.keys(schema.types)) {
+      const types = new Set([...Object.keys(AZUR_DEFAULT_SCHEMA.types), ...Object.keys(plugin.settings.schema?.types || {})]);
+      for (const typeName of types) {
         new obsidian.Setting(containerEl)
           .setName(`Folder for ${typeName} entries`)
           .setDesc("Where the guided command saves new notes of this type. The folder is created if it does not exist.")
@@ -2069,7 +2236,7 @@ function azurMakeSettingTab(plugin) {
 
       new obsidian.Setting(containerEl)
         .setName("Folder for new pictures")
-        .setDesc("Pictures added from the computer in the New entry form are copied here.")
+        .setDesc("New cover pictures and map images imported from your device are copied here.")
         .addText((text) =>
           text
             .setPlaceholder(LOREBOOK_DEFAULT_SETTINGS.imageFolder)
@@ -2090,6 +2257,13 @@ function azurMakeSettingTab(plugin) {
             await plugin.saveSettings();
           })
         );
+
+      new obsidian.Setting(containerEl)
+        .setName("Custom entry templates")
+        .setDesc("Choose the category, fields, folder and starter Markdown for a new kind of entry.")
+        .addButton((button) => button.setButtonText("Manage").onClick(() =>
+          plugin.hubCommands.get("manage-entry-templates")?.callback()
+        ));
 
       // World
       new obsidian.Setting(containerEl).setName("World").setHeading();
@@ -2118,8 +2292,8 @@ function azurMakeSettingTab(plugin) {
       addListSetting({
         key: "entryTypes",
         name: "Entry types",
-        desc: "Values of the type property that mark a note as an entry. Only these notes get a Record block, a Ties panel and a place in the audit. Separate with commas.",
-        placeholder: "Encyclopedia, Location",
+        desc: "Additional values of the type property that mark notes as entries. History and custom template types are included automatically.",
+        placeholder: "Encyclopedia, Location, History",
         problemFor: (list) => (list.length ? "" : "Add at least one entry type."),
       });
 
@@ -2519,16 +2693,24 @@ function azurSpotify(plugin) {
 // Default schema for worldbuilding notes.
 // A field is { key, label, kind, options? }. Kinds: text, select, list, link, links, date, number.
 // For select fields the first option is blank ("") and means unset.
+const AZUR_EVENT_COMMON = [
+  { key: "era", label: "Era", kind: "list" },
+  { key: "start", label: "Start", kind: "date", hint: "In-world date, YYYY-MM-DD. Use this for a single date." },
+  { key: "end", label: "End", kind: "date", hint: "Optional last day of an in-world date range, YYYY-MM-DD." },
+  { key: "associated_locations", label: "Associated locations", kind: "links" },
+];
+const AZUR_EVENT_FIELDS = [
+  { key: "participants", label: "Participants", kind: "links" },
+  { key: "factions_involved", label: "Factions involved", kind: "links" },
+  { key: "caused_by", label: "Caused by", kind: "links" },
+  { key: "led_to", label: "Led to", kind: "links" },
+];
+
 const AZUR_DEFAULT_SCHEMA = {
   types: {
     Encyclopedia: {
       // Common fields are written after the category fields in the note.
-      common: [
-        { key: "era", label: "Era", kind: "list" },
-        { key: "start", label: "Start", kind: "date" },
-        { key: "end", label: "End", kind: "date" },
-        { key: "associated_locations", label: "Associated locations", kind: "links" },
-      ],
+      common: AZUR_EVENT_COMMON,
       categories: {
         Character: { fields: [
           { key: "species", label: "Species", kind: "link" },
@@ -2576,15 +2758,16 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "derived_from", label: "Derived from", kind: "links" },
           { key: "used_by", label: "Used by", kind: "links" },
         ] },
-        Event: { fields: [
-          { key: "participants", label: "Participants", kind: "links" },
-          { key: "factions_involved", label: "Factions involved", kind: "links" },
-          { key: "caused_by", label: "Caused by", kind: "links" },
-          { key: "led_to", label: "Led to", kind: "links" },
-        ] },
+        Event: { fields: AZUR_EVENT_FIELDS },
         Concept: { fields: [
           { key: "related_to", label: "Related to", kind: "links" },
         ] },
+      },
+    },
+    History: {
+      common: AZUR_EVENT_COMMON,
+      categories: {
+        "Historical Event": { fields: AZUR_EVENT_FIELDS },
       },
     },
     Location: {
@@ -2619,6 +2802,121 @@ const AZUR_DEFAULT_SCHEMA = {
     },
   },
 };
+
+const AZUR_TEMPLATE_KINDS = {
+  text: "Text",
+  number: "Number",
+  date: "In-world date",
+  select: "Select",
+  list: "Text list",
+  link: "Note link",
+  links: "Note links",
+};
+const AZUR_TEMPLATE_RESERVED_KEYS = new Set([
+  "type", "category", "cover_image", "cover_focus", "complete", "created", "updated",
+]);
+
+function azurTemplateName(value) {
+  return typeof value === "string" && value === value.trim() && value !== "" &&
+    !/[\x00-\x1f\x7f]/.test(value) && !Object.prototype.hasOwnProperty.call(Object.prototype, value);
+}
+
+function azurTemplateFolder(value) {
+  return typeof value === "string" && value === value.trim() && (value === "" || value === "/" ||
+    value.split("/").every((part) => part.trim() === part && part !== "" &&
+      !part.endsWith(".") && !/[\\:*?"<>|\x00-\x1f\x7f]/.test(part)));
+}
+
+// Legacy overrides still supply their own fields; built-in fields remain available
+// when older saved schemas predate them. A matching key uses the saved definition.
+function azurBaseEntrySchema(settings) {
+  const types = Object.create(null);
+  const legacy = settings && settings.schema && settings.schema.types;
+  const mergeFields = (builtIn, saved) => {
+    const fields = new Map();
+    for (const field of [...(builtIn || []), ...(Array.isArray(saved) ? saved : [])]) {
+      if (field && typeof field.key === "string" && field.key) fields.set(field.key, field);
+    }
+    return [...fields.values()];
+  };
+  for (const type of new Set([...Object.keys(AZUR_DEFAULT_SCHEMA.types), ...Object.keys(legacy || {})])) {
+    const base = Object.prototype.hasOwnProperty.call(AZUR_DEFAULT_SCHEMA.types, type) ? AZUR_DEFAULT_SCHEMA.types[type] : {};
+    const saved = legacy && Object.prototype.hasOwnProperty.call(legacy, type) ? legacy[type] || {} : {};
+    const categories = Object.create(null);
+    for (const category of new Set([...Object.keys(base.categories || {}), ...Object.keys(saved.categories || {})])) {
+      const baseCategory = Object.prototype.hasOwnProperty.call(base.categories || {}, category) ? base.categories[category] : {};
+      const savedCategory = Object.prototype.hasOwnProperty.call(saved.categories || {}, category) ? saved.categories[category] || {} : {};
+      categories[category] = { ...baseCategory, ...savedCategory, fields: mergeFields(baseCategory.fields, savedCategory.fields) };
+    }
+    types[type] = { common: mergeFields(base.common, saved.common), categories };
+  }
+  return { types };
+}
+
+function azurTemplateProblem(template, base, otherTemplates) {
+  const { type, category, folder, fields } = template;
+  if (!azurTemplateName(type) || !azurTemplateName(category)) return "Enter a name for both the entry type and the category.";
+  if (!azurTemplateFolder(folder) || (!folder && !azurTemplateFolder(type))) {
+    return "Enter a vault-relative target folder, such as 04 - Encyclopedia/Orders.";
+  }
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const existingType = [...Object.keys(base.types), ...otherTemplates.map((entry) => entry.type)]
+    .find((name) => sameName(type, name));
+  if (existingType && existingType !== type) return `Use the existing spelling “${existingType}” for this entry type.`;
+  const builtIn = base.types[type];
+  if ((builtIn && Object.keys(builtIn.categories).some((name) => sameName(name, category))) ||
+      otherTemplates.some((entry) => entry.type === type && sameName(entry.category, category))) {
+    return "That type already has a category with this name.";
+  }
+  const keys = new Set([...(builtIn?.common || []).map((field) => field.key), ...AZUR_TEMPLATE_RESERVED_KEYS]);
+  for (const field of fields) {
+    if (!azurTemplateName(field.key) || !/^[A-Za-z_][\w-]*$/.test(field.key) || !azurTemplateName(field.label)) {
+      return "Every field needs a label and a property key made of letters, digits, underscores or hyphens, starting with a letter or underscore.";
+    }
+    if (keys.has(field.key)) return `Property key “${field.key}” is already in use or reserved.`;
+    keys.add(field.key);
+    if (!Object.prototype.hasOwnProperty.call(AZUR_TEMPLATE_KINDS, field.kind)) return "Choose a field kind for each property.";
+    if (field.kind === "select") {
+      const options = field.options.filter((option) => option !== "");
+      if (!options.length || new Set(options).size !== options.length) {
+        return `Enter at least one option for “${field.label}”, without repeating any options.`;
+      }
+    }
+  }
+  return "";
+}
+
+function azurConfiguredTemplates(settings, base = azurBaseEntrySchema(settings)) {
+  if (!Array.isArray(settings?.entryTemplates)) return [];
+  const templates = [];
+  for (const saved of settings.entryTemplates) {
+    if (!saved || typeof saved !== "object" || (saved.fields != null && !Array.isArray(saved.fields))) continue;
+    if (saved.fields && saved.fields.some((field) => !field || typeof field !== "object")) continue;
+    const fields = (saved.fields || []).map(({ key, label, kind, options }) => ({
+      key, label, kind,
+      ...(kind === "select" ? { options: ["", ...(Array.isArray(options)
+        ? options.filter((option) => typeof option === "string" && option.trim()).map((option) => option.trim()) : [])] } : {}),
+    }));
+    const template = {
+      type: saved.type,
+      category: saved.category,
+      folder: saved.folder ?? "",
+      fields,
+      body: typeof saved.body === "string" ? saved.body : "",
+    };
+    if (!azurTemplateProblem(template, base, templates)) templates.push(template);
+  }
+  return templates;
+}
+
+function azurEntrySchema(settings) {
+  const schema = azurBaseEntrySchema(settings);
+  for (const template of azurConfiguredTemplates(settings, schema)) {
+    const type = schema.types[template.type] ??= { common: [], categories: Object.create(null) };
+    type.categories[template.category] = { fields: template.fields, template };
+  }
+  return schema;
+}
 
 // ---- Helpers for the guided editor: songs, summary, frontmatter edits ----
 // Pure text functions: each takes the note text and returns the new text.
@@ -2786,8 +3084,11 @@ function applyFrontmatter(text, edits) {
   const blocks = [];
   let cur = null;
   for (const line of m[1].split(/\r?\n/)) {
-    if (/^[^\s#:-][^:]*:(\s|$)/.test(line)) {
-      cur = { key: line.slice(0, line.indexOf(":")).trim(), lines: [line] };
+    const match = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:-][^:]*):(?=\s|$)/.exec(line);
+    if (match) {
+      const literal = match[0].slice(0, -1).trim();
+      const key = /^["']/.test(literal) ? Object.keys(parseYaml(`${literal}: null`) || {})[0] : literal;
+      cur = { key, lines: [line] };
       blocks.push(cur);
     } else if (cur) {
       cur.lines.push(line);
@@ -2800,7 +3101,10 @@ function applyFrontmatter(text, edits) {
   for (const b of blocks) {
     if (b.key !== null && Object.prototype.hasOwnProperty.call(edits, b.key)) {
       done.add(b.key);
-      if (edits[b.key]) kept.push({ key: b.key, lines: edits[b.key] });
+      let end = b.lines.length;
+      while (end > 1 && (/^\s*$/.test(b.lines[end - 1]) || /^#/.test(b.lines[end - 1]))) end--;
+      const lines = [...(edits[b.key] || []), ...b.lines.slice(end)];
+      if (lines.length) kept.push({ key: edits[b.key] ? b.key : null, lines });
     } else {
       kept.push(b);
     }
@@ -2819,7 +3123,7 @@ function applyFrontmatter(text, edits) {
   return "---" + eol + out.join(eol) + eol + "---" + m[2] + text.slice(m[0].length);
 }
 
-// Registers the "New entry" and "Edit entry" commands and the ribbon icon on the plugin.
+// Registers the guided entry and template commands and the new-entry ribbon icon.
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -2830,11 +3134,62 @@ function azurNewEntry(plugin) {
   // Split a comma separated string into trimmed, non-empty parts.
   const parseList = (raw) =>
     String(raw || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const isLink = (field) => field.kind === "link" || field.kind === "links";
+  const linkValues = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
+  const valueChanged = (field, before, after) => {
+    if (!isLink(field)) return String(before ?? "").trim() !== String(after ?? "").trim();
+    if (before === after) return false;
+    const a = linkValues(before), b = linkValues(after);
+    return a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]));
+  };
+
+  const linkParts = (raw) => {
+    const text = String(raw ?? "").trim();
+    const wiki = /^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(text);
+    if (wiki) return { path: wiki[1].split("#")[0].trim(), alias: wiki[2] };
+    const markdown = /^!?\[([^\]]+)\]\((?:<([^>]+)>|(.+))\)$/.exec(text);
+    if (markdown) {
+      let path = (markdown[2] || markdown[3]).split("#")[0];
+      try { path = decodeURIComponent(path); } catch (e) { /* keep the original path */ }
+      return { path, alias: markdown[1] };
+    }
+    return { path: text.split("#")[0].trim() };
+  };
+  const linkFile = (raw, sourcePath) => {
+    const { path } = linkParts(raw);
+    return path && !/^(?:[a-z]+:|\/\/)/i.test(path)
+      ? plugin.app.metadataCache.getFirstLinkpathDest(path, sourcePath) : null;
+  };
+  const noteLink = (file, sourcePath) => {
+    const target = file.path.replace(/\.md$/i, "");
+    const canonical = `[[${target}]]`;
+    const resolvesToFile = (link) => linkFile(link, sourcePath)?.path === file.path;
+    const isRootDuplicate = !target.includes("/") && plugin.app.vault.getMarkdownFiles().some(
+      (other) => other.path !== file.path && other.basename.toLowerCase() === file.basename.toLowerCase(),
+    );
+    if (!isRootDuplicate && resolvesToFile(canonical)) return canonical;
+    const from = sourcePath.split("/").slice(0, -1);
+    const to = target.split("/");
+    let shared = 0;
+    while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++;
+    const relative = "../".repeat(from.length - shared) + to.slice(shared).join("/");
+    const generated = plugin.app.fileManager.generateMarkdownLink(file, sourcePath);
+    const candidates = [`[[/${target}]]`, `[[${from.length === shared ? "./" : ""}${relative}]]`,
+      /^\[\[/.test(generated) ? generated : null, `[[${file.path}]]`, canonical];
+    return candidates.find((candidate) => candidate && resolvesToFile(candidate)) || null;
+  };
+
+  const textLabel = (component, label) => {
+    (component.inputEl || component.selectEl).setAttribute("aria-label", label);
+    return component;
+  };
 
   // Quote a plain YAML value only when YAML would misread it.
-  const yamlScalar = (value) => {
+  const yamlScalar = (value, asString = false) => {
     const s = String(value);
     const risky =
+      (asString && /^[-+]?(?:\d|\.\d)/.test(s)) ||
+      /[\x00-\x1f\x7f]/.test(s) ||
       /[:#"'\\]/.test(s) ||
       s !== s.trim() ||
       /^[\[\]{}&*!|>%@`,?-]/.test(s) ||
@@ -2844,26 +3199,27 @@ function azurNewEntry(plugin) {
 
   // Build the YAML lines for one field, following the rule for its kind.
   const fieldLines = (field, raw) => {
-    const key = field.key;
+    const key = /^[A-Za-z_][\w-]*$/.test(field.key) ? field.key : JSON.stringify(field.key);
     if (field.kind === "list") {
       const items = parseList(raw);
       return items.length
-        ? [`${key}:`, ...items.map((i) => `  - ${yamlScalar(i)}`)]
+        ? [`${key}:`, ...items.map((i) => `  - ${yamlScalar(i, true)}`)]
         : [`${key}: []`];
     }
     if (field.kind === "links") {
-      const items = parseList(raw).map(cleanName).filter(Boolean);
+      const items = linkValues(raw);
       return items.length
-        ? [`${key}:`, ...items.map((i) => "  - " + JSON.stringify("[[" + i + "]]"))]
+        ? [`${key}:`, ...items.map((value) => "  - " + JSON.stringify(value))]
         : [`${key}: []`];
     }
     if (field.kind === "link") {
-      const n = cleanName(raw);
-      return [n ? `${key}: ` + JSON.stringify("[[" + n + "]]") : `${key}:`];
+      const [value] = linkValues(raw);
+      return [value != null ? `${key}: ${JSON.stringify(value)}` : `${key}:`];
     }
-    // Text, select, date and number values are written as given.
-    const v = String(raw || "").trim();
-    return [v ? `${key}: ${yamlScalar(v)}` : `${key}:`];
+    // Quoted dates keep the in-world calendar independent of YAML date coercion.
+    const v = String(raw ?? "").trim();
+    const value = field.kind === "date" ? JSON.stringify(v) : yamlScalar(v, field.kind !== "number");
+    return [v ? `${key}: ${value}` : `${key}:`];
   };
 
   // Local time formatted as YYYY-MM-DDTHH:mm.
@@ -2875,8 +3231,9 @@ function azurNewEntry(plugin) {
   };
 
   // Assemble the note text: frontmatter, heading and optional summary callout.
-  const buildNote = ({ name, type, category, own, common, values, argument, cover, songs, complete }) => {
-    const lines = ["---", `type: ${type}`, `category: ${category}`];
+  const buildNote = (entry) => {
+    const { name, type, category, own, common, values, argument, cover, songs, complete, body } = entry;
+    const lines = ["---", `type: ${yamlScalar(type, true)}`, `category: ${yamlScalar(category, true)}`];
     // Category fields come first, then the common fields.
     for (const f of [...own, ...common]) lines.push(...fieldLines(f, values[f.key]));
     const now = timestamp();
@@ -2893,6 +3250,7 @@ function azurNewEntry(plugin) {
       if (song) iframes.push(songIframe(song));
     }
     if (iframes.length) lines.push("", "## Theme song", "", ...iframes);
+    if (body.trim()) return lines.join("\n") + "\n\n" + body + (body.endsWith("\n") ? "" : "\n");
     return lines.join("\n") + "\n";
   };
 
@@ -2910,22 +3268,238 @@ function azurNewEntry(plugin) {
     onChooseItem(file) { this.onChoose(file); }
   }
 
+  class AzurNotePicker extends obsidian.FuzzySuggestModal {
+    constructor(app, sourcePath, selected, onChoose) {
+      super(app);
+      this.sourcePath = sourcePath;
+      this.onChoose = onChoose;
+      this.setPlaceholder("Search titles, aliases, or paths");
+      this.setInstructions([{ command: "↑ ↓", purpose: "choose" }, { command: "↵", purpose: "select" }, { command: "esc", purpose: "cancel" }]);
+      this.choices = app.vault.getMarkdownFiles().filter((file) => !selected.has(file.path)).map((file) => {
+        const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+        const aliases = [...linkValues(fm?.aliases), ...linkValues(fm?.alias)].filter((alias) => typeof alias === "string");
+        const title = typeof fm?.title === "string" && fm.title.trim() ? fm.title.trim() : file.basename;
+        return { file, title, aliases, search: [title, ...aliases, file.path].join(" ") };
+      });
+    }
+    getItems() { return this.choices; }
+    getItemText(choice) { return choice.search; }
+    getSuggestions(query) {
+      const text = query.trim();
+      const matches = super.getSuggestions(text);
+      const target = (/^\[\[([^\]|]+)\]\]$/.exec(text)?.[1] || text).trim();
+      if (target && !/[\[\]|\\\x00-\x1f\x7f]/.test(target) && !/^(?:[a-z]+:|\/\/|#)/i.test(target) &&
+          !linkFile(target, this.sourcePath)) {
+        return [...matches.slice(0, Math.max(0, this.limit - 1)), {
+          item: { target }, match: { score: 0, matches: [] },
+        }];
+      }
+      return matches;
+    }
+    renderSuggestion({ item }, el) {
+      if (!item.file) {
+        el.createDiv({ text: `Add unresolved link: ${item.target}` });
+        return;
+      }
+      el.createDiv({ text: item.title });
+      el.createDiv({ cls: "azur-editor-note-detail", text: item.file.path });
+      if (item.aliases.length) el.createDiv({ cls: "azur-editor-note-detail", text: `Aliases: ${item.aliases.join(" · ")}` });
+    }
+    onChooseItem(item) { this.onChoose(item); }
+  }
+
+  class EntryTemplatesModal extends obsidian.Modal {
+    onOpen() { this.renderList(); }
+    onClose() { this.contentEl.empty(); }
+
+    heading(title) {
+      this.contentEl.empty();
+      this.contentEl.createEl("h2", { text: title });
+    }
+
+    renderList() {
+      this.heading("Entry templates");
+      this.contentEl.createEl("p", { cls: "setting-item-description", text: "Custom templates add categories to the guided entry form. Built-in and legacy schema categories are unchanged." });
+      const templates = azurConfiguredTemplates(plugin.settings);
+      if (!templates.length) this.contentEl.createEl("p", { text: "No custom templates yet." });
+      for (const template of templates) {
+        new obsidian.Setting(this.contentEl)
+          .setName(`${template.type} / ${template.category}`)
+          .setDesc(template.folder || "Uses the entry type’s default folder")
+          .addButton((b) => b.setButtonText("Edit").setTooltip(`Edit ${template.category}`).onClick(() => this.renderEditor(template)))
+          .addButton((b) => b.setButtonText("Delete").setTooltip(`Delete ${template.category}`).onClick(() => this.confirmDelete(template)));
+      }
+      new obsidian.Setting(this.contentEl).addButton((b) => b.setButtonText("New template").setCta()
+        .onClick(() => this.renderEditor(null)));
+    }
+
+    confirmDelete(template) {
+      this.heading("Delete entry template?");
+      this.contentEl.createEl("p", { text: `“${template.type} / ${template.category}” will no longer be available for new entries. Existing notes will not be changed or deleted.` });
+      const error = this.contentEl.createDiv({ cls: "azur-editor-template-error", attr: { role: "status" } });
+      new obsidian.Setting(this.contentEl)
+        .addButton((b) => { b.setButtonText("Cancel").onClick(() => this.renderList()); b.buttonEl.focus(); })
+        .addButton((b) => b.setButtonText("Delete template").setWarning().onClick(() => this.persist(template, null, error)));
+    }
+
+    renderEditor(original) {
+      this.heading(original ? "Edit entry template" : "New entry template");
+      const { contentEl } = this;
+      const base = azurBaseEntrySchema(plugin.settings);
+      const knownTypes = new Set([
+        ...Object.keys(base.types), ...azurConfiguredTemplates(plugin.settings, base).map((entry) => entry.type),
+      ]);
+      const draft = original ? { ...original } : { type: knownTypes.values().next().value, category: "", folder: "", body: "" };
+      draft.fields = original ? original.fields.map((field) => ({
+        ...field, choices: (field.options || []).filter(Boolean).join("\n"),
+      })) : [];
+      const newTypeChoice = "new";
+      const typeSetting = new obsidian.Setting(contentEl).setName("Entry type");
+      const newType = contentEl.createDiv();
+      let customTypeInput;
+      new obsidian.Setting(newType).setName("New type name").addText((input) => {
+        customTypeInput = textLabel(input, "New type name");
+        input.setPlaceholder("Type name").onChange((value) => { draft.type = value; });
+      });
+      newType.hidden = true;
+      typeSetting.addDropdown((input) => {
+        for (const type of knownTypes) input.addOption(`type:${type}`, type);
+        textLabel(input, "Entry type").addOption(newTypeChoice, "New type…")
+          .setValue(`type:${draft.type}`).onChange((value) => {
+            newType.hidden = value !== newTypeChoice;
+            draft.type = newType.hidden ? value.slice(5) : customTypeInput.getValue();
+            if (!newType.hidden) customTypeInput.inputEl.focus();
+          });
+      });
+      new obsidian.Setting(contentEl).setName("Category")
+        .setDesc(original ? "Renaming or changing the type does not migrate existing notes." : "Required. Appears in the guided entry form.")
+        .addText((input) => {
+          textLabel(input, "Category").setValue(draft.category).onChange((value) => { draft.category = value; });
+          input.inputEl.focus();
+        });
+      new obsidian.Setting(contentEl).setName("Target folder (optional)")
+        .setDesc("Vault-relative path. Use / for the vault root, or leave blank for the entry type’s default folder.")
+        .addText((input) => textLabel(input, "Target folder").setValue(draft.folder).onChange((value) => { draft.folder = value; }));
+      const starter = new obsidian.Setting(contentEl).setName("Starter Markdown (optional)");
+      starter.settingEl.addClass("azur-editor-starter");
+      starter
+        .setDesc("Included only in new notes. Editable before a note is created.")
+        .addTextArea((input) => {
+          textLabel(input, "Starter Markdown").setValue(draft.body).onChange((value) => { draft.body = value; });
+          input.inputEl.rows = 5;
+        });
+      new obsidian.Setting(contentEl).setName("Fields").setHeading();
+      const fieldsEl = contentEl.createDiv();
+      let addFieldButton;
+      const renderFields = () => {
+        fieldsEl.empty();
+        const inputs = [];
+        for (const [index, field] of draft.fields.entries()) {
+          const number = index + 1;
+          const row = fieldsEl.createDiv({ cls: "azur-editor-template-field" });
+          new obsidian.Setting(row).setName(`Field ${number}`).setHeading()
+            .addButton((b) => b.setButtonText("Remove").setTooltip(`Remove field ${number}`).onClick(() => {
+              draft.fields.splice(index, 1);
+              const remaining = renderFields();
+              (remaining[index] || remaining.at(-1) || addFieldButton).focus();
+            }));
+          new obsidian.Setting(row).setName("Property key").addText((input) => {
+            textLabel(input, `Property key for field ${number}`).setPlaceholder("e.g. related_to")
+              .setValue(field.key).onChange((value) => { field.key = value; });
+            inputs.push(input.inputEl);
+          });
+          new obsidian.Setting(row).setName("Label").addText((input) =>
+            textLabel(input, `Label for field ${number}`).setValue(field.label).onChange((value) => { field.label = value; }));
+          const kind = new obsidian.Setting(row).setName("Kind");
+          const options = row.createDiv();
+          kind.addDropdown((input) =>
+            textLabel(input, `Kind for field ${number}`).addOptions(AZUR_TEMPLATE_KINDS).setValue(field.kind).onChange((value) => {
+              field.kind = value;
+              options.hidden = value !== "select";
+            }));
+          new obsidian.Setting(options).setName("Options").setDesc("One option per line.")
+            .addTextArea((input) => textLabel(input, `Options for field ${number}`).setValue(field.choices)
+              .onChange((value) => { field.choices = value; }));
+          options.hidden = field.kind !== "select";
+        }
+        return inputs;
+      };
+      new obsidian.Setting(contentEl).addButton((b) => {
+        addFieldButton = b.buttonEl;
+        b.setButtonText("Add field").onClick(() => {
+          draft.fields.push({ key: "", label: "", kind: "text", choices: "" });
+          renderFields().at(-1).focus();
+        });
+      });
+      renderFields();
+      const error = contentEl.createDiv({ cls: "azur-editor-template-error", attr: { role: "status" } });
+      new obsidian.Setting(contentEl)
+        .addButton((b) => b.setButtonText("Cancel").onClick(() => this.renderList()))
+        .addButton((b) => b.setButtonText("Save template").setCta().onClick(() => {
+          const template = {
+            type: draft.type.trim(),
+            category: draft.category.trim(),
+            folder: draft.folder.trim(),
+            body: draft.body,
+            fields: draft.fields.map(({ key, label, kind, choices }) => ({
+              key: key.trim(), label: label.trim(), kind,
+              ...(kind === "select" ? { options: ["", ...choices.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)] } : {}),
+            })),
+          };
+          this.persist(original, template, error);
+        }));
+    }
+
+    async persist(original, template, error) {
+      if (this.saving) return;
+      const base = azurBaseEntrySchema(plugin.settings);
+      const templates = azurConfiguredTemplates(plugin.settings, base);
+      const index = original ? templates.findIndex(({ type, category }) => type === original.type && category === original.category) : -1;
+      if (original && index < 0) { error.setText("This template no longer exists. Reopen the template list."); return; }
+      if (template) {
+        const problem = azurTemplateProblem(template, base, templates.filter((_, at) => index !== at));
+        if (problem) { error.setText(problem); return; }
+        if (template.folder && this.app.vault.getAbstractFileByPath(template.folder) instanceof obsidian.TFile) {
+          error.setText("The target folder points to a file. Enter a folder path.");
+          return;
+        }
+      }
+      templates.splice(index < 0 ? templates.length : index, index < 0 ? 0 : 1, ...(template ? [template] : []));
+      const old = plugin.settings.entryTemplates;
+      this.saving = true;
+      plugin.settings.entryTemplates = templates;
+      error.setText("");
+      try {
+        await plugin.saveSettings();
+      } catch (e) {
+        plugin.settings.entryTemplates = old;
+        error.setText(`Could not save templates: ${e.message}`);
+        return;
+      } finally {
+        this.saving = false;
+      }
+      plugin.applyConfig();
+      this.renderList();
+      new obsidian.Notice(template ? "Entry template saved" : "Entry template deleted");
+    }
+  }
+
   // Modal that collects type, category, name, fields and the optional summary.
   class NewEntryModal extends obsidian.Modal {
     constructor(app, init) {
       super(app);
       this.file = (init && init.file) || null;      // set when editing an existing note
-      // Use the plugin's schema override when present, otherwise the default.
-      this.schema = (plugin.settings && plugin.settings.schema) || AZUR_DEFAULT_SCHEMA;
-      this.typeNames = Object.keys(this.schema.types);
+      this.schema = init?.schema || azurEntrySchema(plugin.settings);
+      this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
-      this.category = Object.keys(this.schema.types[this.type].categories)[0];
+      this.category = this.categoriesFor(this.type)[0];
       this.name = "";
       this.argument = "";
       this.cover = "";
       this.songs = "";
       this.complete = false;
-      this.values = {};
+      this.values = Object.create(null);
+      this.body = this.template()?.body || "";
       this.busy = false;
       if (init) {
         this.type = init.type;
@@ -2935,17 +3509,44 @@ function azurNewEntry(plugin) {
         this.cover = init.cover || "";
         this.songs = init.songs || "";
         this.complete = !!init.complete;
-        this.values = Object.assign({}, init.values);
-        this.initial = { values: Object.assign({}, init.values), argument: this.argument,
+        this.initial = { frontmatter: init.frontmatter, argument: this.argument,
           cover: this.cover, songs: this.songs, complete: this.complete, category: this.category };
       }
     }
 
-    // Common fields first, then the category's own fields (form order).
+    categoriesFor(type) {
+      return Object.keys(this.schema.types[type].categories).filter((category) =>
+        this.file || type !== "Encyclopedia" || category !== "Event");
+    }
+
+    template() { return this.schema.types[this.type].categories[this.category]?.template; }
+
+    folder() {
+      const folders = plugin.settings?.entryFolders || {};
+      const folder = this.template()?.folder || (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
+        (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type);
+      return obsidian.normalizePath(folder);
+    }
+
+    targetPath(name) {
+      const folder = this.folder();
+      return folder === "/" || !folder ? `${name}.md` : `${folder}/${name}.md`;
+    }
+
+    initialValue(field) {
+      return readValue(field, this.initial?.frontmatter[field.key]);
+    }
+
+    valueFor(field) {
+      return Object.hasOwn(this.values, field.key) ? this.values[field.key] : this.initialValue(field);
+    }
+
+    // Category fields take precedence when a legacy schema repeats a common key.
     fieldsFor() {
       const t = this.schema.types[this.type];
-      const cat = t.categories[this.category] || {};
-      return { common: t.common || [], own: cat.fields || [] };
+      const own = t.categories[this.category]?.fields || [];
+      const ownKeys = new Set(own.map((field) => field.key));
+      return { common: (t.common || []).filter((field) => !ownKeys.has(field.key)), own };
     }
 
     onOpen() {
@@ -2959,8 +3560,9 @@ function azurNewEntry(plugin) {
         if (this.file) dd.setDisabled(true);   // moving a note to another type is done by hand
         dd.setValue(this.type).onChange((v) => {
           this.type = v;
-          this.category = Object.keys(this.schema.types[v].categories)[0];
-          this.values = {};
+          this.category = this.categoriesFor(v)[0];
+          this.values = Object.create(null);
+          this.body = this.template()?.body || "";
           this.renderCategory();
           this.renderFields();
         });
@@ -3071,13 +3673,16 @@ function azurNewEntry(plugin) {
     // Rebuild the category dropdown for the current type.
     renderCategory() {
       this.categoryEl.empty();
-      const cats = Object.keys(this.schema.types[this.type].categories);
+      const cats = this.categoriesFor(this.type);
       if (this.category && !cats.includes(this.category)) cats.push(this.category);
       new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
         for (const c of cats) dd.addOption(c, c);
         dd.setValue(this.category).onChange((v) => {
           this.category = v;
-          if (!this.file) this.values = {};
+          if (!this.file) {
+            this.values = Object.create(null);
+            this.body = this.template()?.body || "";
+          }
           this.renderFields();
         });
       });
@@ -3085,15 +3690,65 @@ function azurNewEntry(plugin) {
 
     // Short help text shown under a field.
     hintFor(f) {
-      if (f.hint) return f.hint + (f.kind === "links" ? " Comma separated note names." : "");
+      if (f.hint) return f.hint;
       switch (f.kind) {
-        case "date": return "In-world date, YYYY-MM-DD. Not a real calendar date.";
+        case "date": return "In-world date, YYYY-MM-DD.";
         case "list": return "Comma separated words.";
-        case "links": return "Comma separated note names.";
-        case "link": return "One note name.";
+        case "links": return "Choose notes or add unresolved links.";
+        case "link": return "Choose one note or add an unresolved link.";
         case "number": return "Stored as written.";
         default: return "";
       }
+    }
+
+    renderLinks(setting, field) {
+      setting.settingEl.addClass("azur-editor-links");
+      const body = setting.controlEl.createDiv({ cls: "azur-editor-link-body" });
+      const fieldLabel = field.label || field.key;
+      const list = body.createEl("ul", { cls: "azur-editor-link-list", attr: { "aria-label": fieldLabel } });
+      const add = body.createEl("button", { attr: { type: "button" } });
+      const render = () => {
+        const values = linkValues(this.valueFor(field));
+        const sourcePath = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+        const excluded = new Set();
+        list.empty();
+        const removeButtons = values.map((raw, index) => {
+          const file = linkFile(raw, sourcePath);
+          if (file) excluded.add(file.path);
+          const { path, alias } = linkParts(raw);
+          const label = alias || file?.basename || path || String(raw ?? "");
+          const row = list.createEl("li", { cls: "azur-editor-link-row" });
+          const text = row.createDiv();
+          text.createDiv({ text: label });
+          text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
+          const remove = row.createEl("button", {
+            text: "Remove", attr: { type: "button", "aria-label": `Remove ${label} from ${fieldLabel}` },
+          });
+          remove.addEventListener("click", () => {
+            this.values[field.key] = values.filter((_, at) => at !== index);
+            const remaining = render();
+            (remaining[index] || remaining.at(-1) || add).focus();
+          });
+          return remove;
+        });
+        list.hidden = !values.length;
+        const action = field.kind === "link" && values.length ? "Replace link" : "Add link";
+        add.setText(action);
+        add.setAttribute("aria-label", `${action}: ${fieldLabel}`);
+        add.onclick = () => {
+          const currentSource = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+          new AzurNotePicker(this.app, currentSource, excluded, ({ file, target }) => {
+            const value = file ? noteLink(file, currentSource) : `[[${target}]]`;
+            if (!value) { new obsidian.Notice(`Could not make an unambiguous link to ${file.path}`); return; }
+            if (values.includes(value)) { new obsidian.Notice("This link is already added"); return; }
+            this.values[field.key] = field.kind === "link" ? [value] : [...values, value];
+            render();
+            add.focus();
+          }).open();
+        };
+        return removeButtons;
+      };
+      render();
     }
 
     // Rebuild the input list for the current category.
@@ -3106,24 +3761,35 @@ function azurNewEntry(plugin) {
           new obsidian.Setting(this.fieldsEl).setName(f.section).setHeading();
           lastSection = f.section;
         }
-        const current = this.values[f.key] ?? "";
-        this.values[f.key] = current;
-        const setting = new obsidian.Setting(this.fieldsEl).setName(f.label);
+        const current = this.valueFor(f);
+        const setting = new obsidian.Setting(this.fieldsEl).setName(f.label || f.key);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
-        if (f.kind === "select") {
+        if (isLink(f)) {
+          this.renderLinks(setting, f);
+        } else if (f.kind === "select") {
           setting.addDropdown((dd) => {
             for (const o of f.options || []) dd.addOption(o, o);
             if (current && !(f.options || []).includes(current)) dd.addOption(current, current);
-            dd.setValue(current).onChange((v) => (this.values[f.key] = v));
+            textLabel(dd, f.label || f.key).setValue(current).onChange((v) => (this.values[f.key] = v));
           });
         } else {
           setting.addText((t) => {
-            t.setPlaceholder(f.kind === "date" ? "YYYY-MM-DD" : "")
+            textLabel(t, f.label || f.key).setPlaceholder(f.kind === "date" ? "YYYY-MM-DD" : "")
               .setValue(current)
               .onChange((v) => (this.values[f.key] = v));
           });
         }
+      }
+      if (!this.file && this.template()) {
+        const starter = new obsidian.Setting(this.fieldsEl).setName("Starter Markdown (optional)");
+        starter.settingEl.addClass("azur-editor-starter");
+        starter
+          .setDesc("Included after the entry’s heading and optional summary and theme songs.")
+          .addTextArea((input) => {
+            textLabel(input, "Starter Markdown").setValue(this.body).onChange((value) => { this.body = value; });
+            input.inputEl.rows = 6;
+          });
       }
     }
 
@@ -3137,8 +3803,10 @@ function azurNewEntry(plugin) {
       }
       const { common, own } = this.fieldsFor();
       for (const f of [...own, ...common]) {
-        const v = String(this.values[f.key] || "").trim();
-        if (f.kind === "date" && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        if (f.kind !== "date" || (this.file && !Object.hasOwn(this.values, f.key))) continue;
+        const v = String(this.valueFor(f) ?? "").trim();
+        if (this.file && !valueChanged(f, this.initialValue(f), v)) continue;
+        if (v && !azurLoreDate(v)) {
           new obsidian.Notice(`${f.label} must be YYYY-MM-DD or empty`);
           return;
         }
@@ -3161,18 +3829,23 @@ function azurNewEntry(plugin) {
     // summary, the cover picture and the song section. Everything else stays.
     async saveNote(own, common) {
       const init = this.initial;
-      const edits = {};
+      const edits = Object.create(null);
       for (const f of [...own, ...common]) {
-        const now = String(this.values[f.key] || "").trim();
-        const before = String(init.values[f.key] || "").trim();
-        if (now !== before) edits[f.key] = fieldLines(f, this.values[f.key]);
+        if (Object.hasOwn(this.values, f.key) && valueChanged(f, this.initialValue(f), this.values[f.key])) {
+          edits[f.key] = fieldLines(f, this.values[f.key]);
+        }
       }
-      if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category)}`];
+      if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category, true)}`];
       if (this.cover !== init.cover) edits.cover_image = [this.cover ? `cover_image: ${yamlScalar(this.cover)}` : 'cover_image: ""'];
       if (this.complete !== init.complete) edits.complete = [`complete: ${this.complete ? "true" : "false"}`];
       const bodyChanged = this.argument.trim() !== init.argument.trim() ||
         this.songs.trim() !== init.songs.trim() || this.cover !== init.cover;
-      if (Object.keys(edits).length || bodyChanged) edits.updated = [`updated: ${timestamp()}`];
+      if (!Object.keys(edits).length && !bodyChanged) {
+        this.close();
+        new obsidian.Notice("Nothing to change");
+        return;
+      }
+      edits.updated = [`updated: ${timestamp()}`];
 
       let changed = false;
       await this.app.vault.process(this.file, (text) => {
@@ -3193,12 +3866,13 @@ function azurNewEntry(plugin) {
     // Create the folder and file, or open the note if it already exists.
     async createNote(name, own, common) {
       const { vault, workspace } = this.app;
-      const entryFolders = (plugin.settings && plugin.settings.entryFolders) || {};
-      const folder = entryFolders[this.type] || this.type;
-      const path = `${folder}/${name}.md`;
+      const folder = this.folder();
+      const path = this.targetPath(name);
 
       // Create the folder when it is missing, ignoring "already exists".
-      if (!vault.getAbstractFileByPath(folder)) {
+      const destination = folder && folder !== "/" ? vault.getAbstractFileByPath(folder) : null;
+      if (destination instanceof obsidian.TFile) throw new Error(`The target folder “${folder}” is a file`);
+      if (folder && folder !== "/" && !destination) {
         try {
           await vault.createFolder(folder);
         } catch (e) {
@@ -3209,6 +3883,7 @@ function azurNewEntry(plugin) {
       // Never overwrite an existing note; open it instead.
       const existing = vault.getAbstractFileByPath(path);
       if (existing) {
+        if (!(existing instanceof obsidian.TFile)) throw new Error(`A folder already exists at “${path}”`);
         new obsidian.Notice(`${name} already exists`);
         this.close();
         await workspace.getLeaf(false).openFile(existing);
@@ -3226,6 +3901,7 @@ function azurNewEntry(plugin) {
         cover: this.cover,
         songs: this.songs,
         complete: this.complete,
+        body: this.body,
       });
       const file = await vault.create(path, content);
       this.close();
@@ -3237,33 +3913,30 @@ function azurNewEntry(plugin) {
   // Open the modal from the command palette or the ribbon icon.
   const openModal = () => new NewEntryModal(plugin.app).open();
   plugin.addCommand({ id: "new-entry", name: "New entry (guided)", callback: openModal });
+  plugin.addCommand({ id: "manage-entry-templates", name: "Manage entry templates", callback: () => new EntryTemplatesModal(plugin.app).open() });
 
   // Open the same form filled with the data of an existing entry.
-  const dateText = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v == null ? "" : v));
-  const bare = (v) => String(v).replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
+  const dateText = (v) => v instanceof Date && Number.isFinite(v.getTime()) ? v.toISOString().slice(0, 10) : String(v ?? "");
   const readValue = (f, raw) => {
+    if (isLink(f)) return linkValues(raw);
     if (raw === null || raw === undefined) return "";
     const arr = Array.isArray(raw) ? raw : [raw];
     if (f.kind === "list") return arr.map((x) => String(x).trim()).filter((x) => x && x !== "[]").join(", ");
-    if (f.kind === "links" || f.kind === "link") return arr.map(bare).filter(Boolean).join(", ");
     if (f.kind === "date") return dateText(raw);
     return String(raw);
   };
   const editEntry = async (file) => {
     const text = await plugin.app.vault.read(file);
     const fm = readFrontmatter(text);
-    const schema = (plugin.settings && plugin.settings.schema) || AZUR_DEFAULT_SCHEMA;
+    const schema = azurEntrySchema(plugin.settings);
     if (!fm || !schema.types[fm.type]) {
       new obsidian.Notice("This note is not an entry (no known type in its properties).");
       return;
     }
     const t = schema.types[fm.type];
     const category = fm.category ? String(fm.category) : Object.keys(t.categories)[0];
-    const cat = t.categories[category] || {};
-    const values = {};
-    for (const f of [...(cat.fields || []), ...(t.common || [])]) values[f.key] = readValue(f, fm[f.key]);
     new NewEntryModal(plugin.app, {
-      file, type: fm.type, category, values, name: file.basename,
+      file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       songs: readSongs(text).join("\n"),
@@ -3293,7 +3966,7 @@ function azurNewEntry(plugin) {
 
 // Default layout of a Lorebook vault. Folder paths are relative to the vault root.
 const AZUR_VAULT_LAYOUT = {
-  folders: ["01 - Campaigns", "02 - MOC", "03 - Atlas", "04 - Encyclopedia", "05 - Files"],
+  folders: ["01 - Campaigns", "02 - MOC", LOREBOOK_ATLAS_FOLDER, "04 - Encyclopedia", LOREBOOK_HISTORY_FOLDER],
   basesFolder: "02 - MOC",
   bases: {
     "Encyclopedia.base": `properties:
@@ -3412,6 +4085,7 @@ async function azurSetupVault(plugin) {
       }
     }
   }
+  for (const { folder } of azurConfiguredTemplates(plugin.settings)) if (folder) folders.push(folder);
 
   const imageFolder = plugin.settings && plugin.settings.imageFolder;
   if (typeof imageFolder === "string" && imageFolder.trim() !== "") {
@@ -5554,7 +6228,8 @@ function linkName(s) {
   return t.replace(/\.md$/i, "").trim();
 }
 
-function makeResolver(entries) {
+function makeResolver(entries, resolvePath) {
+  const byPath = new Map(entries.map((e) => [e.path, e]));
   const byName = new Map();
   const byAlias = new Map();
   for (const e of entries) {
@@ -5566,7 +6241,11 @@ function makeResolver(entries) {
       if (k && !byAlias.has(k)) byAlias.set(k, e);
     }
   }
-  return (raw) => {
+  return (raw, sourcePath) => {
+    const target = azurLoreLinkTarget(raw);
+    const path = target && resolvePath(target, sourcePath);
+    if (path) return byPath.get(path) || null;
+    if (target.includes("/")) return null;
     const n = linkName(raw).toLowerCase();
     return n ? byName.get(n) || byAlias.get(n) || null : null;
   };
@@ -5637,7 +6316,7 @@ function buildWheel(centerPath, entries, opts) {
   const list = entries || [];
   const center = list.find((e) => e.path === centerPath);
   if (!center) return { center: null, nodes: [], bubbles: [] };
-  const resolve = makeResolver(list);
+  const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
   const edges = new Map();
   for (const e of list) {
@@ -5645,7 +6324,7 @@ function buildWheel(centerPath, entries, opts) {
       const raw = e.fm && e.fm[key];
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
-        const t = resolve(item);
+        const t = resolve(item, e.path);
         if (!t || t.path === e.path) continue;
         const k = e.path + "\u0000" + t.path;
         if (!edges.has(k)) edges.set(k, { key, kind: KIND_MAP[key] });
@@ -5711,7 +6390,7 @@ function entryCategory(fm) {
   const c = flatten(fm.category, [])[0];
   return c ? String(c) : "";
 }
-function isEntryFm(fm) { return !!fm && /^(encyclopedia|location)$/i.test(String(fm.type || "")); }
+const isEntryFm = azurIsEntryFm;
 function excludedPrefixes(plugin) {
   const ex = plugin.settings && plugin.settings.excludedFolders;
   return Array.isArray(ex) ? ex.filter(Boolean).map((p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "") + "/") : [];
@@ -5860,10 +6539,11 @@ function makeViewClass() {
         if (!this.centerPath || !byPath.has(this.centerPath)) {
           this.involved = new Set();
           this.boardEl.empty();
-          this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open an entry (an Encyclopedia or Location note) to see its relations." });
+          this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
-        const opts = { max: 24, showAll: this.showAll, category: this.category || null };
+        const opts = { max: 24, showAll: this.showAll, category: this.category || null,
+          resolvePath: (target, sourcePath) => this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path };
         let wheel = buildWheel(this.centerPath, entries, opts);
         await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));
         if (tok !== this.token) return;
@@ -6072,7 +6752,6 @@ const MIN_NAME = 3;
 const MIN_PREFIX = 4;
 const MAX_SUGGESTIONS = 4;
 const DEBOUNCE_MS = 800;
-const CATEGORY = new Map([["encyclopedia", "Encyclopedia"], ["location", "Location"]]);
 
 // WORD_GROUPS[n - 1] matches the last n words before the cursor, preceded by
 // a non-letter or the line start. Words are separated by single spaces, so a
@@ -6133,17 +6812,13 @@ function createIndex(plugin) {
   let built = false;
   let timer = null;
 
-  function excluded(path) {
-    const ex = plugin.settings && plugin.settings.excludedFolders;
-    return Array.isArray(ex) && ex.some(p => typeof p === "string" && p && path.startsWith(p));
-  }
+  const excluded = (path) => !azurLorePathInScope(plugin, null, path);
 
   function namesOf(file) {
     if (!file || file.extension !== "md" || excluded(file.path)) return [];
     const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
-    const type = fm && typeof fm.type === "string" ? fm.type.trim().toLowerCase() : "";
-    const category = CATEGORY.get(type);
-    if (!category) return [];
+    if (!azurIsEntryFm(fm)) return [];
+    const category = String(fm.category || fm.type).trim();
     const aliases = Array.isArray(fm.aliases) ? fm.aliases : [fm.aliases];
     const out = [];
     for (const raw of [file.basename, ...aliases]) {
@@ -6325,11 +7000,9 @@ const ROW_H = 26, BAR_H = 22, LABEL_W = 120, AXIS_H = 30, POINT = 10, MARGIN = 4
 // ---------- pure helpers ----------
 
 function parseWorldDate(str) {
-  if (typeof str !== "string") return null;
-  const m = /^(\d{3,4})-(\d{2})-(\d{2})$/.exec(str.trim());
-  if (!m) return null;
-  const year = +m[1], month = +m[2], day = +m[3];
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = azurLoreDate(str);
+  if (!date) return null;
+  const { year, month, day } = date;
   return { year, month, day, t: year + (month - 1) / 12 + (day - 1) / 365 };
 }
 
@@ -6344,20 +7017,19 @@ function flatList(v) {
   return (Array.isArray(v) ? v.flat(Infinity) : [v]).filter((x) => x != null);
 }
 
-function linkName(v) {
-  const m = /\[\[([^\]|#]+)/.exec(String(v));
-  return (m ? m[1] : String(v)).trim();
-}
 
-// Every note name an entry links to, from any property (lowercase).
-function linkSet(fm) {
+// Resolve note links by canonical path and retain unmatched names for filtering.
+function linkSet(fm, sourcePath, resolvePath) {
   const out = new Set();
   for (const v of Object.values(fm || {})) {
     for (const x of flatList(v)) {
       const re = /\[\[([^\]|#]+)/g;
       let m;
       const str = String(x);
-      while ((m = re.exec(str)) !== null) out.add(m[1].trim().toLowerCase());
+      while ((m = re.exec(str)) !== null) {
+        const target = m[1].trim();
+        out.add(resolvePath(target, sourcePath) || target.toLowerCase());
+      }
     }
   }
   return out;
@@ -6367,12 +7039,12 @@ function categoryRank(c) {
   return c === "Faction" ? 0 : c === "Character" ? 1 : 2;
 }
 
-function buildTimeline(entries, opts) {
-  const problems = [], recs = [], byName = new Map();
+function buildTimeline(entries, resolvePath) {
+  const problems = [], recs = [], byPath = new Map();
   for (const e of entries || []) {
     const fm = e.fm || {};
     if (fm.start == null || fm.start === "") continue;
-    const start = parseWorldDate(String(fm.start));
+    const start = parseWorldDate(fm.start);
     if (!start) {
       problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed start date "${fm.start}"` });
       continue;
@@ -6380,7 +7052,7 @@ function buildTimeline(entries, opts) {
     const hasEnd = fm.end != null && fm.end !== "";
     let end = null;
     if (hasEnd) {
-      end = parseWorldDate(String(fm.end));
+      end = parseWorldDate(fm.end);
       if (!end) problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed end date "${fm.end}"` });
       else if (end.t < start.t) {
         problems.push({ kind: "end-before-start", path: e.path, message: `${e.name}: end is before start` });
@@ -6391,19 +7063,21 @@ function buildTimeline(entries, opts) {
     const item = {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
-      type: e.type || "", links: linkSet(fm),
+      type: e.type || "", links: linkSet(fm, e.path, resolvePath),
     };
-    items_push(recs, byName, item, fm);
+    recs.push({ item, fm });
+    byPath.set(item.path, item);
   }
   const items = recs.map((r) => r.item).sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name));
   for (const r of recs) {
     const it = r.item;
     for (const l of flatList(r.fm.mentors)) {
-      const mentor = byName.get(linkName(l).toLowerCase());
+      const target = azurLoreLinkTarget(l);
+      const mentor = target && byPath.get(resolvePath(target, it.path));
       // For a character the start date is the birth date, so this only says the
       // mentor is younger than the student. Entries of other kinds are not compared.
-      if (mentor && mentor.item.category === "Character" && it.category === "Character" && mentor.item.start.t > it.start.t) {
-        problems.push({ kind: "mentor-younger-than-student", severity: "warning", path: it.path, message: `${mentor.item.name} is younger than ${it.name}, who lists them as a mentor` });
+      if (mentor && mentor.category === "Character" && it.category === "Character" && mentor.start.t > it.start.t) {
+        problems.push({ kind: "mentor-younger-than-student", severity: "warning", path: it.path, message: `${mentor.name} is younger than ${it.name}, who lists them as a mentor` });
       }
     }
   }
@@ -6423,11 +7097,6 @@ function buildTimeline(entries, opts) {
   return { items, lanes, min, max, problems };
 }
 
-function items_push(recs, byName, item, fm) {
-  const rec = { item, fm };
-  recs.push(rec);
-  byName.set(item.name.toLowerCase(), rec);
-}
 
 function scale(min, max, width) {
   const span = max - min || 1;
@@ -6589,7 +7258,7 @@ function makeView(obsidian, plugin) {
         ["span", "Longest span first"], ["links", "Most linked first"],
       ]);
       this.controls.group = select("Group", "group", [["category", "Category"], ["status", "Status"], ["type", "Type"], ["none", "No grouping"]]);
-      this.controls.type = select("Type", "type", [["", "All types"], ["encyclopedia", "Encyclopedia"], ["location", "Location"]]);
+      this.controls.type = select("Type", "type", [["", "All types"]]);
       this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
       const year = (label, key) => {
         const w = field(label);
@@ -6627,13 +7296,12 @@ function makeView(obsidian, plugin) {
 
     collect() {
       const app = plugin.app, out = [];
-      const ex = Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders.map((p) => String(p).replace(/^\/+/, "")).filter(Boolean) : [];
       for (const f of app.vault.getMarkdownFiles()) {
-        if (ex.some((p) => f.path.startsWith(p))) continue;
+        if (!azurLorePathInScope(plugin, null, f.path)) continue;
         const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
         if (!fm) continue;
-        const type = String(flatList(fm.type)[0] || "").toLowerCase();
-        if (type !== "encyclopedia" && type !== "location") continue;
+        if (!azurIsEntryFm(fm)) continue;
+        const type = String(fm.type).trim().toLowerCase();
         if (fm.start == null || fm.start === "") continue;
         const cat = flatList(fm.category)[0];
         out.push({ path: f.path, name: f.basename, category: cat ? String(cat) : (type === "location" ? "Location" : "Other"), type, fm });
@@ -6643,7 +7311,8 @@ function makeView(obsidian, plugin) {
 
     refresh() {
       this.safe(() => {
-        this.model = buildTimeline(this.collect());
+        this.model = buildTimeline(this.collect(), (target, sourcePath) =>
+          this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
         this.updateChips();
         this.updateExtra();
         this.updateProblems();
@@ -6670,6 +7339,14 @@ function makeView(obsidian, plugin) {
     // Status chips and the list of entry names, rebuilt when the data changes.
     updateExtra() {
       const items = this.model.items;
+      const types = [...CFG.entryTypes].sort((a, b) => a.localeCompare(b));
+      const typeSelect = this.controls.type;
+      typeSelect.empty();
+      typeSelect.createEl("option", { value: "", text: "All types" });
+      for (const type of types) typeSelect.createEl("option", { value: type.toLowerCase(), text: type });
+      typeSelect.value = this.state.type || "";
+      if (typeSelect.selectedIndex === -1) typeSelect.selectedIndex = 0;
+      this.state.type = typeSelect.value;
       this.statusEl.empty();
       const statuses = [...new Set(items.map((it) => it.status || "(none)"))].sort((a, b) => a.localeCompare(b));
       for (const name of statuses) {
@@ -6683,7 +7360,14 @@ function makeView(obsidian, plugin) {
         });
       }
       this.namesList.empty();
-      for (const it of items) this.namesList.createEl("option", { value: it.name });
+      const counts = new Map();
+      for (const { name } of items) {
+        const key = name.toLowerCase();
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      for (const it of items) {
+        this.namesList.createEl("option", { value: counts.get(it.name.toLowerCase()) > 1 ? it.path : it.name });
+      }
     }
 
     updateProblems() {
@@ -6707,8 +7391,9 @@ function makeView(obsidian, plugin) {
       const cats = st.cats || [], sts = st.statuses || [];
       const from = st.from === "" || st.from == null ? null : Number(st.from);
       const to = st.to === "" || st.to == null ? null : Number(st.to);
-      const rel = (st.related || "").trim().toLowerCase();
-      const relItem = rel ? m.items.find((x) => x.name.toLowerCase() === rel) : null;
+      const rel = (st.related || "").trim();
+      const relatedPath = rel && this.app.metadataCache.getFirstLinkpathDest(rel, this.app.workspace.getActiveFile()?.path || "")?.path;
+      const relItem = relatedPath && m.items.find((x) => x.path === relatedPath);
       return m.items.filter((it) => {
         if (text && !it.name.toLowerCase().includes(text)) return false;
         if (cats.length && !cats.includes(it.category)) return false;
@@ -6720,8 +7405,8 @@ function makeView(obsidian, plugin) {
         if (from !== null && last < from) return false;
         if (to !== null && it.start.t > to + 1) return false;
         if (rel) {
-          const self = it.name.toLowerCase() === rel;
-          const linked = it.links.has(rel) || (relItem && relItem.links.has(it.name.toLowerCase()));
+          const self = it.path === relatedPath;
+          const linked = it.links.has(relatedPath || rel.toLowerCase()) || relItem?.links.has(it.path);
           if (!self && !linked) return false;
         }
         return true;
@@ -7455,12 +8140,9 @@ return azurFactions;
 })();
 
 // ---------- The Lorebook menu: one place for every function ----------
-// The command palette only lists a few commands (the menu, New entry, Edit entry,
-// Toggle radio). Everything else is reached from this menu, which also opens from
-// the ribbon. Turn on "Show every command in the command palette" in the settings
-// to get them all in the palette as well.
+// Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "toggle-radio"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "toggle-radio", "open-living-atlas"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -7482,6 +8164,7 @@ function azurHubSetup(plugin) {
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Notes", id: "new-entry", icon: "feather", label: "New entry", desc: "Create a note with the right properties" },
   { sec: "Notes", id: "edit-entry", icon: "pencil", label: "Edit this entry", desc: "Change the properties, summary, picture and songs" },
+  { sec: "Notes", id: "manage-entry-templates", icon: "layout-template", label: "Manage entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "Views", id: "open-relations", icon: "network", label: "Relations wheel", desc: "How the open entry relates to the others" },
   { sec: "Views", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
   { sec: "Views", id: "open-faction-chart", icon: "git-fork", label: "Faction chart", desc: "Large, in a full tab" },
@@ -7489,6 +8172,8 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Views", id: "open-family-tree", icon: "git-branch", label: "Family tree", desc: "Large, in a full tab" },
   { sec: "Views", id: "open-family-tree-side", icon: "panel-right", label: "Family tree, small", desc: "In the side panel" },
   { sec: "Views", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
+  { sec: "Views", id: "open-story-threads", icon: "git-branch", label: "Story Threads", desc: "The causes, cast, places and consequences of historical events" },
+  { sec: "Views", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Create maps and explore the lore behind each place" },
   { sec: "Radio", id: "toggle-radio", icon: "music", label: "Open or close the radio", desc: "The docked song player" },
   { sec: "Radio", id: "radio-play-pause", icon: "play", label: "Play or pause", desc: "" },
   { sec: "Radio", id: "radio-previous", icon: "skip-back", label: "Previous song", desc: "" },
@@ -7497,7 +8182,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-open-in-spotify", icon: "external-link", label: "Open this song in Spotify", desc: "In the Spotify app" },
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "", when: "connected" },
-  { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, one-sided ties, bad dates" },
+  { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
   { sec: "Tools", id: "refresh-record", icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
@@ -8889,6 +9574,8 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.timeline !== false) try { azurTimeline(this); } catch (e) { console.error("Lorebook: azurTimeline failed to start", e); }
     if (this.settings.factionChart !== false) try { azurFactions(this); } catch (e) { console.error("Lorebook: azurFactions failed to start", e); }
     if (this.settings.locationTree !== false) try { azurLocations(this); } catch (e) { console.error("Lorebook: azurLocations failed to start", e); }
+    if (this.settings.storyThreads !== false) azurStoryThreads(this);
+    if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
@@ -9003,9 +9690,1003 @@ module.exports.viewHelpers = {
 module.exports.familyHelpers = azurFamily.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 
+module.exports.worldHelpers = {
+  graph: azurLoreGraph, graphFor: azurLoreGraphFor, continuityIssues: azurContinuityIssues,
+  storyModel: azurStoryModel, atlasPins: azurAtlasPins,
+};
+
 // Pure radio helpers, exposed for test/smoke.js.
 module.exports.radioHelpers = {
   radioParseSongs, radioShuffle, radioBuildQueue, radioMakeRng, radioFormatTime,
   radioTruncate, radioExcluded, radioCategory, radioHeight, radioEmbedUrl, radioPublicUrl,
   radioPkceVerifier, radioPkceChallenge, radioSpotifyUri, radioBuildPlayBody, radioParseApiReason,
 };
+
+// Story Threads derives both views from the same path-resolved Lorebook graph.
+function azurStoryModel(graph, path) {
+  const entry = graph.byPath.get(path) || null;
+  const model = {
+    kind: "unsupported", entry,
+    causes: [], consequences: [], cast: [], factions: [], locations: [], relatedEvents: [],
+  };
+  if (!entry?.type) return model;
+
+  const unique = (records) => {
+    const seen = new Set();
+    return records.filter((record) => {
+      if (seen.has(record.path)) return false;
+      seen.add(record.path);
+      return true;
+    });
+  };
+  if (azurIsHistoricalEvent(entry)) {
+    model.kind = "event";
+    model.causes = azurCausalEvents(graph, path, "causes").filter((record) => record.path !== path);
+    model.consequences = azurCausalEvents(graph, path, "consequences").filter((record) => record.path !== path);
+    model.cast = unique(graph.outgoing(path, "participants"));
+    model.factions = unique(graph.outgoing(path, "factions_involved"));
+    model.locations = unique(graph.outgoing(path, "associated_locations"));
+  } else {
+    model.kind = "entry";
+    const incoming = ["participants", "factions_involved", "associated_locations", "caused_by", "led_to"]
+      .flatMap((key) => graph.incoming(path, key));
+    model.relatedEvents = unique(incoming.filter(azurIsHistoricalEvent))
+      .map((record) => ({ record, ordinal: azurLoreDate(record.fm.start)?.ordinal ?? Infinity }))
+      .sort((a, b) => a.ordinal - b.ordinal || a.record.name.localeCompare(b.record.name) || a.record.path.localeCompare(b.record.path))
+      .map(({ record }) => record);
+  }
+  return model;
+}
+
+function azurStoryThreads(plugin) {
+  const { ItemView, MarkdownView, Keymap, debounce } = require("obsidian");
+  const { workspace, vault, metadataCache } = plugin.app;
+  const viewType = "azur-story-threads";
+  const icon = "git-branch";
+
+  const isMarkdown = (file) => file instanceof TFile && file.extension === "md";
+  const activeMarkdown = () => workspace.getActiveViewOfType(MarkdownView);
+  const eventDate = (record) => {
+    const start = azurLoreDate(record.fm.start), end = azurLoreDate(record.fm.end);
+    if (!start) return "Undated";
+    return end && end.ordinal > start.ordinal ? `${azurLoreDateText(start)} – ${azurLoreDateText(end)}` : azurLoreDateText(start);
+  };
+
+  class StoryThreadsView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.file = null;
+      this.renderSoon = debounce(() => this.render(), 150, true);
+    }
+
+    getViewType() { return viewType; }
+    getDisplayText() { return "Story threads"; }
+    getIcon() { return icon; }
+    getState() { return { path: this.file?.path ?? null }; }
+
+    async setState(state, result) {
+      await super.setState(state, result);
+      if (state?.path) this.setFile(vault.getAbstractFileByPath(state.path));
+    }
+
+    async onOpen() {
+      this.contentEl.addClass("azur-story-view");
+      this.registerEvent(workspace.on("active-leaf-change", (leaf) => this.follow(leaf?.view)));
+      this.registerEvent(workspace.on("file-open", () => this.follow(activeMarkdown())));
+      this.registerEvent(metadataCache.on("changed", () => this.renderSoon()));
+      this.registerEvent(vault.on("rename", () => this.renderSoon()));
+      this.registerEvent(vault.on("delete", (file) => {
+        if (file === this.file) this.setFile(null);
+        else this.renderSoon();
+      }));
+      if (!this.file && isMarkdown(activeMarkdown()?.file)) this.file = activeMarkdown().file;
+      this.render();
+    }
+
+    async onClose() {
+      this.renderSoon.cancel();
+    }
+
+    follow(view) {
+      if (view instanceof MarkdownView) this.setFile(view.file);
+    }
+
+    setFile(file) {
+      const next = isMarkdown(file) ? file : null;
+      if (next === this.file) return;
+      this.file = next;
+      this.renderSoon.cancel();
+      this.render();
+    }
+
+    openNote(record, event) {
+      const file = vault.getAbstractFileByPath(record.path);
+      if (!isMarkdown(file)) return;
+      const recent = workspace.getMostRecentLeaf();
+      const leaf = !Keymap.isModEvent(event) && recent?.view instanceof MarkdownView ? recent : workspace.getLeaf("tab");
+      return leaf.openFile(file, { active: true }).catch((error) => console.error("Lorebook Story threads: open note failed", error));
+    }
+
+    addGroup(root, title, records, focused, empty) {
+      const section = root.createEl("section", { cls: "azur-story-group" });
+      section.createEl("h3", { cls: "azur-story-group-title", text: title });
+      if (!records.length) {
+        section.createEl("p", { cls: "azur-story-empty", text: empty });
+        return null;
+      }
+      const list = section.createEl("ul", { cls: "azur-story-list" });
+      let focusTarget = null;
+      for (const record of records) {
+        const row = list.createEl("li").createEl("button", {
+          cls: "azur-story-link",
+          attr: { type: "button", title: record.path, "data-azur-story-group": title, "data-azur-story-path": record.path },
+        });
+        row.createSpan({ cls: "azur-story-name", text: record.name });
+        if (azurIsHistoricalEvent(record)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        row.addEventListener("click", (event) => this.openNote(record, event));
+        if (focused?.azurStoryGroup === title && focused.azurStoryPath === record.path) focusTarget = row;
+      }
+      return focusTarget;
+    }
+
+    render() {
+      const root = this.contentEl;
+      const active = root.ownerDocument.activeElement;
+      const focused = root.contains(active) ? active.dataset : null;
+      root.empty();
+      const header = root.createEl("header", { cls: "azur-story-head" });
+      if (!this.file) {
+        header.createEl("h2", { cls: "azur-story-title", text: "No note selected" });
+        root.createEl("p", { cls: "azur-story-empty", text: "Open a Lorebook note to see its story threads." });
+        return;
+      }
+
+      const model = azurStoryModel(azurLoreGraphFor(plugin, this.file), this.file.path);
+      const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
+      header.createDiv({ cls: "azur-story-label", text: label });
+      header.createEl("h2", { cls: "azur-story-title", text: model.entry?.name ?? this.file.basename });
+      if (model.kind === "event") header.createDiv({ cls: "azur-story-date", text: eventDate(model.entry) });
+
+      let focusTarget = null;
+      if (model.kind === "unsupported") {
+        root.createEl("p", { cls: "azur-story-empty", text: "This note isn’t part of the Lorebook. Open an event or a related entry to see its story threads." });
+      } else if (model.kind === "entry") {
+        focusTarget = this.addGroup(root, "Related events", model.relatedEvents, focused, "No historical events link to this entry yet.");
+      } else {
+        const groups = [
+          ["Causes", model.causes], ["Consequences", model.consequences], ["Cast", model.cast],
+          ["Factions", model.factions], ["Locations", model.locations],
+        ];
+        let hasThreads = false;
+        for (const [title, records] of groups) {
+          if (!records.length) continue;
+          hasThreads = true;
+          const row = this.addGroup(root, title, records, focused);
+          if (row) focusTarget = row;
+        }
+        if (!hasThreads) root.createEl("p", { cls: "azur-story-empty", text: "No causes, consequences, cast, factions or locations are linked to this event yet." });
+      }
+      focusTarget?.focus({ preventScroll: true });
+    }
+  }
+
+  const open = async (file) => {
+    try {
+      let leaf = workspace.getLeavesOfType(viewType)[0];
+      const source = file ?? activeMarkdown()?.file ?? (!leaf ? workspace.getActiveFile() : null);
+      if (!leaf) {
+        leaf = workspace.getRightLeaf(false) || workspace.getLeaf("tab");
+        await leaf.setViewState({ type: viewType, active: false, state: { path: isMarkdown(source) ? source.path : null } });
+      }
+      await workspace.revealLeaf(leaf);
+      if (isMarkdown(source) && leaf.view instanceof StoryThreadsView) leaf.view.setFile(source);
+    } catch (error) {
+      console.error("Lorebook Story threads: open view failed", error);
+    }
+  };
+
+  plugin.registerView(viewType, (leaf) => new StoryThreadsView(leaf));
+  plugin.addCommand({ id: "open-story-threads", name: "Open story threads", callback: () => open() });
+  plugin.registerEvent(workspace.on("file-menu", (menu, file) => {
+    if (!isMarkdown(file) || !azurLorePathInScope(plugin, file, file.path) || !azurIsEntryFm(metadataCache.getFileCache(file)?.frontmatter)) return;
+    menu.addItem((item) => item.setTitle("Story threads").setIcon(icon).onClick(() => open(file)));
+  }));
+}
+
+// ---------- Living Atlas: offline maps and scoped location pins ----------
+
+function azurAtlasCoordinate(value) {
+  if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) value = Number(value);
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+}
+
+function azurAtlasCompare(a, b) {
+  return a.name.localeCompare(b.name) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
+function azurAtlasPins(graph, mapPath) {
+  const pins = [];
+  const seen = new Set();
+  for (const record of graph.incoming(mapPath, "atlas_map")) {
+    if (!azurIsLoreLocation(record) || seen.has(record.path)) continue;
+    const x = azurAtlasCoordinate(record.fm.atlas_x);
+    const y = azurAtlasCoordinate(record.fm.atlas_y);
+    if (x === null || y === null) continue;
+    pins.push({ path: record.path, name: record.name, x, y });
+    seen.add(record.path);
+  }
+  return pins.sort(azurAtlasCompare);
+}
+
+function azurLivingAtlas(plugin) {
+  const { ItemView, MarkdownView, Keymap, Modal, FuzzySuggestModal, normalizePath, TFolder } = require("obsidian");
+  const { workspace, metadataCache, vault, fileManager } = plugin.app;
+  const VIEW_TYPE = "azur-living-atlas";
+  const isMap = (record) => !!record?.fm && Object.prototype.hasOwnProperty.call(record.fm, "atlas_image");
+  const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"]);
+  const zoomLevels = [1, 1.5, 2, 3, 4];
+  const validName = (name) => !!name && !/[\\/:*?"<>|#^[\]\x00-\x1f]/.test(name) && !/[. ]$/.test(name);
+  const isImage = (file) => file instanceof TFile && imageExtensions.has(file.extension.toLowerCase());
+
+  function mapAsset(map) {
+    const raw = map.fm.atlas_image;
+    const match = typeof raw === "string" && /^!?\[\[([^\r\n]+)\]\]$/.exec(raw.trim());
+    const target = match ? match[1].split("|", 1)[0].trim() : "";
+    if (!target || /^[a-z][a-z0-9+.-]*:|^[/\\]|[\[\]]/i.test(target)) {
+      return { problem: "This map has no usable image. Open its map note and link a vault image, or create a new map." };
+    }
+    const file = metadataCache.getFirstLinkpathDest(target, map.path);
+    if (!(file instanceof TFile)) {
+      return { problem: "The linked image is missing. Open the map note and link to an available vault image." };
+    }
+    if (!isImage(file)) {
+      return { problem: "The linked file is not a supported map image. Link to an SVG, PNG, or other browser image." };
+    }
+    return { url: vault.getResourcePath(file), path: file.path };
+  }
+
+  function labelControl(parent, text, tag, attr) {
+    const label = parent.createEl("label", { cls: "azur-atlas-field" });
+    label.createSpan({ text, cls: "azur-atlas-label" });
+    return label.createEl(tag, { attr });
+  }
+
+  function action(parent, text, key, callback, cls = "") {
+    const el = parent.createEl("button", { text, cls, attr: { type: "button", "data-atlas-focus": key } });
+    el.addEventListener("click", callback);
+    return el;
+  }
+
+  const setPosition = (element, x, y) => {
+    element.style.left = `${x}%`;
+    element.style.top = `${y}%`;
+  };
+
+  class MapImagePicker extends FuzzySuggestModal {
+    constructor(select) {
+      super(plugin.app);
+      this.select = select;
+      // Demo scope isolates map and location notes, not their image attachments.
+      this.images = vault.getFiles().filter((file) => isImage(file) && validName(file.name));
+      this.setPlaceholder("Search images by name or folder");
+    }
+    getItems() { return this.images; }
+    getItemText(file) { return file.path; }
+    onChooseItem(file) { this.select(file); }
+  }
+
+  class NewMapModal extends Modal {
+    constructor(atlas) {
+      super(plugin.app);
+      this.atlas = atlas;
+      const imageFolder = normalizePath(plugin.settings.imageFolder || "/");
+      this.imageFolder = imageFolder === "/" ? "" : imageFolder;
+      this.image = null;
+      this.upload = null;
+      this.saving = false;
+    }
+
+    onOpen() {
+      this.setTitle("New map");
+      const root = this.contentEl;
+      root.addClass("azur-atlas-create");
+      root.createEl("p", { text: `Choose a map image. Your new map will be saved in ${LOREBOOK_ATLAS_FOLDER} and open in the Atlas.` });
+      this.name = labelControl(root, "Map name", "input", { type: "text", placeholder: "e.g. Northern Coast" });
+      this.name.addEventListener("input", () => this.updateForm());
+      const image = root.createDiv({ cls: "azur-atlas-create-image" });
+      image.createEl("h3", { text: "Map image" });
+      this.chosen = image.createEl("p", { attr: { role: "status" } });
+      const fileInput = image.createEl("input", { attr: { type: "file", accept: [...imageExtensions].map((ext) => "." + ext).join(","), hidden: "" } });
+      fileInput.addEventListener("change", () => {
+        const upload = fileInput.files?.[0];
+        fileInput.value = "";
+        if (!upload) return;
+        const ext = upload.name.split(".").pop().toLowerCase();
+        if (!imageExtensions.has(ext)) {
+          this.error.textContent = "Choose an image such as a JPEG, PNG, WebP or SVG.";
+          return;
+        }
+        this.selectImage(null, upload);
+      });
+      const choices = image.createDiv({ cls: "azur-atlas-create-actions" });
+      this.pick = action(choices, "Choose vault image", "choose-map-image",
+        () => new MapImagePicker((file) => this.selectImage(file, null)).open());
+      this.import = action(choices, "Import image", "import-map-image", () => fileInput.click());
+      this.error = root.createEl("p", { cls: "azur-atlas-editor-error", attr: { role: "alert" } });
+      const actions = root.createDiv({ cls: "azur-atlas-create-actions" });
+      this.cancel = action(actions, "Cancel", "cancel-map", () => this.close());
+      this.create = action(actions, "Create map", "create-map", () => this.save(), "mod-cta");
+      this.name.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.isComposing && !this.create.disabled) {
+          event.preventDefault();
+          void this.save();
+        }
+      });
+      this.updateForm();
+      this.name.focus();
+    }
+
+    selectImage(file, upload) {
+      this.image = file;
+      this.upload = upload;
+      const suggestion = file?.basename || upload.name.replace(/\.[^.]+$/, "");
+      if (!this.name.value.trim() && validName(suggestion)) this.name.value = suggestion;
+      this.updateForm();
+    }
+
+    updateForm() {
+      this.error.textContent = "";
+      this.chosen.textContent = this.image?.path
+        || (this.upload ? `${this.upload.name} · copied to ${this.imageFolder || "the vault root"} on create` : "No image selected");
+      this.create.disabled = this.saving || !(this.image || this.upload) || !this.name.value.trim();
+      this.name.disabled = this.cancel.disabled = this.pick.disabled = this.import.disabled = this.saving;
+      this.create.textContent = this.saving ? "Creating map…" : "Create map";
+    }
+
+    async save() {
+      if (this.create.disabled) return;
+      const name = this.name.value.trim();
+      if (!validName(name)) {
+        this.error.textContent = "Use a map name without slashes, brackets or other filename punctuation.";
+        this.name.focus();
+        return;
+      }
+      const path = `${LOREBOOK_ATLAS_FOLDER}/${name}.md`;
+      if (!azurLorePathInScope(plugin, null, path)) {
+        this.error.textContent = `${LOREBOOK_ATLAS_FOLDER} is excluded. Remove it from Excluded folders in Lorebook settings to create maps.`;
+        return;
+      }
+      if (vault.getAbstractFileByPath(path)) {
+        this.error.textContent = "A note already has this name in the destination folder. Choose another name.";
+        this.name.focus();
+        return;
+      }
+      this.saving = true;
+      this.updateForm();
+      let imported, map;
+      const ensureFolder = async (folder, label) => {
+        if (!folder || vault.getAbstractFileByPath(folder) instanceof TFolder) return;
+        const failures = [];
+        await azurEnsureFolder(vault, folder, { foldersCreated: [] }, failures);
+        if (failures.length || !(vault.getAbstractFileByPath(folder) instanceof TFolder)) {
+          throw new Error(`The ${label} folder “${folder}” is not available.`);
+        }
+      };
+      try {
+        await ensureFolder(LOREBOOK_ATLAS_FOLDER, "map");
+        if (this.upload) {
+          await ensureFolder(this.imageFolder, "image");
+          const imagePrefix = this.imageFolder ? this.imageFolder + "/" : "";
+          const ext = this.upload.name.split(".").pop().toLowerCase();
+          let imagePath = `${imagePrefix}${name} - map.${ext}`;
+          for (let n = 2; vault.getAbstractFileByPath(imagePath); n++) {
+            imagePath = `${imagePrefix}${name} - map ${n}.${ext}`;
+          }
+          imported = await vault.createBinary(imagePath, await this.upload.arrayBuffer());
+        }
+        const image = imported || this.image;
+        if (!isImage(image) || vault.getAbstractFileByPath(image.path) !== image) {
+          throw new Error("Choose an image that is still in the vault.");
+        }
+        const target = metadataCache.fileToLinktext(image, path, false);
+        const asset = JSON.stringify(`[[${target}]]`);
+        map = await vault.create(path, `---\natlas_image: ${asset}\n---\n\n# ${name}\n\n\`\`\`lorebook-atlas\n\`\`\`\n\n![[${target}]]\n`);
+      } catch (error) {
+        this.saving = false;
+        if (imported && !map) {
+          try { await vault.delete(imported); }
+          catch (cleanup) { console.error("Lorebook Atlas: could not remove unused imported image", cleanup); }
+        }
+        this.updateForm();
+        this.error.textContent = error.message || "Could not create the map.";
+        return;
+      }
+      this.close();
+      this.atlas.showFrom(null, false, map.path);
+    }
+  }
+
+  class LivingAtlasView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.sourceFile = null;
+      this.mapPath = "";
+      this.selectedPath = "";
+      this.draft = null;
+      this.saving = false;
+      this.opened = false;
+      this.refreshTimer = null;
+      this.pendingMap = "";
+      this.camera = { step: 0, left: 0, top: 0 };
+      this.placeQuery = "";
+    }
+
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Living Atlas"; }
+    getIcon() { return "map"; }
+
+    getState() {
+      return { sourcePath: this.sourceFile?.path, mapPath: this.mapPath, selectedPath: this.selectedPath };
+    }
+
+    async setState(state, result) {
+      await super.setState(state, result);
+      this.sourceFile = state?.sourcePath ? vault.getAbstractFileByPath(state.sourcePath) : null;
+      this.mapPath = state?.mapPath || "";
+      this.selectedPath = state?.selectedPath || "";
+      this.refresh();
+    }
+
+    async onOpen() {
+      this.opened = true;
+      this.contentEl.addClass("azur-atlas");
+      const refreshSoon = () => {
+        clearTimeout(this.refreshTimer);
+        this.refreshTimer = setTimeout(() => this.refresh(), 150);
+      };
+      this.registerEvent(metadataCache.on("changed", refreshSoon));
+      this.registerEvent(metadataCache.on("resolved", refreshSoon));
+      this.registerEvent(vault.on("create", refreshSoon));
+      this.registerEvent(vault.on("modify", (file) => {
+        if (file.path === this.asset?.path) refreshSoon();
+      }));
+      this.registerEvent(vault.on("delete", refreshSoon));
+      this.registerEvent(vault.on("rename", (file, oldPath) => {
+        if (this.mapPath === oldPath) this.mapPath = file.path;
+        if (this.selectedPath === oldPath) this.selectedPath = file.path;
+        if (this.draft?.path === oldPath) this.draft.path = file.path;
+        refreshSoon();
+      }));
+      this.refresh();
+    }
+
+    async onClose() {
+      this.opened = false;
+      clearTimeout(this.refreshTimer);
+      this.image = null;
+      this.contentEl.empty();
+    }
+
+    showFrom(sourceFile, edit, pendingMap = "") {
+      if (this.saving) {
+        new Notice("Wait for the current atlas pin to finish saving.");
+        return;
+      }
+      this.sourceFile = sourceFile;
+      this.pendingMap = pendingMap;
+      this.draft = null;
+      this.refresh(sourceFile?.path, edit);
+    }
+
+    refresh(sourcePath, edit) {
+      if (!this.opened) return;
+      this.graph = azurLoreGraphFor(plugin, this.sourceFile);
+      this.maps = this.graph.records.filter(isMap).sort(azurAtlasCompare);
+      this.locations = this.graph.records.filter(azurIsLoreLocation).sort(azurAtlasCompare);
+      const previousMap = this.mapPath;
+      const source = this.graph.byPath.get(this.pendingMap || sourcePath);
+      if (isMap(source)) {
+        this.mapPath = source.path;
+        if (this.pendingMap) this.selectedPath = "";
+        this.pendingMap = "";
+      }
+      if (source && azurIsLoreLocation(source)) {
+        this.selectedPath = source.path;
+        this.mapPath = this.graph.outgoing(source.path, "atlas_map").find(isMap)?.path || this.mapPath;
+      }
+      if (!isMap(this.graph.byPath.get(this.mapPath))) this.mapPath = this.maps[0]?.path || "";
+      if (previousMap !== this.mapPath) this.resetMapNavigation();
+      this.pins = this.mapPath ? azurAtlasPins(this.graph, this.mapPath) : [];
+      const selected = this.graph.byPath.get(this.selectedPath);
+      if (!azurIsLoreLocation(selected) || (previousMap !== this.mapPath && !azurIsLoreLocation(source))) {
+        this.selectedPath = this.pins[0]?.path || "";
+      }
+      if (edit && this.mapPath && this.locations.length) this.draft = this.draftFor(this.selectedPath);
+      this.paint(edit && this.draft ? "edit-location" : undefined);
+    }
+
+    resetMapNavigation() {
+      this.camera.step = this.camera.left = this.camera.top = 0;
+      this.placeQuery = "";
+    }
+
+    switchMap(path, place = "", focus = "map") {
+      this.mapPath = path;
+      this.resetMapNavigation();
+      this.pins = azurAtlasPins(this.graph, path);
+      this.selectedPath = place || this.pins[0]?.path || "";
+      this.paint(focus);
+    }
+
+    draftFor(path) {
+      const pin = this.pins.find((pin) => pin.path === path);
+      return { path, x: pin ? String(pin.x) : "", y: pin ? String(pin.y) : "" };
+    }
+
+    paint(nextFocus) {
+      const root = this.contentEl;
+      const active = root.ownerDocument.activeElement;
+      const focus = nextFocus || (root.contains(active) ? active.dataset.atlasFocus : "");
+      const scroll = root.scrollTop;
+      if (this.mapReady && this.viewport?.dataset.atlasMap === this.mapPath) {
+        this.camera.left = this.viewport.scrollLeft;
+        this.camera.top = this.viewport.scrollTop;
+      }
+      root.empty();
+      this.image = null;
+      this.mapReady = false;
+      this.viewport = null;
+      this.asset = null;
+      this.editor = null;
+      this.preview = null;
+      this.markers = new Map();
+      this.rows = new Map();
+
+      const shell = root.createDiv({ cls: "azur-atlas-shell" });
+      const header = shell.createDiv({ cls: "azur-atlas-header" });
+      header.createEl("h1", { text: "Living Atlas" });
+      if (this.sourceFile?.path.startsWith(LOREBOOK_DEMO_FOLDER + "/")) {
+        const scope = header.createDiv({ cls: "azur-atlas-scope" });
+        scope.createSpan({ text: "Demo atlas · separate from your vault maps" });
+        const leave = action(scope, "View vault maps", "vault-maps", () => this.showFrom(null, false));
+        leave.disabled = !!this.draft;
+      }
+      const map = this.graph.byPath.get(this.mapPath);
+      if (!map) {
+        const blank = shell.createDiv({ cls: "azur-atlas-empty" });
+        blank.createEl("h2", { text: this.pendingMap ? "Opening your map…" : "Create your first map" });
+        if (!this.pendingMap) {
+          blank.createEl("p", { text: "Start with an image from your vault or your device. Then add pins that link to your Location notes." });
+          action(blank, "New map", "new-map", () => new NewMapModal(this).open(), "mod-cta");
+        }
+        return;
+      }
+
+      const toolbar = header.createDiv({ cls: "azur-atlas-toolbar" });
+      const select = this.mapSelect = labelControl(toolbar, "Map", "select", { "data-atlas-focus": "map", class: "dropdown" });
+      this.addOptions(select, this.maps);
+      select.value = this.mapPath;
+      select.disabled = !!this.draft || this.saving;
+      select.addEventListener("change", () => this.switchMap(select.value));
+      this.noteLink(toolbar, map, "Open map note");
+      const newMap = action(toolbar, this.pendingMap ? "Opening map…" : "New map", "new-map", () => new NewMapModal(this).open());
+      newMap.disabled = !!this.pendingMap || !!this.draft;
+      const addPin = action(toolbar, this.pins.length ? "Add pin" : "Add first pin", "edit", () => this.beginPin(""), "mod-cta");
+      addPin.disabled = !this.locations.length || !!this.draft;
+      if (!this.locations.length) addPin.title = "Create a Location note first";
+      if (this.draft) this.paintEditor(shell, map);
+
+      const body = shell.createDiv({ cls: "azur-atlas-body" });
+      this.paintMap(body, map);
+      const rail = body.createEl("aside", { cls: "azur-atlas-rail" });
+      this.paintLocations(rail);
+      this.details = rail.createEl("section", { cls: "azur-atlas-details", attr: { "aria-label": "Location details" } });
+      this.updateSelection();
+      this.syncDraft();
+      root.scrollTop = scroll;
+      if (focus) {
+        for (const el of root.querySelectorAll("[data-atlas-focus]")) {
+          if (el.dataset.atlasFocus !== focus) continue;
+          if (focus.startsWith("marker:") && !this.mapReady) this.rows.get(focus.slice(7))?.focus({ preventScroll: true });
+          else el.focus({ preventScroll: true });
+          break;
+        }
+      }
+    }
+
+    beginPin(path) {
+      this.draft = this.draftFor(path);
+      this.paint(path ? "map-viewport" : "edit-location");
+    }
+
+    addOptions(select, records) {
+      const counts = new Map();
+      for (const { name } of records) counts.set(name, (counts.get(name) || 0) + 1);
+      for (const { name, path } of records) {
+        select.createEl("option", { text: counts.get(name) > 1 ? path : name, attr: { value: path, title: path } });
+      }
+    }
+
+    paintMap(parent, map) {
+      const surface = parent.createDiv({ cls: "azur-atlas-surface" });
+      const status = surface.createEl("p", { cls: "azur-atlas-map-status", attr: { role: "status" } });
+      this.asset = mapAsset(map);
+      if (this.asset.problem) {
+        status.textContent = this.asset.problem;
+        return;
+      }
+      status.textContent = "Loading map image…";
+      const tools = surface.createDiv({ cls: "azur-atlas-map-tools", attr: { hidden: "" } });
+      const hint = tools.createEl("p", { cls: "azur-atlas-map-hint" });
+      const zoom = tools.createDiv({ cls: "azur-atlas-zoom", attr: { role: "group", "aria-label": "Map zoom" } });
+      const less = action(zoom, "−", "zoom-out", () => moveZoom(this.camera.step - 1));
+      less.setAttribute("aria-label", "Zoom out");
+      const fit = action(zoom, "Fit map", "zoom-fit", () => moveZoom(0));
+      const more = action(zoom, "+", "zoom-in", () => moveZoom(this.camera.step + 1));
+      more.setAttribute("aria-label", "Zoom in");
+      const viewport = this.viewport = surface.createDiv({ cls: "azur-atlas-viewport", attr: {
+        tabindex: "0", role: "region", "aria-label": "Map image", hidden: "", "data-atlas-map": map.path, "data-atlas-focus": "map-viewport",
+      } });
+      const board = viewport.createDiv({ cls: "azur-atlas-board" });
+      board.toggleClass("is-editing", !!this.draft);
+      const img = this.image = board.createEl("img", { cls: "azur-atlas-image", attr: { alt: `${map.name} map`, draggable: "false" } });
+      const applyZoom = () => {
+        const step = this.camera.step;
+        const level = zoomLevels[step];
+        board.style.setProperty("--az-atlas-zoom", level);
+        less.disabled = fit.disabled = step === 0;
+        more.disabled = step === zoomLevels.length - 1;
+        viewport.classList.toggle("is-pan-ready", !!step && !this.draft);
+        hint.textContent = this.draft ? "Click the map to place the pin."
+          : step ? "Drag to pan. Select a pin or find a place in the list."
+          : "Select a pin to explore a place. Zoom in for a closer look.";
+      };
+      const moveZoom = (step) => {
+        if (step < 0 || step >= zoomLevels.length || step === this.camera.step) return;
+        const x = (viewport.scrollLeft + viewport.clientWidth / 2 - board.offsetLeft) / board.offsetWidth;
+        const y = (viewport.scrollTop + viewport.clientHeight / 2) / board.offsetHeight;
+        this.camera.step = step;
+        applyZoom();
+        if (!step) viewport.scrollTo(0, 0);
+        else viewport.scrollTo(board.offsetLeft + x * board.offsetWidth - viewport.clientWidth / 2,
+          y * board.offsetHeight - viewport.clientHeight / 2);
+      };
+      let drag;
+      img.addEventListener("pointerdown", (event) => {
+        if (this.draft || !this.camera.step || event.pointerType !== "mouse" || event.button !== 0) return;
+        event.preventDefault();
+        viewport.setPointerCapture(event.pointerId);
+        drag = { x: event.clientX + viewport.scrollLeft, y: event.clientY + viewport.scrollTop };
+        viewport.classList.add("is-panning");
+      });
+      viewport.addEventListener("pointermove", (event) => {
+        if (drag) viewport.scrollTo(drag.x - event.clientX, drag.y - event.clientY);
+      });
+      viewport.addEventListener("lostpointercapture", () => {
+        drag = null;
+        viewport.classList.remove("is-panning");
+      });
+      for (const [index, pin] of this.pins.entries()) {
+        const marker = action(board, String(index + 1), `marker:${pin.path}`, () => this.selectLocation(pin.path), "azur-atlas-marker");
+        marker.title = pin.name;
+        marker.setAttribute("aria-label", pin.name);
+        marker.disabled = !!this.draft;
+        setPosition(marker, pin.x, pin.y);
+        this.markers.set(pin.path, marker);
+      }
+      this.preview = board.createSpan({ cls: "azur-atlas-preview", text: "+", attr: { "aria-hidden": "true" } });
+      this.preview.hidden = true;
+      img.addEventListener("load", () => {
+        if (this.image !== img) return;
+        this.mapReady = true;
+        board.style.setProperty("--az-atlas-ratio", img.naturalWidth / img.naturalHeight);
+        applyZoom();
+        viewport.hidden = tools.hidden = false;
+        viewport.scrollTo(this.camera.left, this.camera.top);
+        if (this.draft?.path) this.centerMapOn(this.draft.path);
+        status.hidden = true;
+        this.syncDraft();
+      });
+      img.addEventListener("error", () => {
+        if (this.image !== img) return;
+        this.mapReady = false;
+        viewport.hidden = tools.hidden = true;
+        status.hidden = false;
+        status.textContent = "The linked image could not be displayed. Check that the attachment opens in Obsidian.";
+        this.syncDraft();
+      });
+      img.addEventListener("click", (event) => {
+        if (!this.mapReady || !this.draft?.path || this.saving) return;
+        const rect = img.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const percent = (point, origin, size) => String(Math.round(Math.max(0, Math.min(100, (point - origin) * 100 / size)) * 100) / 100);
+        this.editor.x.value = this.draft.x = percent(event.clientX, rect.left, rect.width);
+        this.editor.y.value = this.draft.y = percent(event.clientY, rect.top, rect.height);
+        this.editor.error.textContent = "";
+        this.syncDraft();
+      });
+      img.src = this.asset.url;
+    }
+
+    paintLocations(rail) {
+      const section = rail.createEl("section", { cls: "azur-atlas-locations", attr: { "aria-label": "Locations on this map" } });
+      section.createEl("h2", { text: "Locations" });
+      if (!this.pins.length) {
+        section.createEl("p", { text: this.locations.length
+          ? "No pins yet. Choose Add first pin to put a location on the map."
+          : "Create a Location note with New entry, then return here to pin it." });
+        return;
+      }
+      const search = labelControl(section, "Find a place", "input", {
+        type: "search", placeholder: "Search this map", "data-atlas-focus": "place-search",
+      });
+      search.value = this.placeQuery;
+      const list = section.createEl("ul", { cls: "azur-atlas-pin-list" });
+      for (const [index, pin] of this.pins.entries()) {
+        const row = action(list.createEl("li"), "", `row:${pin.path}`, () => this.selectLocation(pin.path, true), "azur-atlas-row");
+        row.title = pin.path;
+        row.createSpan({ cls: "azur-atlas-index", text: String(index + 1), attr: { "aria-hidden": "true" } });
+        row.createSpan({ text: pin.name });
+        this.rows.set(pin.path, row);
+      }
+      const empty = section.createEl("p", { text: "No places match your search.", attr: { hidden: "", role: "status" } });
+      const filter = () => {
+        this.placeQuery = search.value;
+        const query = search.value.trim().toLowerCase();
+        let count = 0;
+        for (const [i, pin] of this.pins.entries()) {
+          const hit = pin.name.toLowerCase().includes(query);
+          list.children[i].hidden = !hit;
+          if (hit) count++;
+        }
+        empty.hidden = count !== 0;
+      };
+      search.addEventListener("input", filter);
+      filter();
+    }
+
+    centerMapOn(path) {
+      if (!this.mapReady || !this.viewport) return;
+      const pin = this.markers.get(path);
+      if (!pin) return;
+      const view = this.viewport.getBoundingClientRect(), rect = pin.getBoundingClientRect();
+      this.viewport.scrollBy(rect.left + rect.width / 2 - view.left - this.viewport.clientWidth / 2,
+        rect.top + rect.height / 2 - view.top - this.viewport.clientHeight / 2);
+    }
+
+    selectLocation(path, center = false) {
+      this.selectedPath = path;
+      this.updateSelection();
+      if (center) this.centerMapOn(path);
+      if (this.details.getBoundingClientRect().top >= this.contentEl.getBoundingClientRect().bottom) {
+        this.details.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    browseLocation(path) {
+      const map = this.graph.outgoing(path, "atlas_map").find(isMap);
+      if (map && map.path !== this.mapPath) this.switchMap(map.path, path, "location-detail");
+      else {
+        this.selectLocation(path, true);
+        this.details.querySelector("h2")?.focus();
+      }
+    }
+
+    updateSelection() {
+      for (const buttons of [this.markers, this.rows]) {
+        for (const [path, button] of buttons) button.setAttribute("aria-pressed", String(path === this.selectedPath));
+      }
+      const panel = this.details;
+      panel.empty();
+      const record = this.graph.byPath.get(this.selectedPath);
+      if (!record) return;
+      const pinned = this.markers.has(record.path);
+      panel.createEl("h2", { text: record.name, attr: { tabindex: "-1", "data-atlas-focus": "location-detail" } });
+      if (!pinned) panel.createEl("p", { cls: "azur-atlas-location-meta", text: "Not pinned on this map." });
+      const tools = panel.createDiv({ cls: "azur-atlas-place-tools" });
+      this.noteLink(tools, record, "Open location note");
+      const edit = action(tools, pinned ? "Move pin" : "Pin this place", "edit-place", () => this.beginPin(record.path));
+      edit.disabled = !!this.draft;
+      const groups = [
+        ["Part of", this.graph.outgoing(record.path, "part_of").filter(azurIsLoreLocation), true],
+        ["Sublocations", this.graph.incoming(record.path, "part_of").filter(azurIsLoreLocation), true],
+        ["Ruling factions", this.graph.outgoing(record.path, "governing_faction"), false],
+        ["Historical events", this.graph.incoming(record.path, "associated_locations").filter(azurIsHistoricalEvent), false],
+      ];
+      for (const [label, links, browse] of groups) {
+        const items = links.filter((item) => item.path !== record.path).sort(azurAtlasCompare);
+        if (!items.length) continue;
+        panel.createEl("h3", { text: label });
+        const list = panel.createEl("ul", { cls: "azur-atlas-links" });
+        for (const item of items) {
+          const li = list.createEl("li");
+          if (browse) {
+            const place = action(li, `${item.name} →`, `place:${item.path}`, () => this.browseLocation(item.path), "azur-atlas-browse");
+            place.setAttribute("aria-label", `Show ${item.name} in the Atlas`);
+            place.disabled = !!this.draft;
+          } else this.noteLink(li, item, item.name);
+        }
+      }
+    }
+
+    noteLink(parent, record, text) {
+      const path = record.path;
+      const link = parent.createEl("a", { cls: "azur-atlas-link", text, attr: {
+        href: `#${encodeURIComponent(path)}`, title: path, "data-atlas-focus": `note:${path}`,
+      } });
+      const open = async (event) => {
+        event.preventDefault();
+        const file = vault.getAbstractFileByPath(path);
+        if (!(file instanceof TFile)) return;
+        try {
+          const leaf = workspace.getLeaf(event.button === 1 || Keymap.isModEvent(event));
+          await (leaf === this.leaf ? workspace.getLeaf("tab") : leaf).openFile(file);
+        } catch (error) {
+          console.error("Lorebook Living Atlas: open note failed", error);
+          new Notice("Could not open the linked note.");
+        }
+      };
+      link.addEventListener("click", open);
+      link.addEventListener("auxclick", (event) => { if (event.button === 1) void open(event); });
+    }
+
+    paintEditor(parent, map) {
+      const panel = parent.createEl("section", { cls: "azur-atlas-editor", attr: { "aria-label": "Edit location pin" } });
+      panel.createEl("h2", { text: `Place a pin on ${map.name}` });
+      panel.createEl("p", { text: "Choose a location, then click the map to place its pin. Saving replaces any previous pin for that location." });
+      const fields = panel.createDiv({ cls: "azur-atlas-editor-fields" });
+      const location = labelControl(fields, "Location", "select", { "data-atlas-focus": "edit-location", class: "dropdown" });
+      location.createEl("option", { text: "Choose a location", attr: { value: "" } });
+      this.addOptions(location, this.locations);
+      location.value = this.draft.path;
+      location.addEventListener("change", () => {
+        this.draft = this.draftFor(location.value);
+        this.editor.x.value = this.draft.x;
+        this.editor.y.value = this.draft.y;
+        this.editor.error.textContent = "";
+        this.syncDraft();
+      });
+      const coordinate = (key, label) => {
+        const input = labelControl(fields, label, "input", {
+          type: "number", min: "0", max: "100", step: "any", inputmode: "decimal", "data-atlas-focus": key,
+        });
+        input.value = this.draft[key];
+        input.addEventListener("input", () => {
+          this.draft[key] = input.value;
+          this.editor.error.textContent = "";
+          this.syncDraft();
+        });
+        return input;
+      };
+      const x = coordinate("x", "Horizontal (%)");
+      const y = coordinate("y", "Vertical (%)");
+      const buttons = panel.createDiv({ cls: "azur-atlas-editor-actions" });
+      const save = action(buttons, "Save Pin", "save", () => this.savePin(), "mod-cta");
+      const cancel = action(buttons, "Cancel", "cancel", () => { this.draft = null; this.paint("edit"); });
+      const status = panel.createEl("p", { cls: "azur-atlas-editor-status", attr: { role: "status" } });
+      const error = panel.createEl("p", { cls: "azur-atlas-editor-error", attr: { role: "alert" } });
+      this.editor = { location, x, y, save, cancel, status, error };
+    }
+
+    syncDraft() {
+      if (!this.editor || !this.draft) return;
+      const { location, x, y, save, cancel, status } = this.editor;
+      const px = azurAtlasCoordinate(this.draft.x), py = azurAtlasCoordinate(this.draft.y);
+      const invalidX = x.validity.badInput || (x.value !== "" && px === null);
+      const invalidY = y.validity.badInput || (y.value !== "" && py === null);
+      x.setAttribute("aria-invalid", String(invalidX));
+      y.setAttribute("aria-invalid", String(invalidY));
+      const placed = !!location.value && px !== null && py !== null;
+      const ready = this.mapReady && placed && !invalidX && !invalidY;
+      if (this.preview) {
+        this.preview.hidden = !ready;
+        if (ready) setPosition(this.preview, px, py);
+      }
+      this.mapSelect.disabled = !!this.draft || this.saving;
+      location.disabled = cancel.disabled = this.saving;
+      x.disabled = y.disabled = this.saving || !location.value;
+      save.disabled = this.saving || !ready;
+      const message = this.saving ? "Saving pin…"
+        : !location.value ? "Choose a location to place its pin."
+        : invalidX || invalidY ? "Enter percentages between 0 and 100."
+        : !this.mapReady ? "A displayable map image is required to preview and save a pin."
+        : !placed ? "Select the position on the map or fill in both percentages."
+        : "Preview shown on the map. Changes are not written until you save.";
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    async savePin() {
+      if (this.saving || !this.mapReady || !this.draft) return;
+      const { path, x: rawX, y: rawY } = this.draft;
+      const x = azurAtlasCoordinate(rawX), y = azurAtlasCoordinate(rawY);
+      if (x === null || y === null) return;
+      const graph = azurLoreGraphFor(plugin, this.sourceFile);
+      const record = graph.byPath.get(path);
+      const map = graph.byPath.get(this.mapPath);
+      if (!record || !azurIsLoreLocation(record) || !isMap(map) || mapAsset(map).url !== this.asset?.url) {
+        this.refresh();
+        new Notice("This map or location has changed. Review the atlas before saving.");
+        return;
+      }
+      const mapPath = map.path;
+      this.saving = true;
+      this.syncDraft();
+      try {
+        const link = `[[${metadataCache.fileToLinktext(map.file, record.path, true)}]]`;
+        await fileManager.processFrontMatter(record.file, (fm) => {
+          fm.atlas_map = link;
+          fm.atlas_x = x;
+          fm.atlas_y = y;
+        });
+      } catch (error) {
+        console.error("Lorebook Living Atlas: pin save failed", error);
+        this.saving = false;
+        if (this.opened && this.editor) {
+          this.syncDraft();
+          this.editor.error.textContent = "Could not save the pin. Check that you can edit the location note, then try again.";
+          this.editor.save.focus();
+        }
+        return;
+      }
+      this.saving = false;
+      if (!this.opened) return;
+      this.draft = null;
+      this.selectedPath = record.file.path;
+      if (this.mapPath === mapPath && record.file.path === path) {
+        // Reflect the successful write now; the metadata cache may update a moment later.
+        this.pins = [...this.pins.filter((pin) => pin.path !== path), { path, name: record.name, x, y }].sort(azurAtlasCompare);
+        this.paint(`row:${path}`);
+      } else this.refresh();
+      new Notice(`Saved pin for ${record.name}.`);
+    }
+  }
+
+  plugin.registerView(VIEW_TYPE, (leaf) => new LivingAtlasView(leaf));
+  const open = async (file, edit = false) => {
+    try {
+      let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
+      if (!leaf) {
+        leaf = workspace.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      }
+      await workspace.revealLeaf(leaf);
+      leaf.view.showFrom(file, edit);
+    } catch (error) {
+      console.error("Lorebook Living Atlas: open failed", error);
+      new Notice("Could not open the Living Atlas.");
+    }
+  };
+  plugin.addCommand({
+    id: "open-living-atlas", name: "Open Living Atlas",
+    callback: () => {
+      const current = workspace.getActiveViewOfType(MarkdownView)?.file;
+      const atlas = workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
+      return open(current || atlas?.sourceFile || null);
+    },
+  });
+  plugin.registerMarkdownCodeBlockProcessor("lorebook-atlas", (source, el, ctx) => {
+    const here = vault.getAbstractFileByPath(ctx.sourcePath);
+    const name = source.trim();
+    const file = name ? metadataCache.getFirstLinkpathDest(azurLoreLinkTarget(name), ctx.sourcePath) : here;
+    if (!(file instanceof TFile) || !azurLorePathInScope(plugin, here, file.path) ||
+        !isMap({ fm: metadataCache.getFileCache(file)?.frontmatter })) {
+      el.createEl("p", { text: "Link this block to a map note in the Atlas." });
+      return;
+    }
+    const block = el.createDiv({ cls: "azur-atlas-launch" });
+    block.createDiv({ text: "Living Atlas", cls: "azur-atlas-launch-title" });
+    block.createEl("p", { text: "Select a place on the map to see its notes and history." });
+    action(block, "Explore the map", "atlas-launch", () => open(file), "mod-cta");
+  });
+  plugin.registerEvent(workspace.on("file-menu", (menu, file) => {
+    if (!(file instanceof TFile) || file.extension !== "md" || !azurLorePathInScope(plugin, file, file.path)) return;
+    const fm = metadataCache.getFileCache(file)?.frontmatter;
+    if (!fm) return;
+    const location = azurIsLoreLocation({ type: Array.isArray(fm.type) ? fm.type[0] : fm.type, fm });
+    if (!location && !isMap({ fm })) return;
+    menu.addItem((item) => item.setTitle("Open Living Atlas").setIcon("map").onClick(() => open(file)));
+    if (location) menu.addItem((item) => item.setTitle("Assign or move atlas pin").setIcon("map-pin").onClick(() => open(file, true)));
+  }));
+}
+
+azurLivingAtlas.helpers = { azurAtlasPins, azurAtlasCoordinate };

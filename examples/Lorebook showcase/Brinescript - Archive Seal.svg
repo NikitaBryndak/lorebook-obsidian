@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">Seal of the Wickglass Wardens</title>
+  <desc id="desc">A beacon and two tide gates stamped in rust-red ink on cream paper.</desc>
+  <defs>
+    <radialGradient id="paper"><stop stop-color="#f8edcb"/><stop offset="1" stop-color="#dbc193"/></radialGradient>
+    <pattern id="fibre" width="21" height="17" patternUnits="userSpaceOnUse">
+      <path d="M2 4l2-1m13 8l1 1M9 15l2-1" fill="none" stroke="#6f4a2a" stroke-opacity=".18"/>
+    </pattern>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h320v320H0z"/>
+  <path fill="url(#fibre)" d="M0 0h320v320H0z"/>
+  <g fill="none" stroke="#803d2a">
+    <circle cx="160" cy="160" r="125" stroke-width="3"/>
+    <circle cx="160" cy="160" r="116" stroke-width="1"/>
+    <path d="M49 160h11m200 0h11M160 49v11m0 200v11" stroke-width="2"/>
+    <path d="M145 158l5-48h20l5 48m-31-48h32l-16-14zM154 132h12m-6-36V84m-24 28-20 8m68-8 20 8m-60 40h32" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M98 195v-24h48v24m28 0v-24h48v24M114 172v23m16-23v23m60-23v23m16-23v23m-117 0h142m-135 9q16 7 32 0t32 0t32 0t32 0" stroke-width="3"/>
+  </g>
+  <g fill="#682e20" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="bold">
+    <text x="160" y="78" font-size="14" letter-spacing="2">WICKGLASS</text>
+    <text x="160" y="243" font-size="16" letter-spacing="2.8">WARDENS</text>
+  </g>
+</svg>
