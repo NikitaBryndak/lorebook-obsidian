@@ -25,6 +25,28 @@
  */
 const { Plugin, TFile, Notice, parseYaml } = require("obsidian");
 
+// ---------- touch helpers ----------
+// A phone has no hover and no wheel: pictures and charts are zoomed by pinching.
+function azurIsTouch() {
+  try { return !!(window.matchMedia && window.matchMedia("(hover: none)").matches); } catch (e) { return false; }
+}
+// Two-finger pinch on an element. onPinch(factor, centreX, centreY) is called for every small step,
+// with the factor relative to the previous step. reg is the view's registerDomEvent.
+function azurPinch(el, onPinch, reg) {
+  let last = 0;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  reg(el, "touchstart", (e) => { last = e.touches.length === 2 ? dist(e.touches) : 0; }, { passive: true });
+  reg(el, "touchmove", (e) => {
+    if (e.touches.length !== 2 || !last) return;
+    e.preventDefault();
+    const d = dist(e.touches);
+    if (d > 0) onPinch(d / last, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+    last = d;
+  }, { passive: false });
+  reg(el, "touchend", (e) => { last = e.touches.length === 2 ? dist(e.touches) : 0; }, { passive: true });
+  reg(el, "touchcancel", () => { last = 0; }, { passive: true });
+}
+
 const BLOCK_RE = /^> \[!azur-auto\][^\n]*(?:\n>[^\n]*)*\n?/m;
 const DEBOUNCE_MS = 1500;
 const LOREBOOK_ATLAS_FOLDER = "03 - Atlas";
@@ -2054,7 +2076,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur",
+  relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2109,7 +2131,10 @@ function azurColours(plugin) {
     const body = document.body;
     const settings = plugin.settings || {};
     // A preset theme is a body class; the default look has none.
-    const chosen = typeof settings.themePreset === "string" && settings.themePreset !== "azur" && AZUR_PRESETS[settings.themePreset] ? settings.themePreset : "";
+    // Switching the look off adds a class to <html>; the stylesheet then stops applying the look.
+    const lookOn = settings.lookEnabled !== false;
+    document.documentElement.classList.toggle("lorebook-plain", !lookOn);
+    const chosen = lookOn && typeof settings.themePreset === "string" && settings.themePreset !== "azur" && AZUR_PRESETS[settings.themePreset] ? settings.themePreset : "";
     for (const id of Object.keys(AZUR_PRESETS)) body.classList.toggle("azur-theme-" + id, id === chosen);
     for (const { key, cls, prop } of AZUR_COLOUR_KEYS) {
       const value = settings[key];
@@ -2126,7 +2151,24 @@ function azurColours(plugin) {
   plugin.applyColours = apply;
   apply();
 
+  // The look is optional but recommended: one switch, in the settings, the menu and the palette.
+  plugin.setLook = async (on) => {
+    plugin.settings.lookEnabled = !!on;
+    await plugin.saveSettings();
+    apply();
+  };
+  plugin.addCommand({
+    id: "toggle-look",
+    name: "Switch the Lorebook look on or off",
+    callback: async () => {
+      const on = plugin.settings.lookEnabled === false;
+      await plugin.setLook(on);
+      new Notice(on ? "The Lorebook look is on." : "The Lorebook look is off. Run this command again to bring it back; it is the recommended way to use Lorebook.");
+    }
+  });
+
   plugin.register(() => {
+    document.documentElement.classList.remove("lorebook-plain");
     for (const { cls, prop } of AZUR_COLOUR_KEYS) {
       document.body.classList.remove(cls);
       document.body.style.removeProperty(prop);
@@ -2164,6 +2206,20 @@ function azurMakeSettingTab(plugin) {
     { key: "ties", name: "Ties panel" }
   ];
 
+  class LookOffModal extends obsidian.Modal {
+    constructor(app, onConfirm) { super(app); this.onConfirm = onConfirm; }
+    onOpen() {
+      const { contentEl } = this;
+      contentEl.createEl("h3", { text: "Turn the Lorebook look off?" });
+      contentEl.createEl("p", { text: "Lorebook is designed around its parchment look. Every view is drawn to match it, and it is what makes the plugin feel finished." });
+      contentEl.createEl("p", { text: "Without it, the panels borrow the colours and fonts of your own theme. All features keep working, and you can turn the look back on at any time." });
+      new obsidian.Setting(contentEl)
+        .addButton((b) => b.setButtonText("Keep the look").setCta().onClick(() => this.close()))
+        .addButton((b) => b.setButtonText("Turn it off").onClick(() => { this.close(); this.onConfirm(); }));
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
   class LorebookSettingTab extends obsidian.PluginSettingTab {
     constructor(app, pluginRef) {
       super(app, pluginRef);
@@ -2175,7 +2231,23 @@ function azurMakeSettingTab(plugin) {
 
       // Theme presets
       new obsidian.Setting(containerEl).setName("Theme").setHeading();
+      const lookOn = plugin.settings.lookEnabled !== false;
+      const banner = containerEl.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
+      banner.createEl("strong", { text: lookOn ? "Recommended: keep the Lorebook look on." : "The Lorebook look is off." });
+      banner.createDiv({ text: lookOn
+        ? "Lorebook is designed around its parchment look: the typography, the colours and every view are made to go together. You can switch it off if you prefer your own theme."
+        : "The panels borrow your theme's colours and fonts. Everything still works, but Lorebook is at its best with the look on." });
+      new obsidian.Setting(containerEl)
+        .setName("Use the Lorebook look")
+        .setDesc("On by default and highly recommended. Off keeps every feature and uses your own theme.")
+        .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
+          if (value) { await plugin.setLook(true); this.display(); return; }
+          // ask before turning it off; the switch snaps back if the person keeps the look
+          new LookOffModal(plugin.app, async () => { await plugin.setLook(false); new Notice("The Lorebook look is off. Turn it back on in the settings or from the Lorebook menu."); this.display(); }).open();
+          this.display();
+        }));
       const presetNow = AZUR_PRESETS[plugin.settings.themePreset] ? plugin.settings.themePreset : "azur";
+      if (lookOn) {
       const themeSetting = new obsidian.Setting(containerEl)
         .setName("Look")
         .setDesc(AZUR_PRESETS[presetNow].desc)
@@ -2206,7 +2278,9 @@ function azurMakeSettingTab(plugin) {
           this.display();
         });
       }
+      }
 
+      if (lookOn) {
       // Colours
       new obsidian.Setting(containerEl).setName("Colours").setHeading();
 
@@ -2233,6 +2307,7 @@ function azurMakeSettingTab(plugin) {
               this.display();
             })
           );
+      }
       }
 
       // Features
@@ -7346,6 +7421,11 @@ function makeView(obsidian, plugin) {
         this.schedule();
       }, { passive: false });
       this.registerDomEvent(this.body, "mousedown", (ev) => this.startDrag(ev));
+      azurPinch(this.body, (f, x) => {
+        this.zf *= f;
+        this.za = x - this.body.getBoundingClientRect().left;
+        this.schedule();
+      }, (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
       const app = plugin.app;
       this.registerEvent(app.metadataCache.on("changed", () => this.refreshSoon()));
       this.registerEvent(app.vault.on("delete", () => this.refreshSoon()));
@@ -7377,8 +7457,10 @@ function makeView(obsidian, plugin) {
         this.problemsEl.toggleClass("is-open", this.showProblems);
       }, "azur-timeline-probbtn");
 
-      // Second row: how to sort, group and filter.
+      // Second row: how to sort, group and filter. On a phone it is folded away behind a button.
       const f = root.createDiv({ cls: "azur-timeline-filters" });
+      const filterBtn = btn(h, "Filters", () => { const on = !f.hasClass("is-open"); f.toggleClass("is-open", on); filterBtn.setAttribute("aria-pressed", String(on)); filterBtn.toggleClass("is-on", on); }, "azur-timeline-filterbtn");
+      filterBtn.setAttribute("aria-pressed", "false");
       const field = (label) => {
         const w = f.createDiv({ cls: "azur-timeline-field" });
         w.createSpan({ cls: "azur-timeline-fieldlabel", text: label });
@@ -7692,8 +7774,13 @@ function makeView(obsidian, plugin) {
       el.createSpan({ cls: "azur-timeline-name", text: it.name });
       el.addEventListener("mouseenter", (ev) => this.showCard(it, ev));
       el.addEventListener("mousemove", (ev) => this.placeCard(ev));
-      el.addEventListener("mouseleave", () => { this.cardPath = null; this.card.removeClass("is-open"); });
-      el.addEventListener("click", (ev) => { if (!this.dragged) this.openNote(it.path, ev.ctrlKey || ev.metaKey); });
+      el.addEventListener("mouseleave", () => { this.cardPath = null; this.cardTapped = null; this.card.removeClass("is-open"); });
+      el.addEventListener("click", (ev) => {
+        if (this.dragged) return;
+        // on a touch screen the first tap shows the card, the second tap opens the note
+        if (azurIsTouch() && this.cardTapped !== it.path) { this.cardTapped = it.path; this.showCard(it, ev); return; }
+        this.openNote(it.path, ev.ctrlKey || ev.metaKey);
+      });
       return el;
     }
 
@@ -8326,6 +8413,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
   { sec: "Tools", id: "refresh-record", icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
+  { sec: "Tools", id: "toggle-look", icon: "palette", label: "Switch the look on or off", desc: "The parchment look is recommended" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Tools", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];
@@ -9705,13 +9793,16 @@ function defineView(plugin) {
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
       this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
-      bar.createSpan({ cls: "azur-family-hint", text: "Ctrl + wheel to zoom, drag to pan" });
+      const zoomOut = btn(bar, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
+      const zoomIn = btn(bar, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
+      bar.createSpan({ cls: "azur-family-hint", text: azurIsTouch() ? "Pinch to zoom, drag to pan" : "Ctrl + wheel to zoom, drag to pan" });
       this.areaEl = root.createDiv({ cls: "azur-family-area" });
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
       this.legendEl = this.areaEl.createDiv({ cls: "azur-family-legend" });
       this.footEl = root.createDiv({ cls: "azur-family-foot" });
       this.registerDomEvent(this.canvasEl, "wheel", (ev) => this.onWheel(ev), { passive: false });
       this.registerDomEvent(this.canvasEl, "mousedown", (ev) => this.onDown(ev));
+      azurPinch(this.canvasEl, (f, x, y) => this.zoomAt(f, x, y), (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
       this.registerEvent(app.workspace.on("file-open", () => this.followSoon()));
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
@@ -9787,7 +9878,7 @@ function defineView(plugin) {
       const c = this.canvasEl;
       if (!c || !this.tree || !c.clientWidth || !c.clientHeight) return;
       const L = this.tree.layout;
-      this.scale = Math.max(0.15, Math.min(1, (c.clientWidth - 16) / L.width, (c.clientHeight - 16) / L.height)); this.applySize();
+      this.scale = Math.max(document.body.classList.contains("is-phone") ? 0.5 : 0.15, Math.min(1, (c.clientWidth - 16) / L.width, (c.clientHeight - 16) / L.height)); this.applySize();
     }
     centerFocus() {
       const c = this.canvasEl, b = this.tree && this.file && this.tree.layout.nodes.get(this.file.path);
@@ -9795,15 +9886,24 @@ function defineView(plugin) {
       c.scrollLeft = Math.max(0, (b.x + b.w / 2) * this.scale - c.clientWidth / 2);
       c.scrollTop = Math.max(0, (b.y + b.h / 2) * this.scale - c.clientHeight / 2);
     }
+    // zoom by a factor, keeping the point under (clientX, clientY) where it is
+    zoomAt(factor, clientX, clientY) {
+      if (!this.tree || !this.canvasEl) return;
+      const c = this.canvasEl, old = this.scale, r = c.getBoundingClientRect();
+      const px = clientX - r.left, py = clientY - r.top;
+      const ux = (c.scrollLeft + px) / old, uy = (c.scrollTop + py) / old;
+      this.scale = Math.max(0.15, Math.min(3, old * factor));
+      this.autoFit = false; this.applySize();
+      c.scrollLeft = ux * this.scale - px; c.scrollTop = uy * this.scale - py;
+    }
+    zoomStep(factor) {
+      const r = this.canvasEl.getBoundingClientRect();
+      this.zoomAt(factor, r.left + r.width / 2, r.top + r.height / 2);
+    }
     onWheel(ev) {
       if (!(ev.ctrlKey || ev.metaKey) || !this.tree) return;
       ev.preventDefault();
-      const c = this.canvasEl, old = this.scale, r = c.getBoundingClientRect();
-      const px = ev.clientX - r.left, py = ev.clientY - r.top;
-      const ux = (c.scrollLeft + px) / old, uy = (c.scrollTop + py) / old;
-      this.scale = Math.max(0.15, Math.min(3, old * Math.exp(-ev.deltaY * 0.0015)));
-      this.autoFit = false; this.applySize();
-      c.scrollLeft = ux * this.scale - px; c.scrollTop = uy * this.scale - py;
+      this.zoomAt(Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY);
     }
     onDown(ev) {
       if (ev.button !== 0) return;

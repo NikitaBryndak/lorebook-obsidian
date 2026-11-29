@@ -59,6 +59,7 @@
    ========================================================================== */
 
 
+/* [look-start] The Lorebook look. Selectors down to the end marker are gated by scripts/gate-look.js; run it after editing. */
 /* ==========================================================================
    00  FONTS
    ========================================================================== */
@@ -208,7 +209,7 @@ settings:
    here, because those selectors out-rank plain `body`.
    ========================================================================== */
 
-.theme-light {
+:where(:root:not(.lorebook-plain)) .theme-light {
   color-scheme: light;
 
   /* vellum */
@@ -300,7 +301,7 @@ settings:
   --shadow-l: 0 2px 8px rgba(80,50,10,.14), 0 10px 30px rgba(80,50,10,.2), 0 30px 80px rgba(80,50,10,.22);
 }
 
-.theme-dark {
+:where(:root:not(.lorebook-plain)) .theme-dark {
   color-scheme: dark;
 
   --az-paper:      #16110c;
@@ -391,7 +392,7 @@ settings:
 /* ==========================================================================
    03  DESIGN TOKENS  (not theme-specific)
    ========================================================================== */
-body {
+:where(:root:not(.lorebook-plain)) body {
   --az-hair: color-mix(in srgb, var(--az-line) 45%, transparent);
 
   --az-ustav:   "Underdog", "Monomakh", "Palatino Linotype", Georgia, serif;
@@ -405,7 +406,7 @@ body {
   /* parchment grain */
   --az-noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .26  0 0 0 0 .1  0 0 0 .9 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 }
-body.azur-no-tint { --az-img-filter: none; }
+:where(:root:not(.lorebook-plain)) body.azur-no-tint { --az-img-filter: none; }
 
 
 /* ==========================================================================
@@ -413,7 +414,7 @@ body.azur-no-tint { --az-img-filter: none; }
    Names below were checked against the variables defined in Obsidian 1.15.1's
    app.css. This block is what re-skins the interface without any selectors.
    ========================================================================== */
-body {
+:where(:root:not(.lorebook-plain)) body {
   /* ---- type ---- */
   --font-text-theme: var(--az-body);
   --font-interface-theme: var(--az-body);
@@ -798,7 +799,7 @@ body {
    opaque background in reading mode, so both views are made transparent and
    the surface is drawn on .view-content underneath.
    ========================================================================== */
-.workspace-leaf-content[data-type="markdown"] .view-content {
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .view-content {
   position: relative;
   isolation: isolate;
   background:
@@ -808,14 +809,14 @@ body {
     radial-gradient(300px 220px at 70% 6%, var(--az-stain), transparent 70%),
     var(--az-paper);
 }
-.workspace-leaf-content[data-type="markdown"] .markdown-preview-view,
-.workspace-leaf-content.is-read-mode .markdown-preview-view,
-.workspace-leaf-content[data-type="markdown"] .markdown-source-view,
-.workspace-leaf-content[data-type="markdown"] .cm-editor,
-.workspace-leaf-content[data-type="markdown"] .cm-scroller {
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .markdown-preview-view,
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content.is-read-mode .markdown-preview-view,
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .markdown-source-view,
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .cm-editor,
+:where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .cm-scroller {
   background: transparent;
 }
-body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-content::before {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-content::before {
   content: "";
   position: absolute; inset: 0;
   z-index: -1;
@@ -827,91 +828,91 @@ body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-con
 
 /* The file name is shown as the title, set like an H1, unless the note opens
    with its own "# Title", in which case that is the title and this is hidden. */
-.inline-title {
+:where(:root:not(.lorebook-plain)) .inline-title {
   text-align: center;
   font-weight: 400;
   letter-spacing: .01em;
   margin-bottom: .5em;
 }
-.markdown-preview-view:has(.markdown-preview-section > div > h1) .inline-title,
-.markdown-source-view:has(.cm-line.HyperMD-header-1) .inline-title { display: none; }
+:where(:root:not(.lorebook-plain)) .markdown-preview-view:has(.markdown-preview-section > div > h1) .inline-title,
+:where(:root:not(.lorebook-plain)) .markdown-source-view:has(.cm-line.HyperMD-header-1) .inline-title { display: none; }
 
 
 /* ==========================================================================
    06  WRITING
    ========================================================================== */
-.markdown-rendered,
-.markdown-source-view.mod-cm6 .cm-content {
+:where(:root:not(.lorebook-plain)) .markdown-rendered,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-content {
   font-size: calc(var(--font-text-size, 16px) * 1.12);
 }
-.markdown-rendered p { margin-block: .65em; }
-.markdown-rendered strong { font-weight: 700; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered p { margin-block: .65em; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered strong { font-weight: 700; }
 
-body:not(.azur-no-justify) .markdown-rendered p,
-body:not(.azur-no-justify) .markdown-rendered li {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-justify) .markdown-rendered p,
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-justify) .markdown-rendered li {
   text-align: justify;
   hyphens: auto;
 }
 /* the first line of every section opens in small capitals, as a chronicle entry does */
-body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-child::first-line {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-child::first-line {
   font-variant: small-caps;
   letter-spacing: .04em;
 }
 
 /* ----- H1: the title, a red rubric in ustav letters ----- */
-.markdown-rendered h1,
-.markdown-source-view.mod-cm6 .HyperMD-header-1,
-.markdown-source-view.mod-cm6 .cm-header-1 { text-align: center; }
-.markdown-rendered h1 { margin: .1em 0 .5em; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered h1,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-1,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-header-1 { text-align: center; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered h1 { margin: .1em 0 .5em; }
 
 /* ----- H2: rubricated capitals, one fading hairline ----- */
-.markdown-rendered h2,
-.markdown-source-view.mod-cm6 .HyperMD-header-2 {
+:where(:root:not(.lorebook-plain)) .markdown-rendered h2,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-2 {
   text-transform: uppercase;
   margin-top: 1.9em;
 }
-.markdown-rendered h2 {
+:where(:root:not(.lorebook-plain)) .markdown-rendered h2 {
   display: flex;
   align-items: center;
   gap: .8em;
   clear: both;
 }
-.markdown-rendered h2::after {
+:where(:root:not(.lorebook-plain)) .markdown-rendered h2::after {
   content: "";
   flex: 1;
   height: 1px;
   background: linear-gradient(90deg, color-mix(in srgb, var(--az-gold) 70%, transparent), transparent);
 }
-.markdown-rendered h4,
-.markdown-rendered h5,
-.markdown-rendered h6 { text-transform: uppercase; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered h4,
+:where(:root:not(.lorebook-plain)) .markdown-rendered h5,
+:where(:root:not(.lorebook-plain)) .markdown-rendered h6 { text-transform: uppercase; }
 
 /* ----- links ----- */
-.markdown-rendered a.internal-link {
+:where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link {
   border-bottom: 1px solid color-mix(in srgb, var(--az-lapis) 35%, transparent);
   transition: color .15s, border-color .15s;
 }
-.markdown-rendered a.internal-link:hover { border-bottom-color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link:hover { border-bottom-color: var(--az-rubric); }
 /* notes that do not exist yet: italic and rubric-dotted, so the gaps in the world are visible */
-.markdown-rendered a.internal-link.is-unresolved {
+:where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link.is-unresolved {
   font-style: italic;
   border-bottom: 1px dotted color-mix(in srgb, var(--az-rubric) 55%, transparent);
 }
-.markdown-rendered a.internal-link.is-unresolved:hover { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link.is-unresolved:hover { color: var(--az-rubric); }
 
 /* ----- lists ----- */
-.markdown-rendered ul > li::marker { color: var(--az-rubric); }
-.markdown-rendered ol > li::marker { color: var(--az-rubric); font-family: var(--az-display); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered ul > li::marker { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered ol > li::marker { color: var(--az-rubric); font-family: var(--az-display); }
 
 /* ----- block quotes: a gloss in the margin ----- */
-.markdown-rendered blockquote {
+:where(:root:not(.lorebook-plain)) .markdown-rendered blockquote {
   border-radius: 0 3px 3px 0;
   padding: .5em 1.1em;
   margin-block: 1em;
 }
 
 /* ----- rule ----- */
-.markdown-rendered hr {
+:where(:root:not(.lorebook-plain)) .markdown-rendered hr {
   border: 0;
   height: 1px;
   margin: 2em 0;
@@ -919,28 +920,28 @@ body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-ch
 }
 
 /* ----- code ----- */
-.markdown-rendered code { color: var(--az-rubric); }
-.markdown-rendered pre code { color: var(--code-normal); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered code { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered pre code { color: var(--code-normal); }
 
 /* ----- tables ----- */
-.markdown-rendered table {
+:where(:root:not(.lorebook-plain)) .markdown-rendered table {
   border-collapse: collapse;
   width: 100%;
   border-top: 1px solid color-mix(in srgb, var(--az-gold) 40%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--az-gold) 40%, transparent);
 }
-.markdown-rendered th {
+:where(:root:not(.lorebook-plain)) .markdown-rendered th {
   letter-spacing: .1em;
   text-transform: uppercase;
   border-top: 0; border-left: 0; border-right: 0;
 }
-.markdown-rendered td { border-left: 0; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--az-line) 28%, transparent); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered td { border-left: 0; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--az-line) 28%, transparent); }
 
 /* ----- tags ----- */
-.tag, .cm-hashtag { font-family: var(--az-label); letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .tag, :where(:root:not(.lorebook-plain)) .cm-hashtag { font-family: var(--az-label); letter-spacing: .04em; }
 
 /* ----- iframes (Spotify and so on) ----- */
-.markdown-rendered iframe { border: 0; border-radius: 8px; box-shadow: var(--az-shadow); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered iframe { border: 0; border-radius: 8px; box-shadow: var(--az-shadow); }
 
 
 /* ==========================================================================
@@ -955,8 +956,8 @@ body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-ch
    ========================================================================== */
 
 /* ----- every picture: warm tone, soft corners, ink-on-vellum blending ----- */
-.markdown-rendered img,
-.markdown-source-view.mod-cm6 .image-embed img {
+:where(:root:not(.lorebook-plain)) .markdown-rendered img,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .image-embed img {
   display: block;
   height: auto;
   max-width: 100%;
@@ -967,32 +968,32 @@ body:not(.azur-no-smallcaps) .markdown-rendered div:has(> h2) + div > p:first-ch
   transition: filter .35s ease;
 }
 /* optional (Style Settings: blend pictures): multiply the picture into the page, so white backgrounds become vellum. Off by default because it tints and darkens every picture. */
-body.azur-blend.theme-light .markdown-rendered img,
-body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
+:where(:root:not(.lorebook-plain)) body.azur-blend.theme-light .markdown-rendered img,
+:where(:root:not(.lorebook-plain)) body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
   mix-blend-mode: multiply;
 }
 /* the warm tone lifts when you point at a picture */
-.markdown-rendered img:hover,
-.markdown-source-view.mod-cm6 .image-embed img:hover { filter: none; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered img:hover,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .image-embed img:hover { filter: none; }
 
 /* a picture on a line of its own is centred, whatever its width */
-.markdown-rendered p:has(> .image-embed:only-child) { text-align: center; }
-.markdown-rendered p:has(> .image-embed:only-child) img { margin-inline: auto; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered p:has(> .image-embed:only-child) { text-align: center; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered p:has(> .image-embed:only-child) img { margin-inline: auto; }
 
 /* the lightbox and hover previews show pictures as they are */
-.lightbox img,
-.popover img,
-.canvas-node img { filter: none; mix-blend-mode: normal; }
+:where(:root:not(.lorebook-plain)) .lightbox img,
+:where(:root:not(.lorebook-plain)) .popover img,
+:where(:root:not(.lorebook-plain)) .canvas-node img { filter: none; mix-blend-mode: normal; }
 
 /* ----- the cover: the first picture under the title ----- */
 /* default / portrait: a tall picture floated beside the summary */
-.markdown-rendered div:has(> h1) + div > p:has(> .image-embed) {
+:where(:root:not(.lorebook-plain)) .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) {
   float: right;
   width: min(300px, 44%);
   margin: .3em 0 1.2em 1.8em;
   padding: 0;
 }
-.markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
+:where(:root:not(.lorebook-plain)) .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
   width: 100%;
   max-height: none;             /* the whole picture, never cropped */
   object-fit: contain;
@@ -1000,16 +1001,16 @@ body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
 }
 
 /* square: a little smaller */
-.markdown-rendered.azur-cover-square div:has(> h1) + div > p:has(> .image-embed) { width: min(250px, 40%); }
-.markdown-rendered.azur-cover-square div:has(> h1) + div > p:has(> .image-embed) img { max-height: none; }
+:where(:root:not(.lorebook-plain)) .markdown-rendered.azur-cover-square div:has(> h1) + div > p:has(> .image-embed) { width: min(250px, 40%); }
+:where(:root:not(.lorebook-plain)) .markdown-rendered.azur-cover-square div:has(> h1) + div > p:has(> .image-embed) img { max-height: none; }
 
 /* landscape: the whole picture, full column width, uncropped */
-.markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) {
+:where(:root:not(.lorebook-plain)) .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) {
   float: none;
   width: 100%;
   margin: .2em 0 1.4em;
 }
-.markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) img {
+:where(:root:not(.lorebook-plain)) .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) img {
   max-height: none;
   object-fit: contain;
   box-shadow: var(--az-shadow), 0 0 0 1px var(--az-hair);
@@ -1018,7 +1019,7 @@ body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
   mask-image: none;
 }
 
-.markdown-reading-view > .markdown-preview-view.azur-cover-portrait .callout[data-callout="summary"] {
+:where(:root:not(.lorebook-plain)) .markdown-reading-view > .markdown-preview-view.azur-cover-portrait .callout[data-callout="summary"] {
   text-align: left;       /* a narrow column justified leaves wide gaps */
   hyphens: auto;
 }
@@ -1031,58 +1032,58 @@ body.azur-blend.theme-light .markdown-source-view.mod-cm6 .image-embed img {
    ========================================================================== */
 
 /* ----- properties: the colophon ----- */
-.metadata-container { box-shadow: var(--az-shadow); }
-.metadata-properties-heading,
-.metadata-properties-title { color: var(--az-rubric); font-family: var(--az-display); letter-spacing: .12em; }
-.metadata-property-key,
-.metadata-property-key-input { letter-spacing: .08em; text-transform: uppercase; }
-.metadata-property-value,
-.metadata-input-text,
-.metadata-input-number,
-.metadata-input-longtext { font-weight: 400; }
-.metadata-container .multi-select-pill { font-family: var(--az-label); font-size: .85em; letter-spacing: .04em; }
-.metadata-container .multi-select-pill .internal-link { color: var(--az-rubric); border: 0; }
+:where(:root:not(.lorebook-plain)) .metadata-container { box-shadow: var(--az-shadow); }
+:where(:root:not(.lorebook-plain)) .metadata-properties-heading,
+:where(:root:not(.lorebook-plain)) .metadata-properties-title { color: var(--az-rubric); font-family: var(--az-display); letter-spacing: .12em; }
+:where(:root:not(.lorebook-plain)) .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property-key-input { letter-spacing: .08em; text-transform: uppercase; }
+:where(:root:not(.lorebook-plain)) .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-input-text,
+:where(:root:not(.lorebook-plain)) .metadata-input-number,
+:where(:root:not(.lorebook-plain)) .metadata-input-longtext { font-weight: 400; }
+:where(:root:not(.lorebook-plain)) .metadata-container .multi-select-pill { font-family: var(--az-label); font-size: .85em; letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .metadata-container .multi-select-pill .internal-link { color: var(--az-rubric); border: 0; }
 
 /* ----- callouts: soft panels tinted by the callout's own colour ----- */
-.callout {
+:where(:root:not(.lorebook-plain)) .callout {
   background-color: color-mix(in srgb, var(--callout-color) 8%, var(--az-card));
   box-shadow: var(--az-shadow);
 }
-.callout-title {
+:where(:root:not(.lorebook-plain)) .callout-title {
   font-family: var(--az-label);
   letter-spacing: .14em;
   text-transform: uppercase;
 }
 
 /* the summary callout is the entry's lead: ARGUMENTUM, opening with a red initial */
-.callout[data-callout="summary"] .callout-icon,
-.callout[data-callout="abstract"] .callout-icon,
-.callout[data-callout="tldr"] .callout-icon { display: none; }
-.callout[data-callout="summary"] .callout-title,
-.callout[data-callout="abstract"] .callout-title,
-.callout[data-callout="tldr"] .callout-title { color: var(--az-rubric); font-family: var(--az-display); }
-.callout[data-callout="summary"] .callout-title-inner,
-.callout[data-callout="abstract"] .callout-title-inner,
-.callout[data-callout="tldr"] .callout-title-inner { visibility: hidden; position: relative; }
-.callout[data-callout="summary"] .callout-title-inner::after,
-.callout[data-callout="abstract"] .callout-title-inner::after,
-.callout[data-callout="tldr"] .callout-title-inner::after {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="summary"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="abstract"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="tldr"] .callout-icon { display: none; }
+:where(:root:not(.lorebook-plain)) .callout[data-callout="summary"] .callout-title,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="abstract"] .callout-title,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="tldr"] .callout-title { color: var(--az-rubric); font-family: var(--az-display); }
+:where(:root:not(.lorebook-plain)) .callout[data-callout="summary"] .callout-title-inner,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="abstract"] .callout-title-inner,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="tldr"] .callout-title-inner { visibility: hidden; position: relative; }
+:where(:root:not(.lorebook-plain)) .callout[data-callout="summary"] .callout-title-inner::after,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="abstract"] .callout-title-inner::after,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="tldr"] .callout-title-inner::after {
   content: "Argumentum";
   visibility: visible;
   position: absolute; left: 0; top: 0;
   white-space: nowrap;
 }
-.callout[data-callout="summary"] .callout-content,
-.callout[data-callout="abstract"] .callout-content,
-.callout[data-callout="tldr"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="summary"] .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="abstract"] .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="tldr"] .callout-content {
   overflow: visible;
   display: flow-root;
   font-size: 1.08em;
   line-height: 1.55;
 }
-body:not(.azur-no-dropcap) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
-body:not(.azur-no-dropcap) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
-body:not(.azur-no-dropcap) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-dropcap) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-dropcap) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-dropcap) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
   font-family: var(--az-ustav);
   font-size: 4em;
   line-height: .8;
@@ -1094,7 +1095,7 @@ body:not(.azur-no-dropcap) .callout[data-callout="tldr"] .callout-content > p:fi
 /* ----- the Record: a collapsed, auto-generated block at the end of a note.
    Written by the Azur Record plugin from the note's properties; kept quiet so it
    never competes with what the author wrote. ----- */
-.callout[data-callout="azur-auto"] {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="azur-auto"] {
   --callout-color: var(--az-faint);
   --callout-icon: lucide-scroll-text;
   background-color: transparent;
@@ -1102,11 +1103,11 @@ body:not(.azur-no-dropcap) .callout[data-callout="tldr"] .callout-content > p:fi
   font-size: .92em;
   margin-top: 2.2em;
 }
-.callout[data-callout="azur-auto"] .callout-title {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="azur-auto"] .callout-title {
   font-size: .72em;
   opacity: .85;
 }
-.callout[data-callout="azur-auto"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="azur-auto"] .callout-content {
   color: var(--az-muted);
   font-style: italic;
 }
@@ -1115,65 +1116,65 @@ body:not(.azur-no-dropcap) .callout[data-callout="tldr"] .callout-content > p:fi
 /* ==========================================================================
    09  CHROME
    ========================================================================== */
-.titlebar-text,
-.workspace-tab-header-inner-title { font-family: var(--az-label); letter-spacing: .06em; }
-.workspace-tab-header.is-active { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--az-rubric) 55%, transparent); }
+:where(:root:not(.lorebook-plain)) .titlebar-text,
+:where(:root:not(.lorebook-plain)) .workspace-tab-header-inner-title { font-family: var(--az-label); letter-spacing: .06em; }
+:where(:root:not(.lorebook-plain)) .workspace-tab-header.is-active { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--az-rubric) 55%, transparent); }
 
-.view-header-title,
-.view-header-breadcrumb { font-family: var(--az-label); letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .view-header-title,
+:where(:root:not(.lorebook-plain)) .view-header-breadcrumb { font-family: var(--az-label); letter-spacing: .04em; }
 
-.nav-folder-title,
-.nav-file-title,
-.tree-item-self { font-size: var(--font-ui-small); }
-.nav-folder-title { font-family: var(--az-label); letter-spacing: .08em; text-transform: uppercase; font-size: .88em; }
-.nav-file-title.is-active,
-.tree-item-self.is-active { background-color: var(--az-gold-soft); }
+:where(:root:not(.lorebook-plain)) .nav-folder-title,
+:where(:root:not(.lorebook-plain)) .nav-file-title,
+:where(:root:not(.lorebook-plain)) .tree-item-self { font-size: var(--font-ui-small); }
+:where(:root:not(.lorebook-plain)) .nav-folder-title { font-family: var(--az-label); letter-spacing: .08em; text-transform: uppercase; font-size: .88em; }
+:where(:root:not(.lorebook-plain)) .nav-file-title.is-active,
+:where(:root:not(.lorebook-plain)) .tree-item-self.is-active { background-color: var(--az-gold-soft); }
 
-.tree-item-flair { font-family: var(--az-label); letter-spacing: .04em; }
-.status-bar { font-family: var(--az-label); letter-spacing: .04em; }
-.workspace-drawer-vault-name { font-family: var(--az-display); letter-spacing: .08em; }
+:where(:root:not(.lorebook-plain)) .tree-item-flair { font-family: var(--az-label); letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .status-bar { font-family: var(--az-label); letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .workspace-drawer-vault-name { font-family: var(--az-display); letter-spacing: .08em; }
 
 
 /* ==========================================================================
    10  OVERLAYS
    ========================================================================== */
-.modal { box-shadow: var(--shadow-l); }
-.modal-title,
-.setting-item-heading .setting-item-name {
+:where(:root:not(.lorebook-plain)) .modal { box-shadow: var(--shadow-l); }
+:where(:root:not(.lorebook-plain)) .modal-title,
+:where(:root:not(.lorebook-plain)) .setting-item-heading .setting-item-name {
   font-family: var(--az-display);
   letter-spacing: .08em;
   color: var(--az-rubric);
 }
-.setting-item-description { color: var(--az-muted); }
-.vertical-tab-header-group-title { font-family: var(--az-label); letter-spacing: .1em; text-transform: uppercase; color: var(--az-rubric); }
-.vertical-tab-nav-item.is-active { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .setting-item-description { color: var(--az-muted); }
+:where(:root:not(.lorebook-plain)) .vertical-tab-header-group-title { font-family: var(--az-label); letter-spacing: .1em; text-transform: uppercase; color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .vertical-tab-nav-item.is-active { color: var(--az-rubric); }
 
-.prompt { box-shadow: var(--shadow-l); }
-.prompt-input { font-size: 1.1em; }
-.suggestion-item.is-selected,
-.suggestion-item.mod-complex.is-selected { background-color: var(--az-gold-soft); }
-.suggestion-highlight { color: var(--az-rubric); font-weight: 700; }
+:where(:root:not(.lorebook-plain)) .prompt { box-shadow: var(--shadow-l); }
+:where(:root:not(.lorebook-plain)) .prompt-input { font-size: 1.1em; }
+:where(:root:not(.lorebook-plain)) .suggestion-item.is-selected,
+:where(:root:not(.lorebook-plain)) .suggestion-item.mod-complex.is-selected { background-color: var(--az-gold-soft); }
+:where(:root:not(.lorebook-plain)) .suggestion-highlight { color: var(--az-rubric); font-weight: 700; }
 
-.menu-item.selected:not(.is-disabled),
-.menu-item:hover:not(.is-disabled) { background-color: var(--az-gold-soft); color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .menu-item.selected:not(.is-disabled),
+:where(:root:not(.lorebook-plain)) .menu-item:hover:not(.is-disabled) { background-color: var(--az-gold-soft); color: var(--az-rubric); }
 
-.popover.hover-popover,
-.popover { border: 0; box-shadow: var(--shadow-l); }
+:where(:root:not(.lorebook-plain)) .popover.hover-popover,
+:where(:root:not(.lorebook-plain)) .popover { border: 0; box-shadow: var(--shadow-l); }
 
 
 /* ==========================================================================
    11  CONTROLS
    ========================================================================== */
-button.mod-cta,
-.mod-cta {
+:where(:root:not(.lorebook-plain)) button.mod-cta,
+:where(:root:not(.lorebook-plain)) .mod-cta {
   background-color: var(--az-rubric);
   color: var(--text-on-accent);
   font-family: var(--az-label);
   letter-spacing: .08em;
 }
-input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--az-gold) 45%, transparent) !important; }
-.checkbox-container.is-enabled { background-color: var(--az-rubric); }
-.setting-hotkey { font-family: var(--az-label); font-size: .85em; }
+:where(:root:not(.lorebook-plain)) input:focus, :where(:root:not(.lorebook-plain)) textarea:focus, :where(:root:not(.lorebook-plain)) select:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--az-gold) 45%, transparent) !important; }
+:where(:root:not(.lorebook-plain)) .checkbox-container.is-enabled { background-color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .setting-hotkey { font-family: var(--az-label); font-size: .85em; }
 
 
 /* ==========================================================================
@@ -1184,13 +1185,13 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
    beneath it and the title in ustav letters. Tables are the ledger: ruled
    lines and rubric column heads. Groups open like a new section of the annals.
    Square corners throughout. */
-.bases-view,
-.bases-embed {
+:where(:root:not(.lorebook-plain)) .bases-view,
+:where(:root:not(.lorebook-plain)) .bases-embed {
   --az-gilt: color-mix(in srgb, var(--az-gold) 55%, transparent);
   --az-gilt-soft: color-mix(in srgb, var(--az-gold) 28%, transparent);
   --az-rubric-line: 2px solid color-mix(in srgb, var(--az-rubric) 70%, transparent);
 }
-.bases-embed {
+:where(:root:not(.lorebook-plain)) .bases-embed {
   border: 1px solid var(--az-hair);
   border-radius: 2px;
   background: var(--az-card);
@@ -1198,16 +1199,16 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
 }
 
 /* toolbar: quiet, in the label hand, ruled off from the content */
-.bases-header { border-bottom: 1px solid var(--az-hair); }
-.bases-toolbar-item,
-.bases-toolbar-result-count,
-.bases-toolbar-views-menu { font-family: var(--az-label); letter-spacing: .06em; }
-.bases-toolbar-result-count { color: var(--az-faint); }
-.bases-toolbar-item:hover,
-.bases-toolbar-item.is-active { color: var(--az-rubric); }
-.bases-toolbar-menu-container { box-shadow: var(--shadow-l); }
-.bases-toolbar-section-header,
-.bases-toolbar-menu-container-header {
+:where(:root:not(.lorebook-plain)) .bases-header { border-bottom: 1px solid var(--az-hair); }
+:where(:root:not(.lorebook-plain)) .bases-toolbar-item,
+:where(:root:not(.lorebook-plain)) .bases-toolbar-result-count,
+:where(:root:not(.lorebook-plain)) .bases-toolbar-views-menu { font-family: var(--az-label); letter-spacing: .06em; }
+:where(:root:not(.lorebook-plain)) .bases-toolbar-result-count { color: var(--az-faint); }
+:where(:root:not(.lorebook-plain)) .bases-toolbar-item:hover,
+:where(:root:not(.lorebook-plain)) .bases-toolbar-item.is-active { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .bases-toolbar-menu-container { box-shadow: var(--shadow-l); }
+:where(:root:not(.lorebook-plain)) .bases-toolbar-section-header,
+:where(:root:not(.lorebook-plain)) .bases-toolbar-menu-container-header {
   font-family: var(--az-label);
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -1215,7 +1216,7 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
 }
 
 /* group headings: a rubric with a fading gilt rule, like an h2 */
-.bases-group-heading {
+:where(:root:not(.lorebook-plain)) .bases-group-heading {
   display: flex;
   align-items: center;
   gap: .8em;
@@ -1225,18 +1226,18 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   text-transform: uppercase;
   color: var(--az-rubric);
 }
-.bases-group-heading::after {
+:where(:root:not(.lorebook-plain)) .bases-group-heading::after {
   content: "";
   flex: 1;
   height: 1px;
   background: linear-gradient(90deg, var(--az-gilt), transparent);
 }
-.bases-group-property { color: var(--az-faint); font-family: var(--az-label); }
+:where(:root:not(.lorebook-plain)) .bases-group-property { color: var(--az-faint); font-family: var(--az-label); }
 
 /* ----- cards: the miniature -----
    Obsidian positions the cards itself, so nothing here touches position,
    transform or gap. The inner frame is an outline for the same reason. */
-.bases-cards-item {
+:where(:root:not(.lorebook-plain)) .bases-cards-item {
   overflow: hidden;
   background: var(--az-card);
   border-radius: 2px;
@@ -1245,7 +1246,7 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   outline-offset: -5px;
   transition: box-shadow .25s ease, outline-color .25s ease, translate .25s ease;
 }
-.bases-cards-item:hover {
+:where(:root:not(.lorebook-plain)) .bases-cards-item:hover {
   translate: 0 -3px;
   outline-color: var(--az-gilt);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--az-rubric) 50%, transparent), var(--az-shadow-l);
@@ -1254,7 +1255,7 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
 /* the cover is a background picture on this element, not an <img>:
    centred, cropped from the bottom first so faces stay in frame, toned like
    every other picture until you point at it */
-.bases-cards-cover {
+:where(:root:not(.lorebook-plain)) .bases-cards-cover {
   margin: 6px 6px 0;
   border-radius: 0;
   border-bottom: var(--az-rubric-line);
@@ -1264,15 +1265,15 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   filter: var(--az-img-filter);
   transition: filter .35s ease;
 }
-.bases-cards-item:hover .bases-cards-cover { filter: none; }
+:where(:root:not(.lorebook-plain)) .bases-cards-item:hover .bases-cards-cover { filter: none; }
 
 /* unfinished entries: a card whose "complete" box is not ticked is faded and
    stamped "draft" in red across its corner, so the gaps in the encyclopedia
    show at a glance. Only bases that show the complete property are affected. */
-.bases-cards-item:has(.bases-cards-property[data-property="note.complete"]):not(:has(.bases-cards-property[data-property="note.complete"] input:checked)) .bases-cards-cover {
+:where(:root:not(.lorebook-plain)) .bases-cards-item:has(.bases-cards-property[data-property="note.complete"]):not(:has(.bases-cards-property[data-property="note.complete"] input:checked)) .bases-cards-cover {
   filter: var(--az-img-filter) grayscale(.55) opacity(.75);
 }
-.bases-cards-item:has(.bases-cards-property[data-property="note.complete"]):not(:has(.bases-cards-property[data-property="note.complete"] input:checked))::after {
+:where(:root:not(.lorebook-plain)) .bases-cards-item:has(.bases-cards-property[data-property="note.complete"]):not(:has(.bases-cards-property[data-property="note.complete"] input:checked))::after {
   content: "draft";
   position: absolute;
   top: 18px;
@@ -1290,11 +1291,11 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   rotate: 6deg;
   pointer-events: none;
 }
-.bases-cards-item:hover .bases-cards-cover { filter: none; }
+:where(:root:not(.lorebook-plain)) .bases-cards-item:hover .bases-cards-cover { filter: none; }
 
 /* caption: the title property (Obsidian marks it .mod-title) in ustav letters; the rest are glosses */
-.bases-cards-property { font-family: var(--az-body); color: var(--az-muted); }
-.bases-cards-property.mod-title {
+:where(:root:not(.lorebook-plain)) .bases-cards-property { font-family: var(--az-body); color: var(--az-muted); }
+:where(:root:not(.lorebook-plain)) .bases-cards-property.mod-title {
   font-family: var(--az-display);
   font-size: 1.05em;
   line-height: 1.25;
@@ -1303,7 +1304,7 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   text-align: center;
   padding-top: .35em;
 }
-.bases-cards-label {
+:where(:root:not(.lorebook-plain)) .bases-cards-label {
   font-family: var(--az-label);
   font-size: .8em;
   letter-spacing: .08em;
@@ -1312,75 +1313,75 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
 }
 
 /* ----- table: the ledger ----- */
-.bases-table-container {
+:where(:root:not(.lorebook-plain)) .bases-table-container {
   border: 1px solid var(--az-hair);
   box-shadow: var(--az-shadow);
   background: color-mix(in srgb, var(--az-card) 70%, transparent);
 }
-.bases-thead .bases-table-header,
-.bases-thead .bases-td {
+:where(:root:not(.lorebook-plain)) .bases-thead .bases-table-header,
+:where(:root:not(.lorebook-plain)) .bases-thead .bases-td {
   border-bottom: 1px solid var(--az-gilt);
   box-shadow: 0 1px 0 var(--az-gilt-soft);
 }
-.bases-table-header-name,
-.bases-table-header-label {
+:where(:root:not(.lorebook-plain)) .bases-table-header-name,
+:where(:root:not(.lorebook-plain)) .bases-table-header-label {
   font-family: var(--az-label);
   letter-spacing: .1em;
   text-transform: uppercase;
   font-size: .85em;
 }
-.bases-table-header:hover { color: var(--az-ink); background: var(--az-gold-soft); }
-.bases-table .bases-tr .bases-td { border-bottom: 1px solid color-mix(in srgb, var(--az-line) 28%, transparent); }
-.bases-tbody .bases-tr:hover .bases-td { background: var(--az-gold-soft); }
+:where(:root:not(.lorebook-plain)) .bases-table-header:hover { color: var(--az-ink); background: var(--az-gold-soft); }
+:where(:root:not(.lorebook-plain)) .bases-table .bases-tr .bases-td { border-bottom: 1px solid color-mix(in srgb, var(--az-line) 28%, transparent); }
+:where(:root:not(.lorebook-plain)) .bases-tbody .bases-tr:hover .bases-td { background: var(--az-gold-soft); }
 /* the first column names the entry: its link in rubric letters */
-.bases-tbody .bases-tr .bases-td:first-child .internal-link {
+:where(:root:not(.lorebook-plain)) .bases-tbody .bases-tr .bases-td:first-child .internal-link {
   font-family: var(--az-display);
   font-weight: 400;
   color: var(--az-rubric);
   border: 0;
 }
-.bases-table-active-cell,
-.bases-table-selection { outline-color: var(--az-gold); }
-.bases-table-summary-cell,
-.bases-table-footer { font-family: var(--az-label); color: var(--az-faint); }
+:where(:root:not(.lorebook-plain)) .bases-table-active-cell,
+:where(:root:not(.lorebook-plain)) .bases-table-selection { outline-color: var(--az-gold); }
+:where(:root:not(.lorebook-plain)) .bases-table-summary-cell,
+:where(:root:not(.lorebook-plain)) .bases-table-footer { font-family: var(--az-label); color: var(--az-faint); }
 
 /* ----- list: a table of contents with rubric initials ----- */
-.bases-list-item { padding-block: .2em; }
-.bases-list-item .internal-link { font-family: var(--az-display); color: var(--az-rubric); border: 0; }
-.bases-list-property { color: var(--az-muted); font-style: italic; }
-.bases-list-separator { color: var(--az-gold); }
+:where(:root:not(.lorebook-plain)) .bases-list-item { padding-block: .2em; }
+:where(:root:not(.lorebook-plain)) .bases-list-item .internal-link { font-family: var(--az-display); color: var(--az-rubric); border: 0; }
+:where(:root:not(.lorebook-plain)) .bases-list-property { color: var(--az-muted); font-style: italic; }
+:where(:root:not(.lorebook-plain)) .bases-list-separator { color: var(--az-gold); }
 
 /* ----- kanban: columns of the annals, cards framed like the miniatures ----- */
-.bases-kanban-column {
+:where(:root:not(.lorebook-plain)) .bases-kanban-column {
   background: var(--az-paper-2);
   border: 1px solid var(--az-hair);
   border-top: var(--az-rubric-line);
   border-radius: 2px;
 }
-.bases-kanban-column-header { font-family: var(--az-label); letter-spacing: .1em; text-transform: uppercase; color: var(--az-rubric); }
-.bases-kanban-column-count { color: var(--az-faint); font-family: var(--az-label); }
-.bases-kanban-card {
+:where(:root:not(.lorebook-plain)) .bases-kanban-column-header { font-family: var(--az-label); letter-spacing: .1em; text-transform: uppercase; color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .bases-kanban-column-count { color: var(--az-faint); font-family: var(--az-label); }
+:where(:root:not(.lorebook-plain)) .bases-kanban-card {
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--az-hair), var(--az-shadow);
   outline: 1px solid var(--az-gilt-soft);
   outline-offset: -4px;
   transition: box-shadow .2s ease, outline-color .2s ease;
 }
-.bases-kanban-card:hover {
+:where(:root:not(.lorebook-plain)) .bases-kanban-card:hover {
   outline-color: var(--az-gilt);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--az-rubric) 50%, transparent), var(--az-shadow-l);
 }
-.bases-kanban-card-cover { border-bottom: var(--az-rubric-line); filter: var(--az-img-filter); }
-.bases-kanban-card-property:first-child { font-family: var(--az-display); color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .bases-kanban-card-cover { border-bottom: var(--az-rubric-line); filter: var(--az-img-filter); }
+:where(:root:not(.lorebook-plain)) .bases-kanban-card-property:first-child { font-family: var(--az-display); color: var(--az-rubric); }
 
-.bases-error,
-.bases-formula-error { font-family: var(--az-label); color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .bases-error,
+:where(:root:not(.lorebook-plain)) .bases-formula-error { font-family: var(--az-label); color: var(--az-rubric); }
 
-.canvas-node-container { border-radius: 2px; }
-.canvas-node-label { font-family: var(--az-label); letter-spacing: .04em; }
+:where(:root:not(.lorebook-plain)) .canvas-node-container { border-radius: 2px; }
+:where(:root:not(.lorebook-plain)) .canvas-node-label { font-family: var(--az-label); letter-spacing: .04em; }
 
-.markdown-embed { border-left: 2px solid color-mix(in srgb, var(--az-gold) 40%, transparent); }
-.markdown-embed-title { font-family: var(--az-label); letter-spacing: .06em; color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-embed { border-left: 2px solid color-mix(in srgb, var(--az-gold) 40%, transparent); }
+:where(:root:not(.lorebook-plain)) .markdown-embed-title { font-family: var(--az-label); letter-spacing: .06em; color: var(--az-rubric); }
 
 
 /* ==========================================================================
@@ -1388,29 +1389,29 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
    Same fonts and colours as reading view. Block widgets are styled without
    floats or pseudo-elements, which CodeMirror does not tolerate well.
    ========================================================================== */
-.markdown-source-view.mod-cm6 .HyperMD-header-1 { font-size: var(--h1-size); }
-.markdown-source-view.mod-cm6 .HyperMD-header-2 {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-1 { font-size: var(--h1-size); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-2 {
   border-bottom: 1px solid transparent;
   border-image: linear-gradient(90deg, color-mix(in srgb, var(--az-gold) 60%, transparent), transparent) 1;
   padding-bottom: .15em;
 }
 
 /* pictures in the editor: centred, portrait-sized by default */
-.markdown-source-view.mod-cm6 .cm-content .image-embed {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-content .image-embed {
   display: block;
   width: fit-content;
   max-width: 320px;
   margin: .6em auto;
 }
-.markdown-source-view.mod-cm6 .cm-content .image-embed img {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-content .image-embed img {
   box-shadow: var(--az-shadow), 0 0 0 1px var(--az-hair);
 }
 /* the cover, by shape (the same cssclasses as reading view) */
-.markdown-source-view.mod-cm6 .cm-content .image-embed img { max-height: none; object-fit: contain; }
-.markdown-source-view.mod-cm6.azur-cover-square .cm-content .image-embed { max-width: 250px !important; }
-.markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed { max-width: 100% !important; width: 100% !important; }
-.markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed .image-wrapper { display: flex !important; width: 100%; }
-.markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed img {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-content .image-embed img { max-height: none; object-fit: contain; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6.azur-cover-square .cm-content .image-embed { max-width: 250px !important; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed { max-width: 100% !important; width: 100% !important; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed .image-wrapper { display: flex !important; width: 100%; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed img {
   width: 100% !important;
   height: auto !important;
   max-height: none;
@@ -1418,36 +1419,36 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in s
   border-radius: 0;
 }
 
-.markdown-source-view.mod-cm6 .cm-hr,
-.markdown-source-view.mod-cm6 hr { border-color: var(--az-hair); }
-.markdown-source-view.mod-cm6 .cm-formatting { color: var(--az-faint); }
-.markdown-source-view.mod-cm6 .cm-link,
-.markdown-source-view.mod-cm6 .cm-hmd-internal-link { color: var(--az-lapis); }
-.markdown-source-view.mod-cm6 .cm-strong { color: var(--az-rubric); }
-.markdown-source-view.mod-cm6 .cm-quote { font-style: italic; }
-.markdown-source-view.mod-cm6 .cm-active { background-color: transparent; }
-.markdown-source-view.mod-cm6 .cm-cursor { border-left-color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-hr,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 hr { border-color: var(--az-hair); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-formatting { color: var(--az-faint); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-link,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-hmd-internal-link { color: var(--az-lapis); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-strong { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-quote { font-style: italic; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-active { background-color: transparent; }
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-cursor { border-left-color: var(--az-rubric); }
 
 
 /* ==========================================================================
    14  MOBILE, REDUCED MOTION
    ========================================================================== */
-body.is-phone .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) {
+:where(:root:not(.lorebook-plain)) body.is-phone .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) {
   float: none;
   width: min(300px, 86%);
   margin: .6em auto 1.2em;
 }
-body.is-phone .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) { width: 100%; }
-body.is-phone .markdown-rendered p,
-body.is-phone .markdown-rendered li { text-align: left; hyphens: manual; }
+:where(:root:not(.lorebook-plain)) body.is-phone .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) { width: 100%; }
+:where(:root:not(.lorebook-plain)) body.is-phone .markdown-rendered p,
+:where(:root:not(.lorebook-plain)) body.is-phone .markdown-rendered li { text-align: left; hyphens: manual; }
 
 @media (prefers-reduced-motion: reduce) {
-  .markdown-rendered img,
-  .bases-cards-item,
-  .bases-cards-cover,
-  .bases-kanban-card,
-  .markdown-rendered a.internal-link { transition: none; }
-  .bases-cards-item:hover { translate: none; }
+  :where(:root:not(.lorebook-plain)) .markdown-rendered img,
+  :where(:root:not(.lorebook-plain)) .bases-cards-item,
+  :where(:root:not(.lorebook-plain)) .bases-cards-cover,
+  :where(:root:not(.lorebook-plain)) .bases-kanban-card,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link { transition: none; }
+  :where(:root:not(.lorebook-plain)) .bases-cards-item:hover { translate: none; }
 }
 
 /* ==========================================================================
@@ -1460,33 +1461,33 @@ body.is-phone .markdown-rendered li { text-align: left; hyphens: manual; }
 
 /* ----- secret: a GM-only passage, blurred until someone looks closely ----- */
 /* the murex pigment marks it as hidden from the players */
-.callout[data-callout="secret"] {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="secret"] {
   --callout-color: var(--az-murex);
   --callout-icon: lucide-eye-off;
 }
 
 /* the body is blurred and a little faded; the title stays sharp */
-.callout[data-callout="secret"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="secret"] .callout-content {
   filter: blur(6px);
   opacity: .7;
   transition: filter .2s ease, opacity .2s ease;
 }
 
 /* hovering or focusing the callout brings the text into focus */
-.callout[data-callout="secret"]:hover .callout-content,
-.callout[data-callout="secret"]:focus-within .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="secret"]:hover .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="secret"]:focus-within .callout-content {
   filter: none;
   opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .callout[data-callout="secret"] .callout-content { transition: none; }
+  :where(:root:not(.lorebook-plain)) .callout[data-callout="secret"] .callout-content { transition: none; }
 }
 
 /* ----- rumour: hearsay, told in italics with no box around it ----- */
 /* "rumor" is the American spelling and gets the same styling */
-.callout[data-callout="rumour"],
-.callout[data-callout="rumor"] {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="rumour"],
+:where(:root:not(.lorebook-plain)) .callout[data-callout="rumor"] {
   --callout-color: var(--az-ochre);
   --callout-icon: lucide-message-circle-question;
   background-color: transparent;
@@ -1496,16 +1497,16 @@ body.is-phone .markdown-rendered li { text-align: left; hyphens: manual; }
 }
 
 /* the words are muted and slanted, as things are said and not written */
-.callout[data-callout="rumour"] .callout-content,
-.callout[data-callout="rumor"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="rumour"] .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="rumor"] .callout-content {
   color: var(--az-muted);
   font-style: italic;
 }
 
 /* ----- chronicle: a quotation from an in-world document ----- */
 /* "annal" is the alias and shares the same look */
-.callout[data-callout="chronicle"],
-.callout[data-callout="annal"] {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="chronicle"],
+:where(:root:not(.lorebook-plain)) .callout[data-callout="annal"] {
   --callout-color: var(--az-rubric);
   --callout-icon: lucide-scroll;
   /* a touch darker than the card, like older vellum */
@@ -1518,16 +1519,16 @@ body.is-phone .markdown-rendered li { text-align: left; hyphens: manual; }
 }
 
 /* the quoted text is upright, in the body face */
-.callout[data-callout="chronicle"] .callout-content,
-.callout[data-callout="annal"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="chronicle"] .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="annal"] .callout-content {
   font-family: var(--az-body);
   font-style: normal;
   display: flow-root;   /* contains the floated initial */
 }
 
 /* a red initial opens the first paragraph, as the summary does */
-body:not(.azur-no-dropcap) .callout[data-callout="chronicle"] .callout-content > p:first-child::first-letter,
-body:not(.azur-no-dropcap) .callout[data-callout="annal"] .callout-content > p:first-child::first-letter {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-dropcap) .callout[data-callout="chronicle"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-dropcap) .callout[data-callout="annal"] .callout-content > p:first-child::first-letter {
   font-family: var(--az-ustav);
   font-size: 2.6em;
   line-height: .8;
@@ -1549,44 +1550,44 @@ body:not(.azur-no-dropcap) .callout[data-callout="annal"] .callout-content > p:f
 /* The properties list becomes a column so that `order` can rearrange the rows.
    Only the inner list changes; .metadata-content keeps its own display rules,
    so the collapsed state still hides it. */
-.metadata-properties {
+:where(:root:not(.lorebook-plain)) .metadata-properties {
   display: flex;
   flex-direction: column;
 }
 
 /* ----- key fields: lifted to the top, in this order ----- */
 /* Negative orders sort before the default 0 that every other field keeps. */
-.metadata-property[data-property-key="category"]    { order: -5; }
-.metadata-property[data-property-key="status"]      { order: -4; }
-.metadata-property[data-property-key="threat_level"] { order: -3; }
-.metadata-property[data-property-key="role"]        { order: -2; }
-.metadata-property[data-property-key="species"]     { order: -1; position: relative; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="category"]    { order: -5; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="status"]      { order: -4; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="threat_level"] { order: -3; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="role"]        { order: -2; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="species"]     { order: -1; position: relative; }
 
 /* A little more presence: rubric key, ink value at normal size. */
-.metadata-property[data-property-key="category"] .metadata-property-key,
-.metadata-property[data-property-key="category"] .metadata-property-key-input,
-.metadata-property[data-property-key="status"] .metadata-property-key,
-.metadata-property[data-property-key="status"] .metadata-property-key-input,
-.metadata-property[data-property-key="threat_level"] .metadata-property-key,
-.metadata-property[data-property-key="threat_level"] .metadata-property-key-input,
-.metadata-property[data-property-key="role"] .metadata-property-key,
-.metadata-property[data-property-key="role"] .metadata-property-key-input,
-.metadata-property[data-property-key="species"] .metadata-property-key,
-.metadata-property[data-property-key="species"] .metadata-property-key-input {
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="category"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="category"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="status"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="status"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="threat_level"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="threat_level"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="role"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="role"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="species"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="species"] .metadata-property-key-input {
   color: var(--az-rubric);
 }
-.metadata-property[data-property-key="category"] .metadata-property-value,
-.metadata-property[data-property-key="status"] .metadata-property-value,
-.metadata-property[data-property-key="threat_level"] .metadata-property-value,
-.metadata-property[data-property-key="role"] .metadata-property-value,
-.metadata-property[data-property-key="species"] .metadata-property-value {
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="category"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="status"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="threat_level"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="role"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="species"] .metadata-property-value {
   color: var(--az-ink);
   font-size: 1em;
 }
 
 /* Gold hairline under the last key row, fading to the right like the H2 rule.
    Drawn as a pseudo-element so the row's own box and widths stay as they are. */
-.metadata-property[data-property-key="species"]::after {
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="species"]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -1599,48 +1600,48 @@ body:not(.azur-no-dropcap) .callout[data-callout="annal"] .callout-content > p:f
 
 /* ----- bookkeeping: sunk to the foot, quiet and small ----- */
 /* Large orders keep them after every other field, in the order listed here. */
-.metadata-property[data-property-key="type"]       { order: 100; }
-.metadata-property[data-property-key="cssclasses"] { order: 101; }
-.metadata-property[data-property-key="cover_image"] { order: 102; }
-.metadata-property[data-property-key="created"]    { order: 103; }
-.metadata-property[data-property-key="updated"]    { order: 104; }
-.metadata-property[data-property-key="canon"]      { order: 105; }
-.metadata-property[data-property-key="complete"]   { order: 106; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="type"]       { order: 100; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cssclasses"] { order: 101; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cover_image"] { order: 102; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="created"]    { order: 103; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="updated"]    { order: 104; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="canon"]      { order: 105; }
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="complete"]   { order: 106; }
 
-.metadata-property[data-property-key="type"] .metadata-property-key,
-.metadata-property[data-property-key="type"] .metadata-property-value,
-.metadata-property[data-property-key="cssclasses"] .metadata-property-key,
-.metadata-property[data-property-key="cssclasses"] .metadata-property-value,
-.metadata-property[data-property-key="cover_image"] .metadata-property-key,
-.metadata-property[data-property-key="cover_image"] .metadata-property-value,
-.metadata-property[data-property-key="created"] .metadata-property-key,
-.metadata-property[data-property-key="created"] .metadata-property-value,
-.metadata-property[data-property-key="updated"] .metadata-property-key,
-.metadata-property[data-property-key="updated"] .metadata-property-value,
-.metadata-property[data-property-key="canon"] .metadata-property-key,
-.metadata-property[data-property-key="canon"] .metadata-property-value,
-.metadata-property[data-property-key="complete"] .metadata-property-key,
-.metadata-property[data-property-key="complete"] .metadata-property-value,
-.metadata-property[data-property-key="type"] .metadata-property-key-input,
-.metadata-property[data-property-key="cssclasses"] .metadata-property-key-input,
-.metadata-property[data-property-key="cover_image"] .metadata-property-key-input,
-.metadata-property[data-property-key="created"] .metadata-property-key-input,
-.metadata-property[data-property-key="updated"] .metadata-property-key-input,
-.metadata-property[data-property-key="canon"] .metadata-property-key-input,
-.metadata-property[data-property-key="complete"] .metadata-property-key-input {
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="type"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="type"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cssclasses"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cssclasses"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cover_image"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cover_image"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="created"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="created"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="updated"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="updated"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="canon"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="canon"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="complete"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="complete"] .metadata-property-value,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="type"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cssclasses"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cover_image"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="created"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="updated"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="canon"] .metadata-property-key-input,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="complete"] .metadata-property-key-input {
   color: var(--az-faint);
   font-size: .75em;
 }
 
 /* the smaller type would shrink the label column (it is sized in em), so
    widen it back to match the rows above and keep the values aligned */
-.metadata-property[data-property-key="type"] .metadata-property-key,
-.metadata-property[data-property-key="cssclasses"] .metadata-property-key,
-.metadata-property[data-property-key="cover_image"] .metadata-property-key,
-.metadata-property[data-property-key="created"] .metadata-property-key,
-.metadata-property[data-property-key="updated"] .metadata-property-key,
-.metadata-property[data-property-key="canon"] .metadata-property-key,
-.metadata-property[data-property-key="complete"] .metadata-property-key {
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="type"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cssclasses"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="cover_image"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="created"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="updated"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="canon"] .metadata-property-key,
+:where(:root:not(.lorebook-plain)) .metadata-property[data-property-key="complete"] .metadata-property-key {
   width: calc(var(--metadata-label-width) / .75);
   min-width: calc(var(--metadata-label-width) / .75);
   flex: 0 0 calc(var(--metadata-label-width) / .75);
@@ -1652,14 +1653,14 @@ body:not(.azur-no-dropcap) .callout[data-callout="annal"] .callout-content > p:f
    ========================================================================== */
 /* Azurite pigment. Rubric (titles, headings, accents) turns blue. Links
    move to cinnabar, so they stay a different colour from the headings. */
-body.azur-pigment-azurite.theme-light {
+:where(:root:not(.lorebook-plain)) body.azur-pigment-azurite.theme-light {
   --az-rubric: #2c5188;
   --az-lapis: #a02616;
   --interactive-accent: var(--az-rubric);
   --interactive-accent-hover: #3d67a6;
 }
 
-body.azur-pigment-azurite.theme-dark {
+:where(:root:not(.lorebook-plain)) body.azur-pigment-azurite.theme-dark {
   --az-rubric: #86a6e0;
   --az-lapis: #e0654a;
   --interactive-accent: var(--az-rubric);
@@ -1667,13 +1668,13 @@ body.azur-pigment-azurite.theme-dark {
 }
 
 /* Verdigris pigment. Rubric turns green. Links keep the theme's blue. */
-body.azur-pigment-verdigris.theme-light {
+:where(:root:not(.lorebook-plain)) body.azur-pigment-verdigris.theme-light {
   --az-rubric: #2f5f3f;
   --interactive-accent: var(--az-rubric);
   --interactive-accent-hover: #3f7a52;
 }
 
-body.azur-pigment-verdigris.theme-dark {
+:where(:root:not(.lorebook-plain)) body.azur-pigment-verdigris.theme-dark {
   --az-rubric: #75b895;
   --interactive-accent: var(--az-rubric);
   --interactive-accent-hover: #92cdaa;
@@ -1681,7 +1682,7 @@ body.azur-pigment-verdigris.theme-dark {
 
 /* Plain title face. Titles and the big initial use Monomakh instead of
    the decorative Underdog face. */
-body.azur-title-plain {
+:where(:root:not(.lorebook-plain)) body.azur-title-plain {
   --az-ustav: var(--az-display);
 }
 
@@ -1689,7 +1690,7 @@ body.azur-title-plain {
 
 /* Grain strength. Scales the grain opacity from section 07. Keep this rule
    after the original grain rule, so it wins. */
-body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-content::before {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-content::before {
   opacity: calc(var(--az-grain) * var(--az-grain-strength, 1));
 }
 
@@ -1700,7 +1701,7 @@ body:not(.azur-no-grain) .workspace-leaf-content[data-type="markdown"] .view-con
    azur-custom-paper-light/dark and azur-custom-accent-light/dark. Nothing here applies until the reader picks a colour,
    so the default paper and blood red are untouched.
    ========================================================================== */
-body.azur-custom-paper-light.theme-light {
+:where(:root:not(.lorebook-plain)) body.azur-custom-paper-light.theme-light {
   --az-paper:   var(--az-cp-light);
   --az-paper-2: color-mix(in srgb, var(--az-paper) 96.5%, #000);
   --az-binding: color-mix(in srgb, var(--az-paper) 92%, #3a2a08);
@@ -1717,7 +1718,7 @@ body.azur-custom-paper-light.theme-light {
   --color-base-35: var(--az-line);
   --color-base-40: color-mix(in srgb, var(--az-paper) 58%, #5a3d0a);
 }
-body.azur-custom-paper-dark.theme-dark {
+:where(:root:not(.lorebook-plain)) body.azur-custom-paper-dark.theme-dark {
   --az-paper:   var(--az-cp-dark);
   --az-paper-2: color-mix(in srgb, var(--az-paper) 80%, #000);
   --az-binding: color-mix(in srgb, var(--az-paper) 55%, #000);
@@ -1732,12 +1733,12 @@ body.azur-custom-paper-dark.theme-dark {
   --color-base-30: var(--az-line);
   --color-base-35: var(--az-line);
 }
-body.azur-custom-accent-light.theme-light {
+:where(:root:not(.lorebook-plain)) body.azur-custom-accent-light.theme-light {
   --az-rubric: var(--az-ca-light);
   --interactive-accent: var(--az-rubric);
   --interactive-accent-hover: color-mix(in srgb, var(--az-rubric) 82%, #fff);
 }
-body.azur-custom-accent-dark.theme-dark {
+:where(:root:not(.lorebook-plain)) body.azur-custom-accent-dark.theme-dark {
   --az-rubric: var(--az-ca-dark);
   --interactive-accent: var(--az-rubric);
   --interactive-accent-hover: color-mix(in srgb, var(--az-rubric) 82%, #fff);
@@ -1752,7 +1753,7 @@ body.azur-custom-accent-dark.theme-dark {
 /* ----- the reading view is a size container ----- */
 /* The gloss asks how wide the pane is. Only the inline size is contained,
    so the pane keeps its width and its height still follows the text. */
-.markdown-preview-view {
+:where(:root:not(.lorebook-plain)) .markdown-preview-view {
   container-type: inline-size;
 }
 
@@ -1760,10 +1761,10 @@ body.azur-custom-accent-dark.theme-dark {
 /* ----- the gloss, inline form (narrow panes, and Live Preview) ----- */
 /* A thin cinnabar rule on the left, indented, italic, muted. No background,
    no shadow, no box. The title is a tiny label, and the icon is hidden. */
-.markdown-rendered .callout[data-callout="gloss"],
-.markdown-rendered .callout[data-callout="marginalia"],
-.markdown-source-view.mod-cm6 .callout[data-callout="gloss"],
-.markdown-source-view.mod-cm6 .callout[data-callout="marginalia"] {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .callout[data-callout="gloss"],
+:where(:root:not(.lorebook-plain)) .markdown-rendered .callout[data-callout="marginalia"],
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .callout[data-callout="gloss"],
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .callout[data-callout="marginalia"] {
   --callout-color: var(--az-rubric);
   background-color: transparent;
   box-shadow: none;
@@ -1779,8 +1780,8 @@ body.azur-custom-accent-dark.theme-dark {
 }
 
 /* the title becomes a tiny label in the label face */
-.callout[data-callout="gloss"] .callout-title,
-.callout[data-callout="marginalia"] .callout-title {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-title,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-title {
   padding: 0 0 .15em;
   margin: 0;
   min-height: 0;
@@ -1792,16 +1793,16 @@ body.azur-custom-accent-dark.theme-dark {
   color: var(--az-faint);
   background: none;
 }
-.callout[data-callout="gloss"] .callout-icon,
-.callout[data-callout="marginalia"] .callout-icon,
-.callout[data-callout="gloss"] .callout-fold,
-.callout[data-callout="marginalia"] .callout-fold {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-fold,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-fold {
   display: none;
 }
 
 /* the body of the note keeps no padding and no panel colour */
-.callout[data-callout="gloss"] .callout-content,
-.callout[data-callout="marginalia"] .callout-content {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-content,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-content {
   padding: 0;
   margin: 0;
   background: none;
@@ -1809,12 +1810,12 @@ body.azur-custom-accent-dark.theme-dark {
   font-style: italic;
   overflow: visible;
 }
-.callout[data-callout="gloss"] .callout-content > p,
-.callout[data-callout="marginalia"] .callout-content > p {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-content > p,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-content > p {
   margin: 0 0 .4em;
 }
-.callout[data-callout="gloss"] .callout-content > :last-child,
-.callout[data-callout="marginalia"] .callout-content > :last-child {
+:where(:root:not(.lorebook-plain)) .callout[data-callout="gloss"] .callout-content > :last-child,
+:where(:root:not(.lorebook-plain)) .callout[data-callout="marginalia"] .callout-content > :last-child {
   margin-bottom: 0;
 }
 
@@ -1823,8 +1824,8 @@ body.azur-custom-accent-dark.theme-dark {
 /* Always on the right of the paragraph it belongs to: a narrow note floated
    into the right of the column. On a wide pane (below) it hangs out into the
    margin instead. */
-.markdown-reading-view .markdown-rendered .callout[data-callout="gloss"],
-.markdown-reading-view .markdown-rendered .callout[data-callout="marginalia"] {
+:where(:root:not(.lorebook-plain)) .markdown-reading-view .markdown-rendered .callout[data-callout="gloss"],
+:where(:root:not(.lorebook-plain)) .markdown-reading-view .markdown-rendered .callout[data-callout="marginalia"] {
   float: right;
   clear: right;
   width: min(13rem, 38%);
@@ -1839,8 +1840,8 @@ body.azur-custom-accent-dark.theme-dark {
    14rem wide, with at least 2rem of clear air between it and the text.
    The min() values keep it inside the pane when the pane is only just 1100px. */
 @container (min-width: 1100px) {
-  .markdown-reading-view .markdown-rendered .callout[data-callout="gloss"],
-  .markdown-reading-view .markdown-rendered .callout[data-callout="marginalia"] {
+  :where(:root:not(.lorebook-plain)) .markdown-reading-view .markdown-rendered .callout[data-callout="gloss"],
+  :where(:root:not(.lorebook-plain)) .markdown-reading-view .markdown-rendered .callout[data-callout="marginalia"] {
     --gloss-side: calc((100cqi - var(--file-line-width)) / 2);
     float: right;
     clear: right;
@@ -1854,9 +1855,9 @@ body.azur-custom-accent-dark.theme-dark {
 /* ----- real footnote references: small cinnabar marks ----- */
 /* Obsidian wraps the number in a link inside sup.footnote-ref. Live Preview
    uses .footnote-link. Both get the label face and a cinnabar colour. */
-.markdown-rendered sup.footnote-ref a,
-.markdown-rendered .footnote-link,
-.markdown-source-view.mod-cm6 .footnote-link {
+:where(:root:not(.lorebook-plain)) .markdown-rendered sup.footnote-ref a,
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnote-link,
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .footnote-link {
   font-family: var(--az-label);
   font-size: .72em;
   font-weight: 400;
@@ -1865,8 +1866,8 @@ body.azur-custom-accent-dark.theme-dark {
   border: 0;
   padding: 0 .1em;
 }
-.markdown-rendered sup.footnote-ref a:hover,
-.markdown-rendered .footnote-link:hover {
+:where(:root:not(.lorebook-plain)) .markdown-rendered sup.footnote-ref a:hover,
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnote-link:hover {
   text-decoration: underline dotted;
   text-underline-offset: .2em;
 }
@@ -1875,38 +1876,38 @@ body.azur-custom-accent-dark.theme-dark {
 /* ----- the footnotes at the foot of the note, as glosses ----- */
 /* Small and muted. A gold hairline (the same fading line the theme uses)
    sits above them in place of Obsidian's plain rule. Numbers are cinnabar. */
-.markdown-rendered .footnotes {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes {
   margin-top: 3em;
   font-size: .85em;
   line-height: 1.45;
   color: var(--az-muted);
 }
-.markdown-rendered .footnotes > hr {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes > hr {
   display: none;
 }
-.markdown-rendered .footnotes::before {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes::before {
   content: "";
   display: block;
   height: 1px;
   margin: 0 0 1em;
   background: linear-gradient(to right, transparent, var(--az-gold) 30%, var(--az-gold) 70%, transparent);
 }
-.markdown-rendered .footnotes ol {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes ol {
   margin: 0;
   padding-left: 1.6em;
 }
-.markdown-rendered .footnotes li {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes li {
   margin: 0 0 .4em;
   padding-left: .2em;
 }
-.markdown-rendered .footnotes li p {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes li p {
   margin: 0;
 }
-.markdown-rendered .footnotes li::marker {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes li::marker {
   color: var(--az-rubric);
   font-family: var(--az-label);
 }
-.markdown-rendered .footnotes .footnote-backlink {
+:where(:root:not(.lorebook-plain)) .markdown-rendered .footnotes .footnote-backlink {
   margin-left: .3em;
   color: var(--az-faint);
   text-decoration: none;
@@ -1915,14 +1916,14 @@ body.azur-custom-accent-dark.theme-dark {
 
 /* ----- motion: only the mark's colour eases, and only when motion is allowed ----- */
 @media (prefers-reduced-motion: no-preference) {
-  .markdown-rendered sup.footnote-ref a,
-  .markdown-rendered .footnote-link {
+  :where(:root:not(.lorebook-plain)) .markdown-rendered sup.footnote-ref a,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered .footnote-link {
     transition: color .2s ease;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .markdown-rendered sup.footnote-ref a,
-  .markdown-rendered .footnote-link {
+  :where(:root:not(.lorebook-plain)) .markdown-rendered sup.footnote-ref a,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered .footnote-link {
     transition: none;
   }
 }
@@ -1941,35 +1942,35 @@ body.azur-custom-accent-dark.theme-dark {
   /* ----- the page: clean vellum, no grain, no vignette, no stains ----- */
 
   /* Print the paper colour exactly, not the browser's "save ink" default. */
-  html,
-  body,
-  .markdown-preview-view {
+  html:where(:not(.lorebook-plain)),
+  :where(:root:not(.lorebook-plain)) body,
+  :where(:root:not(.lorebook-plain)) .markdown-preview-view {
     background: var(--az-paper);
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
   /* The screen draws its vignette and stains on .view-content; flatten it to the paper colour. */
-  .workspace-leaf-content[data-type="markdown"] .view-content {
+  :where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .view-content {
     background: var(--az-paper);
     isolation: auto;
   }
 
   /* The parchment grain is a pseudo-element on .view-content; drop it. */
-  .workspace-leaf-content[data-type="markdown"] .view-content::before {
+  :where(:root:not(.lorebook-plain)) .workspace-leaf-content[data-type="markdown"] .view-content::before {
     display: none;
   }
 
   /* No shadows anywhere on the page: callouts, pictures, metadata, embeds, iframes. */
-  *,
-  *::before,
-  *::after {
+  :where(:root:not(.lorebook-plain)) *,
+  :where(:root:not(.lorebook-plain)) *::before,
+  :where(:root:not(.lorebook-plain)) *::after {
     box-shadow: none !important;
     text-shadow: none !important;
   }
 
   /* Callouts keep their shape with a hairline instead of a tinted panel and shadow. */
-  .callout {
+  :where(:root:not(.lorebook-plain)) .callout {
     background-color: transparent;
     border: 1px solid var(--az-hair);
   }
@@ -1977,23 +1978,23 @@ body.azur-custom-accent-dark.theme-dark {
   /* ----- what does not belong on paper ----- */
 
   /* The Properties panel is the screen colophon; leave it out. */
-  .metadata-container {
+  :where(:root:not(.lorebook-plain)) .metadata-container {
     display: none !important;
   }
 
   /* The Record (auto-generated block) and GM-only secret blocks stay on screen. */
-  .callout[data-callout="azur-auto"],
-  .callout[data-callout="secret"] {
+  :where(:root:not(.lorebook-plain)) .callout[data-callout="azur-auto"],
+  :where(:root:not(.lorebook-plain)) .callout[data-callout="secret"] {
     display: none !important;
   }
 
   /* ----- pictures: solid, no tone, no fade, no blend ----- */
 
-  .markdown-rendered img,
-  .markdown-source-view.mod-cm6 .image-embed img,
-  .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
-  .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) img,
-  .markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed img {
+  :where(:root:not(.lorebook-plain)) .markdown-rendered img,
+  :where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .image-embed img,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered.azur-cover-landscape div:has(> h1) + div > p:has(> .image-embed) img,
+  :where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6.azur-cover-landscape .cm-content .image-embed img {
     filter: none !important;
     mix-blend-mode: normal !important;
     -webkit-mask-image: none !important;
@@ -2005,43 +2006,43 @@ body.azur-custom-accent-dark.theme-dark {
 
   /* ----- headings: centred title, colours and fonts kept from the variables ----- */
 
-  .markdown-rendered h1,
-  .markdown-source-view.mod-cm6 .HyperMD-header-1,
-  .markdown-source-view.mod-cm6 .cm-header-1 {
+  :where(:root:not(.lorebook-plain)) .markdown-rendered h1,
+  :where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-1,
+  :where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-header-1 {
     text-align: center;
   }
 
   /* Keep a heading on the same page as the text that follows it. */
-  h1,
-  h2,
-  h3 {
+  :where(:root:not(.lorebook-plain)) h1,
+  :where(:root:not(.lorebook-plain)) h2,
+  :where(:root:not(.lorebook-plain)) h3 {
     break-after: avoid;
     page-break-after: avoid;
   }
 
   /* ----- keep blocks whole ----- */
 
-  figure,
-  .image-embed,
-  .callout,
-  table,
-  pre,
-  .markdown-rendered p:has(> .image-embed:only-child) {
+  :where(:root:not(.lorebook-plain)) figure,
+  :where(:root:not(.lorebook-plain)) .image-embed,
+  :where(:root:not(.lorebook-plain)) .callout,
+  :where(:root:not(.lorebook-plain)) table,
+  :where(:root:not(.lorebook-plain)) pre,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered p:has(> .image-embed:only-child) {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   /* ----- text: justified stays, links print in ink ----- */
 
-  body:not(.azur-no-justify) .markdown-rendered p,
-  body:not(.azur-no-justify) .markdown-rendered li {
+  :where(:root:not(.lorebook-plain)) body:not(.azur-no-justify) .markdown-rendered p,
+  :where(:root:not(.lorebook-plain)) body:not(.azur-no-justify) .markdown-rendered li {
     text-align: justify;
   }
 
-  .markdown-rendered a,
-  .markdown-rendered a.internal-link,
-  .markdown-rendered a.internal-link:hover,
-  .markdown-rendered a.internal-link.is-unresolved {
+  :where(:root:not(.lorebook-plain)) .markdown-rendered a,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link:hover,
+  :where(:root:not(.lorebook-plain)) .markdown-rendered a.internal-link.is-unresolved {
     color: var(--az-ink) !important;
     border: 0 !important;
     border-bottom: 0 !important;
@@ -2056,47 +2057,47 @@ body.azur-custom-accent-dark.theme-dark {
    page with the class and not the media query.
    ========================================================================== */
 
-body.print,
-.print html,
-.print body,
-.print .markdown-preview-view {
+:where(:root:not(.lorebook-plain)) body.print,
+:where(:root:not(.lorebook-plain)) .print html,
+:where(:root:not(.lorebook-plain)) .print body,
+:where(:root:not(.lorebook-plain)) .print .markdown-preview-view {
   background: var(--az-paper);
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.print .workspace-leaf-content[data-type="markdown"] .view-content {
+:where(:root:not(.lorebook-plain)) .print .workspace-leaf-content[data-type="markdown"] .view-content {
   background: var(--az-paper);
   isolation: auto;
 }
 
-.print .workspace-leaf-content[data-type="markdown"] .view-content::before {
+:where(:root:not(.lorebook-plain)) .print .workspace-leaf-content[data-type="markdown"] .view-content::before {
   display: none;
 }
 
-.print *,
-.print *::before,
-.print *::after {
+:where(:root:not(.lorebook-plain)) .print *,
+:where(:root:not(.lorebook-plain)) .print *::before,
+:where(:root:not(.lorebook-plain)) .print *::after {
   box-shadow: none !important;
   text-shadow: none !important;
 }
 
-.print .callout {
+:where(:root:not(.lorebook-plain)) .print .callout {
   background-color: transparent;
   border: 1px solid var(--az-hair);
 }
 
-.print .metadata-container {
+:where(:root:not(.lorebook-plain)) .print .metadata-container {
   display: none !important;
 }
 
-.print .callout[data-callout="azur-auto"],
-.print .callout[data-callout="secret"] {
+:where(:root:not(.lorebook-plain)) .print .callout[data-callout="azur-auto"],
+:where(:root:not(.lorebook-plain)) .print .callout[data-callout="secret"] {
   display: none !important;
 }
 
-.print .markdown-rendered img,
-.print .markdown-source-view.mod-cm6 .image-embed img {
+:where(:root:not(.lorebook-plain)) .print .markdown-rendered img,
+:where(:root:not(.lorebook-plain)) .print .markdown-source-view.mod-cm6 .image-embed img {
   filter: none !important;
   mix-blend-mode: normal !important;
   -webkit-mask-image: none !important;
@@ -2105,30 +2106,30 @@ body.print,
   print-color-adjust: exact;
 }
 
-.print .markdown-rendered h1,
-.print .markdown-source-view.mod-cm6 .HyperMD-header-1,
-.print .markdown-source-view.mod-cm6 .cm-header-1 {
+:where(:root:not(.lorebook-plain)) .print .markdown-rendered h1,
+:where(:root:not(.lorebook-plain)) .print .markdown-source-view.mod-cm6 .HyperMD-header-1,
+:where(:root:not(.lorebook-plain)) .print .markdown-source-view.mod-cm6 .cm-header-1 {
   text-align: center;
 }
 
-.print h1,
-.print h2,
-.print h3 {
+:where(:root:not(.lorebook-plain)) .print h1,
+:where(:root:not(.lorebook-plain)) .print h2,
+:where(:root:not(.lorebook-plain)) .print h3 {
   break-after: avoid;
   page-break-after: avoid;
 }
 
-.print figure,
-.print .image-embed,
-.print .callout,
-.print table,
-.print pre {
+:where(:root:not(.lorebook-plain)) .print figure,
+:where(:root:not(.lorebook-plain)) .print .image-embed,
+:where(:root:not(.lorebook-plain)) .print .callout,
+:where(:root:not(.lorebook-plain)) .print table,
+:where(:root:not(.lorebook-plain)) .print pre {
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
-.print .markdown-rendered a,
-.print .markdown-rendered a.internal-link {
+:where(:root:not(.lorebook-plain)) .print .markdown-rendered a,
+:where(:root:not(.lorebook-plain)) .print .markdown-rendered a.internal-link {
   color: var(--az-ink) !important;
   border: 0 !important;
   border-bottom: 0 !important;
@@ -2155,20 +2156,20 @@ body.print,
    numbers do not restart at each section div. It is reset on the sizer, not
    on .markdown-preview-view: the gloss container query (17b) gives that
    element style containment, which would cut the counter off per section. */
-.markdown-preview-sizer {
+:where(:root:not(.lorebook-plain)) .markdown-preview-sizer {
   counter-reset: azur-section;
 }
 
 /* Only real section headings count. Headings inside callouts or embedded
    notes are left out, both for the count and for the numeral. */
-.markdown-rendered h2:not(.callout h2):not(.markdown-embed h2) {
+:where(:root:not(.lorebook-plain)) .markdown-rendered h2:not(.callout h2):not(.markdown-embed h2) {
   counter-increment: azur-section;
 }
 
 /* The numeral with its titlo (combining U+0483, placed after the letters).
    The h2 is a flex row, so this box sits before the title with the h2's own gap.
    The numeral uses Monomakh and the cinnabar pigment, a little larger. */
-body:not(.azur-no-numerals) .markdown-rendered h2:not(.callout h2):not(.markdown-embed h2)::before {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-numerals) .markdown-rendered h2:not(.callout h2):not(.markdown-embed h2)::before {
   content: counter(azur-section, azur-cyrillic) "\0483";
   font-family: var(--az-display);   /* Monomakh has the old letters and the titlo */
   font-size: 1.15em;
@@ -2181,14 +2182,14 @@ body:not(.azur-no-numerals) .markdown-rendered h2:not(.callout h2):not(.markdown
 /* Live Preview. The counter resets at the top of the editor content.
    Lines are virtualised there, so numbers can restart for lines that are
    scrolled far off screen. Callout lines carry HyperMD-quote and are skipped. */
-.markdown-source-view.mod-cm6 .cm-content {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .cm-content {
   counter-reset: azur-section;
 }
-.markdown-source-view.mod-cm6 .HyperMD-header-2:not(.HyperMD-quote) {
+:where(:root:not(.lorebook-plain)) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(.HyperMD-quote) {
   counter-increment: azur-section;
 }
 /* lines are inline here, not a flex row, so the numeral gets its own margin */
-body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(.HyperMD-quote)::before {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(.HyperMD-quote)::before {
   content: counter(azur-section, azur-cyrillic) "\0483";
   font-family: var(--az-display);   /* Monomakh has the old letters and the titlo */
   font-size: 1.15em;
@@ -2208,7 +2209,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
    ========================================================================== */
 
 /* the block that holds the first quote after a heading, cover or no cover */
-.markdown-rendered :is(
+:where(:root:not(.lorebook-plain)) .markdown-rendered :is(
     div:has(> h1) + div,
     div:has(> h2) + div,
     div:has(> h1) + div:has(> p > .image-embed:only-child) + div
@@ -2227,7 +2228,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 }
 
 /* the quoted words are centred too, and not justified, since the lines are short */
-.markdown-rendered :is(
+:where(:root:not(.lorebook-plain)) .markdown-rendered :is(
     div:has(> h1) + div,
     div:has(> h2) + div,
     div:has(> h1) + div:has(> p > .image-embed:only-child) + div
@@ -2239,7 +2240,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 
 /* the source: the last paragraph of a quote that has more than one.
    Set in small capitals in the label face, in cinnabar, on the right. */
-.markdown-rendered :is(
+:where(:root:not(.lorebook-plain)) .markdown-rendered :is(
     div:has(> h1) + div,
     div:has(> h2) + div,
     div:has(> h1) + div:has(> p > .image-embed:only-child) + div
@@ -2260,7 +2261,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
    ========================================================================== */
 /* ----- the card itself: a square raised panel with a cinnabar spine -----
    Only whole-note embeds match: section embeds carry a "#" in their src. */
-.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]) {
+:where(:root:not(.lorebook-plain)) .internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]) {
   display: block;
   position: relative;
   box-sizing: border-box;
@@ -2282,14 +2283,14 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 }
 
 /* the embed's own wrapper and view stop clipping and spacing the card */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content {
   max-height: none;
   overflow: visible;
   padding: 0;
   margin: 0;
   background: none;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view {
   height: auto;
   max-height: none;
   padding: 0;
@@ -2299,7 +2300,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 
 /* ----- the layout: a grid with a picture column and a text column -----
    Column 1 holds the cover, column 2 the title above the summary. */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   column-gap: 16px;
@@ -2313,34 +2314,34 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 }
 
 /* ----- hide everything in the card except the title, the cover and the summary ----- */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > * {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > * {
   display: none;
 }
 /* show the title block, the first picture (the one straight after the title) and the summary */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
   display: block;
 }
 
 /* title block: column 2, row 1 */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) {
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
 }
 /* summary block: column 2, row 2 */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
   grid-column: 2;
   grid-row: 2;
   min-width: 0;
 }
 /* cover block: column 1, spanning both rows. Undoes the theme's right-floated cover. */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) {
   grid-column: 1;
   grid-row: 1 / span 2;
   float: none;
@@ -2348,7 +2349,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
   margin: 0;
   padding: 0;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) > p {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) > p {
   float: none;
   width: 110px;
   margin: 0;
@@ -2356,13 +2357,13 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
   text-align: left;
 }
 /* the picture: a fixed 110 by 140 crop, faces kept near the top */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) .image-embed {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) .image-embed {
   display: block;
   width: 110px;
   max-width: 110px;
   margin: 0;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) img {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) img {
   display: block;
   width: 110px;
   height: 140px;
@@ -2379,7 +2380,7 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 }
 
 /* ----- title: left aligned, cinnabar, in the ustav letters ----- */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1 {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1 {
   font-family: var(--az-ustav);
   font-size: 1.5em;
   font-weight: normal;
@@ -2394,16 +2395,16 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
   border: 0;
   background: none;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::before,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::after {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::before,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::after {
   content: none;
   display: none;
 }
 
 /* ----- summary: plain text, no box, no label, no drop cap, four lines at most ----- */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"],
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"],
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] {
   background: transparent;
   box-shadow: none;
   border: 0;
@@ -2413,14 +2414,14 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
   color: var(--az-ink);
 }
 /* no "Argumentum" label: the theme draws it in the title row, so the row goes */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-title,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-title,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-title {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-title {
   display: none;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -2430,15 +2431,15 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
   font-size: 1em;
   line-height: 1.5;
 }
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p {
   margin: 0;
 }
 /* no drop cap: the first letter sits in the text like the rest */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
@@ -2448,20 +2449,20 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 }
 
 /* ----- hide the clutter that a card has no room for ----- */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .metadata-container,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .inline-title,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="azur-auto"],
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .footnotes,
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) section.footnotes {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .metadata-container,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .inline-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="azur-auto"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .footnotes,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) section.footnotes {
   display: none;
 }
 /* the title bar only repeats the h1 when there is one, so it goes; the open arrow stays */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)):has(h1) > .markdown-embed-title {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)):has(h1) > .markdown-embed-title {
   display: none;
 }
 
 /* ----- the open arrow sits in the top-right corner of the card ----- */
-:is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-link {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-link {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -2470,27 +2471,27 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
 
 /* canvas file cards use the same index-card layout; the canvas card is
    already the panel, so only padding is added inside it */
-.canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
   padding: 12px 14px;
   border-left: 0;
 }
 /* inside a canvas card Obsidian keeps the note view at a fixed flex height
    with overflow hidden, which clips the summary; let the card size to its text */
-.canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-view {
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-view {
   display: block !important;
   height: auto !important;
   overflow: visible !important;
 }
-.canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-sizer {
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-sizer {
   flex: none !important;
   height: auto !important;
   min-height: 0 !important;
 }
-.canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
   overflow: auto;
 }
 /* short lines in a card: left-aligned, not justified */
-:is(.internal-embed.markdown-embed, .canvas-node-content.markdown-embed) .callout-content p {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed.markdown-embed, .canvas-node-content.markdown-embed) .callout-content p {
   text-align: left !important;
   hyphens: manual;
 }
@@ -2499,12 +2500,12 @@ body:not(.azur-no-numerals) .markdown-source-view.mod-cm6 .HyperMD-header-2:not(
    21  CANVAS AS AN INVESTIGATION BOARD
    ========================================================================== */
 /* ----- the board: vellum, grain and dots ----- */
-.canvas-wrapper {
+:where(:root:not(.lorebook-plain)) .canvas-wrapper {
   background: var(--az-paper);
 }
 /* Obsidian draws its own dot grid (--canvas-dot-pattern, set to the line colour);
    only the grain is added underneath */
-body:not(.azur-no-grain) .canvas-background {
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-grain) .canvas-background {
   /* a paper wash over the grain, so it reads as faintly as on the note pages */
   background-image:
     linear-gradient(color-mix(in srgb, var(--az-paper) 82%, transparent), color-mix(in srgb, var(--az-paper) 82%, transparent)),
@@ -2514,7 +2515,7 @@ body:not(.azur-no-grain) .canvas-background {
 
 /* ----- cards: plain ledger leaves with a hairline and a soft shadow ----- */
 /* only cards without their own colour and that are not groups get the leaf look */
-.canvas-node:not(.canvas-node-group):not([class*="mod-canvas-color-"]) .canvas-node-container {
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):not([class*="mod-canvas-color-"]) .canvas-node-container {
   position: relative;
   background: var(--az-card);
   border: 1px solid var(--az-hair);
@@ -2525,7 +2526,7 @@ body:not(.azur-no-grain) .canvas-background {
 /* the pin: a rubric head with a highlight, fixed to the top centre of every card.
    It is decoration only (pointer-events none) so the card's hit-box stays whole.
    Cards are not rotated, because that would break editing hit-boxes. */
-.canvas-node:not(.canvas-node-group)::before {
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)::before {
   content: "";
   position: absolute;
   top: -5px;
@@ -2546,46 +2547,46 @@ body:not(.azur-no-grain) .canvas-background {
 }
 
 /* card text: body face, ink colour, and the file-embed rule's gold edge is dropped */
-.canvas-node-content {
+:where(:root:not(.lorebook-plain)) .canvas-node-content {
   font-family: var(--az-body);
   color: var(--az-ink);
 }
-.canvas-node-content.markdown-embed {
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed {
   border-left: 0;
 }
 
 /* a file card's title keeps the label face, as the theme sets elsewhere */
-.canvas-node-label {
+:where(:root:not(.lorebook-plain)) .canvas-node-label {
   font-family: var(--az-label);
   color: var(--az-faint);
 }
 
 /* ----- selected and focused cards: a gold line, no blue glow ----- */
-.canvas-node.is-selected .canvas-node-container {
+:where(:root:not(.lorebook-plain)) .canvas-node.is-selected .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 2px;
   box-shadow: var(--az-shadow);
 }
-.canvas-node.is-focused .canvas-node-container {
+:where(:root:not(.lorebook-plain)) .canvas-node.is-focused .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 5px;
 }
 
 /* ----- groups: a dashed frame and a chapter heading ----- */
 /* the frame is transparent, like a bracket drawn round a set of documents */
-.canvas-node.canvas-node-group .canvas-node-container {
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group .canvas-node-container {
   background: transparent;
   border: 1px dashed var(--az-line-2);
   border-radius: 2px;
   box-shadow: none;
 }
-.canvas-node.canvas-node-group.is-selected .canvas-node-container {
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group.is-selected .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 2px;
 }
 
 /* the group title is a heading: display face, cinnabar, capitals, on a paper chip */
-.canvas-group-label {
+:where(:root:not(.lorebook-plain)) .canvas-group-label {
   font-family: var(--az-display);
   font-size: .85em;
   text-transform: uppercase;
@@ -2598,19 +2599,19 @@ body:not(.azur-no-grain) .canvas-background {
 
 /* ----- threads: a red line between the cards ----- */
 /* only threads with no colour of their own are restyled */
-.canvas-edges path.canvas-display-path:not([stroke]):not([style*="canvas-color"]) {
+:where(:root:not(.lorebook-plain)) .canvas-edges path.canvas-display-path:not([stroke]):not([style*="canvas-color"]) {
   stroke: var(--az-rubric);
   stroke-opacity: .8;
   stroke-width: 2px;
 }
 /* arrowheads take the same cinnabar, filled */
-.canvas-edges .canvas-path-end:not([style*="canvas-color"]) polygon {
+:where(:root:not(.lorebook-plain)) .canvas-edges .canvas-path-end:not([style*="canvas-color"]) polygon {
   fill: var(--az-rubric);
   stroke: var(--az-rubric);
 }
 
 /* edge labels: small label-face captions on a paper chip */
-.canvas-path-label {
+:where(:root:not(.lorebook-plain)) .canvas-path-label {
   font-family: var(--az-label);
   font-size: .8em;
   letter-spacing: .04em;
@@ -2621,56 +2622,57 @@ body:not(.azur-no-grain) .canvas-background {
 }
 
 /* ----- controls: a hairline toolbar; icons muted, cinnabar on hover ----- */
-.canvas-controls {
+:where(:root:not(.lorebook-plain)) .canvas-controls {
   background: var(--az-card);
   border: 1px solid var(--az-hair);
   border-radius: 2px;
   box-shadow: var(--az-shadow);
 }
-.canvas-controls button,
-.canvas-controls .clickable-icon {
+:where(:root:not(.lorebook-plain)) .canvas-controls button,
+:where(:root:not(.lorebook-plain)) .canvas-controls .clickable-icon {
   color: var(--az-muted);
   border-radius: 2px;
 }
-.canvas-controls button:hover,
-.canvas-controls .clickable-icon:hover {
+:where(:root:not(.lorebook-plain)) .canvas-controls button:hover,
+:where(:root:not(.lorebook-plain)) .canvas-controls .clickable-icon:hover {
   color: var(--az-rubric);
   background: var(--az-gold-soft);
 }
 
 /* ----- the card menu: the same hairline card as the toolbar ----- */
-.canvas-card-menu {
+:where(:root:not(.lorebook-plain)) .canvas-card-menu {
   background: var(--az-card);
   border: 1px solid var(--az-hair);
   border-radius: 2px;
   box-shadow: var(--az-shadow);
 }
-.canvas-card-menu .clickable-icon {
+:where(:root:not(.lorebook-plain)) .canvas-card-menu .clickable-icon {
   color: var(--az-muted);
 }
-.canvas-card-menu .clickable-icon:hover {
+:where(:root:not(.lorebook-plain)) .canvas-card-menu .clickable-icon:hover {
   color: var(--az-rubric);
   background: var(--az-gold-soft);
 }
 
 /* ----- motion: the selection line eases in; off when the user asks for less ----- */
 @media (prefers-reduced-motion: no-preference) {
-  .canvas-node:not(.canvas-node-group) .canvas-node-container {
+  :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group) .canvas-node-container {
     transition: box-shadow .2s ease;
   }
-  .canvas-node .canvas-node-container {
+  :where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-container {
     transition: outline-color .2s ease, box-shadow .2s ease;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .canvas-node .canvas-node-container,
-  .canvas-controls button,
-  .canvas-controls .clickable-icon {
+  :where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-container,
+  :where(:root:not(.lorebook-plain)) .canvas-controls button,
+  :where(:root:not(.lorebook-plain)) .canvas-controls .clickable-icon {
     transition: none;
   }
 }
 
 
+/* [look-end] From here on: the plugin's own panels and views, which always apply. */
 /* ==========================================================================
    22  MISSING ENTRIES, CATEGORY LAYOUTS (classes from the Azur Record plugin)
    ========================================================================== */
@@ -6154,3 +6156,111 @@ body.azur-theme-ember.theme-dark {
 .azur-family-legend-row { display: flex; align-items: center; gap: 8px; line-height: 1.5; }
 .azur-family-legend-icon { flex: 0 0 auto; overflow: visible; }
 .azur-family-legend-name { color: var(--az-ink); white-space: nowrap; }
+
+
+/* ==========================================================================
+   39  PHONES AND TABLETS, AND THE PLAIN MODE
+   Always applies (it sits after the look). Part one makes the plugin's own
+   views usable on a touch screen; part two lets them borrow the colours of
+   whatever theme the reader uses when the look is switched off.
+   ========================================================================== */
+
+/* the charts handle pinching themselves; everything else may still scroll */
+.azur-family-canvas,
+.azur-timeline-body { touch-action: pan-x pan-y; }
+
+.azur-family-zoom { min-width: 2.2em; padding-inline: .5em; }
+.azur-timeline-filterbtn { display: none; }
+
+/* a phone has no hover and no wheel: keep the toolbars on screen and in reach */
+body.is-phone .azur-family-toolbar,
+body.is-phone .azur-timeline-head,
+body.is-phone .azur-relations-toolbar { flex-wrap: wrap; row-gap: 6px; }
+body.is-phone .azur-family-hint,
+body.is-phone .azur-relations-hint { flex-basis: 100%; }
+body.is-phone .azur-timeline-filterbtn { display: inline-flex; }
+body.is-phone .azur-timeline-filters:not(.is-open) { display: none; }
+body.is-phone .azur-family-legend { right: 8px; top: 6px; max-width: calc(100% - 16px); }
+body.is-phone .azur-family-foot { max-height: 34vh; overflow-y: auto; }
+body.is-phone .azur-timeline-card { max-width: calc(100% - 16px); }
+
+/* the radio sits above Obsidian's bottom bar instead of under it */
+body.is-mobile .azur-radio {
+  bottom: calc(var(--mobile-navbar-height, 0px) + env(safe-area-inset-bottom, 0px) + 8px);
+  max-height: 70vh;
+}
+body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
+
+/* lighter effects: no full-screen blend layer while scrolling on a phone */
+:root body.is-mobile .workspace-leaf-content[data-type="markdown"] .view-content::before { display: none; }
+:root body.is-mobile { --az-img-filter: none; }
+
+/* finger-sized targets */
+@media (pointer: coarse) {
+  .azur-family-btn,
+  .azur-timeline-btn,
+  .azur-timeline-chip,
+  .azur-timeline-statuschip,
+  .azur-relations-btn,
+  .azur-locations-btn,
+  .azur-faction-chip,
+  .azur-preset-chip { min-block-size: 2.5rem; min-inline-size: 2.5rem; }
+  .azur-timeline-select,
+  .azur-timeline-year,
+  .azur-timeline-related,
+  .azur-timeline-search,
+  .azur-locations-search { min-block-size: 2.5rem; font-size: 16px; } /* 16px stops iOS zooming into the field */
+  .azur-hub-item,
+  .azur-locations-row,
+  .azur-locations-item { min-block-size: 2.75rem; }
+  .azur-timeline-item { min-block-size: 1.9rem; }
+}
+
+/* plain mode: the look is off, so the panels borrow the reader's own theme */
+:root.lorebook-plain body {
+  --az-paper: var(--background-primary);
+  --az-paper-2: var(--background-secondary);
+  --az-binding: var(--background-secondary-alt, var(--background-secondary));
+  --az-card: var(--background-secondary);
+  --az-card-2: var(--background-modifier-hover);
+  --az-line: var(--background-modifier-border);
+  --az-line-2: var(--background-modifier-border-hover, var(--background-modifier-border));
+  --az-hair: var(--background-modifier-border);
+  --az-ink: var(--text-normal);
+  --az-muted: var(--text-muted);
+  --az-faint: var(--text-faint);
+  --az-gold: var(--text-accent);
+  --az-gold-soft: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  --az-gilt: color-mix(in srgb, var(--text-accent) 55%, transparent);
+  --az-gilt-soft: color-mix(in srgb, var(--text-accent) 28%, transparent);
+  --az-rubric: var(--interactive-accent);
+  --az-rubric-line: 2px solid color-mix(in srgb, var(--interactive-accent) 70%, transparent);
+  --az-lapis: var(--color-blue, #4a6fa5);
+  --az-verdigris: var(--color-green, #4a8a5a);
+  --az-ochre: var(--color-orange, #c07a20);
+  --az-murex: var(--color-purple, #8a5aa8);
+  --az-madder: var(--color-red, #b04a5a);
+  --az-plate: var(--background-secondary-alt, var(--background-secondary));
+  --az-plate-ink: var(--text-normal);
+  --az-display: var(--font-interface);
+  --az-label: var(--font-interface);
+  --az-body: var(--font-text);
+  --az-ustav: var(--font-text);
+  --az-img-filter: none;
+  --az-shadow: var(--shadow-s);
+  --az-shadow-l: var(--shadow-l);
+}
+
+/* the note at the top of the settings page that recommends the look */
+.azur-look-banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-inline-start: 4px solid var(--interactive-accent);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.45;
+}
+.azur-look-banner strong { display: block; margin-bottom: 2px; color: var(--text-normal); font-size: var(--font-ui-medium); }
+.azur-look-banner.is-off { border-inline-start-color: var(--text-faint); }

@@ -442,6 +442,19 @@ function makeApp(files) {
     assert.strictEqual(R.radioParseApiReason({ error: "x" }), "");
   });
 
+  // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
+  check("styles.css: the look is gated so it can be switched off", () => {
+    const G = require("../scripts/gate-look.js");
+    assert.strictEqual(G.gateSelector(".foo .bar"), ":where(:root:not(.lorebook-plain)) .foo .bar");
+    assert.strictEqual(G.gateSelector("body.theme-dark"), ":where(:root:not(.lorebook-plain)) body.theme-dark");
+    assert.strictEqual(G.gateSelector(":root"), ":root:where(:not(.lorebook-plain))");
+    assert.strictEqual(G.gateSelector("html::before"), "html:where(:not(.lorebook-plain))::before");
+    const once = G.gateSelector(".foo");
+    assert.strictEqual(G.gateSelector(once), once, "idempotent");
+    const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
+    assert.strictEqual(G.transform(css), css, "styles.css is out of date: run node scripts/gate-look.js");
+  });
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);

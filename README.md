@@ -49,7 +49,9 @@ The `.obsidian` folder is hidden on some systems. Show hidden files in your file
 
 ## A note on the look
 
-The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In the settings, **Theme** offers the default Azur vellum plus six premade palettes: Birch bark, Lapis, Cloister, Madder rose, Ink and silver, and Ember. Your own colour choices still win over a preset. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
+The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In the settings, **Theme** offers the default Azur vellum plus six premade palettes: Birch bark, Lapis, Cloister, Madder rose, Ink and silver, and Ember. Your own colour choices still win over a preset.
+
+The look is optional but highly recommended: Lorebook is designed around it, and every view is drawn to match. If you prefer your own theme, turn off **Use the Lorebook look** in the settings (or run **Switch the Lorebook look on or off** from the Lorebook menu). Every feature keeps working; the panels then borrow your theme's colours and fonts. The plugin asks once before turning the look off, and a note at the top of the settings recommends keeping it on. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
 
 ## Fonts
 
@@ -160,7 +162,8 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 
 ## Compatibility
 
-- Obsidian 1.10.0 or later. The plugin is not marked desktop-only, but it has been used mainly on desktop. Check mobile before relying on it.
+- Obsidian 1.10.0 or later, on desktop, phone and tablet.
+- Mobile: the views have wrapping toolbars, finger-sized buttons, pinch to zoom in the family tree and the timeline, and a tap-to-preview, tap-again-to-open behaviour on the timeline. The timeline's filters fold behind a Filters button on a phone. The grain layer of the look is switched off on mobile to keep scrolling smooth. There is no status bar on mobile, so use the Lorebook button in a note's header, the ribbon, or the command palette. The radio uses the plain Spotify player on mobile (see Radio).
 - The card styling for Bases applies only in versions of Obsidian that have Bases.
 - The Style Settings plugin is optional. The look offers extra options when it is installed. One of them, "Blend pictures into the vellum", makes white picture backgrounds vanish, and dark pictures darken and warm. It is off by default.
 - Spotify cards need network access. See "Network use and writes" below.
@@ -194,6 +197,8 @@ Vault setup creates folders and bases that do not yet exist, and never overwrite
 ## Tests
 
 `test/smoke.js` loads the plugin against a small stand-in for the Obsidian API and checks that settings load, that the Record writer and cover sync work, that the editor's song and summary helpers work, and that the radio's song parser, shuffle and queue builder work. Run it with `node test/smoke.js`. It does not test anything that draws in the Obsidian window.
+
+The look in `styles.css` is wrapped so it can be switched off: every selector between the `[look-start]` and `[look-end]` comments carries a zero-specificity gate. After editing that part, run `node scripts/gate-look.js`; the smoke test fails when the file is out of date.
 
 ## Credits and license
 
