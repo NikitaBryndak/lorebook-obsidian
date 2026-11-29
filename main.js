@@ -2388,6 +2388,14 @@ function azurSpotify(plugin) {
       e.stopPropagation();
       if (saved) return;
 
+      // Play starts the radio with this song, so it looks and behaves like the
+      // radio everywhere. The small inline player below is only a fallback.
+      if (typeof plugin.radioPlaySong === "function") {
+        const activeNote = plugin.app.workspace.getActiveFile();
+        plugin.radioPlaySong({ kind, id }, activeNote ? activeNote.path : "");
+        return;
+      }
+
       // Only one player at a time.
       document.querySelectorAll(".azur-song.is-playing").forEach((other) => {
         if (other !== card && typeof other._azurClose === "function") other._azurClose(false);
@@ -4457,6 +4465,35 @@ function azurRadio(plugin) {
   }
   plugin.radioLogin = radioLogin;
 
+  // Plays one song now, from a song card in a note. The radio opens if it is
+  // closed. If the song is in the current queue the radio jumps to it, otherwise
+  // the song goes to the front of the queue and the rest follows.
+  async function playSong(song, sourcePath) {
+    if (!song || !song.id) return;
+    if (!state.open) await setOpen(true, false, false);
+    if (!state.queue.length) {
+      try {
+        state.queue = await buildQueueNow(null);
+      } catch (e) {
+        state.queue = [];
+      }
+    }
+    const q = state.queue.slice();
+    const i = q.findIndex((s) => radioSameSong(s, song));
+    if (i >= 0) {
+      state.queue = q;
+      state.pos = i;
+      state.current = q[i];
+    } else {
+      const item = { kind: song.kind, id: song.id, source: sourcePath || "", sourcePath: sourcePath || "" };
+      state.queue = [item].concat(q);
+      state.pos = 0;
+      state.current = item;
+    }
+    loadCurrent(true);
+  }
+  plugin.radioPlaySong = playSong;
+
   // ---------- Spotify app engine ----------
   // Controls the user's own Spotify app through the Spotify Web API. Obsidian has
   // no Widevine, so full tracks cannot play in the Preview engine; here the sound
@@ -5399,6 +5436,7 @@ function azurRadio(plugin) {
     state.queue = [];
     state.current = null;
     if (plugin.radioLogin === radioLogin) delete plugin.radioLogin;
+    if (plugin.radioPlaySong === playSong) delete plugin.radioPlaySong;
   });
 }
 
