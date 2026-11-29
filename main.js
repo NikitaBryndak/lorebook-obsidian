@@ -1997,7 +1997,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
   menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", worldGraph: true, worldGraphPos: {}, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
-  radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
+  radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
   entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: LOREBOOK_ATLAS_FOLDER, History: LOREBOOK_HISTORY_FOLDER },
   songCache: {},
@@ -5913,6 +5913,98 @@ function azurRadio(plugin) {
 
   // ---------- dock ----------
 
+  // The dock can be dragged by its header or mini strip, and the drop point
+  // is kept in plugin.settings.radioPos. Controls inside them never start a drag.
+  const DOCK_NO_DRAG = "button, select, a, input, [role='progressbar']";
+
+  function dockGripHit(target) {
+    if (!target || typeof target.closest !== "function") return false;
+    if (target.closest(DOCK_NO_DRAG)) return false;
+    return !!target.closest(".azur-radio-head, .azur-radio-mini");
+  }
+
+  function setDockXY(dock, x, y) {
+    dock.style.left = x + "px";
+    dock.style.top = y + "px";
+    dock.style.right = "auto";
+    dock.style.bottom = "auto";
+  }
+
+  // Keeps a left/top pair inside the window. A panel bigger than the window pins to 0.
+  function clampDockXY(dock, x, y) {
+    const maxX = Math.max(0, window.innerWidth - (dock.offsetWidth || 0));
+    const maxY = Math.max(0, window.innerHeight - (dock.offsetHeight || 0));
+    return {
+      x: Math.round(Math.min(Math.max(0, x), maxX)),
+      y: Math.round(Math.min(Math.max(0, y), maxY)),
+    };
+  }
+
+  function applyDockPos() {
+    const dock = state.dock;
+    const pos = plugin.settings.radioPos;
+    if (!dock || !pos || document.body.classList.contains("is-phone")) return;
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
+    const p = clampDockXY(dock, pos.x, pos.y);
+    setDockXY(dock, p.x, p.y);
+  }
+
+  function resetDockPos() {
+    const dock = state.dock;
+    if (dock) {
+      dock.style.left = "";
+      dock.style.top = "";
+      dock.style.right = "";
+      dock.style.bottom = "";
+    }
+    plugin.settings.radioPos = null;
+    saveSoon();
+  }
+
+  function makeDockDraggable(dock) {
+    dock.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || document.body.classList.contains("is-phone")) return;
+      if (!dockGripHit(ev.target)) return;
+      const rect = dock.getBoundingClientRect();
+      const offX = ev.clientX - rect.left;
+      const offY = ev.clientY - rect.top;
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      const onMove = (e) => {
+        if (!dragging) {
+          if (Math.hypot(e.clientX - startX, e.clientY - startY) <= 4) return;
+          dragging = true;
+          dock.classList.add("is-dragging");
+        }
+        const p = clampDockXY(dock, e.clientX - offX, e.clientY - offY);
+        lastX = p.x;
+        lastY = p.y;
+        setDockXY(dock, p.x, p.y);
+      };
+      const onEnd = () => {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onEnd);
+        document.removeEventListener("pointercancel", onEnd);
+        if (!dragging) return;
+        dock.classList.remove("is-dragging");
+        plugin.settings.radioPos = { x: lastX, y: lastY };
+        saveSoon();
+      };
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onEnd);
+      document.addEventListener("pointercancel", onEnd);
+    });
+
+    dock.addEventListener("dblclick", (ev) => {
+      if (document.body.classList.contains("is-phone")) return;
+      if (dockGripHit(ev.target)) resetDockPos();
+    });
+  }
+
   function buildDock() {
     if (state.dock) return;
     const els = {};
@@ -6042,8 +6134,11 @@ function azurRadio(plugin) {
       dock.dataset.state = "full";
     }
 
+    makeDockDraggable(dock);
     document.body.appendChild(dock);
     state.dock = dock;
+    applyDockPos();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => applyDockPos());
     applyViewMode();
   }
 
@@ -6066,6 +6161,7 @@ function azurRadio(plugin) {
     plugin.settings.radioMini = state.mini;
     saveSoon();
     applyViewMode();
+    applyDockPos();   // the panel changes size: keep a dragged one inside the window
   }
 
   // The engine view is hidden unless logging in or "Show player" is on.
@@ -6335,6 +6431,7 @@ function azurRadio(plugin) {
   plugin.registerEvent(app.vault.on("modify", safe((f) => onVaultChange(f), "modify handler failed")));
   plugin.registerEvent(app.vault.on("delete", safe((f) => onVaultChange(f), "delete handler failed")));
   plugin.registerEvent(app.vault.on("rename", safe((f, oldPath) => onVaultChange(f, oldPath), "rename handler failed")));
+  plugin.registerDomEvent(window, "resize", () => { if (state.dock && plugin.settings.radioPos) applyDockPos(); });
 
   async function ensureOpen() {
     if (!state.open) await setOpen(true, false, true);

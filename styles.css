@@ -3991,6 +3991,21 @@ settings:
   border-radius: 0;
 }
 
+.azur-radio-head,
+.azur-radio-mini {
+  cursor: grab;
+  touch-action: none;
+}
+
+.azur-radio.is-dragging {
+  user-select: none;
+}
+
+.azur-radio.is-dragging .azur-radio-head,
+.azur-radio.is-dragging .azur-radio-mini {
+  cursor: grabbing;
+}
+
 .azur-radio *,
 .azur-radio *::before,
 .azur-radio *::after {

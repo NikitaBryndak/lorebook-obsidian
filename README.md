@@ -149,7 +149,7 @@ The command palette lists the menu, New entry, Edit this entry, Toggle radio and
 
 ## Radio
 
-An optional docked player that plays the Spotify songs listed in the "Theme song" sections of your notes. It is off by default. Turn on "Open the radio at start" in the settings, or open it from the Radio item in the status bar or from the command palette.
+An optional docked player that plays the Spotify songs listed in the "Theme song" sections of your notes. Drag it by its header (or the mini strip) to put it anywhere; it remembers the place, and double-clicking the header sends it back to its corner. Dragging is off on a phone. It is off by default. Turn on "Open the radio at start" in the settings, or open it from the Radio item in the status bar or from the command palette.
 
 - Stations: This note (the songs of the open note), All songs (every song in the vault), or a Category (the songs of notes with that `category` property). Notes in your excluded folders are left out.
 - Shuffle and loop: the queue is shuffled by default and starts again when it ends. Turn shuffle off to play in note order.
