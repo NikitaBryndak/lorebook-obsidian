@@ -2720,7 +2720,7 @@ settings:
 }
 
 /* inline code on a card: a quiet inked mark, not a dark block */
-:where(:root:not(.lorebook-plain)) .canvas-node-content code:not(pre code) {
+:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered :not(pre) > code {
   background: color-mix(in srgb, currentColor 10%, transparent);
   color: inherit;
   padding: 0 .3em;

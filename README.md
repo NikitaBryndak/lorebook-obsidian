@@ -77,7 +77,7 @@ The form is laid out in the order you work: type and category as buttons (it sta
 
 The `examples/` folder holds three small notes you can copy into a vault to see the result: a character, a faction and a location. They link to each other by file name, so copy all three together. When you copy an entry for real use, rename the file to the entry's name, because the Record uses the file name in its sentences.
 
-To try the new views, copy [the Lorebook showcase](examples/Lorebook%20showcase) into your vault's `00 - Theme demo` folder and open its landing note. Story Threads, Living Atlas and the audit use the demo rather than canon when opened from a demo note.
+To try the new views, copy [the Lorebook showcase](examples/Lorebook%20showcase) into your vault's `00 - Theme demo` folder and open its landing note. Story Threads, Living Atlas and the audit use the demo rather than canon when opened from a demo note. The showcase also holds `Brinescript - Casebook.canvas`, a demo investigation board: open it in the same folder to see the clue, exhibit and wanted-notice cards, the stamps, the colours and the threads.
 
 ## Settings
 

@@ -508,6 +508,23 @@ function makeApp(files) {
     JSON.stringify(board);
   });
 
+  // The shipped demo canvas must be valid: unique ids, edges that join real cards, and every card kind in use.
+  check("examples: the casebook canvas is valid and shows every card kind", () => {
+    const dir = path.join(__dirname, "..", "examples", "Lorebook showcase");
+    const file = fs.readdirSync(dir).find((f) => /\.canvas$/.test(f));
+    assert.ok(file, "a .canvas in the showcase");
+    const board = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+    const ids = board.nodes.concat(board.edges).map((x) => x.id);
+    assert.strictEqual(new Set(ids).size, ids.length, "unique ids");
+    const nodeIds = new Set(board.nodes.map((n) => n.id));
+    assert.ok(board.edges.every((e) => nodeIds.has(e.fromNode) && nodeIds.has(e.toNode)), "edges join real cards");
+    const text = board.nodes.map((n) => n.text || "").join("\n");
+    for (const k of ["[!clue]", "[!evidence]", "[!suspect]", "#confirmed", "#unverified", "#rumour"]) assert.ok(text.includes(k), k + " is shown");
+    assert.ok(board.nodes.some((n) => n.type === "group") && board.nodes.some((n) => n.type === "file") && board.nodes.some((n) => /^[1-6]$/.test(n.color || "")), "groups, file cards and colours");
+    const notes = fs.readdirSync(dir);
+    for (const n of board.nodes.filter((x) => x.type === "file")) assert.ok(notes.includes(n.file.split("/").pop()), n.file + " exists in the showcase");
+  });
+
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");

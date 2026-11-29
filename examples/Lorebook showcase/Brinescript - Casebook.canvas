@@ -1,0 +1,294 @@
+{
+	"nodes": [
+		{
+			"type": "text",
+			"text": "# The Ternwash casebook\nWho opened both gates? A board in the Lorebook look. Drag the cards, colour them, stamp them, draw threads between them.",
+			"x": -640,
+			"y": -500,
+			"width": 560,
+			"height": 150,
+			"id": "b00000b71e5c0001"
+		},
+		{
+			"type": "text",
+			"text": "> [!clue] How to write a card\n> Begin a card with `> [!clue]`, `> [!evidence]` or `> [!suspect]` to change the paper. A tag stamps it: `#confirmed`, `#unverified`, `#redacted`, `#rumour`. Colour a card or a group from its menu.",
+			"x": -40,
+			"y": -520,
+			"width": 400,
+			"height": 240,
+			"id": "b00000b71e5c0002"
+		},
+		{
+			"type": "group",
+			"label": "The record",
+			"x": -640,
+			"y": -220,
+			"width": 1000,
+			"height": 520,
+			"id": "b00000b71e5c0003",
+			"color": "4"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Breach at Ternlock.md",
+			"x": -610,
+			"y": -150,
+			"width": 300,
+			"height": 220,
+			"id": "b00000b71e5c0004"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - The Night Survey.md",
+			"x": -290,
+			"y": -150,
+			"width": 300,
+			"height": 220,
+			"id": "b00000b71e5c0005"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - The Two-Key Accord.md",
+			"x": 30,
+			"y": -150,
+			"width": 300,
+			"height": 220,
+			"id": "b00000b71e5c0006"
+		},
+		{
+			"type": "group",
+			"label": "The cast and the place",
+			"x": 420,
+			"y": -220,
+			"width": 700,
+			"height": 550,
+			"id": "b00000b71e5c0009",
+			"color": "6"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Ione Tessermere.md",
+			"x": 450,
+			"y": -150,
+			"width": 300,
+			"height": 200,
+			"id": "b00000b71e5c000a"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Wickglass Wardens.md",
+			"x": 780,
+			"y": -150,
+			"width": 310,
+			"height": 200,
+			"id": "b00000b71e5c000b"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Ternlock Weir.md",
+			"x": 450,
+			"y": 110,
+			"width": 300,
+			"height": 200,
+			"id": "b00000b71e5c000c"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Ternwash Reach.md",
+			"x": 780,
+			"y": 110,
+			"width": 310,
+			"height": 200,
+			"id": "b00000b71e5c000d"
+		},
+		{
+			"type": "text",
+			"text": "> [!clue] Gate chains\n> Both gate chains were drawn before the tide turned. Ione found them herself.\n\n#confirmed",
+			"x": -640,
+			"y": 380,
+			"width": 300,
+			"height": 170,
+			"id": "b00000b71e5c0010"
+		},
+		{
+			"type": "text",
+			"text": "> [!evidence] The watch register\n> Calls the breach a storm loss. Written the same week by the same hand that logged the gates.\n\n#unverified",
+			"x": -300,
+			"y": 380,
+			"width": 320,
+			"height": 190,
+			"id": "b00000b71e5c0011"
+		},
+		{
+			"type": "text",
+			"text": "> [!suspect] Wanted for questions\n> Whoever held both gate keys at once. The record gives no name.\n\n#unverified",
+			"x": 60,
+			"y": 380,
+			"width": 300,
+			"height": 230,
+			"id": "b00000b71e5c0012"
+		},
+		{
+			"type": "text",
+			"text": "> [!evidence] The copyist's account\n> Says Ione cut the reopening cord. The date on the copy makes that impossible.\n\n#rumour",
+			"x": 420,
+			"y": 380,
+			"width": 330,
+			"height": 190,
+			"id": "b00000b71e5c0013"
+		},
+		{
+			"type": "file",
+			"file": "00 - Theme demo/Lorebook showcase/Brinescript - Ternwash Plate.svg",
+			"x": 790,
+			"y": 380,
+			"width": 300,
+			"height": 300,
+			"id": "b00000b71e5c0018"
+		},
+		{
+			"type": "text",
+			"text": "**Red: danger**",
+			"x": -640,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001a",
+			"color": "1"
+		},
+		{
+			"type": "text",
+			"text": "**Orange: disputed**",
+			"x": -450,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001b",
+			"color": "2"
+		},
+		{
+			"type": "text",
+			"text": "**Yellow: confirmed**",
+			"x": -260,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001c",
+			"color": "3"
+		},
+		{
+			"type": "text",
+			"text": "**Green: the record**",
+			"x": -70,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001d",
+			"color": "4"
+		},
+		{
+			"type": "text",
+			"text": "**Cyan: unclear**",
+			"x": 120,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001e",
+			"color": "5"
+		},
+		{
+			"type": "text",
+			"text": "**Purple: people**",
+			"x": 310,
+			"y": 640,
+			"width": 170,
+			"height": 90,
+			"id": "b00000b71e5c001f",
+			"color": "6"
+		}
+	],
+	"edges": [
+		{
+			"id": "b00000b71e5c0007",
+			"fromNode": "b00000b71e5c0004",
+			"fromSide": "right",
+			"toNode": "b00000b71e5c0005",
+			"toSide": "left",
+			"label": "led to",
+			"color": "4"
+		},
+		{
+			"id": "b00000b71e5c0008",
+			"fromNode": "b00000b71e5c0005",
+			"fromSide": "right",
+			"toNode": "b00000b71e5c0006",
+			"toSide": "left",
+			"label": "led to",
+			"color": "4"
+		},
+		{
+			"id": "b00000b71e5c000e",
+			"fromNode": "b00000b71e5c000a",
+			"fromSide": "right",
+			"toNode": "b00000b71e5c000b",
+			"toSide": "left",
+			"label": "member",
+			"color": "6"
+		},
+		{
+			"id": "b00000b71e5c000f",
+			"fromNode": "b00000b71e5c000a",
+			"fromSide": "bottom",
+			"toNode": "b00000b71e5c000c",
+			"toSide": "top",
+			"label": "worked at",
+			"color": "6"
+		},
+		{
+			"id": "b00000b71e5c0014",
+			"fromNode": "b00000b71e5c0010",
+			"fromSide": "top",
+			"toNode": "b00000b71e5c0004",
+			"toSide": "bottom",
+			"label": "points to",
+			"color": "3"
+		},
+		{
+			"id": "b00000b71e5c0015",
+			"fromNode": "b00000b71e5c0011",
+			"fromSide": "top",
+			"toNode": "b00000b71e5c0005",
+			"toSide": "bottom",
+			"label": "disputed by",
+			"color": "2"
+		},
+		{
+			"id": "b00000b71e5c0016",
+			"fromNode": "b00000b71e5c0012",
+			"fromSide": "top",
+			"toNode": "b00000b71e5c0006",
+			"toSide": "bottom",
+			"label": "explains",
+			"color": "1"
+		},
+		{
+			"id": "b00000b71e5c0017",
+			"fromNode": "b00000b71e5c0013",
+			"fromSide": "top",
+			"toNode": "b00000b71e5c000a",
+			"toSide": "bottom",
+			"label": "claims",
+			"color": "5"
+		},
+		{
+			"id": "b00000b71e5c0019",
+			"fromNode": "b00000b71e5c0013",
+			"fromSide": "right",
+			"toNode": "b00000b71e5c0018",
+			"toSide": "left",
+			"label": "see the plate",
+			"color": "5",
+			"toEnd": "none"
+		}
+	]
+}
