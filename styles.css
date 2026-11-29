@@ -6781,3 +6781,37 @@ body.is-phone .azur-wg-search { max-width: none; flex-basis: 100%; }
 body.is-phone .azur-wg-card { display: none !important; }  /* no hover on a phone; tap opens the note */
 @media (pointer: coarse) { .azur-wg-btn, .azur-wg-chip { min-block-size: 2.5rem; } }
 @media (prefers-reduced-motion: reduce) { .azur-wg-thread { transition: none; } }
+
+
+/* ==========================================================================
+   42  HINDSIGHT MEMORY (optional)
+   ========================================================================== */
+.azur-hs { min-width: 0; }
+.modal:has(.azur-hs) { width: min(640px, 94vw); max-width: 94vw; }
+.azur-hs > h2 { font-family: var(--az-display); color: var(--az-rubric); margin-top: 0; }
+.azur-hs > h3 { font-family: var(--az-display); color: var(--az-rubric); font-size: 1.05em; margin: 16px 0 4px; }
+.azur-hs-note { color: var(--az-muted); font-size: .9em; margin: 0 0 10px; line-height: 1.4; }
+.azur-hs-input { width: 100%; box-sizing: border-box; margin-bottom: 8px; border-radius: 0; background: var(--az-paper); border: 1px solid var(--az-line); color: var(--az-ink); font-family: var(--az-body); resize: vertical; }
+.azur-hs-answer { margin-top: 12px; }
+.azur-hs-wait { color: var(--az-muted); font-style: italic; }
+.azur-hs-text { white-space: pre-wrap; line-height: 1.5; padding: 10px 14px; background: var(--az-card); border: 1px solid var(--az-hair); border-inline-start: 3px solid var(--az-rubric); }
+.azur-hs-error { color: var(--az-rubric); }
+.azur-hs-heading { font-family: var(--az-label); font-size: .78em; letter-spacing: .12em; text-transform: uppercase; color: var(--az-faint); margin: 12px 0 4px; }
+.azur-hs-sources { margin: 0; padding-left: 1.2em; }
+.azur-hs-snippet { color: var(--az-muted); font-size: .85em; line-height: 1.35; }
+.azur-hs-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--az-hair); }
+.azur-hs-mark { flex: 0 0 1.4em; text-align: center; font-family: var(--az-display); color: var(--az-verdigris); }
+.azur-hs-row.is-consider .azur-hs-mark { color: var(--az-gold); }
+.azur-hs-row.is-warn .azur-hs-mark { color: var(--az-rubric); font-weight: bold; }
+.azur-hs-rowbody { flex: 1 1 auto; min-width: 0; }
+.azur-hs-rowlabel { font-family: var(--az-display); }
+.azur-hs-rowvalue { font-size: .88em; color: var(--az-ink); }
+.azur-hs-rowwhy { font-size: .82em; color: var(--az-muted); line-height: 1.35; }
+.azur-hs-row button { flex: 0 0 auto; }
+.azur-hs-mission { white-space: pre-wrap; padding: 10px 12px; background: var(--az-card); border: 1px solid var(--az-hair); font-family: var(--az-body); font-size: .88em; line-height: 1.45; margin: 4px 0 8px; }
+.azur-hs-guide { margin: 4px 0 0; padding-left: 1.2em; line-height: 1.45; }
+.azur-hs-guide li { margin-bottom: 4px; }
+.azur-hs-intro { color: var(--az-muted); font-size: .9em; line-height: 1.4; margin: 0 0 8px; }
+.azur-hs-status { padding: 8px 12px; margin: 0 0 8px; background: var(--az-card); border: 1px solid var(--az-hair); border-inline-start: 3px solid var(--az-gold); font-size: .88em; line-height: 1.5; }
+.azur-hs-guidebox { margin: 10px 0; }
+.azur-hs-guidebox summary { cursor: pointer; font-family: var(--az-display); color: var(--az-rubric); }

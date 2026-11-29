@@ -167,6 +167,22 @@ Limits:
 - Closing the dock stops playback. Use the mini strip to keep music going while the dock is out of the way.
 - The radio only reads your notes. It never writes to them.
 
+## Hindsight memory (optional)
+
+Lorebook can work with the [Hindsight](https://hindsight.vectorize.io) plugin, which syncs your notes into a memory bank you can question. The connection is **off by default** and every part is a separate choice in the settings, under **Hindsight memory (optional)**.
+
+What it adds once you switch it on:
+
+- **Status.** The bank, how many notes are synced, and how many entries have changed since their last sync.
+- **Check my Hindsight setup.** A list of what the Hindsight plugin should be set to for a fictional world, with the reason for each and an **Apply** button that changes only that one setting: exclude Lorebook's excluded folders, observation consolidation set to shared, document ids prefixed with the vault name, conversations not remembered, sync on edit off, facts dated by last edit, a moderate chat depth, and a bank chosen. It also gives a short **bank mission** to copy, which tells the bank the notes are fiction and that sync times are not lore, and a list of good practice.
+- **Sync this entry** and **Sync changed entries**, under Memory in the Lorebook menu. Changed means edited since the Hindsight plugin last synced it.
+- **Sync entries after you stop editing**, with a wait of 15 seconds to 5 minutes. Use it instead of Sync on edit in the Hindsight plugin, so half-written notes are not sent.
+- **Ask Hindsight**, a question about the open entry, answered from the bank, with links to the notes the answer came from. You can choose the depth.
+- **A `memory` property** on an entry: `canon` (the default), `draft`, `rumour` or `skip`. The entry form offers it while this connection is on. `skip` entries, and optionally drafts and rumours, are left out of Lorebook's syncs.
+- **A startup notice** when entries are out of sync, if you want one.
+
+Lorebook sends nothing to a server itself: every request goes through the Hindsight plugin to the server you set up there. It changes the Hindsight plugin's settings only when you press Apply. Good practice, in short: one bank per world; a mission that says the notes are fiction; scratch and demo folders excluded; sync on purpose; mark what is not canon; write relations as properties; no stored conversations; let the server consolidate after a big sync.
+
 ## Vault setup
 
 To start a vault with the standard layout, open Settings, Lorebook, Vault setup and press "Create" under "Create folders and default bases". You can also run the command "Create folders and default bases" from the command palette.
@@ -198,7 +214,7 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 
 ## Network use and writes
 
-Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
+Network use. Lorebook itself makes network requests only for the Spotify song cards and the radio. If you switch on Hindsight memory, questions and syncs go through the Hindsight plugin to the server configured there; Lorebook does not contact it directly. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
 
 Writes. Lorebook writes to existing entries only in these ways:
 
