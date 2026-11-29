@@ -59,7 +59,8 @@ const RELATION_PHRASES = {
   complicated: "has a complicated bond with",
   parents: "has as parents",
   children: "has as children",
-  spouses: "is partnered with",
+  spouses: "is married to",
+  partners: "is partnered with",
 };
 
 // Short on purpose: it is the callout title, shown in a narrow column. The block is rebuilt from properties, so edit those, not this.
@@ -579,7 +580,8 @@ function azurTies(plugin) {
     complicated: "Complicated with",
     parents: "Parent of",
     children: "Child of",
-    spouses: "Partner of",
+    spouses: "Married to",
+    partners: "Partner of",
   };
 
   // Set by the toggle command. Default: shown.
@@ -2052,7 +2054,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false,
+  relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur",
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2092,10 +2094,23 @@ function azurIsHex(value) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
+const AZUR_PRESETS = {
+  azur: { name: "Azur vellum (default)", desc: "Cream vellum and blood red. The original look.", paperLight: "#eedfb4", paperDark: "#16110c", accentLight: "#a02616", accentDark: "#e0654a" },
+  birch: { name: "Birch bark", desc: "Cool grey paper, teal ink. Calm and modern.", paperLight: "#e8e5dc", paperDark: "#15181a", accentLight: "#1f5f66", accentDark: "#6fc0c8" },
+  lapis: { name: "Lapis", desc: "Pale blue paper with lapis lazuli and gold.", paperLight: "#e1e6ee", paperDark: "#0f1521", accentLight: "#274b87", accentDark: "#8fb0ec" },
+  cloister: { name: "Cloister", desc: "Sage paper, verdigris green.", paperLight: "#dde5d0", paperDark: "#0f1612", accentLight: "#2f5f3f", accentDark: "#7dc29a" },
+  madder: { name: "Madder rose", desc: "Blush paper, madder red.", paperLight: "#efdcd2", paperDark: "#1a1013", accentLight: "#8f3247", accentDark: "#e8909f" },
+  ink: { name: "Ink and silver", desc: "Neutral paper and near-black ink. No colour at all.", paperLight: "#e7e5e0", paperDark: "#121214", accentLight: "#2b2b30", accentDark: "#d0d0d6" },
+  ember: { name: "Ember", desc: "Warm charcoal in the dark, burnt orange accent.", paperLight: "#ead9c2", paperDark: "#1a1410", accentLight: "#b4561a", accentDark: "#f0904a" },
+};
+
 function azurColours(plugin) {
   const apply = () => {
     const body = document.body;
     const settings = plugin.settings || {};
+    // A preset theme is a body class; the default look has none.
+    const chosen = typeof settings.themePreset === "string" && settings.themePreset !== "azur" && AZUR_PRESETS[settings.themePreset] ? settings.themePreset : "";
+    for (const id of Object.keys(AZUR_PRESETS)) body.classList.toggle("azur-theme-" + id, id === chosen);
     for (const { key, cls, prop } of AZUR_COLOUR_KEYS) {
       const value = settings[key];
       if (azurIsHex(value)) {
@@ -2116,6 +2131,7 @@ function azurColours(plugin) {
       document.body.classList.remove(cls);
       document.body.style.removeProperty(prop);
     }
+    for (const id of Object.keys(AZUR_PRESETS)) document.body.classList.remove("azur-theme-" + id);
   });
 }
 
@@ -2157,12 +2173,47 @@ function azurMakeSettingTab(plugin) {
       const containerEl = this.containerEl;
       containerEl.empty();
 
+      // Theme presets
+      new obsidian.Setting(containerEl).setName("Theme").setHeading();
+      const presetNow = AZUR_PRESETS[plugin.settings.themePreset] ? plugin.settings.themePreset : "azur";
+      const themeSetting = new obsidian.Setting(containerEl)
+        .setName("Look")
+        .setDesc(AZUR_PRESETS[presetNow].desc)
+        .addDropdown((dd) => {
+          for (const id of Object.keys(AZUR_PRESETS)) dd.addOption(id, AZUR_PRESETS[id].name);
+          dd.setValue(presetNow).onChange(async (value) => {
+            plugin.settings.themePreset = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+            this.display();
+          });
+        });
+      // a row of swatches: paper and accent, light mode then dark mode
+      const swatches = themeSetting.descEl.createDiv({ cls: "azur-preset-swatches" });
+      for (const id of Object.keys(AZUR_PRESETS)) {
+        const p = AZUR_PRESETS[id];
+        const chip = swatches.createEl("button", { cls: "azur-preset-chip" + (id === presetNow ? " is-on" : "") });
+        chip.setAttribute("aria-label", p.name);
+        chip.setAttribute("title", p.name);
+        chip.type = "button";
+        for (const c of [p.paperLight, p.accentLight, p.paperDark, p.accentDark]) {
+          chip.createSpan({ cls: "azur-preset-swatch" }).style.background = c;
+        }
+        chip.addEventListener("click", async () => {
+          plugin.settings.themePreset = id;
+          await plugin.saveSettings();
+          plugin.applyColours();
+          this.display();
+        });
+      }
+
       // Colours
       new obsidian.Setting(containerEl).setName("Colours").setHeading();
 
       for (const row of COLOUR_ROWS) {
         const saved = plugin.settings[row.key];
-        const current = azurIsHex(saved) ? saved : AZUR_THEME_COLOURS[row.key];
+        const preset = AZUR_PRESETS[presetNow];
+        const current = azurIsHex(saved) ? saved : (preset && preset[row.key]) || AZUR_THEME_COLOURS[row.key];
 
         new obsidian.Setting(containerEl)
           .setName(row.name)
@@ -2720,7 +2771,8 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
           { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple." },
           { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple." },
-          { key: "spouses", label: "Spouses and partners", kind: "links", hint: "Used by the family tree. Shown purple." },
+          { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Add a date after a name, for example: [[Name]] m. 0192. Used by the family tree. Shown purple." },
+          { key: "partners", label: "Partners", kind: "links", hint: "Unmarried partners, in order. Used by the family tree. Shown purple." },
           { key: "allies", label: "Allies", kind: "links", hint: "Allies. Shown green." },
           { key: "friends", label: "Friends", kind: "links", hint: "Friends. Shown green." },
           { key: "respect", label: "Respect", kind: "links", hint: "Admired or followed. Shown gold." },
@@ -3237,7 +3289,7 @@ function azurNewEntry(plugin) {
     // Category fields come first, then the common fields.
     for (const f of [...own, ...common]) lines.push(...fieldLines(f, values[f.key]));
     const now = timestamp();
-    lines.push(cover ? `cover_image: ${yamlScalar(cover)}` : 'cover_image: ""', `complete: ${complete ? "true" : "false"}`, `created: ${now}`, `updated: ${now}`, "---");
+    lines.push(cover ? `cover_image: ${yamlScalar(cover)}` : 'cover_image: ""', ...(cover && entry.focus ? [`cover_focus: ${JSON.stringify(entry.focus)}`] : []), `complete: ${complete ? "true" : "false"}`, `created: ${now}`, `updated: ${now}`, "---");
     lines.push("", `# ${name}`);
     if (cover) lines.push(`![[${cover}|${COVER_WIDTH}]]`);
     const arg = String(argument || "").trim();
@@ -3496,6 +3548,7 @@ function azurNewEntry(plugin) {
       this.name = "";
       this.argument = "";
       this.cover = "";
+      this.focus = "";
       this.songs = "";
       this.complete = false;
       this.values = Object.create(null);
@@ -3507,10 +3560,11 @@ function azurNewEntry(plugin) {
         this.name = init.name || "";
         this.argument = init.argument || "";
         this.cover = init.cover || "";
+        this.focus = init.focus || "";
         this.songs = init.songs || "";
         this.complete = !!init.complete;
         this.initial = { frontmatter: init.frontmatter, argument: this.argument,
-          cover: this.cover, songs: this.songs, complete: this.complete, category: this.category };
+          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
       }
     }
 
@@ -3595,7 +3649,10 @@ function azurNewEntry(plugin) {
         .setName("Cover picture (optional)")
         .setDesc("Shown under the title. Leave it empty for a note without a picture.");
       const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
-      const showCover = () => { chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen"); };
+      const showCover = () => {
+        chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
+        if (typeof this.refreshFocus === "function") this.refreshFocus();
+      };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
         new AzurImagePicker(this.app, (file) => {
@@ -3605,6 +3662,56 @@ function azurNewEntry(plugin) {
       }));
       pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
       pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.cover = ""; showCover(); }));
+
+      // Face position: click on the face so small square crops (family tree, relations
+      // wheel) centre on it. Left empty, the plugin finds the face by itself.
+      const focusSetting = new obsidian.Setting(contentEl)
+        .setName("Face position (optional)")
+        .setDesc("Click on the face in the picture. Left empty, it is found automatically.");
+      const picker = contentEl.createDiv({ cls: "azur-focus-picker" });
+      const pickImg = picker.createEl("img", { cls: "azur-focus-img" });
+      const pickDot = picker.createDiv({ cls: "azur-focus-dot" });
+      const pickCrop = picker.createDiv({ cls: "azur-focus-crop" });
+      const cropImg = pickCrop.createEl("img");
+      const pf = () => plugin.azurFocus;
+      const place = () => {
+        const f = pf() && pf().parse(this.focus);
+        pickDot.style.display = f ? "block" : "none";
+        if (f) { pickDot.style.left = f.x + "%"; pickDot.style.top = f.y + "%"; }
+        // a live preview of the 72px crop with the chosen point
+        const nw = pickImg.naturalWidth, nh = pickImg.naturalHeight;
+        if (nw && nh && pf()) {
+          const c = pf().crop(nw, nh, 72, 72, f || { x: 50, y: 50 });
+          cropImg.style.cssText = `position:absolute;left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px`;
+          cropImg.src = pickImg.src;
+        }
+      };
+      pickImg.addEventListener("load", place);
+      pickImg.addEventListener("click", (ev) => {
+        if (!pf()) return;
+        const r = pickImg.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        this.focus = pf().format({ x: ((ev.clientX - r.left) / r.width) * 100, y: ((ev.clientY - r.top) / r.height) * 100 });
+        place();
+      });
+      this.refreshFocus = () => {
+        const file = pf() && this.cover ? pf().imageFileFor({ cover_image: this.cover }, "") : null;
+        if (this._focusFor !== undefined && this._focusFor !== this.cover) this.focus = "";
+        this._focusFor = this.cover;
+        picker.style.display = file ? "flex" : "none";
+        if (file) {
+          const src = this.app.vault.getResourcePath(file);
+          if (pickImg.getAttribute("src") !== src) pickImg.setAttribute("src", src);
+          place();
+        }
+      };
+      focusSetting.addButton((b) => b.setButtonText("Find face").onClick(async () => {
+        const file = pf() && this.cover ? pf().imageFileFor({ cover_image: this.cover }, "") : null;
+        if (!file) { new obsidian.Notice("Choose a picture first."); return; }
+        try { this.focus = pf().format(await pf().detect(file)); place(); } catch (e) { new obsidian.Notice("Could not find a face in that picture."); }
+      }));
+      focusSetting.addButton((b) => b.setButtonText("Reset").onClick(() => { this.focus = ""; place(); }));
+      this.refreshFocus();
 
       // Optional one or two sentence summary, written as a callout.
       new obsidian.Setting(contentEl)
@@ -3837,9 +3944,12 @@ function azurNewEntry(plugin) {
       }
       if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category, true)}`];
       if (this.cover !== init.cover) edits.cover_image = [this.cover ? `cover_image: ${yamlScalar(this.cover)}` : 'cover_image: ""'];
+      if (this.focus !== init.focus || (this.cover !== init.cover && init.focus)) {
+        edits.cover_focus = this.cover && this.focus ? [`cover_focus: ${JSON.stringify(this.focus)}`] : null;
+      }
       if (this.complete !== init.complete) edits.complete = [`complete: ${this.complete ? "true" : "false"}`];
       const bodyChanged = this.argument.trim() !== init.argument.trim() ||
-        this.songs.trim() !== init.songs.trim() || this.cover !== init.cover;
+        this.songs.trim() !== init.songs.trim() || this.cover !== init.cover || this.focus !== init.focus;
       if (!Object.keys(edits).length && !bodyChanged) {
         this.close();
         new obsidian.Notice("Nothing to change");
@@ -3899,6 +4009,7 @@ function azurNewEntry(plugin) {
         values: this.values,
         argument: this.argument,
         cover: this.cover,
+        focus: this.focus,
         songs: this.songs,
         complete: this.complete,
         body: this.body,
@@ -3939,6 +4050,7 @@ function azurNewEntry(plugin) {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
+      focus: fm.cover_focus ? String(fm.cover_focus) : "",
       songs: readSongs(text).join("\n"),
       complete: fm.complete === true || String(fm.complete).toLowerCase() === "true",
     }).open();
@@ -6180,7 +6292,7 @@ const KIND_MAP = {
   allies: "friends", friends: "friends",
   rivals: "enemies", enemies: "enemies",
   deep_hatred: "deep_hatred",
-  family: "family", parents: "family", children: "family", spouses: "family",
+  family: "family", parents: "family", children: "family", spouses: "family", partners: "family",
   mentors: "respect", subordinates: "respect", respect: "respect",
   parent_factions: "respect", members: "respect",
   afraid_of: "afraid_of",
@@ -6191,7 +6303,7 @@ const KIND_MAP = {
 const INVERSE_KIND = {
   mentors: "respect", subordinates: "respect", respect: "respect",
   creators: "complicated", complicated: "complicated",
-  parents: "family", children: "family", spouses: "family",
+  parents: "family", children: "family", spouses: "family", partners: "family",
 };
 // Tooltip phrases: "<source> <phrase> <target>".
 const PHRASE = {
@@ -6563,14 +6675,43 @@ function makeViewClass() {
       } catch (err) { logErr("portrait failed", err); return null; }
     }
 
-    medallion(parent, cx, cy, size, name, url, cls) {
+    // Ask once for the face position of this entry's picture; draw again when it is known.
+    wantFocus(entry) {
+      const pf = this.plugin && this.plugin.azurFocus;
+      if (!pf || !entry) return;
+      if (!this._focusAsked) this._focusAsked = new Set();
+      if (this._focusAsked.has(entry.path)) return;
+      this._focusAsked.add(entry.path);
+      pf.ensure(entry.fm, entry.path).then(() => {
+        clearTimeout(this._focusTimer);
+        this._focusTimer = setTimeout(() => {
+          if (this.containerEl && this.containerEl.isConnected) this.render();
+        }, 200);
+      }).catch(() => {});
+    }
+
+    medallion(parent, cx, cy, size, name, url, cls, entry) {
       const g = svgEl("g", { class: cls, transform: `translate(${cx} ${cy})` }, parent);
       const h = size / 2;
       svgEl("rect", { class: "azur-relations-frame-outer", x: -h - 5, y: -h - 5, width: size + 10, height: size + 10 }, g);
       svgEl("rect", { class: "azur-relations-frame-inner", x: -h - 2, y: -h - 2, width: size + 4, height: size + 4 }, g);
       if (url) {
         const s = svgEl("svg", { x: -h, y: -h, width: size, height: size }, g);
-        svgEl("image", { href: url, width: size, height: size, preserveAspectRatio: "xMidYMid slice" }, s);
+        // Crop on the face: a manual cover_focus, a detected face, or a default
+        // that keeps the top of tall pictures.
+        let img = { href: url, width: size, height: size, preserveAspectRatio: "xMidYMid slice" };
+        const pf = this.plugin && this.plugin.azurFocus;
+        if (pf && entry) {
+          const nat = pf.size(entry.fm, entry.path);
+          if (nat) {
+            const c = pf.crop(nat.w, nat.h, size, size, pf.get(entry.fm, entry.path));
+            img = { href: url, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" };
+          } else {
+            img.preserveAspectRatio = "xMidYMin slice";
+          }
+          this.wantFocus(entry);
+        }
+        svgEl("image", img, s);
       } else {
         svgEl("rect", { class: "azur-relations-plain", x: -h, y: -h, width: size, height: size }, g);
         svgEl("text", { class: "azur-relations-initial", x: 0, y: size * 0.18, "text-anchor": "middle", "font-size": Math.round(size * 0.5) }, g, (String(name).trim()[0] || "?").toUpperCase());
@@ -6647,7 +6788,7 @@ function makeViewClass() {
       });
 
       wheel.nodes.forEach((n, i) => {
-        const g = this.medallion(svg, pos[i].x, pos[i].y, 62, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node");
+        const g = this.medallion(svg, pos[i].x, pos[i].y, 62, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node", byPath.get(n.path));
         const tip = describeEdges(c.name, n);
         const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
         svgEl("title", {}, g, title);
@@ -6657,7 +6798,7 @@ function makeViewClass() {
         this.wire(g, n.path, title.replace(/\n/g, ". "), true);
       });
 
-      const cg = this.medallion(svg, cx, cy, 150, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center");
+      const cg = this.medallion(svg, cx, cy, 150, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center", byPath.get(c.path));
       svgEl("title", {}, cg, `${c.name}\nClick opens the note`);
       svgEl("rect", { class: "azur-relations-plate", x: -75, y: 46, width: 150, height: 26 }, cg);
       svgEl("text", { class: "azur-relations-plate-text", x: 0, y: 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
@@ -6670,7 +6811,7 @@ function makeViewClass() {
         const g = svgEl("g", { class: `azur-relations-bubble azur-relations-k-${b.kind}` }, svg);
         svgEl("polygon", { class: "azur-relations-bubble-box", points: `${bx},${by + 34} ${bx - 14},${by + 46} ${bx},${by + 58}` }, g);
         svgEl("rect", { class: "azur-relations-bubble-box", x: bx, y: by, width: bw, height: bh }, g);
-        this.medallion(g, bx + 32, by + 34, 40, b.name, this.portrait(byPath.get(b.path)), "azur-relations-mini");
+        this.medallion(g, bx + 32, by + 34, 40, b.name, this.portrait(byPath.get(b.path)), "azur-relations-mini", byPath.get(b.path));
         svgEl("text", { class: "azur-relations-bubble-name", x: bx + 66, y: by + 32 }, g, clip(b.name, 24));
         svgEl("text", { class: "azur-relations-bubble-kind", x: bx + 66, y: by + 48 }, g, KIND_LABEL[b.kind]);
         wrapText(`“${b.text}”`, 36, 3).forEach((ln, j) => svgEl("text", { class: "azur-relations-quote", x: bx + 14, y: by + 78 + j * 15 }, g, ln));
@@ -8884,7 +9025,7 @@ const azurFamily = (function () {
 
 const VIEW_TYPE = "azur-family";
 const ENTRY_TYPES = ["encyclopedia", "location"];
-const REL_KEYS = ["parents", "children", "spouses", "family"];
+const REL_KEYS = ["parents", "children", "spouses", "partners", "family"];
 const ELL = "…";
 
 // ---------- pure helpers ----------
@@ -8936,19 +9077,74 @@ function cmpPeople(graph, a, b) {
 const sortedPaths = (graph, it) => Array.from(it).sort((a, b) => cmpPeople(graph, a, b));
 const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 
-// entries: [{path, name, category, fm}] -> {nodes: Map path -> node, unresolved: [{path,key,name}]}
+// A list item may carry free text after its link: "[[Kazimir Orlin]] m. 0192".
+function splitItem(raw) {
+  const s = String(raw === null || raw === undefined ? "" : raw), m = /!?\[\[[^\]]*\]\]/.exec(s);
+  if (!m) return { link: s, text: "" };
+  return { link: m[0], text: s.slice(m.index + m[0].length).trim() };
+}
+// Dates of a marriage written after the link. A year of 3 or 4 digits (or YYYY-MM-DD) after "m." or on its own
+// is the start; a second year, or one after "div.", "d.", "end", "ended" or "until", is the end. The word
+// "div" or "divorced" says the marriage ended by divorce.
+function parseMarriageText(text) {
+  const out = { start: null, end: null, startKey: null, endKey: null, divorced: false };
+  const re = /(\bdivorced\b|\bdiv\b\.?|\bended\b|\bend\b|\buntil\b|\bd\.|\bm\.|\bmarried\b)|(?<!\d)(\d{3,4})(?:-(\d{2})-(\d{2}))?(?!\d)/gi;
+  let mode = null, m;
+  const s = String(text === null || text === undefined ? "" : text);
+  while ((m = re.exec(s))) {
+    if (m[1]) {
+      const w = m[1].toLowerCase();
+      if (w[0] === "m") mode = "start";
+      else { if (w.indexOf("div") === 0) out.divorced = true; mode = "end"; }
+      continue;
+    }
+    const y = parseInt(m[2], 10), key = y * 10000 + (m[3] ? parseInt(m[3], 10) * 100 : 0) + (m[4] ? parseInt(m[4], 10) : 0);
+    if (mode === "end" || (out.startKey !== null && out.endKey === null)) { if (out.endKey === null) { out.end = y; out.endKey = key; } }
+    else if (out.startKey === null) { out.start = y; out.startKey = key; }
+    mode = null;
+  }
+  return out;
+}
+const pairKey = (a, b) => (a < b ? a + "|" + b : b + "|" + a);
+const unionOf = (graph, a, b) => (graph.unions && graph.unions.get(pairKey(a, b))) || null;
+function roman(n) {
+  let s = "";
+  for (const [v, r] of [[10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]]) while (n >= v) { s += r; n -= v; }
+  return s;
+}
+
+// entries: [{path, name, category, fm}] -> {nodes: Map path -> node, unions: Map, unresolved: [{path,key,name}]}
+// `spouses` and `partners` both make a union (stored in node.spouses, so generations and ordering treat them alike);
+// graph.unions tells them apart and keeps the dates from the free text.
 function buildFamilyGraph(entries) {
-  const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [];
+  const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map();
+  const mk = (path, name, category, fm, missing) => {
+    const n = { path, name, category: category || "", fm: fm || {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set(), listed: new Map() };
+    if (missing) n.missing = true;
+    return n;
+  };
   for (const e of entries || []) {
-    nodes.set(e.path, { path: e.path, name: e.name, category: e.category || "", fm: e.fm || {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set() });
+    nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
     byPath.set(e.path.replace(/\.md$/i, "").toLowerCase(), e.path);
     if (!byName.has(String(e.name || "").toLowerCase())) byName.set(String(e.name || "").toLowerCase(), e.path);
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
+  const addUnion = (a, b, kind, text) => {
+    a.spouses.add(b.path); b.spouses.add(a.path);
+    if (!a.listed.has(b.path)) a.listed.set(b.path, a.listed.size);
+    const key = pairKey(a.path, b.path), info = parseMarriageText(text);
+    let u = unions.get(key);
+    if (!u) { u = { a: a.path < b.path ? a.path : b.path, b: a.path < b.path ? b.path : a.path, kind, start: null, end: null, startKey: null, endKey: null, divorced: false }; unions.set(key, u); }
+    if (kind === "marriage") u.kind = "marriage";
+    if (u.startKey === null && info.startKey !== null) { u.start = info.start; u.startKey = info.startKey; }
+    if (u.endKey === null && info.endKey !== null) { u.end = info.end; u.endKey = info.endKey; }
+    if (info.divorced) u.divorced = true;
+  };
   const link = {
     parents: (a, b) => { a.parents.add(b.path); b.children.add(a.path); },
     children: (a, b) => { a.children.add(b.path); b.parents.add(a.path); },
-    spouses: (a, b) => { a.spouses.add(b.path); b.spouses.add(a.path); },
+    spouses: (a, b, t) => addUnion(a, b, "marriage", t),
+    partners: (a, b, t) => addUnion(a, b, "partner", t),
     family: (a, b) => { a.kin.add(b.path); b.kin.add(a.path); },
   };
   // A name that has no note yet still appears in the tree, as a "missing" card, so
@@ -8956,22 +9152,96 @@ function buildFamilyGraph(entries) {
   const ghosts = new Map();
   const ghostFor = (name) => {
     const id = "?missing:" + name.toLowerCase();
-    if (!ghosts.has(id)) {
-      ghosts.set(id, { path: id, name, category: "", missing: true, fm: {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set() });
-    }
+    if (!ghosts.has(id)) ghosts.set(id, mk(id, name, "", {}, true));
     return ghosts.get(id);
   };
   for (const n of Array.from(nodes.values())) {
     for (const key of REL_KEYS) for (const raw of flat(n.fm[key])) {
-      const name = linkName(raw), p = name ? resolve(raw) : null;
+      const it = splitItem(raw), name = linkName(it.link), p = name ? resolve(it.link) : null;
       if (name && !p) {
         unresolved.push({ path: n.path, key, name });
-        link[key](n, ghostFor(name));
-      } else if (p && p !== n.path) link[key](n, nodes.get(p));
+        link[key](n, ghostFor(name), it.text);
+      } else if (p && p !== n.path) link[key](n, nodes.get(p), it.text);
     }
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
-  return { nodes, unresolved };
+  return { nodes, unresolved, unions };
+}
+
+// The partners of a person in life order: by marriage start when written, else as listed in the person's own
+// `spouses` / `partners` (listing order counts as time), else by the partner's birth. A dated partner keeps to
+// the slots of the dated ones, so undated ones stay where the list puts them. Each record says how the
+// union ended: "divorce", "death" (written end in the partner's death year, or the partner died before the
+// next marriage began), "end" (some other written end) or null. `only` limits the partners to a set of paths.
+function orderPartners(graph, p, only) {
+  const n = graph.nodes.get(p);
+  if (!n) return [];
+  const list = Array.from(n.spouses).filter((q) => graph.nodes.has(q) && (!only || only.has(q)));
+  const listed = (q) => (n.listed && n.listed.has(q) ? n.listed.get(q) : Infinity);
+  list.sort((a, b) => (listed(a) === listed(b) ? 0 : listed(a) < listed(b) ? -1 : 1) || cmpPeople(graph, a, b));
+  const sk = (q) => { const u = unionOf(graph, p, q); return u ? u.startKey : null; };
+  const slots = [];
+  list.forEach((q, i) => { if (sk(q) !== null) slots.push(i); });
+  const dated = slots.map((i) => list[i]).sort((a, b) => sk(a) - sk(b));
+  slots.forEach((i, k) => { list[i] = dated[k]; });
+  const yr = (k) => (k === null ? null : Math.floor(k / 10000));
+  return list.map((q, i) => {
+    const u = unionOf(graph, p, q) || {}, death = dateKey(flat(graph.nodes.get(q).fm.end)[0]);
+    let endKey = u.endKey === undefined ? null : u.endKey, endKind = null;
+    if (u.divorced) endKind = "divorce";
+    else if (endKey !== null) endKind = death !== null && yr(death) === yr(endKey) ? "death" : "end";
+    else {
+      const nk = i + 1 < list.length ? sk(list[i + 1]) : null;
+      if (death !== null && nk !== null && death < nk) { endKind = "death"; endKey = death; }
+    }
+    return { path: q, union: u, kind: u.kind || "marriage", startKey: sk(q), start: yr(sk(q)), endKey, end: yr(endKey), endKind };
+  });
+}
+// What a union line needs to say: kind, years, how it ended, and the ordinal numbers (ordL for `a`, ordR for `b`)
+// that show when that person has two or more partners.
+function describeUnion(graph, a, b, only) {
+  const u = unionOf(graph, a, b), ra = orderPartners(graph, a, only), rb = orderPartners(graph, b, only);
+  const fa = ra.find((r) => r.path === b), fb = rb.find((r) => r.path === a), e = [fa, fb].find((r) => r && r.endKind);
+  return {
+    kind: u ? u.kind : "marriage", start: u && u.start !== null && u.start !== undefined ? u.start : null,
+    end: e ? e.end : null, endKind: e ? e.endKind : null,
+    ordL: fa && ra.length >= 2 ? ra.indexOf(fa) + 1 : null, ordR: fb && rb.length >= 2 ? rb.indexOf(fb) + 1 : null,
+  };
+}
+// Lines of small text for a bar: ["m. 170", "to 190"]
+function unionYears(u) {
+  if (!u) return [];
+  const out = [];
+  if (u.start !== null && u.start !== undefined) out.push((u.kind === "partner" ? "p. " : "m. ") + u.start);
+  if (u.end !== null && u.end !== undefined) out.push("to " + u.end + (u.endKind === "divorce" ? " div." : ""));
+  else if (u.endKind === "divorce") out.push("div.");
+  return out;
+}
+// Children of one person by a different partner: they share a parent, and each has a parent the other lacks.
+function halfSiblings(graph, path, only) {
+  const n = graph.nodes.get(path), out = new Set();
+  if (!n) return [];
+  for (const par of n.parents) for (const sib of graph.nodes.get(par).children) {
+    if (sib === path || (only && !only.has(sib))) continue;
+    const s = graph.nodes.get(sib), common = Array.from(n.parents).filter((x) => s.parents.has(x)).length;
+    if (common && common < n.parents.size && common < s.parents.size) out.add(sib);
+  }
+  return sortedPaths(graph, out);
+}
+// Words for the tooltip of a line
+function describeEdge(graph, e) {
+  const nm = (p) => (graph.nodes.has(p) ? graph.nodes.get(p).name : String(p));
+  const pad = (y) => String(y).padStart(4, "0");
+  if (e.kind === "couple") {
+    const u = e.u || {}, s = u.start !== null && u.start !== undefined ? pad(u.start) : "", en = u.end !== null && u.end !== undefined ? pad(u.end) : "";
+    const when = s && en ? s + " to " + en : s ? "from " + s : en ? "until " + en : "";
+    const how = u.endKind === "divorce" ? "divorced" : u.endKind === "death" ? "ended by death" : "";
+    return (u.kind === "partner" ? "Partners: " : "Marriage: ") + nm(e.from) + " and " + nm(e.to) + (when ? ", " + when : "") + (how ? ", " + how : "");
+  }
+  if (e.kind === "kin") return "Kin: " + nm(e.from) + " and " + nm(e.to);
+  const ps = (e.parents || []).map(nm).join(" and ");
+  if (e.kind === "leg") return "Parent: " + ps + " to " + nm(e.to);
+  return "Parent: " + ps + ", to the children below";
 }
 
 function walk(graph, seeds, next) {
@@ -9039,6 +9309,45 @@ function assignGenerations(nodeSet, graph, startPath) {
   for (const p of sortedPaths(graph, set)) { dense.set(p, vals.indexOf(gen.get(p))); layers[dense.get(p)].push(p); }
   return { gen: dense, layers, conflicts, cycles: findCycles(graph, set) };
 }
+// One row of connected partners, in a good left to right order. A person with two partners sits between them
+// (first partner left, second right); a person with three or more sits at the left end with the partners to
+// the right in order. Every card of the row is tried as the first card and the order with the fewest broken
+// rules wins; `pref` breaks ties (the default start).
+function arrangeCluster(comp, graph, pref) {
+  if (comp.length < 2) return comp.slice();
+  const set = new Set(comp), pl = new Map(comp.map((x) => [x, orderPartners(graph, x, set).map((r) => r.path)]));
+  const build = (s) => {
+    const seq = [s], done = new Set([s]);
+    const place = (x) => {
+      const ps = pl.get(x), fresh = ps.filter((q) => !done.has(q));
+      if (!fresh.length) return;
+      const left = ps.length === 2 && ps[0] === fresh[0] ? [fresh[0]] : [], right = fresh.filter((q) => !left.includes(q));
+      seq.splice(seq.indexOf(x), 0, ...left);
+      seq.splice(seq.indexOf(x) + 1, 0, ...right);
+      left.concat(right).forEach((q) => done.add(q));
+      left.concat(right).forEach(place);
+    };
+    place(s);
+    return seq;
+  };
+  const penalty = (seq) => {
+    const pos = new Map(seq.map((x, i) => [x, i]));
+    let pen = 0;
+    for (const x of comp) {
+      const ps = pl.get(x);
+      if (ps.length === 2 && !(pos.get(ps[0]) < pos.get(x) && pos.get(x) < pos.get(ps[1]))) pen += 1;
+      if (ps.length >= 3) ps.forEach((q, i) => { if (pos.get(q) < pos.get(x)) pen += 1; if (i && pos.get(q) < pos.get(ps[i - 1])) pen += 1; });
+      ps.forEach((q) => { pen += 0.01 * (Math.abs(pos.get(q) - pos.get(x)) - 1); });
+    }
+    return pen;
+  };
+  let best = null, bestPen = Infinity;
+  for (const s of comp.slice().sort(pref)) {
+    const seq = build(s), pen = penalty(seq);
+    if (seq.length === comp.length && pen < bestPen - 1e-9) { best = seq; bestPen = pen; }
+  }
+  return best || comp.slice().sort(pref);
+}
 // Reduce crossings: couples adjacent, siblings together (by birth), then barycenter sweeps.
 function orderGenerations(layers, graph, opts) {
   const sweeps = opts && opts.sweeps > 0 ? opts.sweeps : 4, layerOf = new Map();
@@ -9053,10 +9362,7 @@ function orderGenerations(layers, graph, opts) {
       for (let i = 0; i < comp.length; i++) for (const s of graph.nodes.get(comp[i]).spouses) if (layer.includes(s) && !seen.has(s)) { seen.add(s); comp.push(s); }
       const deg = (x) => Array.from(graph.nodes.get(x).spouses).filter((s) => comp.includes(s)).length;
       const hp = (x) => (above(x, li).length ? 1 : 0);
-      const unit = [];
-      const go = (x) => { unit.push(x); for (const s of sortedPaths(graph, graph.nodes.get(x).spouses)) if (comp.includes(s) && !unit.includes(s)) go(s); };
-      go(comp.slice().sort((a, b) => deg(a) - deg(b) || hp(b) - hp(a) || cmp(a, b))[0]);
-      units.push(unit);
+      units.push(arrangeCluster(comp, graph, (a, b) => deg(a) - deg(b) || hp(b) - hp(a) || cmp(a, b)));
     }
     return units;
   };
@@ -9092,28 +9398,80 @@ function orderGenerations(layers, graph, opts) {
   }
   return order.map((bs) => bs.reduce((a, b) => a.concat(members(b)), []));
 }
-// layers: ordered arrays of paths. Returns {nodes: Map path -> {x,y,w,h,kin?}, edges, width, height}.
+// layers: ordered arrays of paths. Returns {nodes: Map path -> {x,y,w,h,kin?}, edges, width, height, rows}.
 // edges: {kind: "couple"|"drop"|"rail"|"leg"|"kin", pts: [[x,y],...]}
+//  couple: style "line" (straight between neighbours), "bracket" (a rectangular arc below the cards), "arc" (over the
+//          cards, for partners not next to each other) or "line" vertical; `mid` is the middle of the bar, `u` says
+//          what kind of union it is and how it ended (see describeUnion). A couple's children hang from `mid`.
+//  drop, rail, leg: parent to child lines, `parents` lists the parents; a leg also has `to` (the child).
+// Partners sit in a cluster (a run of cards in a row). Partners of a person with three or more partners are joined
+// by brackets at growing depth, so bars never cross each other or a card. A row gets taller by its deepest bracket.
 function layoutTree(layers, opts) {
-  const o = Object.assign({ w: 124, h: 64, gapX: 28, coupleGap: 30, gapY: 64, pad: 24, graph: null, kin: null, rounds: 3 }, opts || {});
+  const o = Object.assign({ w: 124, h: 64, gapX: 28, coupleGap: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 3, lvl0: 16, lvlH: 14, railH: 8 }, opts || {});
   const g = o.graph, step = o.w + o.coupleGap;
   const isSp = (a, b) => !!(g && g.nodes.has(a) && g.nodes.get(a).spouses.has(b));
   const layerOf = new Map(), clOf = new Map();
   layers.forEach((l, i) => l.forEach((p) => layerOf.set(p, i)));
-  const cls = layers.map((layer) => {
+  const cls = layers.map((layer, li) => {
     const out = [];
-    layer.forEach((p, i) => {
-      if (i && isSp(layer[i - 1], p)) { out[out.length - 1].m.push(p); out[out.length - 1].wd += step; }
-      else out.push({ m: [p], x: 0, wd: o.w });
+    layer.forEach((p) => {
+      const last = out[out.length - 1];
+      if (last && last.m.some((q) => isSp(q, p))) { last.m.push(p); last.wd += step; }
+      else out.push({ m: [p], x: 0, wd: o.w, li });
     });
     return out;
   });
-  cls.forEach((l) => l.forEach((c) => c.m.forEach((p) => clOf.set(p, c))));
-  const cx = (p) => { const c = clOf.get(p); return c.x + c.m.indexOf(p) * step + o.w / 2; };
+  const off = (p) => clOf.get(p).m.indexOf(p) * step + o.w / 2;
+  const cxAbs = (p) => clOf.get(p).x + off(p);
+  // the unions inside one cluster, in cluster coordinates: straight between neighbours, else a bracket
+  const planUnions = (c) => {
+    c.us = []; c.levels = 0;
+    const ctr = (i) => i * step + o.w / 2;
+    for (let i = 0; i < c.m.length; i++) for (let j = i + 1; j < c.m.length; j++) if (isSp(c.m[i], c.m[j])) c.us.push({ l: c.m[i], r: c.m[j], i, j });
+    const cnt = (p) => c.m.filter((q) => isSp(p, q)).length;
+    c.us.forEach((u) => { u.bracket = u.j - u.i > 1 || cnt(u.l) >= 3 || cnt(u.r) >= 3; u.mx = (u.i * step + o.w + u.j * step) / 2; });
+    const br = c.us.filter((u) => u.bracket), ends = new Map();
+    const add = (idx, u, key, other) => { if (!ends.has(idx)) ends.set(idx, []); ends.get(idx).push({ u, key, other }); };
+    br.forEach((u) => { add(u.i, u, "lx", ctr(u.j)); add(u.j, u, "rx", ctr(u.i)); });
+    // on a card's lower edge: bars going left (nearest first), then bars going right (farthest first)
+    ends.forEach((list, idx) => {
+      const L = list.filter((e) => e.other < ctr(idx)).sort((a, b) => b.other - a.other), R = list.filter((e) => e.other > ctr(idx)).sort((a, b) => b.other - a.other), all = L.concat(R);
+      all.forEach((e, s) => { e.u[e.key] = idx * step + (o.w * (s + 1)) / (all.length + 1); });
+    });
+    br.sort((a, b) => (a.rx - a.lx) - (b.rx - b.lx) || a.lx - b.lx);
+    const done = [];
+    br.forEach((u) => {
+      u.level = 1 + Math.max(0, ...done.filter((v) => Math.max(u.lx, v.lx) < Math.min(u.rx, v.rx)).map((v) => v.level));
+      u.mx = (u.lx + u.rx) / 2;
+      done.push(u);
+      c.levels = Math.max(c.levels, u.level);
+    });
+  };
+  cls.forEach((l) => l.forEach((c) => { c.m.forEach((p) => clOf.set(p, c)); planUnions(c); }));
   cls.forEach((l) => {
     let x = -(l.reduce((s, c) => s + c.wd, 0) + o.gapX * Math.max(0, l.length - 1)) / 2;
     l.forEach((c) => { c.x = x; x += c.wd + o.gapX; });
   });
+  // child groups: children with the same parents. A group of two partners hangs from the middle of their bar.
+  const gl = [], gof = new Map();
+  if (g) {
+    const by = new Map();
+    layerOf.forEach((_, p) => {
+      const ps = g.nodes.has(p) ? Array.from(g.nodes.get(p).parents).filter((x) => layerOf.has(x)).sort() : [];
+      if (!ps.length) return;
+      const key = ps.join("|");
+      if (!by.has(key)) { const gr = { ps, cs: [], row: Math.max.apply(null, ps.map((x) => layerOf.get(x))) }; by.set(key, gr); gl.push(gr); }
+      by.get(key).cs.push(p);
+      gof.set(p, by.get(key));
+    });
+    gl.forEach((gr) => {
+      const c0 = clOf.get(gr.ps[0]);
+      gr.u = gr.ps.length === 2 && isSp(gr.ps[0], gr.ps[1]) && clOf.get(gr.ps[1]) === c0 ? c0.us.find((v) => (v.l === gr.ps[0] && v.r === gr.ps[1]) || (v.l === gr.ps[1] && v.r === gr.ps[0])) || null : null;
+      gr.anchors = gr.u ? [{ c: c0, dx: gr.u.mx }] : gr.ps.map((p) => ({ c: clOf.get(p), dx: off(p) }));
+    });
+  }
+  const byCl = new Map();
+  gl.forEach((gr) => gr.anchors.forEach((a) => { if (!byCl.has(a.c)) byCl.set(a.c, []); byCl.get(a.c).push({ gr, a }); }));
   const pack = (row, want) => {
     const f = [], b = [];
     for (let i = 0; i < row.length; i++) f[i] = Math.max(want[i], i ? f[i - 1] + row[i - 1].wd + o.gapX : -Infinity);
@@ -9122,61 +9480,109 @@ function layoutTree(layers, opts) {
   };
   const retarget = (li, up) => pack(cls[li], cls[li].map((c) => {
     const cand = [];
-    c.m.forEach((p, i) => {
-      const n = g.nodes.get(p), rs = Array.from(up ? n.children : n.parents).filter((x) => layerOf.get(x) === (up ? li + 1 : li - 1));
-      if (rs.length) cand.push(mean(rs.map(cx)) - (i * step + o.w / 2));
-    });
+    if (up) {
+      (byCl.get(c) || []).forEach(({ gr, a }) => {
+        const ks = gr.cs.filter((k) => layerOf.get(k) === li + 1);
+        if (ks.length) cand.push(mean(ks.map(cxAbs)) - a.dx);
+      });
+    } else {
+      c.m.forEach((p) => {
+        const gr = gof.get(p), as = gr ? gr.anchors.filter((a) => a.c.li === li - 1) : [];
+        if (as.length) cand.push(mean(as.map((a) => a.c.x + a.dx)) - off(p));
+      });
+    }
     return cand.length ? mean(cand) : c.x;
   }));
   for (let r = 0; g && r < o.rounds; r++) {
     for (let li = 1; li < layers.length; li++) retarget(li, false);
     for (let li = layers.length - 2; li >= 0; li--) retarget(li, true);
   }
+  // kin row and the shift that puts the leftmost card at the padding
+  const kinNames = o.kin && layerOf.has(o.kin.focus) ? o.kin.paths.filter((p) => !layerOf.has(p)) : [];
+  const kinX = [];
+  if (kinNames.length) {
+    let kx = cxAbs(o.kin.focus) - (kinNames.length * o.w + (kinNames.length - 1) * o.gapX) / 2;
+    kinNames.forEach(() => { kinX.push(kx); kx += o.w + o.gapX; });
+  }
+  let minX = Infinity;
+  cls.forEach((l) => l.forEach((c) => { minX = Math.min(minX, c.x); }));
+  kinX.forEach((x) => { minX = Math.min(minX, x); });
+  const shift = o.pad - (isFinite(minX) ? minX : 0);
+  cls.forEach((l) => l.forEach((c) => { c.x += shift; }));
+  // rails of the groups of one row at different heights when their spans meet
+  const abs = (a) => a.c.x + a.dx;
+  gl.forEach((gr) => {
+    const xs = gr.anchors.map(abs).concat(gr.cs.map(cxAbs));
+    gr.lo = Math.min.apply(null, xs); gr.hi = Math.max.apply(null, xs);
+  });
+  const slotsN = layers.map(() => 0), placed = layers.map(() => []);
+  gl.slice().sort((a, b) => a.lo - b.lo || a.hi - b.hi).forEach((gr) => {
+    const used = new Set(placed[gr.row].filter((v) => Math.max(v.lo, gr.lo) < Math.min(v.hi, gr.hi) + 6).map((v) => v.slot));
+    let s = 0;
+    while (used.has(s)) s++;
+    gr.slot = s; placed[gr.row].push(gr); slotsN[gr.row] = Math.max(slotsN[gr.row], s + 1);
+  });
+  const zone = layers.map((_, li) => { const lv = Math.max(0, ...cls[li].map((c) => c.levels)); return lv ? o.lvl0 + (lv - 1) * o.lvlH + 8 : 0; });
+  const gapEff = layers.map((_, li) => Math.max(o.gapY, 30 + slotsN[li] * o.railH));
+  const ys = [];
+  let yy = o.pad;
+  layers.forEach((_, li) => { ys[li] = yy; yy += o.h + zone[li] + gapEff[li]; });
   const nodes = new Map();
-  cls.forEach((l, li) => l.forEach((c) => c.m.forEach((p, i) => nodes.set(p, { x: c.x + i * step, y: o.pad + li * (o.h + o.gapY), w: o.w, h: o.h }))));
-  const kinPaths = o.kin && nodes.has(o.kin.focus) ? o.kin.paths.filter((p) => !nodes.has(p)) : [];
-  let kx = kinPaths.length ? nodes.get(o.kin.focus).x + o.w / 2 - (kinPaths.length * o.w + (kinPaths.length - 1) * o.gapX) / 2 : 0;
-  kinPaths.forEach((p) => { nodes.set(p, { x: kx, y: o.pad + Math.max(0, layers.length - 1) * (o.h + o.gapY) + o.h + o.gapY * 1.2, w: o.w, h: o.h, kin: true }); kx += o.w + o.gapX; });
-  let minX = Infinity, W = 0, H = 0;
-  nodes.forEach((b) => { minX = Math.min(minX, b.x); });
-  nodes.forEach((b) => { b.x += o.pad - (isFinite(minX) ? minX : 0); W = Math.max(W, b.x + b.w); H = Math.max(H, b.y + b.h); });
+  cls.forEach((l, li) => l.forEach((c) => c.m.forEach((p, i) => nodes.set(p, { x: c.x + i * step, y: ys[li], w: o.w, h: o.h }))));
+  const last = layers.length - 1, kinY = last >= 0 ? ys[last] + o.h + zone[last] + o.gapY * 1.2 : o.pad;
+  kinNames.forEach((p, i) => nodes.set(p, { x: kinX[i] + shift, y: kinY, w: o.w, h: o.h, kin: true }));
+  let W = 0, H = last >= 0 ? ys[last] + o.h + zone[last] : 0;
+  nodes.forEach((b) => { W = Math.max(W, b.x + b.w); H = Math.max(H, b.y + b.h); });
 
-  const edges = [], seen = new Set(), bottom = (b) => b.y + b.h, mid = (b) => b.x + b.w / 2;
+  const edges = [], seen = new Set(), bottom = (b) => b.y + b.h, mid = (b) => b.x + b.w / 2, only = new Set(layerOf.keys());
+  const lvlY = (row, level) => ys[row] + o.h + o.lvl0 + (level - 1) * o.lvlH;
   if (g) {
     for (const [a, A] of nodes) {
       if (A.kin) continue;
       for (const b of g.nodes.get(a).spouses) {
-        const B = nodes.get(b), key = a < b ? a + "|" + b : b + "|" + a;
+        const B = nodes.get(b), key = pairKey(a, b);
         if (!B || B.kin || seen.has(key)) continue;
         seen.add(key);
-        const [l, r] = A.x <= B.x ? [A, B] : [B, A], [u, d] = A.y <= B.y ? [A, B] : [B, A];
-        let pts = [[mid(u), bottom(u)], [mid(d), d.y]];
-        if (A.y === B.y) pts = clOf.get(a) === clOf.get(b) ? [[l.x + o.w, l.y + o.h / 2], [r.x, r.y + o.h / 2]] : [[mid(l), l.y], [mid(l), l.y - 12], [mid(r), r.y - 12], [mid(r), r.y]];
-        edges.push({ kind: "couple", pts, from: a, to: b });
+        const [l, r] = A.x <= B.x ? [a, b] : [b, a], L = nodes.get(l), R = nodes.get(r), ca = clOf.get(l), cb = clOf.get(r);
+        let e;
+        if (L.y === R.y && ca === cb) {
+          const u = ca.us.find((v) => v.l === l && v.r === r);
+          if (u && u.bracket) {
+            const ly = lvlY(ca.li, u.level), ax = ca.x + u.lx, bx = ca.x + u.rx;
+            e = { style: "bracket", pts: [[ax, bottom(L)], [ax, ly], [bx, ly], [bx, bottom(R)]], mid: [(ax + bx) / 2, ly] };
+          } else e = { style: "line", pts: [[L.x + o.w, L.y + o.h / 2], [R.x, R.y + o.h / 2]], mid: [(L.x + o.w + R.x) / 2, L.y + o.h / 2] };
+        } else if (L.y === R.y) {
+          e = { style: "arc", pts: [[mid(L), L.y], [mid(L), L.y - 12], [mid(R), R.y - 12], [mid(R), R.y]], mid: [(mid(L) + mid(R)) / 2, L.y - 12] };
+        } else {
+          const [u, d] = L.y <= R.y ? [L, R] : [R, L];
+          e = { style: "line", pts: [[mid(u), bottom(u)], [mid(d), d.y]], mid: [(mid(u) + mid(d)) / 2, (bottom(u) + d.y) / 2] };
+        }
+        edges.push(Object.assign({ kind: "couple", from: l, to: r, u: describeUnion(g, l, r, only) }, e));
       }
     }
-    const groups = new Map();
-    for (const [c, C] of nodes) {
-      const ps = C.kin ? [] : Array.from(g.nodes.get(c).parents).filter((p) => nodes.has(p) && !nodes.get(p).kin).sort();
-      if (!ps.length) continue;
-      if (!groups.has(ps.join("|"))) groups.set(ps.join("|"), { ps, cs: [] });
-      groups.get(ps.join("|")).cs.push(c);
-    }
-    for (const gr of groups.values()) {
-      const P = gr.ps.map((p) => nodes.get(p)), C = gr.cs.map((c) => nodes.get(c));
+    for (const gr of gl) {
+      const P = gr.ps.map((p) => nodes.get(p)), C = gr.cs.map((c) => nodes.get(c)), row = gr.row;
       const pb = Math.max.apply(null, P.map(bottom)), ct = Math.min.apply(null, C.map((b) => b.y));
-      const rail = ct - pb > 20 ? pb + (ct - pb) / 2 : pb + 10;
-      const bar = P.length === 2 && isSp(gr.ps[0], gr.ps[1]) && clOf.get(gr.ps[0]) === clOf.get(gr.ps[1]);
-      const anchors = bar ? [[(mid(P[0]) + mid(P[1])) / 2, P[0].y + o.h / 2]] : P.map((b) => [mid(b), bottom(b)]);
-      anchors.forEach((a) => edges.push({ kind: "drop", pts: [a, [a[0], rail]] }));
+      const rail = ct - pb - zone[row] > 24 ? pb + zone[row] + gapEff[row] / 2 + (gr.slot - (slotsN[row] - 1) / 2) * o.railH : pb + 10;
+      let anchors;
+      if (gr.u) {
+        const c0 = gr.anchors[0].c, L = nodes.get(gr.u.l);
+        anchors = [[c0.x + gr.u.mx, gr.u.bracket ? lvlY(c0.li, gr.u.level) : L.y + o.h / 2]];
+      } else anchors = P.map((b) => [mid(b), bottom(b)]);
+      anchors.forEach((a) => edges.push({ kind: "drop", pts: [a, [a[0], rail]], parents: gr.ps }));
       const xs = anchors.map((a) => a[0]).concat(C.map(mid)), lo = Math.min.apply(null, xs), hi = Math.max.apply(null, xs);
-      if (hi > lo) edges.push({ kind: "rail", pts: [[lo, rail], [hi, rail]] });
-      gr.cs.forEach((c, i) => edges.push({ kind: "leg", pts: [[mid(C[i]), rail], [mid(C[i]), C[i].y]], to: c }));
+      if (hi > lo) edges.push({ kind: "rail", pts: [[lo, rail], [hi, rail]], parents: gr.ps });
+      gr.cs.forEach((c, i) => edges.push({ kind: "leg", pts: [[mid(C[i]), rail], [mid(C[i]), C[i].y]], to: c, parents: gr.ps }));
     }
   }
-  const F = kinPaths.length && nodes.get(o.kin.focus);
-  kinPaths.forEach((p) => edges.push({ kind: "kin", pts: [[mid(F), bottom(F)], [mid(nodes.get(p)), nodes.get(p).y]], from: o.kin.focus, to: p }));
-  return { nodes, edges, width: W + o.pad, height: H + o.pad };
+  const F = kinNames.length && nodes.get(o.kin.focus);
+  kinNames.forEach((p) => edges.push({ kind: "kin", pts: [[mid(F), bottom(F)], [mid(nodes.get(p)), nodes.get(p).y]], from: o.kin.focus, to: p }));
+  return { nodes, edges, width: W + o.pad, height: H + o.pad, rows: ys };
+}
+// One row of people and their marriages: the best order for them and the bars between them (no children).
+function layoutMarriages(graph, paths, opts) {
+  const order = orderGenerations([sortedPaths(graph, paths)], graph)[0];
+  return Object.assign({ order }, layoutTree([order], Object.assign({ graph }, opts || {})));
 }
 // Messages about data problems; `only` (a Set of paths) limits them to people on screen.
 function findProblems(graph, only) {
@@ -9198,7 +9604,7 @@ function relationOf(graph, focusPath, path, ctx) {
   const f = graph.nodes.get(focusPath), n = graph.nodes.get(path);
   if (!f || !n) return "";
   if (focusPath === path) return "focus";
-  for (const [set, label] of [[f.parents, "parent"], [f.children, "child"], [f.spouses, "spouse"]]) if (set.has(path)) return label;
+  for (const [set, label] of [[f.parents, "parent"], [f.children, "child"], [f.spouses, "spouse"]]) if (set.has(path)) return label === "spouse" && (unionOf(graph, focusPath, path) || {}).kind === "partner" ? "partner" : label;
   if (Array.from(f.parents).some((p) => n.parents.has(p))) return "sibling";
   if (f.kin.has(path)) return "kin";
   if (((ctx && ctx.up) || walk(graph, [focusPath], (x) => x.parents)).has(path)) return "ancestor";
@@ -9238,6 +9644,18 @@ function defineView(plugin) {
     parent.appendChild(e);
     return e;
   };
+  const pathD = (pts) => pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
+  // The small sign in the middle of a bar: two interlocked rings for a marriage, a filled dot for partners.
+  function glyph(parent, kind) {
+    if (kind === "partner") {
+      svg(parent, "rect", { class: "azur-family-mark-bg", x: -5, y: -5, width: 10, height: 10 });
+      svg(parent, "circle", { class: "azur-family-dot", cx: 0, cy: 0, r: 3 });
+    } else {
+      svg(parent, "rect", { class: "azur-family-mark-bg", x: -8, y: -5.5, width: 16, height: 11 });
+      svg(parent, "circle", { class: "azur-family-ring", cx: -2.8, cy: 0, r: 3.8 });
+      svg(parent, "circle", { class: "azur-family-ring", cx: 2.8, cy: 0, r: 3.8 });
+    }
+  }
   function collectEntries() {
     const skip = excluded();
     return app.vault.getMarkdownFiles().map((f) => ({ f, fm: skip(f.path) ? null : fmOf(f) })).filter((x) => isEntryFm(x.fm))
@@ -9247,20 +9665,29 @@ function defineView(plugin) {
   class FamilyView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
-      Object.assign(this, { file: null, mode: "lineage", showKin: false, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null });
+      Object.assign(this, { file: null, mode: "lineage", showKin: false, legend: false, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null, closed: false, unsubFocus: null, focusSeen: new Map() });
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 500);
+      // a picture was measured: draw again, keeping the zoom and the place in the canvas
+      this.focusSoon = makeDebounce(() => {
+        if (this.closed || !this.canvasEl) return;
+        const fit = this.autoFit;
+        this.autoFit = false;
+        this.render();
+        this.autoFit = fit;
+      }, 200);
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Family tree"; }
     getIcon() { return "git-branch"; }
-    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin }; }
+    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend }; }
     async setState(state, result) {
       if (state) {
         const f = state.path ? app.vault.getAbstractFileByPath(state.path) : null;
         if (f instanceof obsidian.TFile) this.file = f;
         if (state.mode === "whole" || state.mode === "lineage") this.mode = state.mode;
         if (typeof state.kin === "boolean") this.showKin = state.kin;
+        if (typeof state.legend === "boolean") this.legend = state.legend;
       }
       await super.setState(state, result);
       this.autoFit = true; this.render();
@@ -9276,9 +9703,12 @@ function defineView(plugin) {
       this.modeBtns = {};
       [["lineage", "Lineage"], ["whole", "Whole family"]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
+      this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       bar.createSpan({ cls: "azur-family-hint", text: "Ctrl + wheel to zoom, drag to pan" });
-      this.canvasEl = root.createDiv({ cls: "azur-family-canvas" });
+      this.areaEl = root.createDiv({ cls: "azur-family-area" });
+      this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
+      this.legendEl = this.areaEl.createDiv({ cls: "azur-family-legend" });
       this.footEl = root.createDiv({ cls: "azur-family-foot" });
       this.registerDomEvent(this.canvasEl, "wheel", (ev) => this.onWheel(ev), { passive: false });
       this.registerDomEvent(this.canvasEl, "mousedown", (ev) => this.onDown(ev));
@@ -9289,11 +9719,25 @@ function defineView(plugin) {
         if (this.file && (this.shown.has(file.path) || (fm && REL_KEYS.some((k) => fm[k])))) this.renderSoon();
       }));
       this.registerEvent(app.metadataCache.on("deleted", (file) => { if (this.shown.has(file.path)) this.renderSoon(); }));
+      try {
+        const af = plugin.azurFocus;
+        if (af && typeof af.onChange === "function") {
+          // each picture can report a few times (size, then face); a limit keeps a misbehaving helper from looping
+          this.unsubFocus = af.onChange((key) => {
+            const k = String(key), n = (this.focusSeen.get(k) || 0) + 1;
+            this.focusSeen.set(k, n);
+            if (n <= 4 && !this.closed) this.focusSoon();
+          });
+        }
+      } catch (e) { console.error("Lorebook Family: focus listener failed", e); }
       if (!this.file) this.follow(true);
       this.render();
     }
     async onClose() {
-      this.followSoon.cancel(); this.renderSoon.cancel();
+      this.closed = true;
+      this.followSoon.cancel(); this.renderSoon.cancel(); this.focusSoon.cancel();
+      try { if (typeof this.unsubFocus === "function") this.unsubFocus(); } catch (e) { console.error("Lorebook Family: focus unsubscribe failed", e); }
+      this.unsubFocus = null;
       if (this.endDrag) this.endDrag();
     }
     onResize() { if (this.autoFit && this.tree) this.fit(); }
@@ -9382,6 +9826,36 @@ function defineView(plugin) {
       const pressed = (b, on) => { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", String(on)); };
       for (const k in this.modeBtns) pressed(this.modeBtns[k], this.mode === k);
       pressed(this.kinBtn, this.showKin);
+      if (this.legendBtn) pressed(this.legendBtn, this.legend);
+    }
+    // the legend: a small sample of every kind of line, top right of the drawing area
+    updateLegend() {
+      try {
+        const el = this.legendEl;
+        if (!el) return;
+        el.empty();
+        if (!this.legend) return;
+        el.createDiv({ cls: "azur-family-legend-title", text: "Lines" });
+        const rows = [["marriage", "Marriage"], ["partner", "Partners"], ["death", "Ended by death"], ["parent", "Parent to child"]];
+        if (this.showKin) rows.push(["kin", "Kin"]);
+        rows.forEach(([k, t]) => {
+          const row = el.createDiv({ cls: "azur-family-legend-row" });
+          const s = svg(row, "svg", { class: "azur-family-legend-icon", width: 52, height: 16, viewBox: "0 0 52 16" });
+          if (k === "marriage" || k === "death") {
+            svg(s, "path", { class: "azur-family-edge is-couple is-marriage", d: "M2 8 H50" });
+            svg(s, "path", { class: "azur-family-edge-core", d: "M2 8 H50" });
+            glyph(svg(s, "g", { transform: "translate(" + (k === "death" ? 20 : 26) + " 8)" }), "marriage");
+            if (k === "death") svg(s, "path", { class: "azur-family-break", d: "M33 13 L37 3" });
+          } else if (k === "partner") {
+            svg(s, "path", { class: "azur-family-edge is-couple is-partner", d: "M2 8 H50" });
+            glyph(svg(s, "g", { transform: "translate(26 8)" }), "partner");
+          } else if (k === "parent") {
+            svg(s, "path", { class: "azur-family-edge is-leg", d: "M26 1 V10" });
+            svg(s, "path", { class: "azur-family-arrow", d: "M22.5 9 L29.5 9 L26 15 Z" });
+          } else svg(s, "path", { class: "azur-family-edge is-kin", d: "M2 8 H50" });
+          row.createSpan({ cls: "azur-family-legend-name", text: t });
+        });
+      } catch (e) { console.error("Lorebook Family: legend failed", e); }
     }
     message(h, paras, example) {
       const e = this.canvasEl.createDiv({ cls: "azur-family-empty" });
@@ -9393,7 +9867,7 @@ function defineView(plugin) {
       try {
         const c = this.canvasEl;
         if (!c) return;
-        const keepL = c.scrollLeft, keepT = c.scrollTop; this.updateToolbar();
+        const keepL = c.scrollLeft, keepT = c.scrollTop; this.updateToolbar(); this.updateLegend();
         c.empty(); this.footEl.empty();
         this.svgEl = this.tree = null;
         this.shown = new Set(this.file ? [this.file.path] : []);
@@ -9402,9 +9876,9 @@ function defineView(plugin) {
         this.drawProblems(t.problems);
         if (t.empty) {
           return this.message("No family recorded for " + this.file.basename, [
-            "Add the properties parents, children or spouses to this entry. Each one is a list of links.",
-            "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button.",
-          ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]]\"\nchildren:\n  - \"[[Vsevolod]]\"");
+            "Add the properties parents, children, spouses or partners to this entry. Each one is a list of links.",
+            "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button. After a spouse or partner you can write the years, for example \"[[Mira]] m. 0201, div. 0209\".",
+          ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]] m. 0170\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
         this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t);
         if (this.autoFit) { this.fit(); this.centerFocus(); }
@@ -9421,27 +9895,89 @@ function defineView(plugin) {
       const L = t.layout, focus = this.file.path;
       const el = this.svgEl = svg(this.canvasEl, "svg", { class: "azur-family-svg", viewBox: "0 0 " + L.width + " " + L.height, role: "group", "aria-label": "Family tree of " + this.file.basename });
       const eg = svg(el, "g", { class: "azur-family-edges" });
-      L.edges.forEach((e) => svg(eg, "path", { class: "azur-family-edge is-" + e.kind, d: e.pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ") }));
-      const ctx = { up: walk(t.graph, [focus], (x) => x.parents), down: walk(t.graph, [focus], (x) => x.children) };
+      L.edges.forEach((e) => { try { this.edge(eg, e, t.graph); } catch (err) { console.error("Lorebook Family: line failed", err); } });
       const cg = svg(el, "g", { class: "azur-family-cards" });
+      const ctx = { up: walk(t.graph, [focus], (x) => x.parents), down: walk(t.graph, [focus], (x) => x.children) };
       Array.from(L.nodes.keys()).sort((a, b) => L.nodes.get(a).y - L.nodes.get(b).y || L.nodes.get(a).x - L.nodes.get(b).x)
-        .forEach((p) => this.card(cg, t.graph.nodes.get(p), L.nodes.get(p), focus, relationOf(t.graph, focus, p, ctx)));
+        .forEach((p) => {
+          try { this.card(cg, t.graph.nodes.get(p), L.nodes.get(p), focus, relationOf(t.graph, focus, p, ctx), halfSiblings(t.graph, p, this.shown).map((q) => t.graph.nodes.get(q).name)); }
+          catch (err) { console.error("Lorebook Family: card failed", err); }
+        });
+      // signs on the bars go above the lines and below the cards
+      const mg = svg(el, "g", { class: "azur-family-marks" });
+      L.edges.forEach((e) => { try { if (e.kind === "couple") this.mark(mg, e, t.graph); } catch (err) { console.error("Lorebook Family: mark failed", err); } });
+    }
+    // one line, with its tooltip in words and a wider invisible path so it is easy to hover
+    edge(parent, e, graph) {
+      const d = pathD(e.pts), gr = svg(parent, "g", { class: "azur-family-edgeg" });
+      svg(gr, "title", {}, describeEdge(graph, e));
+      if (e.kind === "couple") {
+        const k = e.u && e.u.kind === "partner" ? "partner" : "marriage";
+        svg(gr, "path", { class: "azur-family-edge is-couple is-" + k + " is-" + (e.style || "line"), d });
+        if (k === "marriage") svg(gr, "path", { class: "azur-family-edge-core", d });
+      } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind, d });
+      if (e.kind === "leg") {
+        const [x, y] = e.pts[1];
+        if (y - e.pts[0][1] > 9) svg(gr, "path", { class: "azur-family-arrow", d: "M" + (x - 3.5) + " " + (y - 7) + " L" + (x + 3.5) + " " + (y - 7) + " L" + x + " " + y + " Z" });
+      }
+      svg(gr, "path", { class: "azur-family-hit", d });
+    }
+    // the ring or dot at the middle of a bar, the numerals of later marriages, the years and the break mark of a death
+    mark(parent, e, graph) {
+      const u = e.u, kind = u && u.kind === "partner" ? "partner" : "marriage", [mx, my] = e.mid;
+      const gm = svg(parent, "g", { class: "azur-family-mark", transform: "translate(" + mx + " " + my + ")" });
+      svg(gm, "title", {}, describeEdge(graph, e));
+      const bracket = e.style === "bracket", left = (bracket ? e.pts[1][0] : e.pts[0][0]) - mx, right = (bracket ? e.pts[2][0] : e.pts[1][0]) - mx;
+      if (u && u.endKind === "death") svg(gm, "path", { class: "azur-family-break", d: "M9.5 6 L13.5 -6" });
+      glyph(gm, kind);
+      const lines = unionYears(u);
+      if (lines.length) {
+        if (bracket) svg(gm, "text", { class: "azur-family-years", x: 12, y: -4 }, lines.join(" "));
+        else lines.forEach((l, i) => svg(gm, "text", { class: "azur-family-years", x: 0, y: -9 - (lines.length - 1 - i) * 9, "text-anchor": "middle" }, l));
+      }
+      const box = (n, cx) => {
+        const txt = roman(n), bw = Math.max(11, 3.3 * txt.length + 5);
+        svg(gm, "rect", { class: "azur-family-ord-box", x: cx - bw / 2, y: -5.5, width: bw, height: 11 });
+        svg(gm, "text", { class: "azur-family-ord", x: cx, y: 2.6, "text-anchor": "middle" }, txt);
+        return bw;
+      };
+      if (u && u.ordL) box(u.ordL, left + 5 + Math.max(11, 3.3 * roman(u.ordL).length + 5) / 2);
+      if (u && u.ordR) box(u.ordR, right - 5 - Math.max(11, 3.3 * roman(u.ordR).length + 5) / 2);
     }
     coverUrl(n) {
       const cover = flat(n.fm.cover_image)[0], dest = cover && app.metadataCache.getFirstLinkpathDest(linkTarget(cover), n.path);
       return dest ? app.vault.getResourcePath(dest) : null;
     }
-    card(parent, n, b, focus, rel) {
+    // The portrait is a nested svg that clips the picture. With a known size the picture is placed so the
+    // face sits near the middle of the square; without it the top of a tall picture is kept. Measuring
+    // the picture is asked for once per drawing and never waited for.
+    portrait(g, n, box, src) {
+      const inner = svg(g, "svg", box), af = plugin.azurFocus;
+      let placed = false;
+      try {
+        const sz = af && typeof af.size === "function" ? af.size(n.fm, n.path) : null;
+        if (sz && sz.w > 0 && sz.h > 0 && typeof af.crop === "function") {
+          const c = af.crop(sz.w, sz.h, box.width, box.height, af.get(n.fm, n.path));
+          svg(inner, "image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" });
+          placed = true;
+        }
+      } catch (e) { console.error("Lorebook Family: portrait focus failed", e); }
+      if (!placed) svg(inner, "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMin slice" });
+      try {
+        if (af && typeof af.ensure === "function") Promise.resolve(af.ensure(n.fm, n.path)).catch((e) => console.error("Lorebook Family: focus ensure failed", e));
+      } catch (e) { console.error("Lorebook Family: focus ensure failed", e); }
+    }
+    card(parent, n, b, focus, rel, half) {
       const isFocus = n.path === focus, dates = dateLabel(n.fm), src = this.coverUrl(n);
       const g = svg(parent, "g", {
         class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (flat(n.fm.end).length ? " is-dead" : ""),
         transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": n.name + (rel ? ", " + rel : ""),
       });
-      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", dates, flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
+      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", half && half.length ? "Half-sibling of " + half.join(", ") : "", dates, flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
       svg(g, "rect", { class: "azur-family-card-bg", width: b.w, height: b.h });
       if (isFocus) svg(g, "rect", { class: "azur-family-card-inner", x: 3, y: 3, width: b.w - 6, height: b.h - 6 });
       const box = { x: 9, y: 8, width: 36, height: 36 };
-      if (src) svg(svg(g, "svg", box), "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMid slice" });
+      if (src) this.portrait(g, n, box, src);
       else {
         svg(g, "rect", Object.assign({ class: "azur-family-portrait-bg" }, box));
         svg(g, "text", { class: "azur-family-initial", x: 27, y: 33, "text-anchor": "middle" }, (n.name.trim()[0] || "?").toUpperCase());
@@ -9497,9 +10033,215 @@ function azurFamily(plugin) {
     }));
   } catch (e) { console.error("Lorebook Family: init failed", e); }
 }
-azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf };
+azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, orderPartners, layoutMarriages, halfSiblings };
 return azurFamily;
 })();
+
+
+// ---------- Portrait focus: where the face is in a picture ----------
+// A square crop of a portrait (family tree cards, relations medallions, covers)
+// should sit on the face, not on the middle of the picture. The focus is a point
+// in percent of the picture's width and height.
+//   1. A manual point wins: the `cover_focus` property, "48% 22%", set in the
+//      Edit entry form by clicking on the picture.
+//   2. Otherwise a quick attention search finds the likely face (edges, skin tones
+//      and a bias toward the upper middle). It is computed once per picture and
+//      remembered.
+//   3. Until then, a sensible default: faces sit high in tall pictures.
+// Display only: nothing here writes to a note.
+
+function azurParseFocus(value) {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) value = value.join(" ");
+  if (typeof value === "object") value = (value.x !== undefined ? value.x : "") + " " + (value.y !== undefined ? value.y : "");
+  const m = String(value).match(/(-?\d+(?:\.\d+)?)\s*%?\s*[ ,;]\s*(-?\d+(?:\.\d+)?)\s*%?/);
+  if (!m) return null;
+  const clamp = (n) => Math.max(0, Math.min(100, Number(n)));
+  return { x: clamp(m[1]), y: clamp(m[2]) };
+}
+
+function azurFormatFocus(f) {
+  return Math.round(f.x) + "% " + Math.round(f.y) + "%";
+}
+
+// A guess from the picture's proportions alone.
+function azurDefaultFocus(w, h) {
+  if (!(w > 0 && h > 0)) return { x: 50, y: 30 };
+  const r = w / h;
+  if (r < 0.85) return { x: 50, y: 22 };   // tall: head and shoulders are near the top
+  if (r > 1.25) return { x: 50, y: 38 };   // wide: a face is usually mid-height
+  return { x: 50, y: 32 };
+}
+
+// Finds the likely face in a small RGBA sample (data, width, height).
+// Score per cell: local contrast + a skin-tone bonus, weighted by a prior that
+// prefers the upper middle, then smoothed; the best cell wins.
+function azurSaliencyFocus(data, w, h) {
+  if (!(w > 2 && h > 2)) return { x: 50, y: 30 };
+  const lum = new Float32Array(w * h), skin = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const r = data[i * 4] / 255, g = data[i * 4 + 1] / 255, b = data[i * 4 + 2] / 255;
+    const a = data[i * 4 + 3] / 255;
+    lum[i] = (0.299 * r + 0.587 * g + 0.114 * b) * a;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = mx === 0 ? 0 : (mx - mn) / mx;
+    // skin: red leads, green above blue, moderate saturation, not too dark
+    skin[i] = a > 0.5 && r > g && g > b * 0.9 && r - b > 0.06 && sat > 0.12 && sat < 0.65 && mx > 0.35 ? 1 : 0;
+  }
+  const score = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx = lum[i + 1] - lum[i - 1], gy = lum[i + w] - lum[i - w];
+      const edge = Math.sqrt(gx * gx + gy * gy);
+      const dx = (x / w - 0.5) / 0.32, dy = (y / h - 0.36) / 0.3;
+      const prior = Math.exp(-0.5 * (dx * dx + dy * dy));
+      score[i] = (edge * 1.6 + skin[i] * 0.55) * (0.25 + prior);
+    }
+  }
+  // box blur twice so a single sharp edge cannot win
+  const blur = (src) => {
+    const out = new Float32Array(w * h), R = Math.max(2, Math.round(Math.min(w, h) / 8));
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let s = 0, n = 0;
+        for (let yy = Math.max(0, y - R); yy <= Math.min(h - 1, y + R); yy++) {
+          for (let xx = Math.max(0, x - R); xx <= Math.min(w - 1, x + R); xx++) { s += src[yy * w + xx]; n++; }
+        }
+        out[y * w + x] = s / n;
+      }
+    }
+    return out;
+  };
+  const sm = blur(blur(score));
+  let best = -1, bx = w / 2, by = h * 0.3;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (sm[y * w + x] > best) { best = sm[y * w + x]; bx = x; by = y; }
+  return { x: Math.round(((bx + 0.5) / w) * 100), y: Math.round(((by + 0.5) / h) * 100) };
+}
+
+// Where to place a picture of natW x natH so that it covers a boxW x boxH square
+// and the focus point sits as near the middle of the box as the edges allow.
+// Returns the image rectangle (x, y, w, h) inside the box.
+function azurCropBox(natW, natH, boxW, boxH, focus) {
+  const f = focus || { x: 50, y: 50 };
+  const s = Math.max(boxW / natW, boxH / natH);
+  const w = natW * s, h = natH * s;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const x = clamp(boxW / 2 - (f.x / 100) * w, boxW - w, 0);
+  const y = clamp(boxH / 2 - (f.y / 100) * h, boxH - h, 0);
+  return { x, y, w, h };
+}
+
+function azurFocusSetup(plugin) {
+  const app = plugin.app;
+  const sizes = new Map();     // path -> {w, h}
+  const auto = new Map();      // path -> {x, y} (this session)
+  const pending = new Map();   // path -> promise
+  const listeners = new Set();
+  const stamp = (file) => (file && file.stat ? file.stat.mtime : 0);
+  const cacheKey = (file) => file.path;
+
+  function stored(file) {
+    const c = plugin.settings && plugin.settings.focusCache && plugin.settings.focusCache[cacheKey(file)];
+    return c && c.mtime === stamp(file) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null;
+  }
+
+  function imageFileFor(fm, sourcePath) {
+    const raw = fm && fm.cover_image;
+    if (!raw) return null;
+    const name = String(Array.isArray(raw) ? raw[0] : raw).replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
+    if (!name) return null;
+    return app.metadataCache.getFirstLinkpathDest(name, sourcePath || "") || null;
+  }
+
+  async function measure(file) {
+    const key = cacheKey(file);
+    if (sizes.has(key)) return sizes.get(key);
+    const buf = await app.vault.readBinary(file);
+    const blob = new Blob([buf]);
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = url;
+      });
+      const natW = img.naturalWidth, natH = img.naturalHeight;
+      const SAMPLE = 56, sc = SAMPLE / Math.max(natW, natH);
+      const cw = Math.max(3, Math.round(natW * sc)), ch = Math.max(3, Math.round(natH * sc));
+      const canvas = document.createElement("canvas");
+      canvas.width = cw; canvas.height = ch;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, cw, ch);
+      const px = ctx.getImageData(0, 0, cw, ch).data;
+      const found = azurSaliencyFocus(px, cw, ch);
+      const entry = { w: natW, h: natH, focus: found };
+      sizes.set(key, { w: natW, h: natH });
+      auto.set(key, found);
+      if (plugin.settings) {
+        plugin.settings.focusCache = plugin.settings.focusCache || {};
+        plugin.settings.focusCache[key] = { mtime: stamp(file), x: found.x, y: found.y, w: natW, h: natH };
+        if (plugin.saveSettings) plugin.saveSettings();
+      }
+      return entry;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  const api = {
+    // Sync: the manual point, else a remembered detection, else a default.
+    get(fm, sourcePath) {
+      const manual = azurParseFocus(fm && fm.cover_focus);
+      if (manual) return manual;
+      const file = imageFileFor(fm, sourcePath);
+      if (file) {
+        const hit = auto.get(cacheKey(file)) || stored(file);
+        if (hit) return { x: hit.x, y: hit.y };
+        const size = sizes.get(cacheKey(file));
+        if (size) return azurDefaultFocus(size.w, size.h);
+      }
+      return azurDefaultFocus(0, 0);
+    },
+    // Natural size when known (from this session or the cache), else null.
+    size(fm, sourcePath) {
+      const file = imageFileFor(fm, sourcePath);
+      if (!file) return null;
+      const s = sizes.get(cacheKey(file)) || stored(file);
+      return s && s.w ? { w: s.w, h: s.h } : null;
+    },
+    // Async: measure the picture and detect the face once; calls the listeners
+    // when something new is known so views can draw again.
+    ensure(fm, sourcePath) {
+      const file = imageFileFor(fm, sourcePath);
+      if (!file) return Promise.resolve(api.get(fm, sourcePath));
+      const key = cacheKey(file);
+      const have = stored(file);
+      if (have && !sizes.has(key)) { sizes.set(key, { w: have.w, h: have.h }); auto.set(key, { x: have.x, y: have.y }); }
+      if (sizes.has(key) && auto.has(key)) return Promise.resolve(api.get(fm, sourcePath));
+      if (pending.has(key)) return pending.get(key);
+      const p = measure(file)
+        .then(() => { listeners.forEach((cb) => { try { cb(key); } catch (e) { console.error("Azur focus listener", e); } }); return api.get(fm, sourcePath); })
+        .catch((e) => { console.error("Azur: could not find the face in " + file.path, e); sizes.set(key, { w: 0, h: 0 }); return azurDefaultFocus(0, 0); })
+        .finally(() => pending.delete(key));
+      pending.set(key, p);
+      return p;
+    },
+    // Run the detection on a file regardless of the cache (for the form's "Find face" button).
+    async detect(file) {
+      sizes.delete(cacheKey(file)); auto.delete(cacheKey(file));
+      const r = await measure(file);
+      return r.focus;
+    },
+    crop: azurCropBox,
+    format: azurFormatFocus,
+    parse: azurParseFocus,
+    onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+    imageFileFor,
+  };
+  plugin.azurFocus = api;
+  plugin.register(() => { listeners.clear(); delete plugin.azurFocus; });
+}
 
 
 module.exports = class LorebookPlugin extends Plugin {
@@ -9540,6 +10282,7 @@ module.exports = class LorebookPlugin extends Plugin {
     this.timers = new Map();
     await this.loadSettings();
     azurHubSetup(this);
+    try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
 
     this.registerEvent(

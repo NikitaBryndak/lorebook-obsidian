@@ -49,7 +49,7 @@ The `.obsidian` folder is hidden on some systems. Show hidden files in your file
 
 ## A note on the look
 
-The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
+The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In the settings, **Theme** offers the default Azur vellum plus six premade palettes: Birch bark, Lapis, Cloister, Madder rose, Ink and silver, and Ember. Your own colour choices still win over a preset. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
 
 ## Fonts
 
@@ -110,7 +110,9 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 **Faction chart.** For a Faction entry, a chain-of-command pyramid built from a `### Ranks` table with the columns `| Rank | Number of Members |`. A member is placed on a rank when the `role` property of the member's note matches the rank name.
 
-**Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children` and `spouses`, each a list of links to other entries. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. Two modes are available: Lineage shows ancestors, descendants, siblings and spouses, and Whole family shows everyone connected to the entry. Open it from the command palette or the file menu.
+**Portraits.** Small square pictures (the family tree and the relations wheel) are cropped around the face. The plugin finds the face automatically; to choose it yourself, click the face in the **Face position** picker of the Edit entry form, which stores `cover_focus` (for example `"48% 22%"`) in the note.
+
+**Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children`, `spouses` (married) and `partners` (unmarried), each a list of links to other entries. Spouses and partners are kept in the order you list them, so a person with several marriages is drawn with each union in turn, numbered I, II, III and joined by its own bar. After a name you can write the years, for example `[[Mira]] m. 0201, div. 0209`; a union that ends with a death is marked as ended. Lines are told apart by kind: a double gold line with rings for marriage, a dashed line with a dot for a partnership, an arrow for parent to child. Press **Legend** in the view for a key. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. Two modes are available: Lineage shows ancestors, descendants, siblings and spouses, and Whole family shows everyone connected to the entry. Open it from the command palette or the file menu.
 
 **Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
 
