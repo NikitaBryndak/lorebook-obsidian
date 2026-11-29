@@ -1412,7 +1412,7 @@ settings:
 :where(:root:not(.lorebook-plain)) body:not(.azur-lp-no-float) .markdown-source-view.mod-cm6.is-live-preview:not(.azur-cover-landscape) .cm-content > .cm-line.HyperMD-header-1 + .cm-line:has(> .image-embed) {
   float: right;
   width: min(300px, 44%);
-  margin: .3em 0 1.2em 2.4em !important;   /* a clear space between the Argumentum and the picture */
+  margin: .3em 0 1.2em 1em !important;   /* a small space between the Argumentum and the picture */
   padding: 0;
 }
 :where(:root:not(.lorebook-plain)) body:not(.azur-lp-no-float) .markdown-source-view.mod-cm6.is-live-preview.azur-cover-square .cm-content > .cm-line.HyperMD-header-1 + .cm-line:has(> .image-embed) {
