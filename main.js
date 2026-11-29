@@ -2033,6 +2033,16 @@ function azurMakeSettingTab(plugin) {
       }
 
       new obsidian.Setting(containerEl)
+        .setName("Open the family tree and faction chart in the side panel")
+        .setDesc("Off by default: both open as a full tab, like the relations wheel. Turn on to open them in the right side panel instead.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.sidePanelViews === true).onChange(async (value) => {
+            plugin.settings.sidePanelViews = value;
+            await plugin.saveSettings();
+          })
+        );
+
+      new obsidian.Setting(containerEl)
         .setName("Show every command in the command palette")
         .setDesc("Off by default: the palette lists only the Lorebook menu, New entry, Edit entry and Toggle radio, and the menu reaches everything else. Turn on to get every command and ribbon icon. Reload Obsidian to apply.")
         .addToggle((t) =>
@@ -7408,7 +7418,7 @@ function azurFactions(plugin) {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
         if (!leaf) {
-          leaf = ws.getRightLeaf(false) || ws.getLeaf("tab");
+          leaf = (plugin.settings && plugin.settings.sidePanelViews === true ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") {
           leaf.view.setFile(file);
@@ -8754,7 +8764,7 @@ function azurFamily(plugin) {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
         if (!leaf) {
-          leaf = ws.getRightLeaf(false) || ws.getLeaf("tab");
+          leaf = (plugin.settings && plugin.settings.sidePanelViews === true ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") leaf.view.setFile(file);
         ws.revealLeaf(leaf);
