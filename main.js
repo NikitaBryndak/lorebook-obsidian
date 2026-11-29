@@ -8266,13 +8266,26 @@ function buildFamilyGraph(entries) {
     spouses: (a, b) => { a.spouses.add(b.path); b.spouses.add(a.path); },
     family: (a, b) => { a.kin.add(b.path); b.kin.add(a.path); },
   };
-  for (const n of nodes.values()) {
+  // A name that has no note yet still appears in the tree, as a "missing" card, so
+  // the family stays whole. It is also listed under the notes on the data.
+  const ghosts = new Map();
+  const ghostFor = (name) => {
+    const id = "?missing:" + name.toLowerCase();
+    if (!ghosts.has(id)) {
+      ghosts.set(id, { path: id, name, category: "", missing: true, fm: {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set() });
+    }
+    return ghosts.get(id);
+  };
+  for (const n of Array.from(nodes.values())) {
     for (const key of REL_KEYS) for (const raw of flat(n.fm[key])) {
       const name = linkName(raw), p = name ? resolve(raw) : null;
-      if (name && !p) unresolved.push({ path: n.path, key, name });
-      else if (p && p !== n.path) link[key](n, nodes.get(p));
+      if (name && !p) {
+        unresolved.push({ path: n.path, key, name });
+        link[key](n, ghostFor(name));
+      } else if (p && p !== n.path) link[key](n, nodes.get(p));
     }
   }
+  for (const [id, g] of ghosts) nodes.set(id, g);
   return { nodes, unresolved };
 }
 
@@ -8492,7 +8505,7 @@ function findProblems(graph, only) {
     }
     if (n.parents.size > 2) found.push({ paths: [n.path], msg: n.name + " has " + n.parents.size + " parents listed (" + sortedPaths(graph, n.parents).map(nm).join(", ") + ")" });
   }
-  for (const u of graph.unresolved || []) if (graph.nodes.has(u.path)) found.push({ paths: [u.path], msg: "No entry found for \"" + u.name + "\" (" + u.key + " of " + nm(u.path) + ")" });
+  for (const u of graph.unresolved || []) if (graph.nodes.has(u.path)) found.push({ paths: [u.path], msg: "No note yet for \"" + u.name + "\" (" + u.key + " of " + nm(u.path) + ")" });
   return found.filter((f) => !only || f.paths.some((p) => only.has(p))).map((f) => f.msg);
 }
 // "parent", "child", "spouse", "sibling", "kin", then wider labels
@@ -8623,6 +8636,11 @@ function defineView(plugin) {
       if (!(f instanceof obsidian.TFile)) return;
       (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook Family: open failed", e));
     }
+    // a person named in a note who has no note of their own
+    missingNote(n) {
+      if (this.dragged) { this.dragged = false; return; }
+      new obsidian.Notice('There is no note for "' + n.name + '" yet. Create one with New entry in the Lorebook menu.');
+    }
     // click opens the note, Ctrl/Cmd-click re-centres the tree on that person
     activate(path, ev) {
       if (this.dragged) { this.dragged = false; return; }
@@ -8731,10 +8749,10 @@ function defineView(plugin) {
     card(parent, n, b, focus, rel) {
       const isFocus = n.path === focus, dates = dateLabel(n.fm), src = this.coverUrl(n);
       const g = svg(parent, "g", {
-        class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (flat(n.fm.end).length ? " is-dead" : ""),
+        class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (flat(n.fm.end).length ? " is-dead" : ""),
         transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": n.name + (rel ? ", " + rel : ""),
       });
-      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), dates, flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
+      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", dates, flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
       svg(g, "rect", { class: "azur-family-card-bg", width: b.w, height: b.h });
       if (isFocus) svg(g, "rect", { class: "azur-family-card-inner", x: 3, y: 3, width: b.w - 6, height: b.h - 6 });
       const box = { x: 9, y: 8, width: 36, height: 36 };
@@ -8746,12 +8764,13 @@ function defineView(plugin) {
       svg(g, "rect", Object.assign({ class: "azur-family-portrait-edge" }, box));
       const lines = wrapName(n.name, 11, 2);
       lines.forEach((l, i) => svg(g, "text", { class: "azur-family-name", x: 52, y: (lines.length > 1 ? 21 : 29) + i * 13 }, l));
-      if (dates) {
+      if (dates || n.missing) {
         svg(g, "line", { class: "azur-family-rule", x1: 9, x2: b.w - 9, y1: 49, y2: 49 });
-        svg(g, "text", { class: "azur-family-dates", x: b.w / 2, y: 59, "text-anchor": "middle" }, dates);
+        svg(g, "text", { class: "azur-family-dates" + (n.missing ? " azur-family-missing-label" : ""), x: b.w / 2, y: 59, "text-anchor": "middle" }, n.missing ? "no note yet" : dates);
       }
-      g.addEventListener("click", (ev) => this.activate(n.path, ev));
-      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); this.activate(n.path, ev); } });
+      const go = (ev) => (n.missing ? this.missingNote(n) : this.activate(n.path, ev));
+      g.addEventListener("click", go);
+      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); go(ev); } });
     }
   }
   return { FamilyView, isEntryFile };

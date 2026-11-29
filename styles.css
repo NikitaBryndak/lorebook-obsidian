@@ -5526,3 +5526,16 @@ button.azur-locations-faction:hover { border-color: var(--az-gold); color: var(-
   color: var(--az-rubric);
 }
 .azur-family-foot ul { margin: 4px 0 0; padding-left: 18px; color: var(--az-muted); font-size: 0.9em; }
+
+/* Family tree: a person named in a note who has no note of their own is still
+   drawn, as a dashed, quieter card, so the family stays whole. */
+.azur-family-card.is-missing .azur-family-card-bg {
+  fill: color-mix(in srgb, var(--az-card) 55%, transparent);
+  stroke: var(--az-faint);
+  stroke-dasharray: 5 3;
+}
+.azur-family-card.is-missing .azur-family-name,
+.azur-family-card.is-missing .azur-family-initial { fill: var(--az-muted); font-style: italic; }
+.azur-family-card.is-missing .azur-family-portrait-bg { fill: transparent; stroke: var(--az-faint); stroke-dasharray: 3 2; }
+.azur-family-missing-label { font-style: italic; fill: var(--az-faint); }
+.azur-family-card.is-missing { cursor: help; }
