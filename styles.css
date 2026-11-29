@@ -6135,8 +6135,8 @@ button.azur-locations-faction:hover { border-color: var(--az-gold); color: var(-
 .azur-focus-frame { position: relative; display: inline-block; line-height: 0; }
 .azur-focus-img { max-width: 220px; max-height: 260px; cursor: crosshair; border: 1px solid var(--az-hair); border-radius: 0; display: block; }
 .azur-focus-dot {
-  position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; pointer-events: none; display: none;
-  border: 2px solid var(--az-rubric); box-shadow: 0 0 0 1px var(--az-card); border-radius: 0;
+  position: absolute; width: 14px; height: 14px; margin: 0; transform: translate(-50%, -50%); pointer-events: none; display: none;
+  border: 2px solid var(--az-rubric); box-shadow: inset 0 0 0 1px var(--az-card), 0 0 0 1px var(--az-card); border-radius: 0;
 }
 .azur-focus-crop { position: relative; width: 72px; height: 72px; overflow: hidden; border: 1px solid var(--az-hair); background: var(--az-card-2); flex: none; }
 .azur-focus-crop img { max-width: none; max-height: none; border-radius: 0; }
@@ -6537,6 +6537,27 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
 .azur-entry-section.is-collapsed .azur-entry-chevron { transform: rotate(-90deg); }
 .azur-entry-section.is-collapsed .azur-entry-section-body { display: none; }
 .azur-entry-badge { margin-left: auto; font-family: var(--az-label); font-size: .78em; color: var(--az-muted); }
+/* wide rows: label and description on top, the control across the whole row */
+.azur-entry-wide { flex-direction: column; align-items: stretch; }
+.azur-entry-wide .setting-item-control { width: 100%; }
+.azur-entry-wide textarea { width: 100%; resize: vertical; }
+.azur-entry-songs { display: flex; flex-direction: column; width: 100%; gap: 6px; }
+.azur-entry-song-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.azur-entry-song-input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.azur-entry-song-add { align-self: flex-start; margin-top: 6px; }
+/* collapsible groups of properties (Relations and the like) */
+.azur-entry-group { border-top: 1px solid var(--az-hair); margin-top: 4px; }
+.azur-entry-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 6px 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; cursor: pointer; text-align: left; color: var(--az-ink);
+}
+.azur-entry-group-title {
+  font-family: var(--az-label); font-variant: small-caps; font-size: .9em; letter-spacing: .08em; color: var(--az-rubric);
+}
+.azur-entry-group .azur-entry-chevron { display: inline-flex; color: var(--az-faint); transition: transform .15s; }
+.azur-entry-group .azur-entry-chevron svg { width: 1em; height: 1em; }
+.azur-entry-group.is-collapsed .azur-entry-chevron { transform: rotate(-90deg); }
+.azur-entry-group.is-collapsed .azur-entry-group-body { display: none; }
 .azur-entry-foot {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
   margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--az-line);

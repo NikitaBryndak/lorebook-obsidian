@@ -3766,8 +3766,10 @@ function azurNewEntry(plugin) {
         .setName("Face position (optional)")
         .setDesc("Click on the face in the picture. Left empty, it is found automatically.");
       const picker = picBody.createDiv({ cls: "azur-focus-picker" });
-      const pickImg = picker.createEl("img", { cls: "azur-focus-img" });
-      const pickDot = picker.createDiv({ cls: "azur-focus-dot" });
+      // the dot is positioned in percent of the picture, so both sit in a frame around the picture only
+      const frame = picker.createDiv({ cls: "azur-focus-frame" });
+      const pickImg = frame.createEl("img", { cls: "azur-focus-img" });
+      const pickDot = frame.createDiv({ cls: "azur-focus-dot" });
       const pickCrop = picker.createDiv({ cls: "azur-focus-crop" });
       const cropImg = pickCrop.createEl("img");
       const pf = () => plugin.azurFocus;
@@ -3814,23 +3816,48 @@ function azurNewEntry(plugin) {
       const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
       const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
-      new obsidian.Setting(textBody)
+      const argSetting = new obsidian.Setting(textBody)
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
           ta.onChange((v) => { this.argument = v; if (this.badges) this.badges(); });
-          ta.inputEl.rows = 3;
+          ta.inputEl.rows = 6;
         });
+      argSetting.settingEl.addClass("azur-entry-wide");
 
-      // Theme songs: Spotify links, one per line. They become a Theme song section.
-      new obsidian.Setting(textBody)
+      // Theme songs: one Spotify link per row. They become a Theme song section.
+      const songSetting = new obsidian.Setting(textBody)
         .setName("Theme songs (optional)")
-        .setDesc("Spotify links, one per line. Each shows as a song card under a Theme song heading.")
-        .addTextArea((ta) => {
-          ta.setPlaceholder("https://open.spotify.com/track/...").setValue(this.songs);
-          ta.onChange((v) => { this.songs = v; if (this.badges) this.badges(); });
-          ta.inputEl.rows = 3;
+        .setDesc("Spotify links, one per line. Each shows as a song card under a Theme song heading.");
+      songSetting.settingEl.addClass("azur-entry-wide");
+      const songList = songSetting.controlEl.createDiv({ cls: "azur-entry-songs" });
+      // this.songs keeps the non-empty links, one per line
+      const syncSongs = () => {
+        this.songs = [...songList.querySelectorAll(".azur-entry-song-input")]
+          .map((input) => input.value.trim()).filter(Boolean).join("\n");
+        if (this.badges) this.badges();
+      };
+      const addSongRow = (value) => {
+        const row = songList.createDiv({ cls: "azur-entry-song-row" });
+        const input = row.createEl("input", {
+          cls: "azur-entry-song-input", type: "text",
+          attr: { placeholder: "https://open.spotify.com/track/...", "aria-label": "Spotify link" },
         });
+        input.value = value;
+        input.addEventListener("input", syncSongs);
+        const remove = row.createEl("button", { cls: "azur-entry-song-remove", text: "Remove", attr: { type: "button" } });
+        remove.addEventListener("click", () => {
+          row.remove();
+          if (!songList.querySelector(".azur-entry-song-row")) addSongRow("");
+          syncSongs();
+        });
+        return input;
+      };
+      const firstSongs = String(this.songs || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (firstSongs.length) firstSongs.forEach((s) => addSongRow(s));
+      else addSongRow("");
+      const addSong = songSetting.controlEl.createEl("button", { cls: "azur-entry-song-add", text: "+ Add song", attr: { type: "button" } });
+      addSong.addEventListener("click", () => { addSongRow("").focus(); });
 
 
       this.starterSec = this.makeSection(scroll, "Starter Markdown", false);
@@ -4052,18 +4079,48 @@ function azurNewEntry(plugin) {
       render();
     }
 
+    // A collapsible group of property fields. Open when one of its fields holds a value.
+    makeFieldGroup(parent, title, members) {
+      const group = parent.createDiv({ cls: "azur-entry-group" });
+      const head = group.createEl("button", { cls: "azur-entry-group-head", attr: { type: "button" } });
+      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
+      head.createSpan({ cls: "azur-entry-group-title", text: title });
+      const filled = members.filter((f) => {
+        const v = this.valueFor(f);
+        return Array.isArray(v) ? v.length > 0 : String(v ?? "").trim() !== "";
+      }).length;
+      head.createSpan({ cls: "azur-entry-badge", text: filled ? `${filled} filled` : "" });
+      const body = group.createDiv({ cls: "azur-entry-group-body" });
+      const set = (on) => { group.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
+      set(filled > 0);
+      head.addEventListener("click", () => set(group.hasClass("is-collapsed")));
+      return body;
+    }
+
     // Rebuild the input list for the current category.
     renderFields() {
       this.fieldsEl.empty();
       const { common, own } = this.fieldsFor();
+      // Era, start, end and associated locations come before the first section (Relations)
+      const firstSection = own.findIndex((field) => field.section);
+      const ordered = firstSection < 0 ? [...own, ...common]
+        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)];
       let lastSection = "";
-      for (const f of [...own, ...common]) {
+      let body = this.fieldsEl;
+      for (let i = 0; i < ordered.length; i++) {
+        const f = ordered[i];
         if (f.section && f.section !== lastSection) {
-          new obsidian.Setting(this.fieldsEl).setName(f.section).setHeading();
+          // the group runs up to the next section heading
+          const members = [];
+          for (const m of ordered.slice(i)) {
+            if (m.section && m.section !== f.section) break;
+            members.push(m);
+          }
+          body = this.makeFieldGroup(this.fieldsEl, f.section, members);
           lastSection = f.section;
         }
         const current = this.valueFor(f);
-        const setting = new obsidian.Setting(this.fieldsEl).setName(f.label || f.key);
+        const setting = new obsidian.Setting(body).setName(f.label || f.key);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
         if (isLink(f)) {
