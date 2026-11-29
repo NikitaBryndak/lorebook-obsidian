@@ -5880,7 +5880,9 @@ function makeViewClass() {
         const tip = describeEdges(c.name, n);
         const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
         svgEl("title", {}, g, title);
-        svgEl("text", { class: "azur-relations-label", x: 0, y: 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        // The arrows come from the centre, so the name goes on the outer side of the portrait.
+        const above = pos[i].y < cy - 40;
+        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? -41 : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
         this.wire(g, n.path, title.replace(/\n/g, ". "), true);
       });
 
