@@ -157,6 +157,15 @@ function lorebookApplyConfig(settings) {
 
 // Files in an excluded folder (by default the theme demo) are not part of the
 // world, so the Ties index and the audit leave them out.
+
+// Notes in an excluded folder (by default the theme demo) are kept out of the world. When the note
+// a view is about lives in one, that folder is the world for the view, so the demo stays usable.
+function azurScope(settings, focusPath) {
+  const ex = (settings && Array.isArray(settings.excludedFolders) ? settings.excludedFolders : [])
+    .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
+  const home = focusPath ? ex.find((p) => String(focusPath).startsWith(p)) : "";
+  return (path) => (home ? String(path).startsWith(home) : !ex.some((p) => String(path).startsWith(p)));
+}
 const isWorldFile = (file) => isWorldPath(String(file?.path));
 function isWorldPath(path) {
   return !CFG.excludedFolders.some((folder) => path.startsWith(folder));
@@ -6754,7 +6763,7 @@ function makeViewClass() {
     }
 
     isEntry(file) {
-      if (!file || file.extension !== "md" || isExcluded(this.plugin, file.path)) return false;
+      if (!file || file.extension !== "md") return false;
       const c = this.app.metadataCache.getFileCache(file);
       return isEntryFm(c && c.frontmatter);
     }
@@ -6805,9 +6814,9 @@ function makeViewClass() {
 
     collectEntries() {
       const out = [];
-      const ex = excludedPrefixes(this.plugin);
+      const inScope = azurScope(this.plugin.settings, this.centerPath);
       for (const f of this.app.vault.getMarkdownFiles()) {
-        if (ex.some((p) => f.path.startsWith(p))) continue;
+        if (!inScope(f.path)) continue;
         const c = this.app.metadataCache.getFileCache(f);
         const fm = c && c.frontmatter;
         if (!isEntryFm(fm)) continue;
@@ -7051,7 +7060,7 @@ function azurRelations(plugin) {
     plugin.addRibbonIcon("network", "Relations wheel", () => activateView(plugin));
     plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
       try {
-        if (!(file instanceof obsidian.TFile) || file.extension !== "md" || isExcluded(plugin, file.path)) return;
+        if (!(file instanceof obsidian.TFile) || file.extension !== "md") return;
         const c = plugin.app.metadataCache.getFileCache(file);
         if (!isEntryFm(c && c.frontmatter)) return;
         menu.addItem((i) => i.setTitle("Relations wheel").setIcon("network").onClick(() => activateView(plugin, file.path)));
@@ -8192,11 +8201,11 @@ function defineView(plugin) {
   const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => c.trim().toLowerCase() === "faction");
   const isFactionFile = (f) => f instanceof obsidian.TFile && f.extension === "md" && isFactionFm(fmOf(f));
 
-  function collectFactions() {
-    const skip = excluded();
+  function collectFactions(focusPath) {
+    const inScope = azurScope(plugin.settings, focusPath);
     const out = [];
     for (const f of app.vault.getMarkdownFiles()) {
-      if (skip(f.path)) continue;
+      if (!inScope(f.path)) continue;
       const fm = fmOf(f);
       if (!isFactionFm(fm)) continue;
       out.push({ file: f, path: f.path, name: f.basename, parents: flat(fm.parent_factions), fm });
@@ -8320,7 +8329,7 @@ function defineView(plugin) {
       const root = this.contentEl;
       try {
         const file = this.file;
-        const ents = collectFactions();
+        const ents = collectFactions(file && file.path);
         let text = "";
         if (file) text = await app.vault.cachedRead(file);
         if (token !== this.tok) return;
@@ -9979,9 +9988,9 @@ function defineView(plugin) {
       svg(parent, "circle", { class: "azur-family-ring", cx: 2.8, cy: 0, r: 3.8 });
     }
   }
-  function collectEntries() {
-    const skip = excluded();
-    return app.vault.getMarkdownFiles().map((f) => ({ f, fm: skip(f.path) ? null : fmOf(f) })).filter((x) => isEntryFm(x.fm))
+  function collectEntries(focusPath) {
+    const inScope = azurScope(plugin.settings, focusPath);
+    return app.vault.getMarkdownFiles().map((f) => ({ f, fm: inScope(f.path) ? fmOf(f) : null })).filter((x) => isEntryFm(x.fm))
       .map((x) => ({ path: x.f.path, name: x.f.basename, category: flat(x.fm.category)[0] || "", fm: x.fm }));
   }
 
@@ -10207,7 +10216,7 @@ function defineView(plugin) {
         this.svgEl = this.tree = null;
         this.shown = new Set(this.file ? [this.file.path] : []);
         if (!this.file) return this.message("No entry selected", ["Open a character entry and its family tree appears here."]);
-        const t = computeTree(collectEntries(), this.file.path, this.mode, this.showKin);
+        const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin);
         this.drawProblems(t.problems);
         if (t.empty) {
           return this.message("No family recorded for " + this.file.basename, [
