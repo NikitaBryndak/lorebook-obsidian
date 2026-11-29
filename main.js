@@ -2033,16 +2033,6 @@ function azurMakeSettingTab(plugin) {
       }
 
       new obsidian.Setting(containerEl)
-        .setName("Open the family tree and faction chart in the side panel")
-        .setDesc("Off by default: both open as a full tab, like the relations wheel. Turn on to open them in the right side panel instead.")
-        .addToggle((t) =>
-          t.setValue(plugin.settings.sidePanelViews === true).onChange(async (value) => {
-            plugin.settings.sidePanelViews = value;
-            await plugin.saveSettings();
-          })
-        );
-
-      new obsidian.Setting(containerEl)
         .setName("Show every command in the command palette")
         .setDesc("Off by default: the palette lists only the Lorebook menu, New entry, Edit entry and Toggle radio, and the menu reaches everything else. Turn on to get every command and ribbon icon. Reload Obsidian to apply.")
         .addToggle((t) =>
@@ -7413,12 +7403,16 @@ function azurFactions(plugin) {
     const { FactionView, isFactionFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
 
-    const open = async (file) => {
+    const open = async (file, side) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+        // One view, two places: a full tab (the default) or the right side panel.
+        // Asking for the other place moves the view there.
+        const inSide = !!leaf && typeof leaf.getRoot === "function" && leaf.getRoot() === ws.rightSplit;
+        if (leaf && !!side !== inSide) { leaf.detach(); leaf = null; }
         if (!leaf) {
-          leaf = (plugin.settings && plugin.settings.sidePanelViews === true ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
+          leaf = (side ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") {
           leaf.view.setFile(file);
@@ -7435,11 +7429,20 @@ function azurFactions(plugin) {
         open(f && isFactionFile(f) ? f : null);
       },
     });
+    plugin.addCommand({
+      id: "open-faction-chart-side",
+      name: "Open faction chart in the side panel",
+      callback: () => {
+        const f = plugin.app.workspace.getActiveFile();
+        open(f && isFactionFile(f) ? f : null, true);
+      },
+    });
 
     plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
       try {
         if (!isFactionFile(file)) return;
         menu.addItem((item) => item.setTitle("Faction chart").setIcon("network").onClick(() => open(file)));
+        menu.addItem((item) => item.setTitle("Faction chart in side panel").setIcon("panel-right").onClick(() => open(file, true)));
       } catch (e) { console.error("Lorebook Factions: menu failed", e); }
     }));
     void obsidian;
@@ -7481,8 +7484,10 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Notes", id: "edit-entry", icon: "pencil", label: "Edit this entry", desc: "Change the properties, summary, picture and songs" },
   { sec: "Views", id: "open-relations", icon: "network", label: "Relations wheel", desc: "How the open entry relates to the others" },
   { sec: "Views", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
-  { sec: "Views", id: "open-faction-chart", icon: "git-fork", label: "Faction chart", desc: "Chain of command from a Ranks table" },
-  { sec: "Views", id: "open-family-tree", icon: "git-branch", label: "Family tree", desc: "Parents, children and partners of the open entry" },
+  { sec: "Views", id: "open-faction-chart", icon: "git-fork", label: "Faction chart", desc: "Large, in a full tab" },
+  { sec: "Views", id: "open-faction-chart-side", icon: "panel-right", label: "Faction chart, small", desc: "In the side panel" },
+  { sec: "Views", id: "open-family-tree", icon: "git-branch", label: "Family tree", desc: "Large, in a full tab" },
+  { sec: "Views", id: "open-family-tree-side", icon: "panel-right", label: "Family tree, small", desc: "In the side panel" },
   { sec: "Views", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Radio", id: "toggle-radio", icon: "music", label: "Open or close the radio", desc: "The docked song player" },
   { sec: "Radio", id: "radio-play-pause", icon: "play", label: "Play or pause", desc: "" },
@@ -8161,7 +8166,7 @@ function azurLocations(plugin) {
     const { LocationView, isLocationFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new LocationView(leaf));
 
-    const open = async (file) => {
+    const open = async (file, side) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
@@ -8759,12 +8764,16 @@ function azurFamily(plugin) {
     if (plugin.settings && plugin.settings.familyTree === false) return;
     const { FamilyView, isEntryFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new FamilyView(leaf));
-    const open = async (file) => {
+    const open = async (file, side) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+        // One view, two places: a full tab (the default) or the right side panel.
+        // Asking for the other place moves the view there.
+        const inSide = !!leaf && typeof leaf.getRoot === "function" && leaf.getRoot() === ws.rightSplit;
+        if (leaf && !!side !== inSide) { leaf.detach(); leaf = null; }
         if (!leaf) {
-          leaf = (plugin.settings && plugin.settings.sidePanelViews === true ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
+          leaf = (side ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") leaf.view.setFile(file);
         ws.revealLeaf(leaf);
@@ -8772,9 +8781,14 @@ function azurFamily(plugin) {
     };
     plugin.addCommand({ id: "open-family-tree", name: "Open family tree",
       callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null); } });
+    plugin.addCommand({ id: "open-family-tree-side", name: "Open family tree in the side panel",
+      callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null, true); } });
     plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
       try {
-        if (isEntryFile(file)) menu.addItem((item) => item.setTitle("Family tree").setIcon("git-branch").onClick(() => open(file)));
+        if (isEntryFile(file)) {
+          menu.addItem((item) => item.setTitle("Family tree").setIcon("git-branch").onClick(() => open(file)));
+          menu.addItem((item) => item.setTitle("Family tree in side panel").setIcon("panel-right").onClick(() => open(file, true)));
+        }
       } catch (e) { console.error("Lorebook Family: menu failed", e); }
     }));
   } catch (e) { console.error("Lorebook Family: init failed", e); }
