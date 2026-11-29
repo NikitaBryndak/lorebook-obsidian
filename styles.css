@@ -2283,14 +2283,14 @@ settings:
 }
 
 /* the embed's own wrapper and view stop clipping and spacing the card */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content {
   max-height: none;
   overflow: visible;
   padding: 0;
   margin: 0;
   background: none;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view {
   height: auto;
   max-height: none;
   padding: 0;
@@ -2300,7 +2300,7 @@ settings:
 
 /* ----- the layout: a grid with a picture column and a text column -----
    Column 1 holds the cover, column 2 the title above the summary. */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   column-gap: 16px;
@@ -2314,34 +2314,34 @@ settings:
 }
 
 /* ----- hide everything in the card except the title, the cover and the summary ----- */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > * {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > * {
   display: none;
 }
 /* show the title block, the first picture (the one straight after the title) and the summary */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
   display: block;
 }
 
 /* title block: column 2, row 1 */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) {
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
 }
 /* summary block: column 2, row 2 */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
   grid-column: 2;
   grid-row: 2;
   min-width: 0;
 }
 /* cover block: column 1, spanning both rows. Undoes the theme's right-floated cover. */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) {
   grid-column: 1;
   grid-row: 1 / span 2;
   float: none;
@@ -2349,7 +2349,7 @@ settings:
   margin: 0;
   padding: 0;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) > p {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) > p {
   float: none;
   width: 110px;
   margin: 0;
@@ -2357,13 +2357,13 @@ settings:
   text-align: left;
 }
 /* the picture: a fixed 110 by 140 crop, faces kept near the top */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) .image-embed {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) .image-embed {
   display: block;
   width: 110px;
   max-width: 110px;
   margin: 0;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) img {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) img {
   display: block;
   width: 110px;
   height: 140px;
@@ -2380,7 +2380,7 @@ settings:
 }
 
 /* ----- title: left aligned, cinnabar, in the ustav letters ----- */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1 {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1 {
   font-family: var(--az-ustav);
   font-size: 1.5em;
   font-weight: normal;
@@ -2395,16 +2395,16 @@ settings:
   border: 0;
   background: none;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::before,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::after {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::before,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::after {
   content: none;
   display: none;
 }
 
 /* ----- summary: plain text, no box, no label, no drop cap, four lines at most ----- */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"],
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"],
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] {
   background: transparent;
   box-shadow: none;
   border: 0;
@@ -2414,14 +2414,14 @@ settings:
   color: var(--az-ink);
 }
 /* no "Argumentum" label: the theme draws it in the title row, so the row goes */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-title,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-title,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-title {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-title {
   display: none;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -2431,15 +2431,15 @@ settings:
   font-size: 1em;
   line-height: 1.5;
 }
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p {
   margin: 0;
 }
 /* no drop cap: the first letter sits in the text like the rest */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
@@ -2449,20 +2449,20 @@ settings:
 }
 
 /* ----- hide the clutter that a card has no room for ----- */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .metadata-container,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .inline-title,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="azur-auto"],
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .footnotes,
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) section.footnotes {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .metadata-container,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .inline-title,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .callout[data-callout="azur-auto"],
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) .footnotes,
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) section.footnotes {
   display: none;
 }
 /* the title bar only repeats the h1 when there is one, so it goes; the open arrow stays */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)):has(h1) > .markdown-embed-title {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)):has(h1) > .markdown-embed-title {
   display: none;
 }
 
 /* ----- the open arrow sits in the top-right corner of the card ----- */
-:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-link {
+:where(:root:not(.lorebook-plain)) :is(.internal-embed:is(.markdown-embed, .inline-embed):not([src*="#"]), .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1)) > .markdown-embed-link {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -2471,23 +2471,23 @@ settings:
 
 /* canvas file cards use the same index-card layout; the canvas card is
    already the panel, so only padding is added inside it */
-:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
   padding: 12px 14px;
   border-left: 0;
 }
 /* inside a canvas card Obsidian keeps the note view at a fixed flex height
    with overflow hidden, which clips the summary; let the card size to its text */
-:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-view {
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-view {
   display: block !important;
   height: auto !important;
   overflow: visible !important;
 }
-:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-sizer {
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) .markdown-preview-sizer {
   flex: none !important;
   height: auto !important;
   min-height: 0 !important;
 }
-:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed:has(.markdown-preview-sizer > div > h1) {
   overflow: auto;
 }
 /* short lines in a card: left-aligned, not justified */
@@ -2498,127 +2498,362 @@ settings:
 
 /* ==========================================================================
    21  CANVAS AS AN INVESTIGATION BOARD
+   Cards are leaves of paper pinned to a vellum board: ledger leaves for notes
+   and pictures, folders with a tab for entries, dashed chapter frames for groups.
+   Colour a card or group and its pin, ribbon, frame and thread follow. Write a
+   card as a callout (clue, evidence, suspect) or add a tag (confirmed, unverified,
+   redacted, rumour) and it becomes a different kind of paper. Obsidian gives a
+   coloured card the class is-themed and a full colour in --canvas-color.
+   Cards are never rotated, so every hit-box stays true; only a stamp, which is
+   decoration, is tilted.
    ========================================================================== */
-/* ----- the board: vellum, grain and dots ----- */
+
+/* ----- the board: vellum, grain and faint dots ----- */
 :where(:root:not(.lorebook-plain)) .canvas-wrapper {
   background: var(--az-paper);
+  --canvas-dot-pattern: color-mix(in srgb, var(--az-line-2) 50%, transparent);
 }
-/* Obsidian draws its own dot grid (--canvas-dot-pattern, set to the line colour);
-   only the grain is added underneath */
+:where(:root:not(.lorebook-plain)) /* a soft vignette, as if the board lay under a lamp; it never takes a click */
+:where(:root:not(.lorebook-plain)) .canvas-wrapper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, transparent 58%, color-mix(in srgb, var(--az-vignette) 55%, transparent) 135%);
+}
 :where(:root:not(.lorebook-plain)) body:not(.azur-no-grain) .canvas-background {
-  /* a paper wash over the grain, so it reads as faintly as on the note pages */
   background-image:
     linear-gradient(color-mix(in srgb, var(--az-paper) 82%, transparent), color-mix(in srgb, var(--az-paper) 82%, transparent)),
     var(--az-noise);
   background-size: auto, 320px 320px;
 }
 
-/* ----- cards: plain ledger leaves with a hairline and a soft shadow ----- */
-/* only cards without their own colour and that are not groups get the leaf look */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):not([class*="mod-canvas-color-"]) .canvas-node-container {
-  position: relative;
-  background: var(--az-card);
+:where(:root:not(.lorebook-plain)) .theme-light { --az-sticky: #f2dc7c; --az-sticky-ink: #3b2c08; --az-sticky-line: rgba(90, 60, 0, .09); }
+:where(:root:not(.lorebook-plain)) .theme-dark { --az-sticky: #6f5d1d; --az-sticky-ink: #f6ecc4; --az-sticky-line: rgba(255, 240, 180, .08); }
+
+/* ----- cards: a leaf of paper with a sheen, a hairline, a lifted shadow and a folded corner ----- */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group) .canvas-node-container {
+  background-color: var(--az-card);
+  background-image: linear-gradient(172deg, color-mix(in srgb, var(--az-card-2) 85%, transparent) 0, transparent 55%);
   border: 1px solid var(--az-hair);
   border-radius: 2px;
-  box-shadow: var(--az-shadow);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--az-card-2) 90%, transparent),
+    0 1px 2px rgba(60, 35, 5, .2),
+    0 9px 18px -9px rgba(60, 35, 5, .5);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group) .canvas-node-container::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  background: linear-gradient(315deg, transparent 50%, color-mix(in srgb, var(--az-line) 55%, var(--az-paper)) 50%);
+  box-shadow: -2px -2px 3px -2px rgba(60, 35, 5, .35);
+  pointer-events: none;
+  z-index: 2;
 }
 
-/* the pin: a rubric head with a highlight, fixed to the top centre of every card.
-   It is decoration only (pointer-events none) so the card's hit-box stays whole.
-   Cards are not rotated, because that would break editing hit-boxes. */
+/* the pin: a lacquered head with a highlight and a soft shadow on the paper.
+   Decoration only (pointer-events none) so the card's hit-box stays whole. */
 :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)::before {
   content: "";
   position: absolute;
-  top: -5px;
+  top: -7px;
   left: 50%;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
   border-radius: 50%;
-  background: radial-gradient(
-    circle at 35% 30%,
-    var(--az-card) 0 14%,
-    var(--az-rubric) 45%,
-    color-mix(in srgb, var(--az-rubric) 70%, #000) 100%
-  );
-  box-shadow: 0 1px 2px rgba(40, 20, 5, .35);
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, .85) 0 11%, transparent 14%),
+    radial-gradient(circle at 42% 38%, var(--pin, var(--az-rubric)) 0 52%, color-mix(in srgb, var(--pin, var(--az-rubric)) 55%, #000) 100%);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, .45), 3px 6px 5px -2px rgba(40, 20, 5, .4);
   pointer-events: none;
-  z-index: 1;
+  z-index: 3;
 }
+:where(:root:not(.lorebook-plain)) .canvas-node.is-themed:not(.canvas-node-group) { --pin: var(--canvas-color); }
 
-/* card text: body face, ink colour, and the file-embed rule's gold edge is dropped */
+/* coloured cards: a ribbon along the top and a tint, in the colour chosen for the card */
+:where(:root:not(.lorebook-plain)) .canvas-node.is-themed:not(.canvas-node-group) .canvas-node-container {
+  background-color: color-mix(in srgb, var(--canvas-color) 11%, var(--az-card));
+  border: 1px solid color-mix(in srgb, var(--canvas-color) 42%, var(--az-hair));
+  border-top: 5px solid var(--canvas-color);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node.is-themed:not(.canvas-node-group) .canvas-node-content { background: transparent; }
+
+/* ----- text on a card ----- */
 :where(:root:not(.lorebook-plain)) .canvas-node-content {
   font-family: var(--az-body);
   color: var(--az-ink);
 }
-:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed {
-  border-left: 0;
+:where(:root:not(.lorebook-plain)) .canvas-node-content.markdown-embed { border-left: 0; }
+:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered h1 {
+  font-family: var(--az-display);
+  font-size: 1.7em;
+  font-weight: normal;
+  line-height: 1.14;
+  letter-spacing: .02em;
+  text-align: left;
+  color: var(--az-rubric);
+  margin: 0 0 .3em;
+  padding: 0 0 .22em;
+  border-bottom: 3px double var(--az-line);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered h2,
+:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered h3 {
+  font-family: var(--az-display);
+  font-weight: normal;
+  color: var(--az-rubric);
+  text-align: left;
+  margin: .15em 0 .3em;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered :not(pre) > code {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  padding: 0 .3em;
+  border-radius: 0;
 }
 
-/* a file card's title keeps the label face, as the theme sets elsewhere */
+/* ----- an entry's card: a folder with a tab, and no empty column when it has no picture ----- */
 :where(:root:not(.lorebook-plain)) .canvas-node-label {
+  top: 0;
   font-family: var(--az-label);
-  color: var(--az-faint);
+  font-variant: small-caps;
+  letter-spacing: .1em;
+  font-size: .95em;
+  color: var(--az-gold);
+  background: var(--az-card);
+  border: 1px solid var(--az-hair);
+  border-bottom: 0;
+  padding: 2px 12px 1px 9px;
+  box-shadow: 0 -3px 5px -3px rgba(60, 35, 5, .3);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node-label svg { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer:not(:has(.image-embed)) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:has(.canvas-node-label) .canvas-node-content.markdown-embed > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer:not(:has(.image-embed)) > div {
+  grid-column: 1 !important;
+  grid-row: auto !important;
 }
 
 /* ----- selected and focused cards: a gold line, no blue glow ----- */
 :where(:root:not(.lorebook-plain)) .canvas-node.is-selected .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 2px;
-  box-shadow: var(--az-shadow);
 }
 :where(:root:not(.lorebook-plain)) .canvas-node.is-focused .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 5px;
 }
 
-/* ----- groups: a dashed frame and a chapter heading ----- */
-/* the frame is transparent, like a bracket drawn round a set of documents */
+/* ----- groups: a dashed chapter frame and a plate for the title ----- */
 :where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group .canvas-node-container {
   background: transparent;
-  border: 1px dashed var(--az-line-2);
+  border: 1.5px dashed color-mix(in srgb, var(--canvas-color, var(--az-line-2)) 65%, transparent);
   border-radius: 2px;
   box-shadow: none;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group .canvas-node-content {
+  background: color-mix(in srgb, var(--canvas-color, var(--az-gold)) 6%, transparent);
 }
 :where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group.is-selected .canvas-node-container {
   outline: 1px solid var(--az-gold);
   outline-offset: 2px;
 }
-
-/* the group title is a heading: display face, cinnabar, capitals, on a paper chip */
-:where(:root:not(.lorebook-plain)) .canvas-group-label {
+:where(:root:not(.lorebook-plain)) .canvas-wrapper .canvas-node.canvas-node-group .canvas-group-label:not([contenteditable=true]) {
   font-family: var(--az-display);
-  font-size: .85em;
+  font-size: 1.15em;
   text-transform: uppercase;
-  letter-spacing: .14em;
-  color: var(--az-rubric);
+  letter-spacing: .18em;
+  color: var(--canvas-color, var(--az-rubric));
   background: var(--az-paper);
-  border-radius: 2px;
-  padding: 0 .5em;
+  border: 1px solid color-mix(in srgb, var(--canvas-color, var(--az-line-2)) 50%, transparent);
+  border-left: 5px solid var(--canvas-color, var(--az-rubric));
+  border-radius: 0;
+  padding: 5px 13px 4px 10px;
+  box-shadow: var(--az-shadow);
 }
 
-/* ----- threads: a red line between the cards ----- */
-/* only threads with no colour of their own are restyled */
+/* ----- threads: a line in the card's colour, rubric when it has none ----- */
+:where(:root:not(.lorebook-plain)) .canvas-edges path.canvas-display-path {
+  stroke-linecap: round;
+  stroke-width: calc(2.5px * var(--zoom-multiplier));
+}
 :where(:root:not(.lorebook-plain)) .canvas-edges path.canvas-display-path:not([stroke]):not([style*="canvas-color"]) {
   stroke: var(--az-rubric);
   stroke-opacity: .8;
-  stroke-width: 2px;
 }
-/* arrowheads take the same cinnabar, filled */
 :where(:root:not(.lorebook-plain)) .canvas-edges .canvas-path-end:not([style*="canvas-color"]) polygon {
   fill: var(--az-rubric);
   stroke: var(--az-rubric);
 }
-
-/* edge labels: small label-face captions on a paper chip */
 :where(:root:not(.lorebook-plain)) .canvas-path-label {
   font-family: var(--az-label);
-  font-size: .8em;
-  letter-spacing: .04em;
+  font-variant: small-caps;
+  letter-spacing: .08em;
   color: var(--az-muted);
   background: var(--az-paper);
-  border-radius: 2px;
-  padding: 0 .4em;
+  border: 1px solid var(--az-hair);
+  border-radius: 0;
+  box-shadow: 0 2px 5px -2px rgba(60, 35, 5, .35);
+}
+
+/* ----- card kinds: written in the card's own text ----- */
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"],
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"],
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-icon,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-icon { display: none; }
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-title,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-title,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-title {
+  padding: 0 0 .3em;
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: .14em;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-content,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-content,
+:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-content { padding: 0; }
+
+/* clue: a sticky note on lined paper, held by a strip of tape */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-container {
+  background-color: var(--az-sticky);
+  background-image:
+    repeating-linear-gradient(to bottom, transparent 0 25px, var(--az-sticky-line) 25px 26px),
+    linear-gradient(172deg, rgba(255, 255, 255, .28) 0, transparent 50%);
+  border: 0;
+  border-radius: 0;
+  box-shadow: 2px 8px 14px -4px rgba(60, 40, 0, .38), 0 1px 1px rgba(60, 40, 0, .25);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-container::after {
+  background: linear-gradient(315deg, transparent 50%, color-mix(in srgb, var(--az-sticky) 70%, #000) 50%);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-content { color: var(--az-sticky-ink); }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-title { color: var(--az-sticky-ink); opacity: .7; }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-content { font-style: italic; line-height: 26px; }
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"])::before {
+  top: -10px;
+  width: 70px;
+  height: 20px;
+  margin-left: -35px;
+  border-radius: 0;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .18) 0 2px, transparent 2px 5px),
+    color-mix(in srgb, var(--az-card-2) 60%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--az-gold) 28%, transparent), 0 2px 3px rgba(60, 40, 0, .2);
+  transform: rotate(-2.5deg);
+}
+
+/* evidence: an exhibit under a double frame, labelled by the callout title */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .canvas-node-container {
+  background-color: var(--az-card-2);
+  border: 1px solid var(--az-line-2);
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 60%, transparent);
+  outline-offset: -6px;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .callout-title {
+  color: var(--az-gold);
+  border-bottom: 1px solid var(--az-hair);
+  margin-bottom: .4em;
+}
+
+/* suspect: a wanted notice */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .canvas-node-container {
+  background-color: var(--az-card-2);
+  border: 3px double var(--az-rubric);
+  outline: 1px solid color-mix(in srgb, var(--az-rubric) 40%, transparent);
+  outline-offset: -8px;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .callout-title {
+  justify-content: center;
+  text-align: center;
+  color: var(--az-rubric);
+  font-family: var(--az-display);
+  font-size: 1.2em;
+  font-variant: normal;
+  text-transform: uppercase;
+  letter-spacing: .3em;
+  border-bottom: 1px solid var(--az-rubric);
+  margin-bottom: .45em;
+}
+
+/* a picture on the board: a print with a wide foot */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.canvas-node-content.media-embed) .canvas-node-container {
+  background-color: var(--az-card-2);
+  border: 8px solid var(--az-card-2);
+  border-bottom-width: 32px;
+  box-shadow: 2px 10px 20px -8px rgba(60, 35, 5, .6), 0 1px 2px rgba(60, 35, 5, .3);
+  outline: 1px solid var(--az-hair);
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.canvas-node-content.media-embed) .canvas-node-container::after { display: none; }
+
+/* stamps: a tag in the card text prints a word on the card, and the tag itself is hidden */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):is(
+  :has(a.tag[href="#confirmed"]), :has(a.tag[href="#unverified"]), :has(a.tag[href="#redacted"]),
+  :has(a.tag[href="#rumour"]), :has(a.tag[href="#rumor"])
+)::after {
+  position: absolute;
+  right: 24px;
+  bottom: 14px;
+  z-index: 4;
+  padding: 1px 10px 0;
+  border: 2px solid var(--stamp);
+  box-shadow: inset 0 0 0 1px var(--stamp);
+  outline: 1px solid color-mix(in srgb, var(--stamp) 40%, transparent);
+  outline-offset: 2px;
+  color: var(--stamp);
+  font-family: var(--az-display);
+  font-size: .8em;
+  letter-spacing: .24em;
+  line-height: 1.7;
+  opacity: .8;
+  transform: rotate(-7deg);
+  pointer-events: none;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#confirmed"])::after { content: "CONFIRMED"; --stamp: var(--az-verdigris); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#unverified"])::after { content: "UNVERIFIED"; --stamp: var(--az-gold); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"])::after { content: "REDACTED"; --stamp: var(--az-ink); }
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumour"])::after,
+:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumor"])::after { content: "RUMOUR"; --stamp: var(--az-madder); }
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#confirmed"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#unverified"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#redacted"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumour"],
+:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumor"] { display: none; }
+
+/* a redacted card hides its words behind a black bar until it is hovered */
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content p,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content li {
+  background: #14100b;
+  color: transparent;
+  transition: color .2s, background-color .2s;
+}
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content p,
+:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content li {
+  background: transparent;
+  color: inherit;
+}
+
+/* lift a card a little when the pointer rests on it (never on a touch screen) */
+@media (hover: hover) {
+  :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):not(.is-dragging):hover .canvas-node-container {
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--az-card-2) 90%, transparent),
+      0 2px 3px rgba(60, 35, 5, .22),
+      0 14px 26px -10px rgba(60, 35, 5, .6);
+  }
 }
 
 /* ----- controls: a hairline toolbar; icons muted, cinnabar on hover ----- */
@@ -2646,9 +2881,7 @@ settings:
   border-radius: 2px;
   box-shadow: var(--az-shadow);
 }
-:where(:root:not(.lorebook-plain)) .canvas-card-menu .clickable-icon {
-  color: var(--az-muted);
-}
+:where(:root:not(.lorebook-plain)) .canvas-card-menu .clickable-icon { color: var(--az-muted); }
 :where(:root:not(.lorebook-plain)) .canvas-card-menu .clickable-icon:hover {
   color: var(--az-rubric);
   background: var(--az-gold-soft);
@@ -2656,216 +2889,15 @@ settings:
 
 /* ----- motion: the selection line eases in; off when the user asks for less ----- */
 @media (prefers-reduced-motion: no-preference) {
-  :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group) .canvas-node-container {
-    transition: box-shadow .2s ease;
-  }
-  :where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-container {
-    transition: outline-color .2s ease, box-shadow .2s ease;
-  }
+  :where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-container { transition: outline-color .2s ease, box-shadow .2s ease; }
 }
 @media (prefers-reduced-motion: reduce) {
   :where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-container,
   :where(:root:not(.lorebook-plain)) .canvas-controls button,
-  :where(:root:not(.lorebook-plain)) .canvas-controls .clickable-icon {
-    transition: none;
-  }
-}
-
-
-/* ----- the board, richer: card kinds written in the card's own text ----- */
-/* Write a card as a callout and it becomes a different piece of paper:
-     > [!clue]      a sticky note held by tape
-     > [!evidence]  an exhibit, with a double frame and a label
-     > [!suspect]   a wanted notice with a heavy red frame
-   Add a tag and the card is stamped: #confirmed  #unverified  #redacted  #rumour
-   Colour a card or a group and its pin, ribbon, frame and thread follow that colour. Nothing is rotated,
-   so every card keeps its true hit-box; only the stamp, which is decoration, is tilted. */
-
-:where(:root:not(.lorebook-plain)) .theme-light { --az-sticky: #f2dc7c; --az-sticky-ink: #3b2c08; }
-:where(:root:not(.lorebook-plain)) .theme-dark { --az-sticky: #7a6620; --az-sticky-ink: #f6ecc4; }
-
-/* coloured cards: a ribbon at the top and a tint, in the colour chosen for the card */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[class*="mod-canvas-color-"] .canvas-node-container,
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[style*="--canvas-color"] .canvas-node-container {
-  background: color-mix(in srgb, rgb(var(--canvas-color)) 9%, var(--az-card));
-  border: 1px solid color-mix(in srgb, rgb(var(--canvas-color)) 45%, var(--az-hair));
-  border-top: 4px solid rgb(var(--canvas-color));
-  border-radius: 2px;
-  box-shadow: var(--az-shadow);
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[class*="mod-canvas-color-"]::before,
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group)[style*="--canvas-color"]::before {
-  background: radial-gradient(circle at 35% 30%, var(--az-card) 0 14%, rgb(var(--canvas-color)) 45%, color-mix(in srgb, rgb(var(--canvas-color)) 70%, #000) 100%);
-}
-
-/* coloured groups: a faint wash, a solid dashed frame and a label in the same colour */
-:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[class*="mod-canvas-color-"] .canvas-node-container,
-:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[style*="--canvas-color"] .canvas-node-container {
-  background: color-mix(in srgb, rgb(var(--canvas-color)) 6%, transparent);
-  border: 1px dashed color-mix(in srgb, rgb(var(--canvas-color)) 70%, transparent);
-}
-:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[class*="mod-canvas-color-"] .canvas-group-label,
-:where(:root:not(.lorebook-plain)) .canvas-node.canvas-node-group[style*="--canvas-color"] .canvas-group-label {
-  color: rgb(var(--canvas-color));
-  border: 1px solid color-mix(in srgb, rgb(var(--canvas-color)) 45%, transparent);
-}
-
-/* text on a card: headings are rubrics, the first one sits tight to the top */
-:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h1,
-:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h2,
-:where(:root:not(.lorebook-plain)) .canvas-node-content .markdown-rendered h3 {
-  font-family: var(--az-display);
-  color: var(--az-rubric);
-  margin-block: .15em .3em;
-}
-
-/* inline code on a card: a quiet inked mark, not a dark block */
-:where(:root:not(.lorebook-plain)) .canvas-node .canvas-node-content .markdown-rendered :not(pre) > code {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  color: inherit;
-  padding: 0 .3em;
-  border-radius: 0;
-}
-
-/* the callout markers are only labels on a board card: no box of their own */
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"],
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"],
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  margin: 0;
-  mix-blend-mode: normal;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-icon,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-icon,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-icon { display: none; }
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-title,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-title,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-title {
-  padding: 0 0 .25em;
-  font-family: var(--az-label);
-  font-variant: small-caps;
-  letter-spacing: .12em;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="clue"] .callout-content,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="evidence"] .callout-content,
-:where(:root:not(.lorebook-plain)) .canvas-node .callout[data-callout="suspect"] .callout-content { padding: 0; }
-
-/* clue: a sticky note, held by a strip of tape instead of a pin */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-container {
-  background: var(--az-sticky);
-  border: 0;
-  border-radius: 0;
-  box-shadow: 2px 7px 12px rgba(60, 40, 0, .24);
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .canvas-node-content { color: var(--az-sticky-ink); }
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-title { color: var(--az-sticky-ink); opacity: .7; }
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"]) .callout-content { font-style: italic; }
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="clue"])::before {
-  top: -9px;
-  width: 64px;
-  height: 18px;
-  margin-left: -32px;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--az-card-2) 62%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--az-gold) 25%, transparent);
-  transform: rotate(-2.5deg);
-}
-
-/* evidence: an exhibit under a double frame, labelled by the callout title */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .canvas-node-container {
-  background: var(--az-card-2);
-  border: 1px solid var(--az-line-2);
-  outline: 1px solid color-mix(in srgb, var(--az-gold) 55%, transparent);
-  outline-offset: -6px;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="evidence"]) .callout-title { color: var(--az-gold); border-bottom: 1px solid var(--az-hair); margin-bottom: .35em; }
-
-/* suspect: a wanted notice */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .canvas-node-container {
-  background: var(--az-card-2);
-  border: 3px double var(--az-rubric);
-  border-top-width: 3px;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.callout[data-callout="suspect"]) .callout-title {
-  justify-content: center;
-  text-align: center;
-  color: var(--az-rubric);
-  font-family: var(--az-display);
-  font-size: 1.2em;
-  font-variant: normal;
-  text-transform: uppercase;
-  letter-spacing: .3em;
-  border-bottom: 1px solid var(--az-rubric);
-  margin-bottom: .4em;
-}
-
-/* a picture on the board is a print with a wide foot, like a photograph pinned up */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(.canvas-node-content.media-embed) .canvas-node-container {
-  background: var(--az-card-2);
-  border: 7px solid var(--az-card-2);
-  border-bottom-width: 30px;
-  box-shadow: var(--az-shadow-l);
-  outline: 1px solid var(--az-hair);
-}
-
-/* stamps: a tag in the card text prints a word on the card, and the tag itself is hidden */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):is(
-  :has(a.tag[href="#confirmed"]), :has(a.tag[href="#unverified"]), :has(a.tag[href="#redacted"]),
-  :has(a.tag[href="#rumour"]), :has(a.tag[href="#rumor"])
-)::after {
-  position: absolute;
-  right: 12px;
-  bottom: 10px;
-  z-index: 2;
-  padding: 1px 9px 0;
-  border: 2px solid var(--stamp);
-  color: var(--stamp);
-  font-family: var(--az-display);
-  font-size: .78em;
-  letter-spacing: .22em;
-  line-height: 1.7;
-  opacity: .78;
-  transform: rotate(-7deg);
-  pointer-events: none;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#confirmed"])::after { content: "CONFIRMED"; --stamp: var(--az-verdigris); }
-:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#unverified"])::after { content: "UNVERIFIED"; --stamp: var(--az-gold); }
-:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"])::after { content: "REDACTED"; --stamp: var(--az-ink); }
-:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumour"])::after,
-:where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#rumor"])::after { content: "RUMOUR"; --stamp: var(--az-madder); }
-:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#confirmed"],
-:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#unverified"],
-:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#redacted"],
-:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumour"],
-:where(:root:not(.lorebook-plain)) .canvas-node a.tag[href="#rumor"] { display: none; }
-
-/* a redacted card hides its words behind a black bar until it is hovered */
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content p,
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]) .callout-content li {
-  background: var(--az-ink);
-  color: transparent;
-  transition: color .2s, background-color .2s;
-}
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content p,
-:where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):has(a.tag[href="#redacted"]):hover .callout-content li {
-  background: transparent;
-  color: inherit;
-}
-
-/* lift a card a little when the pointer rests on it (never on a touch screen) */
-@media (hover: hover) {
-  :where(:root:not(.lorebook-plain)) .canvas-node:not(.canvas-node-group):hover .canvas-node-container { box-shadow: var(--az-shadow-l); }
-}
-@media (prefers-reduced-motion: reduce) {
+  :where(:root:not(.lorebook-plain)) .canvas-controls .clickable-icon,
   :where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"]) .callout-content p,
   :where(:root:not(.lorebook-plain)) .canvas-node:has(a.tag[href="#redacted"]) .callout-content li { transition: none; }
 }
-
-/* threads: a label sits on a chip with a hairline so it reads over any colour */
-:where(:root:not(.lorebook-plain)) .canvas-path-label { border: 1px solid var(--az-hair); }
 
 
 /* [look-end] From here on: the plugin's own panels and views, which always apply. */
