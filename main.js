@@ -2076,7 +2076,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -3620,6 +3620,15 @@ function azurNewEntry(plugin) {
       this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
       this.category = this.categoriesFor(this.type)[0];
+      if (!init) {
+        // start where the last new entry was made
+        const lt = plugin.settings && plugin.settings.lastEntryType, lc = plugin.settings && plugin.settings.lastEntryCategory;
+        if (lt && this.typeNames.includes(lt)) {
+          this.type = lt;
+          const cats = this.categoriesFor(lt);
+          this.category = cats.includes(lc) ? lc : cats[0];
+        }
+      }
       this.name = "";
       this.argument = "";
       this.cover = "";
@@ -3681,32 +3690,26 @@ function azurNewEntry(plugin) {
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
+      contentEl.addClass("azur-entry-form");
       contentEl.createEl("h2", { text: this.file ? "Edit entry" : "New entry" });
+      // where the note will be saved, kept up to date as the name and category change
+      this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
+      const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
 
-      // Type: changing it rebuilds the category list and the fields.
-      new obsidian.Setting(contentEl).setName("Type").addDropdown((dd) => {
-        for (const t of this.typeNames) dd.addOption(t, t);
-        if (this.file) dd.setDisabled(true);   // moving a note to another type is done by hand
-        dd.setValue(this.type).onChange((v) => {
-          this.type = v;
-          this.category = this.categoriesFor(v)[0];
-          this.values = Object.create(null);
-          this.body = this.template()?.body || "";
-          this.renderCategory();
-          this.renderFields();
-        });
-      });
-
-      this.categoryEl = contentEl.createDiv();
+      // 1. What is it: type and category as choices, then the name
+      const basics = scroll.createDiv({ cls: "azur-entry-basics" });
+      this.typeEl = basics.createDiv();
+      this.categoryEl = basics.createDiv();
+      this.renderType();
       this.renderCategory();
 
       // Name: required, and Enter submits.
-      new obsidian.Setting(contentEl)
+      new obsidian.Setting(basics)
         .setName("Name")
         .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
         .addText((t) => {
           if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
-          t.setPlaceholder("Entry name").onChange((v) => (this.name = v));
+          t.setPlaceholder("Entry name").onChange((v) => { this.name = v; this.updatePath(); });
           t.inputEl.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
               e.preventDefault();
@@ -3716,17 +3719,24 @@ function azurNewEntry(plugin) {
           setTimeout(() => t.inputEl.focus(), 0);
         });
 
-      this.fieldsEl = contentEl.createDiv();
+
+      // 2. The properties of this category
+      const props = this.makeSection(scroll, "Properties", true);
+      this.fieldsEl = props.body;
       this.renderFields();
 
+      // 3. Optional extras, folded until needed (open when they already hold something)
+      const picSec = this.makeSection(scroll, "Picture", !!this.cover);
+      const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
-      const pic = new obsidian.Setting(contentEl)
+      const pic = new obsidian.Setting(picBody)
         .setName("Cover picture (optional)")
         .setDesc("Shown under the title. Leave it empty for a note without a picture.");
       const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
+        if (typeof this.badges === "function") this.badges();
       };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
@@ -3740,10 +3750,10 @@ function azurNewEntry(plugin) {
 
       // Face position: click on the face so small square crops (family tree, relations
       // wheel) centre on it. Left empty, the plugin finds the face by itself.
-      const focusSetting = new obsidian.Setting(contentEl)
+      const focusSetting = new obsidian.Setting(picBody)
         .setName("Face position (optional)")
         .setDesc("Click on the face in the picture. Left empty, it is found automatically.");
-      const picker = contentEl.createDiv({ cls: "azur-focus-picker" });
+      const picker = picBody.createDiv({ cls: "azur-focus-picker" });
       const pickImg = picker.createEl("img", { cls: "azur-focus-img" });
       const pickDot = picker.createDiv({ cls: "azur-focus-dot" });
       const pickCrop = picker.createDiv({ cls: "azur-focus-crop" });
@@ -3788,33 +3798,126 @@ function azurNewEntry(plugin) {
       focusSetting.addButton((b) => b.setButtonText("Reset").onClick(() => { this.focus = ""; place(); }));
       this.refreshFocus();
 
+
+      const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
+      const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
-      new obsidian.Setting(contentEl)
+      new obsidian.Setting(textBody)
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
-          ta.onChange((v) => (this.argument = v));
+          ta.onChange((v) => { this.argument = v; if (this.badges) this.badges(); });
           ta.inputEl.rows = 3;
         });
 
       // Theme songs: Spotify links, one per line. They become a Theme song section.
-      new obsidian.Setting(contentEl)
+      new obsidian.Setting(textBody)
         .setName("Theme songs (optional)")
         .setDesc("Spotify links, one per line. Each shows as a song card under a Theme song heading.")
         .addTextArea((ta) => {
           ta.setPlaceholder("https://open.spotify.com/track/...").setValue(this.songs);
-          ta.onChange((v) => (this.songs = v));
+          ta.onChange((v) => { this.songs = v; if (this.badges) this.badges(); });
           ta.inputEl.rows = 3;
         });
 
-      new obsidian.Setting(contentEl)
-        .setName("Finished")
-        .setDesc("Tick when the entry is complete. Unfinished entries show faded in the bases.")
-        .addToggle((t) => t.setValue(this.complete).onChange((v) => (this.complete = v)));
 
-      new obsidian.Setting(contentEl).addButton((b) =>
-        b.setButtonText(this.file ? "Save" : "Create").setCta().onClick(() => this.submit())
-      );
+      this.starterSec = this.makeSection(scroll, "Starter Markdown", false);
+      this.starterEl = this.starterSec.body;
+      this.renderStarter();
+
+      this.badges = () => {
+        picSec.setBadge(this.cover ? "added" : "");
+        textSec.setBadge([this.argument.trim() && "summary", this.songs.trim() && "songs"].filter(Boolean).join(", "));
+      };
+      this.badges();
+
+      // The footer stays in view however long the form is.
+      const foot = contentEl.createDiv({ cls: "azur-entry-foot" });
+      const fin = foot.createEl("label", { cls: "azur-entry-finished", attr: { title: "Tick when the entry is complete. Unfinished entries show faded in the bases." } });
+      const finBox = fin.createEl("input", { type: "checkbox" });
+      finBox.checked = !!this.complete;
+      finBox.addEventListener("change", () => { this.complete = finBox.checked; });
+      fin.createSpan({ text: "Finished" });
+      const actions = foot.createDiv({ cls: "azur-entry-actions" });
+      actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
+      if (!this.file) {
+        const more = actions.createEl("button", { text: "Create and add another", attr: { type: "button" } });
+        more.addEventListener("click", () => this.submit(true));
+      }
+      const main = actions.createEl("button", { cls: "mod-cta", text: this.file ? "Save" : "Create", attr: { type: "button" } });
+      main.addEventListener("click", () => this.submit());
+      contentEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target && e.target.tagName !== "BUTTON") { e.preventDefault(); this.submit(); }
+      });
+      this.updatePath();
+    }
+
+    // A folded section with a header button and a small badge.
+    makeSection(parent, title, open) {
+      const wrap = parent.createDiv({ cls: "azur-entry-section" });
+      const head = wrap.createEl("button", { cls: "azur-entry-section-head", attr: { type: "button" } });
+      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
+      head.createSpan({ cls: "azur-entry-section-title", text: title });
+      const badge = head.createSpan({ cls: "azur-entry-badge" });
+      const body = wrap.createDiv({ cls: "azur-entry-section-body" });
+      const set = (on) => { wrap.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
+      set(!!open);
+      head.addEventListener("click", () => set(wrap.hasClass("is-collapsed")));
+      return { wrap, body, setBadge: (t) => badge.setText(t || ""), open: () => set(true) };
+    }
+
+    // A row of choices (type, category) instead of a dropdown.
+    chipRow(parent, label, names, current, onPick, disabled) {
+      const row = parent.createDiv({ cls: "azur-entry-row" });
+      row.createSpan({ cls: "azur-entry-rowlabel", text: label });
+      const chips = row.createDiv({ cls: "azur-entry-chips", attr: { role: "radiogroup", "aria-label": label } });
+      for (const n of names) {
+        const on = n === current;
+        const b = chips.createEl("button", { cls: "azur-entry-chip" + (on ? " is-on" : ""), text: n, attr: { type: "button", role: "radio", "aria-checked": String(on) } });
+        b.disabled = !!disabled;
+        b.addEventListener("click", () => onPick(n));
+      }
+    }
+
+    renderType() {
+      this.typeEl.empty();
+      this.chipRow(this.typeEl, "Type", this.typeNames, this.type, (v) => {
+        this.type = v;
+        this.category = this.categoriesFor(v)[0];
+        this.values = Object.create(null);
+        this.body = this.template()?.body || "";
+        this.renderType();
+        this.renderCategory();
+        this.renderFields();
+        this.updatePath();
+      }, !!this.file);   // moving a note to another type is done by hand
+    }
+
+    // Where the new note will be saved, and a warning when a note of that name exists.
+    updatePath() {
+      if (!this.pathEl) return;
+      if (this.file) { this.pathEl.setText(this.file.path); this.pathEl.removeClass("is-warn"); return; }
+      const name = cleanName(this.name);
+      const path = this.targetPath(name || "Name");
+      const exists = !!name && !!this.app.vault.getAbstractFileByPath(path);
+      this.pathEl.setText(exists ? "Already exists, it will be opened: " + path : "Saves to " + path);
+      this.pathEl.toggleClass("is-warn", exists);
+    }
+
+    renderStarter() {
+      if (!this.starterEl) return;
+      this.starterEl.empty();
+      const show = !this.file && !!this.template();
+      this.starterSec.wrap.toggleClass("is-hidden", !show);
+      if (!show) return;
+      const starter = new obsidian.Setting(this.starterEl).setName("Starter Markdown (optional)");
+      starter.settingEl.addClass("azur-editor-starter");
+      starter
+        .setDesc("Included after the entry’s heading and optional summary and theme songs.")
+        .addTextArea((input) => {
+          textLabel(input, "Starter Markdown").setValue(this.body).onChange((value) => { this.body = value; });
+          input.inputEl.rows = 6;
+        });
     }
 
     onClose() {
@@ -3852,21 +3955,25 @@ function azurNewEntry(plugin) {
       input.click();
     }
 
-    // Rebuild the category dropdown for the current type.
+    // Rebuild the category choices for the current type.
     renderCategory() {
       this.categoryEl.empty();
       const cats = this.categoriesFor(this.type);
       if (this.category && !cats.includes(this.category)) cats.push(this.category);
+      const pick = (v) => {
+        this.category = v;
+        if (!this.file) {
+          this.values = Object.create(null);
+          this.body = this.template()?.body || "";
+        }
+        this.renderCategory();
+        this.renderFields();
+        this.updatePath();
+      };
+      if (cats.length <= 8) { this.chipRow(this.categoryEl, "Category", cats, this.category, pick); return; }
       new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
         for (const c of cats) dd.addOption(c, c);
-        dd.setValue(this.category).onChange((v) => {
-          this.category = v;
-          if (!this.file) {
-            this.values = Object.create(null);
-            this.body = this.template()?.body || "";
-          }
-          this.renderFields();
-        });
+        dd.setValue(this.category).onChange(pick);
       });
     }
 
@@ -3963,20 +4070,11 @@ function azurNewEntry(plugin) {
           });
         }
       }
-      if (!this.file && this.template()) {
-        const starter = new obsidian.Setting(this.fieldsEl).setName("Starter Markdown (optional)");
-        starter.settingEl.addClass("azur-editor-starter");
-        starter
-          .setDesc("Included after the entry’s heading and optional summary and theme songs.")
-          .addTextArea((input) => {
-            textLabel(input, "Starter Markdown").setValue(this.body).onChange((value) => { this.body = value; });
-            input.inputEl.rows = 6;
-          });
-      }
+      if (this.starterEl) this.renderStarter();
     }
 
     // Validate the form, then create the note.
-    submit() {
+    submit(another) {
       if (this.busy) return;
       const name = this.file ? this.file.basename : cleanName(this.name);
       if (!name) {
@@ -4001,7 +4099,7 @@ function azurNewEntry(plugin) {
         });
         return;
       }
-      this.createNote(name, own, common).catch((e) => {
+      this.createNote(name, own, common, another === true).catch((e) => {
         this.busy = false;
         new obsidian.Notice(`Could not create note: ${e.message}`);
       });
@@ -4049,7 +4147,7 @@ function azurNewEntry(plugin) {
     }
 
     // Create the folder and file, or open the note if it already exists.
-    async createNote(name, own, common) {
+    async createNote(name, own, common, another) {
       const { vault, workspace } = this.app;
       const folder = this.folder();
       const path = this.targetPath(name);
@@ -4090,7 +4188,22 @@ function azurNewEntry(plugin) {
         body: this.body,
       });
       const file = await vault.create(path, content);
+      if (plugin.settings) {
+        plugin.settings.lastEntryType = this.type;
+        plugin.settings.lastEntryCategory = this.category;
+        if (plugin.saveSettings) plugin.saveSettings();
+      }
       this.close();
+      if (another) {
+        // stay in the form, on the same type and category, for the next entry
+        new obsidian.Notice(`Created ${name}`);
+        const next = new NewEntryModal(this.app);
+        next.type = this.type;
+        next.category = this.category;
+        next.body = next.template()?.body || "";
+        next.open();
+        return;
+      }
       await workspace.getLeaf(false).openFile(file);
       new obsidian.Notice(`Created ${name}`);
     }

@@ -69,6 +69,9 @@ All four are released under the SIL Open Font License 1.1.
 1. Run "New entry (guided)" from the command palette, or click the feather icon in the left ribbon.
 2. Pick a type and category, give the entry a name, and fill in any fields you know. Everything except the name is optional. Theme songs are Spotify links, one per line.
 3. Create the note. It opens with its properties filled in, and a Record block appears at its end a moment later.
+
+The form is laid out in the order you work: type and category as buttons (it starts on the type and category you used last), then the name, with the folder the note will be saved to shown above and a warning if a note of that name already exists. Then the properties of the category. Picture (with the face position), Summary and songs, and Starter Markdown are folded until you open them, and show a badge once they hold something. The Finished tick and the buttons stay at the foot of the window. **Create and add another** saves the entry and reopens a blank form on the same category, for entering several at once. Ctrl or Cmd with Enter creates from anywhere in the form.
+
 4. To change an entry later, open it and run "Edit this entry (guided)", or right-click it in the file list and choose "Edit entry".
 5. Open a second entry and list the first one in a relation property such as `allies`. The Ties panel on the first entry now shows the second.
 

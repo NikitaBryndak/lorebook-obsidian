@@ -6301,3 +6301,53 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
 .azur-hub-strip.is-hidden { display: none; }
 .azur-hub-strip .azur-hub-chip { width: auto; padding: 6px 10px; }
 @media (pointer: coarse) { .azur-hub-chip, .azur-hub-alt, .azur-hub-heading { min-block-size: 2.5rem; } }
+
+/* ==========================================================================
+   40  NEW ENTRY AND EDIT ENTRY FORM
+   Type and category as choices, the properties, then folded extras, with the
+   buttons always in view at the foot.
+   ========================================================================== */
+.modal:has(.azur-entry-form) { width: min(720px, 96vw); max-width: 96vw; }
+.azur-entry-form { min-width: 0; }
+.azur-entry-form > h2 { margin: 0 0 4px; font-family: var(--az-display); color: var(--az-rubric); }
+.azur-entry-path {
+  margin: 0 0 10px; font-family: var(--az-label); font-size: .82em; color: var(--az-muted);
+  overflow-wrap: anywhere;
+}
+.azur-entry-path.is-warn { color: var(--az-rubric); }
+.azur-entry-body { max-height: 62vh; overflow-y: auto; overflow-x: hidden; padding: 0 6px 4px 0; }
+.azur-entry-basics { padding-bottom: 6px; border-bottom: 1px solid var(--az-hair); margin-bottom: 8px; }
+.azur-entry-row { display: flex; align-items: baseline; gap: 12px; padding: 8px 0 2px; }
+.azur-entry-rowlabel { flex: 0 0 5.5em; font-family: var(--az-label); font-size: .78em; letter-spacing: .1em; text-transform: uppercase; color: var(--az-faint); }
+.azur-entry-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.azur-entry-chip {
+  height: auto; padding: 4px 11px; border-radius: 0; cursor: pointer; box-shadow: none;
+  background: var(--az-card); color: var(--az-ink); border: 1px solid var(--az-hair);
+  font-family: var(--az-body);
+}
+.azur-entry-chip:hover:not(:disabled) { background: var(--az-card-2); border-color: var(--az-rubric); }
+.azur-entry-chip.is-on { background: var(--az-rubric); color: var(--az-card); border-color: var(--az-rubric); }
+.azur-entry-chip:disabled { cursor: default; opacity: .6; }
+.azur-entry-chip.is-on:disabled { opacity: 1; }
+.azur-entry-section { border-top: 1px solid var(--az-hair); margin-top: 6px; }
+.azur-entry-section.is-hidden { display: none; }
+.azur-entry-section-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 8px 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; cursor: pointer; text-align: left; color: var(--az-ink);
+}
+.azur-entry-section-title { font-family: var(--az-display); font-size: .95em; }
+.azur-entry-chevron { display: inline-flex; color: var(--az-faint); transition: transform .15s; }
+.azur-entry-chevron svg { width: 1em; height: 1em; }
+.azur-entry-section.is-collapsed .azur-entry-chevron { transform: rotate(-90deg); }
+.azur-entry-section.is-collapsed .azur-entry-section-body { display: none; }
+.azur-entry-badge { margin-left: auto; font-family: var(--az-label); font-size: .78em; color: var(--az-muted); }
+.azur-entry-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--az-line);
+}
+.azur-entry-finished { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--az-muted); }
+.azur-entry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+body.is-phone .azur-entry-row { flex-direction: column; gap: 4px; }
+body.is-phone .azur-entry-body { max-height: 55vh; }
+body.is-phone .azur-entry-actions { width: 100%; justify-content: flex-end; }
+@media (pointer: coarse) { .azur-entry-chip, .azur-entry-section-head, .azur-entry-actions button { min-block-size: 2.5rem; } }
