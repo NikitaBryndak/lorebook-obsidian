@@ -2526,19 +2526,35 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "species", label: "Species", kind: "link" },
           { key: "role", label: "Role", kind: "list" },
           { key: "status", label: "Status", kind: "select", options: ["", "Alive", "Dead", "Missing", "Unknown"] },
-          { key: "mentors", label: "Mentors", kind: "links" },
-          { key: "members", label: "Members", kind: "links" },
-          { key: "subordinates", label: "Subordinates", kind: "links" },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
+          { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
+          { key: "allies", label: "Allies", kind: "links", hint: "Allies. Shown green." },
+          { key: "friends", label: "Friends", kind: "links", hint: "Friends. Shown green." },
+          { key: "respect", label: "Respect", kind: "links", hint: "Admired or followed. Shown gold." },
+          { key: "mentors", label: "Mentors", kind: "links", hint: "Teachers of this entry. Shown gold." },
+          { key: "subordinates", label: "Subordinates", kind: "links", hint: "Those this entry commands. Shown gold." },
+          { key: "members", label: "Member of", kind: "links", hint: "Groups this entry belongs to. Shown gold." },
+          { key: "rivals", label: "Rivals", kind: "links", hint: "Opponents. Shown red." },
+          { key: "enemies", label: "Enemies", kind: "links", hint: "Open enemies. Shown red." },
+          { key: "deep_hatred", label: "Deep hatred", kind: "links", hint: "Bitter, personal hatred. Shown black." },
+          { key: "afraid_of", label: "Afraid of", kind: "links", hint: "Feared. Shown orange." },
+          { key: "romantic", label: "Romantic", kind: "links", hint: "Loved ones and lovers. Shown pink." },
+          { key: "complicated", label: "Complicated", kind: "links", hint: "A bond that is none of the above. Shown blue." },
         ] },
         Faction: { fields: [
           { key: "faction_type", label: "Faction type", kind: "select", options: ["", "Guild", "Order", "Cult", "Company", "Government", "Family", "Other"] },
           { key: "status", label: "Status", kind: "select", options: ["", "Active", "Disbanded", "Hidden", "Unknown"] },
-          { key: "allies", label: "Allies", kind: "links" },
-          { key: "rivals", label: "Rivals", kind: "links" },
-          { key: "creators", label: "Creators", kind: "links" },
-          { key: "parent_factions", label: "Parent factions", kind: "links" },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
+          { key: "allies", label: "Allies", kind: "links", hint: "Allied factions. Shown green.", section: "Relations" },
+          { key: "friends", label: "Friends", kind: "links", hint: "Friendly factions. Shown green." },
+          { key: "respect", label: "Respect", kind: "links", hint: "Factions it admires or follows. Shown gold." },
+          { key: "parent_factions", label: "Parent factions", kind: "links", hint: "Larger bodies it belongs to. Shown gold." },
+          { key: "rivals", label: "Rivals", kind: "links", hint: "Opposing factions. Shown red." },
+          { key: "enemies", label: "Enemies", kind: "links", hint: "Open enemies. Shown red." },
+          { key: "deep_hatred", label: "Deep hatred", kind: "links", hint: "Bitter hatred. Shown black." },
+          { key: "afraid_of", label: "Afraid of", kind: "links", hint: "Feared. Shown orange." },
+          { key: "creators", label: "Creators", kind: "links", hint: "Who made it. Shown blue." },
+          { key: "complicated", label: "Complicated", kind: "links", hint: "A bond that is none of the above. Shown blue." },
         ] },
         Species: { fields: [
           { key: "status", label: "Status", kind: "select", options: ["", "Extant", "Extinct", "Rare", "Unknown"] },
@@ -2769,18 +2785,26 @@ function applyFrontmatter(text, edits) {
     }
   }
   const done = new Set();
-  const out = [];
+  const kept = [];
   for (const b of blocks) {
     if (b.key !== null && Object.prototype.hasOwnProperty.call(edits, b.key)) {
       done.add(b.key);
-      if (edits[b.key]) out.push(...edits[b.key]);
+      if (edits[b.key]) kept.push({ key: b.key, lines: edits[b.key] });
     } else {
-      out.push(...b.lines);
+      kept.push(b);
     }
   }
+  // A key the note does not have yet goes before the bookkeeping keys
+  // (cover_image, complete, created, updated), not after them.
+  const tail = ["cover_image", "complete", "created", "updated"];
   for (const [key, lines] of Object.entries(edits)) {
-    if (!done.has(key) && lines) out.push(...lines);
+    if (done.has(key) || !lines) continue;
+    const at = kept.findIndex((b) => b.key !== null && tail.includes(b.key));
+    if (at < 0 || tail.includes(key)) kept.push({ key, lines });
+    else kept.splice(at, 0, { key, lines });
   }
+  const out = [];
+  for (const b of kept) out.push(...b.lines);
   return "---" + eol + out.join(eol) + eol + "---" + m[2] + text.slice(m[0].length);
 }
 
@@ -3050,6 +3074,7 @@ function azurNewEntry(plugin) {
 
     // Short help text shown under a field.
     hintFor(f) {
+      if (f.hint) return f.hint + (f.kind === "links" ? " Comma separated note names." : "");
       switch (f.kind) {
         case "date": return "In-world date, YYYY-MM-DD. Not a real calendar date.";
         case "list": return "Comma separated words.";
@@ -3064,7 +3089,12 @@ function azurNewEntry(plugin) {
     renderFields() {
       this.fieldsEl.empty();
       const { common, own } = this.fieldsFor();
+      let lastSection = "";
       for (const f of [...own, ...common]) {
+        if (f.section && f.section !== lastSection) {
+          new obsidian.Setting(this.fieldsEl).setName(f.section).setHeading();
+          lastSection = f.section;
+        }
         const current = this.values[f.key] ?? "";
         this.values[f.key] = current;
         const setting = new obsidian.Setting(this.fieldsEl).setName(f.label);

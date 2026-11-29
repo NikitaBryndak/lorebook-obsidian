@@ -118,3 +118,7 @@ If a note with the same name already exists in that folder, the command opens it
 - The form knows two types, Encyclopedia and Location, with the categories and fields above. The "Entry types" setting controls which notes the plugin treats as entries, but it does not add new forms. A note of any other type can still be written by hand.
 - The edit form covers the same fields as the new entry form. Other properties and the body text are edited in the note as usual.
 - A schema for other types or fields can be supplied as a `schema` object in the plugin's `data.json`, in the same shape as the built-in one. This is not exposed in the settings tab and is not checked for mistakes.
+
+## Relations in the form
+
+Characters and factions have a "Relations" section in the New entry and Edit entry forms. Each field takes comma separated note names and says in one line what it means and which colour it has on the relations wheel: family (purple), allies and friends (green), respect, mentors, subordinates and member of (gold), rivals and enemies (red), deep hatred (black), afraid of (orange), romantic (pink) and complicated (blue). Fields you leave empty are not written to the note.
