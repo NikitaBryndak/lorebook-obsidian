@@ -16,12 +16,17 @@ The look comes inside the plugin. While Lorebook is enabled, Obsidian loads its 
 - Relations wheel: a radial diagram of how an entry relates to the others. See "Views" below.
 - Mentions as you type: offers a link when you type the name of an entry.
 - In-world timeline: a chronological chart of every entry with a start date.
+- World statistics: counts, completion and gaps of a whole world on one page. See "Views" below.
+- Dictionary: a language of your own with its words, meanings and pronunciations. Words in your notes show their definition on hover in Reading view, and a Dictionary tab lists them in the order of your alphabet. See "Dictionary" below.
+- Manuscript: gather chapter notes into one book, as a Markdown note, a print-ready HTML file or an EPUB, with a contents page, drop caps, scene breaks and a cast list. See "Manuscript" below.
 - Faction chart: a chain-of-command pyramid built from a faction's Ranks table.
+- Chain of command, membership and mentorship trees: the family tree's drawing for `subordinates`, `members` and `parent_factions`, or `mentors`. Any entry can be the focus, and you can rename the words or define a kind of your own. See "Family tree" below.
 - Missing names: a list of the names your notes link to that have no note yet, with a guess at what each one is, to write one by one or all at once as stubs.
 - Entry hover card: hover a link to an entry for a small card with its portrait, summary and ties.
 - Folio: one entry drawn as an illuminated page picture, to share or print.
 - Radio: a docked player for the Spotify songs in your notes. Off by default; see "Radio" below.
 - In-world dates: shows a date such as 1204-05-15 beside the property in your own calendar, with your own month names.
+- Calendar: optional weekdays, days per month, leap years and eras for your world, a date calculator, and an audit of days that do not exist. See "Calendar" below.
 - Cover sync: the picture under the note title follows the `cover_image` property.
 - Story Threads: see what led to an event, who took part, where it happened, and what followed. Open a character, faction or place to see its event history.
 - Living Atlas: use an image from your vault as an offline map; pin locations and browse their sublocations, governing factions and events.
@@ -101,6 +106,7 @@ Open Settings, Lorebook. The options are in five groups.
 - Month names: exactly twelve names, separated by commas.
 - Date properties: which properties get the in-world date text. Default: start, end.
 - Extra relations: your own relation properties, as a JSON object from property name to phrase. For example `{"patrons": "is supported by"}`.
+- Calendar: weekday names, first weekday, days in each month, leap years and eras. See "Calendar" below.
 
 An invalid entry in a text field is not saved. When you leave the field, you see a message and the previous value returns.
 
@@ -116,13 +122,13 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 **Mentions as you type.** When you type the name of an entry (or one of its aliases), a suggestion offers to turn it into a link. Nothing changes until you accept it with Enter or a click.
 
-**In-world timeline.** A chronological chart of every entry that has a `start` date, with an `end` date where there is one. Entries with a malformed date, or an end before the start, are listed as problems. The dates are your own calendar, with the month names from the settings.
+**In-world timeline.** A chronological chart of every entry that has a `start` date, with an `end` date where there is one. Entries with a malformed date, or an end before the start, are listed as problems. The dates are your own calendar, with the month names from the settings. **Lanes** in the Filters panel splits the chart into horizontal bands, one per category, place (`associated_locations`, `part_of`) or faction (`factions_involved`, `parent_factions`, `governing_faction`, and `members` on anything but a faction), the busiest first, with an **Other** band for entries that have none; an entry that belongs to several is drawn in each of its lanes, and the choice is remembered. **None** goes back to the plain Group setting.
 
 **Faction chart.** For a Faction entry, a chain-of-command pyramid built from a `### Ranks` table with the columns `| Rank | Number of Members |`. A member is placed on a rank when the `role` property of the member's note matches the rank name.
 
 **Portraits.** Small square pictures (the family tree and the relations wheel) are cropped around the face. The plugin finds the face automatically; to choose it yourself, click the face in the **Face position** picker of the Edit entry form, which stores `cover_focus` (for example `"48% 22%"`) in the note. A vertical **Zoom** slider beside the preview of the crop chooses how close it is, from the whole picture (100%) to four times closer; it is stored as a third value, `"48% 22% 200%"`, so older notes keep working.
 
-**World graph.** The whole world as a network of portraits, in the Lorebook menu under Explore. Each entry with a relation is a square medallion cropped on the face, framed in its category's colour. Threads use the relation colours of the relations wheel (an arrowhead marks a one-way tie). A pair tied in several ways is one thread in its strongest kind, with a small coloured square on it for each kind of tie, so many ties between two entries never become many lines; **Ties** in the Filters panel switches to a thread for each kind side by side (up to three, the rest as squares). A marriage is drawn as a double rule, a partnership as dashes and a lover as dots. A word on each thread says what it is (ally, mentor–mentee, member, spouse); **Thread words** in the Filters panel shows them when zoomed in, always or never. Hover a thread for a card that says in sentences how the two are tied, with the years of a marriage; hover an entry for a dossier that names each tie (Mentor, Child, Member of) and counts the kinds. The chips double as the legend and show how many of each there are, and the Category and Kind chips above the stage filter them and double as the legend. The toolbar stays on one line: the Category and Kind chips, **Show everyone** and **Tidy the layout** are behind the **Filters** button, which shows how many filters are on. **Year** shows the world in a given year: a slider (with step and play buttons) runs over the dates in your notes, entries appear when their `start` year comes and fade once their `end` has passed (events never fade, entries without a start date are always shown), and a tie written with years, such as `[[Mira]] m. 0201, div. 0209`, is drawn only while it lasts. The dossier then says how old an entry is in that year. Hover an entry for a small dossier and to bring its ties forward; drag a card where you want it and it stays there; wheel or pinch to zoom, drag the background to pan. **Find a name** dims everything else, **Show everyone** adds entries with no relation yet, **Tidy** lays the cards out again. **Path** finds the shortest chain of relations between two entries you click and highlights it, and **Make a board** turns that chain into a canvas. The view reads your entries and never writes to a note. The setting "World graph" turns it off.
+**World graph.** The whole world as a network of portraits, in the Lorebook menu under Explore. Each entry with a relation is a square medallion cropped on the face, framed in its category's colour. Threads use the relation colours of the relations wheel (an arrowhead marks a one-way tie). A pair tied in several ways is one thread in its strongest kind, with a small coloured square on it for each kind of tie, so many ties between two entries never become many lines; **Ties** in the Filters panel switches to a thread for each kind side by side (up to three, the rest as squares). A marriage is drawn as a double rule, a partnership as dashes and a lover as dots. A word on each thread says what it is (ally, mentor–mentee, member, spouse); **Thread words** in the Filters panel shows them when zoomed in, always or never. Hover a thread for a card that says in sentences how the two are tied, with the years of a marriage; hover an entry for a dossier that names each tie (Mentor, Child, Member of) and counts the kinds. The chips double as the legend and show how many of each there are, and the Category and Kind chips above the stage filter them and double as the legend. The toolbar stays on one line: the Category and Kind chips, **Show everyone** and **Tidy the layout** are behind the **Filters** button, which shows how many filters are on. **Year** shows the world in a given year: a slider (with step and play buttons) runs over the dates in your notes, entries appear when their `start` year comes and fade once their `end` has passed (events never fade, entries without a start date are always shown), and a tie written with years, such as `[[Mira]] m. 0201, div. 0209`, is drawn only while it lasts. The dossier then says how old an entry is in that year. Hover an entry for a small dossier and to bring its ties forward; drag a card where you want it and it stays there; wheel or pinch to zoom, drag the background to pan. **Find a name** dims everything else, **Show everyone** adds entries with no relation yet, **Tidy** lays the cards out again. **Path** finds the shortest chain of relations between two entries you click and highlights it, and **Make a board** turns that chain into a canvas. **Diplomacy** in the toolbar (or **Open diplomacy web** from the command palette, or Diplomacy web in the Lorebook menu under Explore) turns the graph into a diplomacy web: only Faction entries, and only the ties that say how groups stand to each other (`allies`, `friends`, `respect`, `rivals`, `enemies`, `deep_hatred`, `afraid_of`, `complicated`, and `members` or `parent_factions`, which are one "parent of" tie from the parent faction to its part). Each thread carries a short word (allied, rival, enemy, hates, fears, parent of) until you zoom far out, and an arrowhead where a tie runs one way (it points at the faction that is feared, respected or contained). A faction with no such tie appears only with **Show everyone**. Press Diplomacy again to go back to the whole world. The view reads your entries and never writes to a note. The setting "World graph" turns it off.
 
 **Entry hover card.** Hover a link to an entry, in reading view, Live Preview, properties or a list, and a small card opens beneath it: the portrait cropped on the face, category, status and dates, the first sentence of the summary and the strongest ties. It stands in for Obsidian's page preview for entries; hold Ctrl (Cmd) while hovering for the full preview. It reads the entries and never writes. The setting "Entry hover card" turns it off.
 
@@ -136,13 +142,136 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 **Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children`, `spouses` (married) and `partners` (unmarried) and `lovers` (neither married nor partnered, for example a secret affair), each a list of links to other entries. Lovers are drawn as a dotted rose line with a small heart, and appear on the relations wheel as a romantic tie. Spouses and partners are kept in the order you list them, so a person with several marriages is drawn with each union in turn, numbered I, II, III and joined by its own bar. The links stay plain, so Obsidian's Properties panel opens them. What is said about each tie lives in a separate list property, `tie_details`, with one line per person, for example `[[Mira]]: m. 0201, div. 0209`; a union that ends with a death is marked as ended. You never write it by hand: in **Edit this entry**, every parent, child, spouse, partner and lover has a box for the dates (or a menu for adopted, step and foster), and saving fills `tie_details`, keeps it in step with the links, and removes lines for people you took out. Because the line holds a real link, Obsidian keeps it right when a note is renamed. Notes from earlier versions that wrote the words after the link (`[[Mira]] m. 0201`) still work, and saving the entry, or the **Tidy family links** command (for one entry, or every entry at once), moves the words into `tie_details`. Lines are told apart by kind: a double gold line with rings for marriage, a dashed line with a dot for a partnership, an arrow for parent to child. Press **Legend** in the view for a key. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. A child is not always tied by birth: choose Adopted, Step or Foster beside the name in **Edit this entry** (stored as `[[Mira]]: adopted` in `tie_details`) and the line to that child is drawn dashed, dotted or dash-dotted, with its own row in the legend; such parents do not count towards the "too many parents" note. Four modes are available: Lineage shows ancestors, descendants, siblings and spouses, Ancestors shows only the line above the entry, Descendants shows only the line below it (a dynasty chart, with every partner), and Whole family shows everyone connected to the entry. **Save picture** draws the tree you see as a PNG, saved beside your folios and copied to the clipboard, to share or print. Open it from the command palette or the file menu.
 
+**Other trees (chain of command, membership, mentorship).** The family tree view also draws other hierarchies with the same chart, zoom, legend and **Save picture**. The **Kind** menu in its toolbar chooses what it reads (the choice is remembered), and the commands **Open chain of command**, **Open membership tree** and **Open mentorship tree** (and Chain of command in the Lorebook menu under Explore) open it on the current entry. The entry can be of any category, a faction as well as a character. A property says which way the tree grows, and a link works from both sides, as it does for the family: once one note names another the line is drawn.
+
+| Kind | Reads | Meaning |
+| --- | --- | --- |
+| Chain of command | `subordinates` | The entry that lists a note is above it: it commands it, and the note reports to it. |
+| Membership | `members`, `parent_factions` | The group is above the entry that lists it: it contains it, and the entry belongs to it. On a Faction, `members` lists its people, who sit below it, as everywhere in the plugin. |
+| Mentorship | `mentors` | The mentor is above the pupil: it teaches, and the pupil is taught by it. |
+
+Marriages, partners, half-sibling notes, **Show kin** and the family legend do not appear in these trees; the legend has one line, named by the kind ("Commands", "Contains", "Teaches"), the cards' tooltips say "reports to Mira" or "commands Mira", and the notes under the chart report a cycle (someone above themselves). The four modes are Line, Above, Below and Whole tree.
+
+To rename the words, or to define a kind such as a royal court, add `treeKinds` to the plugin's `data.json` (in `.obsidian/plugins/lorebook/`; there is no settings screen for it). Each item is merged over the built-in kind with the same `id`, and any field you leave out keeps its value; a new `id` adds a kind to the menu. `upKeys` are properties whose links are the entry's superiors, `downKeys` those whose links are its subordinates (a list, or one string with commas); `upWord` is what the one below says ("reports to") and `downWord` what the one above does ("commands"). The `family` kind can only be renamed.
+
+```json
+"treeKinds": [
+  { "id": "command", "upWord": "answers to", "downWord": "leads" },
+  { "id": "court", "label": "Royal court", "upKeys": ["liege"], "downKeys": ["vassals", "retainers"], "upWord": "serves", "downWord": "rules" }
+]
+```
+
 **Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
+
+**World statistics.** A tab of chronicle cards that shows the state of the world at a glance, in the Lorebook menu under Explore or from the command palette (**Open world statistics**). It counts the entries of the world of the note you have open (the main world, or an excluded folder such as the theme demo when a note in it is open): entries by type and category, the words of the entry bodies (the Record block is not counted), and the ties, where a tie is a pair of entries joined by a relation link in either direction. It shows how many entries are finished (`complete: true`), overall and per category, with the unfinished ones listed. It lists what is worth fixing: entries with no summary, no ties at all, or no `cover_image`, and a count of links that point at notes that do not exist. It gives the span of in-world `start` years, the five entries updated last, and the eight with the most ties. Click an entry to open it (Ctrl or Cmd to open it in a new tab). Press **Refresh**, or wait: the page counts again by itself a moment after notes change. Turn it off in the settings under features.
 
 **Story Threads.** Open an event and choose **Story Threads** in the Lorebook menu or the note's menu. It shows linked causes, consequences, participants, factions and locations. Open a character, faction or location for its dated event history. Existing Encyclopedia / Event notes work without migration; create new ones as History / Historical Event.
 
 **Living Atlas.** Run **Open Living Atlas** from the command palette or choose **Explore the map** in the showcase. Choose **New map**, select a vault image or import one, then **Create map**. Use **Add pin** to choose a Location note and place it on the image. Zoom, find a place by name, or follow its parent and sublocations without leaving the map. **Open location note** opens the entry separately. See [map properties](docs/properties.md#living-atlas).
 
 **Chronicle audit.** Its Continuity section compares linked events and characters with known dates, and follows `part_of` links to find location cycles. Reports link to the notes involved; neither missing dates nor warnings change your notes.
+
+## Dictionary
+
+For a language you have invented. Two categories of the Encyclopedia hold it: **Language** and **Word**.
+
+1. Make a **Language** with New entry. Fill in its `family` and `script` as text, and its `alphabet`: the letters in sort order, separated by spaces, for example `a b c č d`. A digraph counts as one letter when you list it (`a b ch c d`), and a letter outside the Latin order sorts where you put it. Set `hover_definitions` to `No` to keep its words from showing a definition on hover (empty counts as Yes).
+2. Make a **Word** for each word. The note's name is the word, so a Word named `kelva` is the word kelva wherever you write it. Pick its `language`, then give its `meaning`, `pronunciation` (IPA or a respelling, without slashes), `part_of_speech`, `etymology` and `related_words`. `forms` lists inflected or alternative spellings that count as the same word.
+3. **Dictionary** (Lorebook menu, Explore, or **Open dictionary**) is a tab with a language menu, a search box that matches the word, its forms and its meaning, and **Add word**, which opens the New entry form on a Word with the selected language filled in. Words are listed in the order of the language's alphabet, under a letter heading. Click a word to open its note (Ctrl or Cmd for a new tab). The list follows the note you have open, so an excluded folder such as the theme demo has a dictionary of its own.
+
+In **Reading view**, a word of your dictionary written in a note is underlined with a dotted line; hover it for a small card with the word, its pronunciation, part of speech, meaning and language, and click it to open the Word note. Whole words only, any case, names and forms alike; a name of fewer than 3 characters is never marked, and neither are links, headings, code, the Properties and the Record block. When two languages spell a word the same, the card shows both. On a phone, tap once for the card and again to open the note. Live Preview and the editor are not marked: this is Reading view only.
+
+Select a word in the editor and open the context menu: **Look up or add word** opens the Word if there is one, or starts the New entry form on a Word of that name. The command **Look up word** (in the command palette) searches every word by name, form, meaning or language. A selection must be one line of at most four words.
+
+The dictionary reads only the notes of the world you are in and respects the Visible to setting. It never changes a note except through the New entry form. Turn it off in the settings under features ("Dictionary").
+
+## Manuscript
+
+Gather chapter notes into one book, with a contents page, drop caps and scene breaks. Quill and World Anvil's Manuscripts do this in a hosted editor; Lorebook does it from plain Markdown notes. The manuscript and the chapters are ordinary notes; compiling reads them and writes only the files it makes.
+
+**A manuscript** is a note with `type: Manuscript`. That is not an entry type, so it stays out of graphs and Records.
+
+```yaml
+---
+type: Manuscript
+title: The Brackwater Book
+subtitle: A Tale of Salt and Water
+author: Ann Writer
+cover_image: "[[book-cover.png]]"
+dedication: For Mira
+epigraph: |
+  Salt keeps what water takes.
+  - an old ferry saying
+language: en
+chapters:
+  - "[[Night before]]"
+  - "[[The ferry]]"
+  - "[[The harbour]]"
+  - "[[Afterwards]]"
+---
+```
+
+`title` and `author` are the book's; `subtitle`, `cover_image` (EPUB only), `dedication`, `epigraph` and `language` (default `en`) are optional. `chapters` is the order of the book. Quote the links, as for any property that holds links. Use **New manuscript** (Lorebook menu, Create) to start one: it asks for the title and the author, and optionally a folder, whose notes become the chapters in natural order (`Chapter 2` before `Chapter 10`; the notes directly in the folder, not its subfolders). The note is made next to that folder, or in the vault root.
+
+**A chapter** is any note. Its optional properties:
+
+| Property | Meaning |
+| --- | --- |
+| `chapter_title` | The chapter's title. Without it: the note's first `# heading`, else the note's name. |
+| `kind` | `chapter` (the default), `prologue`, `epilogue`, `interlude`, `foreword` or `afterword`. Only chapters are numbered ("Chapter 1", "Chapter 2"), so Chapter 1 is the first real chapter whatever comes before it. The others are named and unnumbered. |
+| `part` | A part title, for example `Book One`. A new part starts where it changes; a chapter without one stays in the part before it, except an epilogue or an afterword, which ends it. |
+
+**Compile manuscript** (Lorebook menu, Tools; it uses the open note when that is a manuscript, otherwise it asks which one) shows the chapter list with kind, number and word count, then writes the formats you tick into `06 - FILES/Manuscripts` (the Manuscripts folder under your files folder), named after the title:
+
+- **Markdown note**: one note, with the contents as internal heading links and a `#` heading for each chapter. Its `compiled_from` property marks it as made here. If the compile used anything private (a chapter or an entry with `visible_to`, or a secret callout you may read), the note is made private to you.
+- **HTML (print-ready)**: one self-contained file with no scripts and no fonts, in the system serif (Georgia, Garamond, Times New Roman). On screen it is a parchment-coloured page; printed it is 6 by 9 inch pages with margins, page numbers at the bottom centre, each chapter on a new page, drop caps, and widow and orphan control. **To make a PDF**, open the file in a browser, print, choose "Save as PDF", set margins to none and switch off headers and footers.
+- **EPUB**: a valid EPUB 3 with a contents (`nav`), one page per chapter, a title page, the appendices and the cover picture.
+
+Options: a title page (with the dedication and epigraph), a contents page, a **Cast list** ("Dramatis personae") and a **Gazetteer** at the back, and the mark between scenes (`* * *`, `❦`, `⁂`, `◆` or a blank line). The cast and the gazetteer list the entries the chapters name: every Character, and every Location, by name with its summary callout (the Argumentum). Your choices are remembered. Compiled files are derived: running it again replaces a file it made earlier, but a file with the same name that Lorebook did not make is never touched; the new one gets a number (`The Book 2.html`).
+
+**Writing for the book.**
+
+- A line that is only `* * *`, `***`, `---`, `___`, `# # #` or `⁂` is a scene break. Several in a row count as one, and one at the start or end of a chapter is dropped. The first paragraph of a chapter and the first after a break are not indented; the first of a chapter gets a drop cap.
+- `[[Links]]` become plain text (the alias if there is one, otherwise the name). The notes they name feed the cast and the gazetteer.
+- Left out of the book: the properties, the first `# heading` (it is the title), the auto-generated Record, `%% comments %%` and `<!-- comments -->`, and the pictures and embeds (see below).
+- Letters, messages and emails: a callout of the type `letter`, `message` or `email`, with an optional title, becomes an indented, ruled block.
+
+```markdown
+> [!letter] From the Council
+> Dear Ilsa,
+>
+> Please come at once.
+```
+
+- Emphasis (`*em*`, `_em_`, `**strong**`, `~~strike~~`), inline code, web links, quotes, flat lists, `###` headings and hard line breaks (two spaces or a backslash at the end of a line) work. A single line break inside a paragraph is a space, as in Markdown.
+
+**Privacy** is the one of the player export. A chapter you may not see is left out and marked as skipped in the list, and a link that does not resolve is flagged. Entries you may not see are left out of the cast and the gazetteer. Secret callouts meant for other people are removed. The option **Leave out every secret callout** (on by default) removes them all, yours too, which is what a book for readers wants; turn it off to keep the secrets your own name may read. With no name set on this device privacy is off and nothing is hidden by it.
+
+**Not supported in this version:** pictures and embeds in chapters (they are dropped), tables and footnotes (passed through as plain lines of text), nested lists (flattened), raw HTML (shown as text), and Word export. For a Word file, or anything else, compile the Markdown note and convert it with Obsidian's Pandoc plugin. The compiled file is on its own: nothing in the manuscript or the chapter notes is changed. Turn the feature off in the settings under features ("Manuscripts").
+
+## Calendar
+
+Lorebook knows the twelve month names of your world. The Calendar settings go further, and every part is optional: with nothing set, dates read and look exactly as before.
+
+- **Weekday names**, separated by commas, and the **first weekday**: the weekday of day 1 of month 1 in year 1. Any number of weekdays works.
+- **Days in each month**: twelve numbers, one for each month. Once they are set, the audit reports a `start` or `end` whose day does not exist ("day 31 is past the end of Serpen in year 853"), and a month may be longer than 31 days (up to 99). Without them, any day from 1 to 31 is accepted, and the date calculator counts 30 days to a month.
+- **Leap years**: every N years (a year divisible by N, counting from year 1) the chosen month gets extra days. Year zero and years below it are never leap years. A leap day written in a year that is not a leap year is reported by the audit as an invalid leap day.
+- **Eras**: one per line, `Name | short | start year`. A year takes the last era that started on or before it, and the first year of an era is year 1 of it, so with `Age of Sails | AS | 1` the year 853 reads "853 AS". A year before the first era stays a plain number.
+
+An example, for a world with a five-day week and a leap day every four years:
+
+```
+Weekday names:    Moonday, Fireday, Waterday, Windday, Earthday
+First weekday:    Moonday
+Days in each month: 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35
+Leap years:       every 4 years, month 12 (Studen), 1 extra day
+Eras:             Age of Sails | AS | 1
+                  Age of Ash | AA | 700
+```
+
+The date beside `start` and `end`, and the dates on a timeline card, then read "Windday, 19 Veresen (09), 853 AS". The properties themselves stay as written, `YYYY-MM-DD`; nothing in your notes changes. An entry that is not valid is not saved, and a short message says what is wrong.
+
+**Date calculator.** In the Lorebook menu under Tools (command **Date calculator**). Three small tools: the difference between two dates (in days, and in years, months and days); a date plus or minus some days, months or years, shown with its weekday and era (the day is cut back to the length of the month it lands in); and the age of an entry on a date, read from its `start`. The results are text; no note is changed.
 
 ## Lorebook menu
 
@@ -152,11 +281,11 @@ The menu is one line per function, so it fits on a screen. Hover or focus a func
 
 - **This note**: while a lore entry is open, its own functions come first (Edit this entry, Folio, Relations wheel, Family tree, boards, Refresh this Record). **Visible to** sits under them: three buttons, Only me, Everyone and Choose…, with the current choice marked and named. The top right says which note is open, and a small mark says whether privacy is on for you ("You: Nikita") or off.
 - **Create** and **Explore**: new entries and templates; the views and maps.
-- **Radio**, **Tools** and **Set up**: folded until you open them. Radio is one row: the radio, play, skip and shuffle, and the Spotify connection. Tools holds the missing names, the audit, Record refresh, Tidy family links and Export for a group. Set up has the look switch, the Lorebook settings and the vault setup.
+- **Radio**, **Tools** and **Set up**: folded until you open them. Radio is one row: the radio, play, skip and shuffle, and the Spotify connection. Tools holds the missing names, the audit, the date calculator, Record refresh, Tidy family links and Export for a group. Set up has the look switch, the Lorebook settings and the vault setup.
 - The family tree and the faction chart have a small side-panel button on their line.
 - **Recent** shows the last four functions you used. Searching opens every section. Arrow keys move between buttons, and Enter in the search box runs the first match. The folded or open state of each section is remembered.
 
-The command palette lists the menu, New entry, Edit this entry, Toggle radio and Open Living Atlas by default. To list every command there, turn on "Show every command in the command palette" and reload Obsidian.
+The command palette lists the menu, New entry, Edit this entry, Look up word, Toggle radio and Open Living Atlas by default. To list every command there, turn on "Show every command in the command palette" and reload Obsidian.
 
 ## Radio
 
@@ -251,6 +380,7 @@ Writes. Lorebook writes to existing entries only in these ways:
 - the guided editor, when you press Create or Save. Save writes only the parts you changed;
 - Missing names, when you press Write, Quick stub or Write them all as stubs: a new note, never over an existing one;
 - Folio, which saves a new PNG picture and never touches a note;
+- Manuscript, which makes a new note (New manuscript) and writes compiled Markdown, HTML and EPUB files into the Manuscripts folder. It replaces only a file it compiled earlier, and never changes a chapter or the manuscript note;
 - Living Atlas, when you explicitly save a location pin, which changes only `atlas_map`, `atlas_x` and `atlas_y`;
 - the privacy commands (Make private, Make public, Show this note to) and the "Visible to" choice in the entry form, which change only `visible_to` and, when a note has no author, `author`;
 - Export for a group, which writes a new vault folder you choose, outside your vault, and nothing inside your vault. Your name is stored in this device's local storage, not in a file of the vault.

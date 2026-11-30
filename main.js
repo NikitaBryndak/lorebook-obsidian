@@ -121,6 +121,7 @@ let CFG = {
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
   dateKeys: ["start", "end"],
+  calendar: null, // the cleaned calendar (azurCalendar); null = nothing configured
   relations: Object.assign({}, RELATION_PHRASES),
   worldName: "",
 };
@@ -167,6 +168,7 @@ function lorebookApplyConfig(settings) {
     months: months.length === 12 ? months : LOREBOOK_DEFAULT_MONTHS.slice(),
     monthsEnabled: st.monthsEnabled !== false,
     dateKeys: lbStrings(st.dateKeys),
+    calendar: azurCalendar.clean(st.calendar),
     relations: Object.assign({}, RELATION_PHRASES, lbCleanRelations(st.extraRelations) || {}),
     worldName: typeof st.worldName === "string" ? st.worldName.trim() : "",
   };
@@ -744,12 +746,324 @@ function azurLoreDate(value) {
   const m = /^(\d{3,4})-(\d{2})-(\d{2})$/.exec(String(value ?? "").trim());
   if (!m) return null;
   const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (month < 1 || month > 12 || day < 1 || day > (CFG.calendar?.monthDays ? azurCalendar.maxDay(CFG.calendar) : 31)) return null;
   return { year, month, day, ordinal: year * 10000 + month * 100 + day };
 }
 
 function azurLoreDateText(date) {
   return [date.year, date.month, date.day].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-");
+}
+
+// ===== calendar and eras =====
+// An optional in-world calendar: weekday names, month lengths, a leap rule and eras. Pure helpers, no Obsidian.
+// With nothing configured every helper behaves as before: no weekday, no era, any day 1-31, and the plain
+// "D Month (MM), Y" text. A date is { year, month, day }. The year may be zero or negative here (an era can
+// start before year 1); the YYYY-MM-DD property format itself is unchanged.
+// Day numbers count days from year 1, month 1, day 1 (which is day 0). The leap rule only applies to years
+// above zero; years zero and below use the plain month lengths. While no month lengths are set, arithmetic
+// assumes 30 days a month (the date text and the audit still accept any day 1-31).
+const azurCalendar = (function () {
+  const PLAIN_MONTH = 30, MAX_DAY = 99, MAX_WEEKDAYS = 30, MAX_ERAS = 40, MAX_YEAR = 1e7;
+  const cleaned = new WeakSet();
+  let plain = null;
+
+  const toInt = (v) => {
+    if (typeof v === "string" && /^\s*[+-]?\d+\s*$/.test(v)) v = Number(v);
+    return typeof v === "number" && Number.isInteger(v) && Math.abs(v) <= MAX_YEAR ? v : null;
+  };
+  const text = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+  const defaultLeap = () => ({ every: 0, month: 1, extraDays: 1 });
+
+  // Each check returns { value, problem }: the usable value (or the default) and a short reason when the input is bad.
+  function checkWeekdays(raw) {
+    if (raw == null || raw === "") return { value: [], problem: "" };
+    if (!Array.isArray(raw)) return { value: [], problem: "Weekday names must be a list." };
+    const names = raw.map(text).filter(Boolean);
+    if (names.length > MAX_WEEKDAYS) return { value: [], problem: `Use at most ${MAX_WEEKDAYS} weekday names.` };
+    return { value: names, problem: "" };
+  }
+
+  function checkMonthDays(raw) {
+    if (raw == null || raw === "" || (Array.isArray(raw) && !raw.length)) return { value: null, problem: "" };
+    const bad = { value: null, problem: `Days per month need exactly 12 whole numbers from 1 to ${MAX_DAY}.` };
+    if (!Array.isArray(raw) || raw.length !== 12) return bad;
+    const days = raw.map(toInt);
+    if (days.some((d) => d === null || d < 1 || d > MAX_DAY)) return bad;
+    return { value: days, problem: "" };
+  }
+
+  function checkLeap(raw, monthDays) {
+    if (raw == null) return { value: defaultLeap(), problem: "" };
+    const bad = (problem) => ({ value: defaultLeap(), problem });
+    if (typeof raw !== "object" || Array.isArray(raw)) return bad("The leap rule is not valid.");
+    const every = raw.every == null || raw.every === "" ? 0 : toInt(raw.every);
+    if (every === null || every < 0) return bad("A leap year comes every N years: use a whole number, or 0 for none.");
+    if (every === 0) return { value: defaultLeap(), problem: "" };
+    const month = raw.month == null || raw.month === "" ? 1 : toInt(raw.month);
+    if (month === null || month < 1 || month > 12) return bad("The leap month must be a number from 1 to 12.");
+    const extraDays = raw.extraDays == null || raw.extraDays === "" ? 1 : toInt(raw.extraDays);
+    if (extraDays === null || extraDays < 1 || extraDays > MAX_DAY) return bad("Extra days must be a whole number of at least 1.");
+    const base = monthDays ? monthDays[month - 1] : PLAIN_MONTH;
+    if (base + extraDays > MAX_DAY) return bad(`A month cannot be longer than ${MAX_DAY} days.`);
+    return { value: { every, month, extraDays }, problem: "" };
+  }
+
+  // Bad items are dropped from the value; the problem names the first one.
+  function checkEras(raw) {
+    if (raw == null || raw === "") return { value: [], problem: "" };
+    if (!Array.isArray(raw)) return { value: [], problem: "Eras must be a list." };
+    let problem = "";
+    const eras = [];
+    raw.forEach((item, i) => {
+      const o = item && typeof item === "object" && !Array.isArray(item) ? item : null;
+      const name = o ? text(o.name) : "";
+      const start = o ? toInt(o.start) : null;
+      if (!name || start === null) { problem = problem || `Era ${i + 1} needs a name and a whole start year.`; return; }
+      if (eras.some((e) => e.start === start)) { problem = problem || `Two eras start in year ${start}.`; return; }
+      eras.push({ name, short: text(o.short) || name, start });
+    });
+    if (eras.length > MAX_ERAS) return { value: eras.slice(0, MAX_ERAS), problem: `Use at most ${MAX_ERAS} eras.` };
+    eras.sort((a, b) => a.start - b.start);
+    return { value: eras, problem };
+  }
+
+  function checkFirstWeekday(raw, weekdays) {
+    if (!weekdays.length || raw == null || raw === "") return { value: 0, problem: "" };
+    const n = toInt(raw);
+    if (n === null || n < 0 || n >= weekdays.length) return { value: 0, problem: "Choose one of the weekdays." };
+    return { value: n, problem: "" };
+  }
+
+  /** Any value in, a complete and valid calendar out. Missing or bad parts fall back to "nothing configured". */
+  function cleanCalendar(raw) {
+    const r = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const weekdays = checkWeekdays(r.weekdays).value;
+    const monthDays = checkMonthDays(r.monthDays).value;
+    const cal = {
+      weekdays,
+      monthDays,
+      leap: checkLeap(r.leap, monthDays).value,
+      eras: checkEras(r.eras).value,
+      firstWeekday: checkFirstWeekday(r.firstWeekday, weekdays).value,
+    };
+    cleaned.add(cal);
+    return cal;
+  }
+
+  // Every helper accepts a raw or missing calendar too.
+  function norm(cal) {
+    if (cal && cleaned.has(cal)) return cal;
+    if (cal == null) return plain || (plain = cleanCalendar(null));
+    return cleanCalendar(cal);
+  }
+
+  const validMonth = (m) => Number.isInteger(m) && m >= 1 && m <= 12;
+  const validDate = (d) => !!d && Number.isInteger(d.year) && validMonth(d.month) && Number.isInteger(d.day) && d.day >= 1;
+  const baseLength = (c, month) => (c.monthDays ? c.monthDays[month - 1] : PLAIN_MONTH);
+  const baseYear = (c) => { let n = 0; for (let m = 1; m <= 12; m++) n += baseLength(c, m); return n; };
+
+  function isLeapYear(cal, year) {
+    const c = norm(cal);
+    return c.leap.every > 0 && Number.isInteger(year) && year > 0 && year % c.leap.every === 0;
+  }
+
+  function daysInMonth(cal, year, month) {
+    const c = norm(cal);
+    if (!validMonth(month)) return 0;
+    return baseLength(c, month) + (month === c.leap.month && isLeapYear(c, year) ? c.leap.extraDays : 0);
+  }
+
+  function daysInYear(cal, year) {
+    const c = norm(cal);
+    return baseYear(c) + (isLeapYear(c, year) ? c.leap.extraDays : 0);
+  }
+
+  // Days from the start of year 1 to the start of `year` (negative before year 1). Closed form: leap years are the
+  // multiples of `every` among 1..year-1, and years of zero and below are never leap.
+  function daysBeforeYear(c, year) {
+    const yb = baseYear(c);
+    if (year >= 1) return (year - 1) * yb + (c.leap.every > 0 ? c.leap.extraDays * Math.floor((year - 1) / c.leap.every) : 0);
+    return -(1 - year) * yb;
+  }
+
+  /** Whole days from 1/1/1 to the date (day 0 is year 1, month 1, day 1). null for an unusable date. */
+  function toDayNumber(cal, date) {
+    const c = norm(cal);
+    if (!validDate(date)) return null;
+    let n = daysBeforeYear(c, date.year);
+    for (let m = 1; m < date.month; m++) n += daysInMonth(c, date.year, m);
+    return n + date.day - 1;
+  }
+
+  /** The inverse of toDayNumber: { year, month, day }, or null when n is not a whole number. */
+  function fromDayNumber(cal, n) {
+    const c = norm(cal);
+    if (!Number.isSafeInteger(n)) return null;
+    const yb = baseYear(c);
+    const average = yb + (c.leap.every > 0 ? c.leap.extraDays / c.leap.every : 0);
+    let year = Math.floor(n / (n < 0 ? yb : average)) + 1;
+    while (daysBeforeYear(c, year) > n) year--;
+    while (daysBeforeYear(c, year + 1) <= n) year++;
+    let rest = n - daysBeforeYear(c, year);
+    for (let month = 1; month <= 12; month++) {
+      const length = daysInMonth(c, year, month);
+      if (rest < length) return { year, month, day: rest + 1 };
+      rest -= length;
+    }
+    return null;
+  }
+
+  /** { index, name } of the weekday, or null when the calendar has no weekdays (or the date is unusable). */
+  function weekdayOf(cal, date) {
+    const c = norm(cal);
+    const w = c.weekdays.length;
+    const n = w ? toDayNumber(c, date) : null;
+    if (n === null) return null;
+    const index = (((c.firstWeekday + n) % w) + w) % w;
+    return { index, name: c.weekdays[index] };
+  }
+
+  function addDays(cal, date, n) {
+    const dn = toDayNumber(cal, date);
+    return dn === null || !Number.isSafeInteger(n) ? null : fromDayNumber(cal, dn + n);
+  }
+
+  // Months and years keep the day, cut back to the length of the month they land in (31 Veresen + 1 month -> 30 Listopad).
+  function addMonths(cal, date, n) {
+    const c = norm(cal);
+    if (!validDate(date) || !Number.isSafeInteger(n)) return null;
+    const total = date.year * 12 + (date.month - 1) + n;
+    const year = Math.floor(total / 12), month = total - year * 12 + 1;
+    return { year, month, day: Math.min(date.day, daysInMonth(c, year, month)) };
+  }
+
+  function addYears(cal, date, n) {
+    const c = norm(cal);
+    if (!validDate(date) || !Number.isSafeInteger(n)) return null;
+    const year = date.year + n;
+    return { year, month: date.month, day: Math.min(date.day, daysInMonth(c, year, date.month)) };
+  }
+
+  /** Days from a to b: positive when b is later. null for an unusable date. */
+  function diffDays(cal, a, b) {
+    const x = toDayNumber(cal, a), y = toDayNumber(cal, b);
+    return x === null || y === null ? null : y - x;
+  }
+
+  /** Whole years, months and days from `birth` to `on`, with the calendar's own month lengths. null when `on` is earlier. */
+  function age(cal, birth, on) {
+    const c = norm(cal);
+    const from = toDayNumber(c, birth), to = toDayNumber(c, on);
+    if (from === null || to === null || to < from) return null;
+    let k = (on.year - birth.year) * 12 + (on.month - birth.month);
+    if (toDayNumber(c, addMonths(c, birth, k)) > to) k--;
+    const years = Math.floor(k / 12);
+    return { years, months: k - years * 12, days: to - toDayNumber(c, addMonths(c, birth, k)) };
+  }
+
+  /** The era a year falls in: { name, short, start, yearInEra } (the era's first year is year 1 of it), or null before the first era. */
+  function eraOf(cal, year) {
+    const c = norm(cal);
+    let found = null;
+    for (const era of c.eras) if (era.start <= year) found = era;
+    return found ? { name: found.name, short: found.short, start: found.start, yearInEra: year - found.start + 1 } : null;
+  }
+
+  /** "853 AS" with an era; the plain year without one. */
+  function eraLabel(cal, year) {
+    const era = eraOf(cal, year);
+    return era ? `${era.yearInEra} ${era.short}` : String(year);
+  }
+
+  /** The pieces of the date text: { weekday, day, month, mm, year }. opts: { weekday: false } or { era: false } leave a part out. */
+  function formatDateParts(cal, months, date, opts) {
+    const c = norm(cal);
+    const names = Array.isArray(months) && months.length === 12 ? months : LOREBOOK_DEFAULT_MONTHS;
+    const o = opts || {};
+    const weekday = o.weekday === false ? null : weekdayOf(c, date);
+    return {
+      weekday: weekday ? weekday.name : "",
+      day: date.day,
+      month: names[date.month - 1],
+      mm: String(date.month).padStart(2, "0"),
+      year: o.era === false ? String(date.year) : eraLabel(c, date.year),
+    };
+  }
+
+  /** "Quintday, 19 Veresen (09), 853 AS". With nothing configured: "19 Veresen (09), 853", the text used until now. */
+  function formatDate(cal, months, date, opts) {
+    const p = formatDateParts(cal, months, date, opts);
+    return `${p.weekday ? p.weekday + ", " : ""}${p.day} ${p.month} (${p.mm}), ${p.year}`;
+  }
+
+  /**
+   * What is wrong with the day of a date, or null. Only checks when month lengths are configured.
+   * { code: "past-end", length } or { code: "leap-day", every } (a leap day in a year that is not a leap year).
+   */
+  function dayProblem(cal, date) {
+    const c = norm(cal);
+    if (!c.monthDays || !validDate(date)) return null;
+    const length = daysInMonth(c, date.year, date.month);
+    if (date.day <= length) return null;
+    if (c.leap.every > 0 && date.month === c.leap.month && !isLeapYear(c, date.year) && date.day <= length + c.leap.extraDays) {
+      return { code: "leap-day", every: c.leap.every, length };
+    }
+    return { code: "past-end", length };
+  }
+
+  /** The longest day a date may have: 31 while no month lengths are set, else the longest month (at least 31). */
+  function maxDay(cal) {
+    const c = norm(cal);
+    if (!c.monthDays) return 31;
+    let longest = 31;
+    for (let m = 1; m <= 12; m++) longest = Math.max(longest, baseLength(c, m) + (m === c.leap.month && c.leap.every > 0 ? c.leap.extraDays : 0));
+    return longest;
+  }
+
+  // Settings text <-> calendar parts. Each parser returns { value, problem }.
+  const parseWeekdaysText = (s) => checkWeekdays(String(s == null ? "" : s).split(",").map((v) => v.trim()).filter(Boolean));
+  const parseMonthDaysText = (s) => checkMonthDays(String(s == null ? "" : s).split(/[\s,;]+/).filter(Boolean));
+  function parseErasText(s) {
+    const eras = [];
+    let problem = "";
+    String(s == null ? "" : s).split(/\r?\n/).forEach((line, i) => {
+      if (!line.trim()) return;
+      const parts = line.split("|").map((p) => p.trim());
+      const start = toInt(parts[parts.length - 1]);
+      if (parts.length < 2 || parts.length > 3 || !parts[0] || start === null) {
+        problem = problem || `Line ${i + 1}: write Name | short | start year, for example Age of Sails | AS | 1.`;
+        return;
+      }
+      eras.push({ name: parts[0], short: parts.length === 3 ? parts[1] : "", start });
+    });
+    const checked = checkEras(eras);
+    return { value: checked.value, problem: problem || checked.problem };
+  }
+  const weekdaysText = (cal) => norm(cal).weekdays.join(", ");
+  const monthDaysText = (cal) => (norm(cal).monthDays || []).join(", ");
+  const erasText = (cal) => norm(cal).eras.map((e) => `${e.name} | ${e.short} | ${e.start}`).join("\n");
+
+  return {
+    clean: cleanCalendar, cleanCalendar, checkLeap, checkFirstWeekday, isLeapYear, daysInMonth, daysInYear, toDayNumber, fromDayNumber,
+    weekdayOf, addDays, addMonths, addYears, diffDays, age, eraOf, eraLabel, formatDate, formatDateParts, dayProblem, maxDay,
+    parseWeekdaysText, parseMonthDaysText, parseErasText, weekdaysText, monthDaysText, erasText,
+  };
+})();
+
+/** Audit messages for the start and end of a note whose day does not exist in the configured calendar. Empty unless month lengths are set. */
+function azurAuditCalendarDays(fm) {
+  const out = [];
+  if (!CFG.calendar || !CFG.calendar.monthDays || !fm) return out;
+  for (const key of ["start", "end"]) {
+    const date = azurLoreDate(fm[key]);
+    const problem = date && azurCalendar.dayProblem(CFG.calendar, date);
+    if (!problem) continue;
+    const month = CFG.months[date.month - 1];
+    out.push(problem.code === "leap-day"
+      ? `${key}: invalid leap day, ${date.day} ${month} in year ${date.year}, but year ${date.year} is not a leap year (one comes every ${problem.every} years).`
+      : `${key}: day ${date.day} is past the end of ${month} in year ${date.year}, which has ${problem.length} days.`);
+  }
+  return out;
 }
 
 function azurLoreLinkTarget(value) {
@@ -940,6 +1254,33 @@ function generate(fm, title) {
     if (asText(fm.population)) sentence += ` with a population of ${asText(fm.population)}`;
     lines.push(sentence + ".");
     if (asText(fm.safety_rating)) lines.push(`${title} has a safety rating of ${asText(fm.safety_rating)}.`);
+  } else if (category === "language" || category === "word") {
+    // an entry of the dictionary of an invented language says what it is in its own words
+    if (category === "language") {
+      lines.push(`${title} is a language${CFG.worldName ? ` in ${CFG.worldName}` : ""}.`);
+      if (asText(fm.family)) lines.push(`${title} belongs to the language family ${asText(fm.family)}.`);
+      if (asText(fm.script)) lines.push(`${title} is written in this script: ${asText(fm.script)}.`);
+      if (asText(fm.alphabet)) lines.push(`${title} has the alphabet ${asList(fm.alphabet).join(" ")}.`);
+      if (names("speakers").length) lines.push(`${title} is spoken by ${joinNames(names("speakers"))}.`);
+      if (/^no$/i.test(asText(fm.hover_definitions))) lines.push(`${title} does not show definitions on hover.`);
+    } else {
+      const language = names("language")[0];
+      lines.push(`${title} is a word${language ? ` of the language ${language}` : ""}.`);
+      const speech = asText(fm.part_of_speech);
+      if (speech && !/^other$/i.test(speech)) lines.push(`${title} is ${article(speech)} ${speech.toLowerCase()}.`);
+      const meaning = asText(fm.meaning).replace(/[.\s]+$/, "");
+      if (meaning) lines.push(`${title} means ${meaning}.`);
+      const sound = asText(fm.pronunciation);
+      if (sound) lines.push(`${title} is pronounced ${/^[\/\[].*[\/\]]$/.test(sound) ? sound : `/${sound}/`}.`);
+      if (asList(fm.forms).length) lines.push(`${title} also appears as ${joinNames(asList(fm.forms))}.`);
+      const origin = asText(fm.etymology).replace(/[.\s]+$/, "");
+      if (origin) lines.push(`${title} has this etymology: ${origin}.`);
+      if (names("related_words").length) lines.push(`${title} is related to the words ${joinNames(names("related_words"))}.`);
+    }
+    if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) lines.push(`${title} has the status ${asText(fm.status)}.`);
+    if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
+    if (asText(fm.start)) lines.push(`${title} has the start date ${asText(fm.start)} in the world's calendar.`);
+    if (asText(fm.end)) lines.push(`${title} has the end date ${asText(fm.end)} in the world's calendar.`);
   } else {
     let sentence = `${title} is ${article(category || "entry")} ${category || "entry"}`;
     const kinds = [asText(fm.faction_type), asText(fm.item_type), asText(fm.tech_type), asText(fm.subtype)].filter(Boolean);
@@ -981,6 +1322,7 @@ function generate(fm, title) {
     return sp.link + (text ? ` (${text})` : "");
   });
   for (const [key, phrase] of Object.entries(CFG.relations)) {
+    if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     const list = AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key);
     if (list.length) lines.push(`${title} ${phrase} ${joinNames(list)}.`);
   }
@@ -1645,6 +1987,8 @@ function azurAudit(plugin) {
       if (start.value && end.value && end.value < start.value) {
         issues.push({ kind: "dates", severity: "error", note: file, message: `end (${end.value}) is earlier than start (${start.value}).` });
       }
+      // Days that do not exist in the calendar: checked only when the calendar sets the length of each month.
+      for (const message of azurAuditCalendarDays(fm)) issues.push({ kind: "dates", severity: "error", note: file, message });
 
       // Unfinished entries.
       const complete = fm.complete;
@@ -1970,14 +2314,12 @@ function azurWorldDates(plugin) {
 
   // The month names and the property keys come from the settings (CFG), read on every pass.
 
-  // Builds the "D Month (MM), Y" text, or returns null for an empty or invalid value.
+  // Builds the pieces of "D Month (MM), Y" (with the weekday and the era when the calendar has them), or returns null for an empty or invalid value.
   const worldDateText = (raw) => {
     if (!CFG.monthsEnabled) return null;
     const date = azurLoreDate(raw);
     if (!date) return null;
-    const { year, month, day } = date;
-    const mm = String(month).padStart(2, "0");
-    return { day, name: CFG.months[month - 1], mm, year };
+    return azurCalendar.formatDateParts(CFG.calendar, CFG.months, date);
   };
 
   // Puts a fresh span into the value cell, replacing any older one.
@@ -1989,13 +2331,14 @@ function azurWorldDates(plugin) {
       if (existing) existing.remove();
       return;
     }
-    const text = `${parts.day} ${parts.name} (${parts.mm}), ${parts.year}`;
+    const lead = parts.weekday ? parts.weekday + ", " : "";
+    const text = `${lead}${parts.day} ${parts.month} (${parts.mm}), ${parts.year}`;
     if (existing && existing.textContent === text) return;
 
     // Build a new span rather than edit the old one, so our own changes do not re-trigger the observer.
     const span = document.createElement("span");
     span.className = "azur-world-date";
-    span.appendChild(document.createTextNode(`${parts.day} ${parts.name} `));
+    span.appendChild(document.createTextNode(`${lead}${parts.day} ${parts.month} `));
     const num = document.createElement("span");
     num.className = "azur-world-date-num";
     num.textContent = `(${parts.mm})`;
@@ -2569,7 +2912,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2583,6 +2926,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
   dateKeys: ["start", "end"],
+  // Optional calendar: weekdays, days per month, a leap rule, eras. Nothing set = the plain dates used until now.
+  calendar: azurCalendar.clean(null),
   // Extra relation properties, as { key: "sentence phrase" }, added to the built-in ones.
   extraRelations: {},
   // Name of the world, used in the Record sentence for locations ("... location in <name>"). Empty = omitted.
@@ -2695,6 +3040,9 @@ function azurMakeSettingTab(plugin) {
     { key: "hoverCard", name: "Entry hover card", desc: "Hover a link to an entry for a small card with its portrait, summary and ties. Hold Ctrl (Cmd) for Obsidian's full page preview." },
     { key: "familyTree", name: "Family tree", desc: "Parents, children and partners of an entry, drawn as a tree." },
     { key: "locationTree", name: "Location tree", desc: "Places nested by what they belong to, with the people in each." },
+    { key: "worldStats", name: "World statistics", desc: "Counts, completion and gaps of the whole world: words, ties, unfinished entries, missing summaries and covers." },
+    { key: "dictionary", name: "Dictionary", desc: "A dictionary for invented languages: words show their definition on hover in Reading view, a Dictionary tab lists them in the order of the alphabet, and a selected word can be looked up or added." },
+    { key: "manuscripts", name: "Manuscripts", desc: "Chapter notes compiled into one book, as a Markdown note, a print-ready HTML file or an EPUB, with a contents page, drop caps and scene breaks." },
     { key: "factionChart", name: "Faction chart", desc: "A chain-of-command pyramid built from a faction's Ranks table." },
     { key: "timeline", name: "In-world timeline", desc: "A chronological chart of every entry with a start date." },
     { key: "mentions", name: "Mentions as you type", desc: "Offers a link when you type the name of an entry. Nothing changes until you accept." },
@@ -3000,6 +3348,144 @@ function azurMakeSettingTab(plugin) {
             ta.setValue(relationsText(plugin.settings.extraRelations));
           });
         });
+
+      // Calendar: weekdays, days per month, a leap rule, eras. Every field is optional; empty = dates as they are today.
+      new obsidian.Setting(containerEl).setName("Calendar").setHeading();
+      containerEl.createDiv({
+        cls: "setting-item-description azur-cal-intro",
+        text: "Optional. Give your world weekdays, month lengths, leap years and eras. Leave everything empty and dates look and behave exactly as before. A change applies at once; an entry that is not valid is not saved.",
+      });
+      const saveCalendar = async (patch) => {
+        plugin.settings.calendar = azurCalendar.clean(Object.assign({}, plugin.settings.calendar, patch));
+        await plugin.saveSettings();
+        plugin.applyConfig();
+      };
+      // A short line under a setting's description, empty while the input is fine.
+      const hintFor = (setting) => {
+        const el = setting.descEl.createDiv({ cls: "azur-cal-hint" });
+        return (message) => el.setText(message || "");
+      };
+
+      let firstWeekdayDropdown = null;
+      const fillFirstWeekday = () => {
+        const dd = firstWeekdayDropdown;
+        if (!dd) return;
+        const cal = plugin.settings.calendar;
+        dd.selectEl.empty();
+        if (!cal.weekdays.length) dd.addOption("0", "Add weekday names first");
+        cal.weekdays.forEach((name, i) => dd.addOption(String(i), name));
+        dd.setValue(String(cal.firstWeekday));
+        dd.selectEl.disabled = !cal.weekdays.length;
+      };
+
+      const weekdaysSetting = new obsidian.Setting(containerEl)
+        .setName("Weekday names")
+        .setDesc("Separated by commas, in order. Empty for no weekdays.");
+      const weekdaysHint = hintFor(weekdaysSetting);
+      weekdaysSetting.addText((text) => {
+        text.setPlaceholder("Moonday, Fireday, Waterday, Windday, Earthday").setValue(azurCalendar.weekdaysText(plugin.settings.calendar)).onChange(async (raw) => {
+          const parsed = azurCalendar.parseWeekdaysText(raw);
+          weekdaysHint(parsed.problem);
+          if (parsed.problem) return;
+          await saveCalendar({ weekdays: parsed.value });
+          fillFirstWeekday();
+        });
+        text.inputEl.addEventListener("blur", () => {
+          text.setValue(azurCalendar.weekdaysText(plugin.settings.calendar));
+          weekdaysHint("");
+        });
+      });
+
+      new obsidian.Setting(containerEl)
+        .setName("First weekday")
+        .setDesc("The weekday of day 1 of month 1 in year 1.")
+        .addDropdown((dd) => {
+          firstWeekdayDropdown = dd;
+          fillFirstWeekday();
+          dd.onChange(async (value) => {
+            await saveCalendar({ firstWeekday: Number(value) });
+          });
+        });
+
+      const monthDaysSetting = new obsidian.Setting(containerEl)
+        .setName("Days in each month")
+        .setDesc("Twelve numbers, one per month, separated by commas. Empty for no limits: any day from 1 to 31 is accepted, and the date calculator counts 30 days to a month.");
+      const monthDaysHint = hintFor(monthDaysSetting);
+      monthDaysSetting.addText((text) => {
+        text.setPlaceholder("30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35").setValue(azurCalendar.monthDaysText(plugin.settings.calendar)).onChange(async (raw) => {
+          const parsed = azurCalendar.parseMonthDaysText(raw);
+          monthDaysHint(parsed.problem);
+          if (parsed.problem) return;
+          await saveCalendar({ monthDays: parsed.value });
+        });
+        text.inputEl.addEventListener("blur", () => {
+          text.setValue(azurCalendar.monthDaysText(plugin.settings.calendar));
+          monthDaysHint("");
+        });
+      });
+
+      const leapSetting = new obsidian.Setting(containerEl)
+        .setName("Leap years")
+        .setDesc("Every N years (a year divisible by N, from year 1) the chosen month gets extra days. N = 0 for none.");
+      const leapHint = hintFor(leapSetting);
+      const leapDraft = Object.assign({}, plugin.settings.calendar.leap);
+      const saveLeap = async () => {
+        const checked = azurCalendar.checkLeap(leapDraft, plugin.settings.calendar.monthDays);
+        leapHint(checked.problem);
+        if (checked.problem) return;
+        await saveCalendar({ leap: checked.value });
+      };
+      leapSetting.addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "0";
+        text.inputEl.style.width = "5em";
+        text.inputEl.setAttribute("aria-label", "Every N years");
+        text.setPlaceholder("every N").setValue(String(leapDraft.every)).onChange(async (raw) => {
+          leapDraft.every = raw;
+          await saveLeap();
+        });
+      });
+      leapSetting.addDropdown((dd) => {
+        dd.selectEl.setAttribute("aria-label", "Leap month");
+        CFG.months.forEach((name, i) => dd.addOption(String(i + 1), name));
+        dd.setValue(String(leapDraft.month));
+        dd.onChange(async (value) => {
+          leapDraft.month = value;
+          await saveLeap();
+        });
+      });
+      leapSetting.addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "1";
+        text.inputEl.style.width = "5em";
+        text.inputEl.setAttribute("aria-label", "Extra days");
+        text.setPlaceholder("days").setValue(String(leapDraft.extraDays)).onChange(async (raw) => {
+          leapDraft.extraDays = raw;
+          await saveLeap();
+        });
+      });
+
+      const erasSetting = new obsidian.Setting(containerEl)
+        .setName("Eras")
+        .setDesc("One per line: Name | short | start year. The short form labels the year (853 AS). The first year of an era is year 1 of it; a year before the first era shows as a plain number.");
+      const erasHint = hintFor(erasSetting);
+      erasSetting.addTextArea((ta) => {
+        ta.inputEl.rows = 4;
+        ta.inputEl.style.width = "100%";
+        ta.setPlaceholder("Age of Sails | AS | 1\nAge of Ash | AA | 700").setValue(azurCalendar.erasText(plugin.settings.calendar));
+        ta.onChange(async (raw) => {
+          const parsed = azurCalendar.parseErasText(raw);
+          erasHint(parsed.problem);
+          if (parsed.problem) return;
+          await saveCalendar({ eras: parsed.value });
+        });
+        ta.inputEl.addEventListener("blur", () => {
+          if (!azurCalendar.parseErasText(ta.getValue()).problem) return;
+          new obsidian.Notice("An era line is not valid. The previous eras were kept.");
+          ta.setValue(azurCalendar.erasText(plugin.settings.calendar));
+          erasHint("");
+        });
+      });
 
       // Privacy
       new obsidian.Setting(containerEl).setName("Privacy").setHeading();
@@ -3450,6 +3936,24 @@ const AZUR_DEFAULT_SCHEMA = {
         Event: { fields: AZUR_EVENT_FIELDS },
         Concept: { fields: [
           { key: "related_to", label: "Related to", kind: "links" },
+        ] },
+        // The dictionary of an invented language: a Language, and its Words (see azurDictionary). Added last, so
+        // the order of the older categories is unchanged. Both live in the Encyclopedia folder.
+        Language: { fields: [
+          { key: "family", label: "Language family", kind: "text", hint: "The family it belongs to, as text. Not a link." },
+          { key: "script", label: "Script", kind: "text", hint: "Describes the writing system." },
+          { key: "alphabet", label: "Alphabet", kind: "text", hint: "The letters in sort order, separated by spaces, for example: a b c č d. A digraph such as ch counts as one letter when you list it. The dictionary is sorted by it." },
+          { key: "speakers", label: "Speakers", kind: "links", hint: "Peoples, factions or species that speak it." },
+          { key: "hover_definitions", label: "Definitions on hover", kind: "select", options: ["", "Yes", "No"], hint: "Whether its words show their meaning when you hover them in Reading view. Left empty it counts as Yes." },
+        ] },
+        Word: { fields: [
+          { key: "language", label: "Language", kind: "link", hint: "The Language entry this word belongs to." },
+          { key: "meaning", label: "Meaning", kind: "text" },
+          { key: "pronunciation", label: "Pronunciation", kind: "text", hint: "IPA or a respelling, written without the slashes." },
+          { key: "part_of_speech", label: "Part of speech", kind: "select", options: ["", "noun", "verb", "adjective", "adverb", "pronoun", "particle", "other"] },
+          { key: "forms", label: "Forms", kind: "list", hint: "Inflected or alternative spellings that count as this word too, separated by commas." },
+          { key: "etymology", label: "Etymology", kind: "text" },
+          { key: "related_words", label: "Related words", kind: "links" },
         ] },
       },
     },
@@ -4259,7 +4763,7 @@ function azurNewEntry(plugin) {
 
   // Modal that collects type, category, name, fields and the optional summary.
   class NewEntryModal extends obsidian.Modal {
-    // `seed` ({ name, type, category }) starts a new entry on a given type, category and name.
+    // `seed` ({ name, type, category, values }) starts a new entry on a given type, category and name, with some properties filled in.
     constructor(app, init, seed) {
       super(app);
       this.file = (init && init.file) || null;      // set when editing an existing note
@@ -4309,6 +4813,8 @@ function azurNewEntry(plugin) {
           this.category = cats.includes(seed.category) ? seed.category : cats[0];
         }
         this.name = cleanName(seed.name);
+        // properties to start with, by key: { language: ["[[Kelvic]]"] }
+        if (seed.values && typeof seed.values === "object") Object.assign(this.values, seed.values);
         this.body = this.template()?.body || "";
       }
     }
@@ -8332,10 +8838,12 @@ function parseWorldDate(str) {
   return { year, month, day, t: year + (month - 1) / 12 + (day - 1) / 365 };
 }
 
-function formatWorldDate(d, months) {
+// With a calendar (the third argument) the year is shown as its era label, such as "853 AS"; without one it is the plain year.
+function formatWorldDate(d, months, calendar) {
   if (!d) return "";
   const names = Array.isArray(months) && months.length === 12 ? months : DEFAULT_MONTHS;
-  return `${d.day} ${names[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${d.year}`;
+  const year = calendar ? azurCalendar.eraLabel(calendar, d.year) : d.year;
+  return `${d.day} ${names[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${year}`;
 }
 
 function flatList(v) {
@@ -8358,6 +8866,66 @@ function linkSet(fm, sourcePath, resolvePath) {
       }
     }
   }
+  return out;
+}
+
+// The names that some properties point at, as labels for lanes: the note's name when a link resolves, otherwise the
+// text of the link, once each however often it is written.
+function linkLabels(fm, keys, sourcePath, resolvePath) {
+  const out = [], seen = new Set();
+  const add = (target) => {
+    const path = resolvePath ? resolvePath(target, sourcePath) : undefined;
+    const label = (path ? String(path).split("/").pop().replace(/\.md$/i, "") : target).trim();
+    if (label && !seen.has(label.toLowerCase())) { seen.add(label.toLowerCase()); out.push(label); }
+  };
+  for (const key of keys) {
+    for (const x of flatList((fm || {})[key])) {
+      const str = String(x), re = /\[\[([^\]|#]+)/g;
+      let m, found = false;
+      while ((m = re.exec(str)) !== null) { found = true; add(m[1].trim()); }
+      if (!found && str.trim()) add(str.trim());
+    }
+  }
+  return out;
+}
+const PLACE_KEYS = ["associated_locations", "part_of"];
+// Which factions an entry belongs to or acts for. `members` names the factions of anyone but a faction, whose
+// members are its people; a faction is placed by its parent factions.
+const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(category === "Faction" ? [] : ["members"]);
+
+// ---------- lanes: the chart split into bands ----------
+// assignLanes(items, mode) -> [{ label, items }]. mode is "none" (one lane, "All entries"), "category", "place" (an
+// item's `places`) or "faction" (its `factions`). An item with several values is in each of those lanes, once per
+// lane. Lanes come in order of how many items they hold, most first, then by name (case blind, then letter by letter, so
+// the order never depends on the order of the notes); the last lane is "Other" for the items with no value, whatever its
+// size. Inside a lane the items keep the order they came in. Nothing in, nothing out: no items give no lanes.
+const LANE_MODES = ["none", "category", "place", "faction"];
+const OTHER_LANE = "Other";
+function laneValues(it, mode) {
+  if (mode === "category") return [String(it.category == null ? "" : it.category).trim()];
+  const list = mode === "place" ? it.places : it.factions;
+  return Array.isArray(list) ? list.map((v) => String(v == null ? "" : v).trim()) : [];
+}
+function assignLanes(entries, mode) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return [];
+  if (mode !== "category" && mode !== "place" && mode !== "faction") return [{ label: "All entries", items: list.slice() }];
+  const lanes = new Map(), other = [];
+  for (const it of list) {
+    const seen = new Set();
+    for (const v of laneValues(it, mode)) {
+      const key = v.toLowerCase();
+      if (!v) continue;
+      if (key === OTHER_LANE.toLowerCase()) { seen.add("\u0000other"); continue; }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!lanes.has(key)) lanes.set(key, { label: v, items: [] });
+      lanes.get(key).items.push(it);
+    }
+    if (!seen.size || seen.has("\u0000other")) other.push(it);
+  }
+  const out = Array.from(lanes.values()).sort((a, b) => b.items.length - a.items.length || a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  if (other.length) out.push({ label: OTHER_LANE, items: other });
   return out;
 }
 
@@ -8390,6 +8958,7 @@ function buildTimeline(entries, resolvePath) {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
       type: e.type || "", links: linkSet(fm, e.path, resolvePath),
+      places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
     byPath.set(item.path, item);
@@ -8497,7 +9066,8 @@ function makeView(obsidian, plugin) {
       super(leaf);
       this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
-      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      if (!LANE_MODES.includes(this.state.lanes)) this.state.lanes = "none";
       this.saveSoon = debounce(() => {
         try { plugin.settings.timelineState = this.state; plugin.saveSettings(); } catch (e) { console.error("Lorebook Timeline: save failed", e); }
       }, 1000, true);
@@ -8508,6 +9078,23 @@ function makeView(obsidian, plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Timeline"; }
     getIcon() { return "gantt-chart"; }
+    // The lane mode is part of the view's state, so it comes back with the workspace and survives a redraw.
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes }); }
+    async setState(state, result) {
+      if (state && LANE_MODES.includes(state.lanes) && state.lanes !== this.state.lanes) {
+        this.state.lanes = state.lanes;
+        if (this.controls && this.controls.lanes) { this.syncLanes(); this.afterFilter(); }
+      }
+      if (super.setState) await super.setState(state, result);
+    }
+    // the Lanes control and the Group control are two ways to split the chart: while lanes are on, Group rests
+    syncLanes() {
+      const c = this.controls;
+      if (!c || !c.lanes) return;
+      c.lanes.value = this.state.lanes;
+      c.group.disabled = this.state.lanes !== "none";
+      c.group.title = this.state.lanes !== "none" ? "Lanes are on: set Lanes to None to group by this" : "";
+    }
     safe(fn) { try { fn(); } catch (e) { console.error("Lorebook Timeline: render failed", e); } }
     months() {
       const m = plugin.settings && plugin.settings.months;
@@ -8590,6 +9177,9 @@ function makeView(obsidian, plugin) {
         ["span", "Longest span first"], ["links", "Most linked first"],
       ]);
       this.controls.group = select("Group", "group", [["category", "Category"], ["status", "Status"], ["type", "Type"], ["none", "No grouping"]]);
+      this.controls.lanes = select("Lanes", "lanes", [["none", "None"], ["category", "Category"], ["place", "Place"], ["faction", "Faction"]]);
+      this.controls.lanes.addEventListener("change", () => { this.syncLanes(); try { this.app.workspace.requestSaveLayout(); } catch (e) { /* the layout is saved at the next change */ } });
+      this.syncLanes();
       this.controls.type = select("Type", "type", [["", "All types"]]);
       this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
       const year = (label, key) => {
@@ -8614,7 +9204,7 @@ function makeView(obsidian, plugin) {
     // how many filters are switched on, for the badge on the Filters button
     countFilters() {
       const s = this.state, set = (v) => v !== "" && v !== null && v !== undefined;
-      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0);
+      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
       if (this.filterUi) this.filterUi.setCount(n);
     }
 
@@ -8625,8 +9215,9 @@ function makeView(obsidian, plugin) {
     }
 
     resetFilters() {
-      Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", statuses: [], type: "", show: "", from: "", to: "", related: "" });
-      for (const k of ["sort", "group", "type", "show"]) this.controls[k].value = this.state[k];
+      Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" });
+      for (const k of ["sort", "group", "lanes", "type", "show"]) this.controls[k].value = this.state[k];
+      this.syncLanes();
       this.controls.from.value = ""; this.controls.to.value = ""; this.relatedInput.value = "";
       const search = this.contentEl.querySelector(".azur-timeline-search");
       if (search) search.value = "";
@@ -8810,16 +9401,24 @@ function makeView(obsidian, plugin) {
       this.grid.style.width = contentW + "px";
       this.ticks = niceTicks(this.dMin, this.dMax, Math.max(2, Math.floor(contentW / 90)));
       this.lanes = [];
-      const groups = new Map();
-      for (const it of shown) {
-        const key = this.groupKey(it);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(it);
+      // The bands: lanes (by category, place or faction; an entry in several is drawn in each) or the plain Group.
+      const laneMode = LANE_MODES.includes(st.lanes) ? st.lanes : "none";
+      let bands;
+      if (laneMode !== "none") bands = assignLanes(shown, laneMode).map((l) => ({ key: l.label, items: l.items }));
+      else {
+        const groups = new Map();
+        for (const it of shown) {
+          const key = this.groupKey(it);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(it);
+        }
+        const keys = [...groups.keys()].sort((a, b) =>
+          st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
+        bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
-      const keys = [...groups.keys()].sort((a, b) =>
-        st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
-      for (const key of keys) {
-        const list = this.sortItems(groups.get(key));
+      const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
+      for (const { key, items: band } of bands) {
+        const list = this.sortItems(band);
         const entries = list.map((it) => {
           const x = this.sx(it.start.t);
           const bar = !!it.end || it.open;
@@ -8836,7 +9435,7 @@ function makeView(obsidian, plugin) {
         entries.forEach((e, i) => { e.row = rows[i]; });
         const nrows = Math.max(1, ...rows.map((r) => r + 1));
         const el = this.inner.createDiv({ cls: "azur-timeline-lane" });
-        el.dataset.ck = st.group === "category" ? ckey(key) : "other";
+        el.dataset.ck = byCategory ? ckey(key) : "other";
         el.style.height = nrows * ROW_H + LANE_PAD * 2 + "px";
         const label = el.createDiv({ cls: "azur-timeline-label" });
         label.style.width = LABEL_W + "px";
@@ -8940,8 +9539,8 @@ function makeView(obsidian, plugin) {
       c.createDiv({ cls: "azur-timeline-cardname", text: it.name });
       c.createDiv({ cls: "azur-timeline-cardcat", text: it.category + (it.status ? " / " + it.status : "") });
       const words = dateWords(it.category);
-      c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo) });
-      if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo) });
+      c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo, CFG.calendar) });
+      if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo, CFG.calendar) });
       const sum = c.createDiv({ cls: "azur-timeline-cardsum" });
       this.cardPath = it.path;
       c.addClass("is-open");
@@ -8997,7 +9596,7 @@ function azurTimeline(plugin) {
     console.error("Lorebook Timeline: setup failed", e);
   }
 }
-azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords };
+azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES };
 return azurTimeline;
 })();
 
@@ -9488,10 +10087,232 @@ azurFactions.helpers = { parseRankTable };
 return azurFactions;
 })();
 
+// ---------- Date calculator ----------
+// Three small tools for your calendar: the difference between two dates, a date plus some days, months or
+// years, and the age of an entry on a date. The answers are text; no note is written. The pure helpers
+// (parseDate and the *Lines functions) are exposed for test/smoke.js.
+const azurDateCalculator = (function () {
+"use strict";
+
+const plural = (n, word) => `${n} ${word}${Math.abs(n) === 1 ? "" : "s"}`;
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/** YYYY-MM-DD as a property would hold it. A year below zero has no property form (empty text). */
+function isoText(date) {
+  return date.year < 0 ? "" : `${String(date.year).padStart(4, "0")}-${pad2(date.month)}-${pad2(date.day)}`;
+}
+
+/** { date } for a valid YYYY-MM-DD, { error } with a short reason otherwise ("" while the text is empty). */
+function parseDate(cal, months, text) {
+  const raw = String(text == null ? "" : text).trim();
+  if (!raw) return { error: "" };
+  const date = azurLoreDate(raw);
+  if (!date) return { error: "Write the date as YYYY-MM-DD, for example 0853-09-19." };
+  const problem = azurCalendar.dayProblem(cal, date);
+  const name = (Array.isArray(months) && months.length === 12 ? months : LOREBOOK_DEFAULT_MONTHS)[date.month - 1];
+  if (problem) {
+    return { error: problem.code === "leap-day"
+      ? `${date.day} ${name} is a leap day, and year ${date.year} is not a leap year.`
+      : `${name} has only ${problem.length} days in year ${date.year}.` };
+  }
+  return { date: { year: date.year, month: date.month, day: date.day } };
+}
+
+/** A whole number from text (a leading + or - is fine), or null. */
+function parseAmount(text) {
+  const raw = String(text == null ? "" : text).trim();
+  return /^[+-]?\d{1,9}$/.test(raw) ? Number(raw) : null;
+}
+
+const show = (cal, months, date) => azurCalendar.formatDate(cal, months, date);
+
+/** Lines for "Difference between two dates". */
+function differenceLines(cal, months, a, b) {
+  const n = azurCalendar.diffDays(cal, a, b);
+  const earlier = n < 0;
+  const span = earlier ? azurCalendar.age(cal, b, a) : azurCalendar.age(cal, a, b);
+  return [
+    `${show(cal, months, a)} to ${show(cal, months, b)}`,
+    plural(Math.abs(n), "day") + (earlier ? " (the second date is earlier)" : ""),
+    `${plural(span.years, "year")}, ${plural(span.months, "month")}, ${plural(span.days, "day")}`,
+  ];
+}
+
+const UNITS = { days: "day", months: "month", years: "year" };
+
+/** Lines for "Add to a date": amount may be negative; unit is days, months or years. */
+function addLines(cal, months, date, amount, unit) {
+  const word = UNITS[unit];
+  if (!word) return [];
+  const fn = unit === "days" ? azurCalendar.addDays : unit === "months" ? azurCalendar.addMonths : azurCalendar.addYears;
+  const result = fn(cal, date, amount);
+  if (!result) return ["That is too far away to work out."];
+  const lines = [
+    `${plural(Math.abs(amount), word)} ${amount < 0 ? "before" : "after"} ${show(cal, months, date)}`,
+    show(cal, months, result),
+  ];
+  const iso = isoText(result);
+  lines.push(iso ? `As a property: ${iso}` : "A year below zero cannot be written as a date property.");
+  if (unit !== "days" && result.day !== date.day) lines.push(`Day ${date.day} is cut back to ${result.day}, the end of that month.`);
+  return lines;
+}
+
+/** Lines for "Age on a date". birth is the entry's start date. */
+function ageLines(cal, months, name, birth, on) {
+  const span = azurCalendar.age(cal, birth, on);
+  if (!span) return [`${show(cal, months, on)} is before the start of ${name}.`];
+  const total = azurCalendar.diffDays(cal, birth, on);
+  return [
+    `${name}, from ${show(cal, months, birth)}`,
+    `On ${show(cal, months, on)}: ${plural(span.years, "year")}, ${plural(span.months, "month")}, ${plural(span.days, "day")}`,
+    `${plural(total, "day")} in all`,
+  ];
+}
+
+function azurDateCalculator(plugin) {
+  const obsidian = require("obsidian");
+
+  class EntryPicker extends obsidian.FuzzySuggestModal {
+    constructor(app, items, onChoose) {
+      super(app);
+      this.items = items;
+      this.onChoose = onChoose;
+      this.setPlaceholder("Choose an entry that has a start date");
+    }
+    getItems() { return this.items; }
+    getItemText(item) { return `${item.name} ${item.category} ${item.startText}`; }
+    renderSuggestion({ item }, el) {
+      el.createDiv({ text: item.name });
+      el.createEl("small", { text: [item.category, item.startText].filter(Boolean).join(", ") });
+    }
+    onChooseItem(item) { this.onChoose(item); }
+  }
+
+  // Every entry with a readable start date, by name.
+  const datedEntries = () => {
+    const graph = azurLoreGraphFor(plugin, plugin.app.workspace.getActiveFile());
+    return graph.records
+      .filter((r) => azurIsEntryFm(r.fm) && azurLoreDate(r.fm.start))
+      .map((r) => {
+        const d = azurLoreDate(r.fm.start);
+        return { name: r.name, category: r.category, startText: azurLoreDateText(d), date: { year: d.year, month: d.month, day: d.day } };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  class DateCalculatorModal extends obsidian.Modal {
+    onOpen() {
+      const { contentEl, modalEl } = this;
+      this.setTitle("Date calculator");
+      modalEl.addClass("azur-datecalc-modal");
+      contentEl.addClass("azur-datecalc");
+      const cal = () => CFG.calendar;
+      const months = () => CFG.months;
+
+      if (!cal() || !cal().monthDays) {
+        contentEl.createDiv({ cls: "azur-datecalc-note", text: "No month lengths are set in the Calendar settings, so every month counts as 30 days here." });
+      }
+
+      const tool = (title) => {
+        const box = contentEl.createDiv({ cls: "azur-datecalc-tool" });
+        box.createEl("h4", { cls: "azur-datecalc-title", text: title });
+        return box;
+      };
+      const input = (box, label, placeholder, extra) => {
+        const row = box.createDiv({ cls: "azur-datecalc-field" });
+        row.createEl("label", { text: label });
+        return row.createEl("input", { cls: "azur-datecalc-input", attr: Object.assign({
+          type: "text", placeholder: placeholder || "YYYY-MM-DD", "aria-label": label, autocomplete: "off", spellcheck: "false",
+        }, extra || {}) });
+      };
+      const resultBox = (box) => box.createDiv({ cls: "azur-datecalc-result", attr: { "aria-live": "polite" } });
+      const say = (el, lines, isError) => {
+        el.empty();
+        el.toggleClass("is-error", !!isError);
+        for (const line of lines) el.createDiv({ text: line });
+      };
+      // When one of the parsed dates is empty or wrong, say so (nothing while it is merely empty) and return true.
+      const settle = (el, parsed) => {
+        const bad = parsed.find((p) => p.error !== undefined);
+        if (!bad) return false;
+        say(el, bad.error ? [bad.error] : [], !!bad.error);
+        return true;
+      };
+
+      // (a) difference between two dates
+      const diff = tool("Difference between two dates");
+      const diffA = input(diff, "From");
+      const diffB = input(diff, "To");
+      const diffOut = resultBox(diff);
+      const updateDiff = () => {
+        const parsed = [parseDate(cal(), months(), diffA.value), parseDate(cal(), months(), diffB.value)];
+        if (settle(diffOut, parsed)) return;
+        say(diffOut, differenceLines(cal(), months(), parsed[0].date, parsed[1].date));
+      };
+      diffA.addEventListener("input", updateDiff);
+      diffB.addEventListener("input", updateDiff);
+
+      // (b) add to a date
+      const add = tool("Add to a date");
+      const addDate = input(add, "Date");
+      const addAmount = input(add, "Add", "for example 90, or -3", { inputmode: "numeric" });
+      const unitRow = add.createDiv({ cls: "azur-datecalc-field" });
+      unitRow.createEl("label", { text: "Unit" });
+      const unit = unitRow.createEl("select", { cls: "dropdown azur-datecalc-input", attr: { "aria-label": "Unit" } });
+      for (const u of Object.keys(UNITS)) unit.createEl("option", { value: u, text: u });
+      const addOut = resultBox(add);
+      const updateAdd = () => {
+        const parsed = parseDate(cal(), months(), addDate.value);
+        if (settle(addOut, [parsed])) return;
+        const raw = addAmount.value.trim();
+        if (!raw) { say(addOut, []); return; }
+        const amount = parseAmount(raw);
+        if (amount === null) { say(addOut, ["Write the amount as a whole number."], true); return; }
+        say(addOut, addLines(cal(), months(), parsed.date, amount, unit.value));
+      };
+      addDate.addEventListener("input", updateAdd);
+      addAmount.addEventListener("input", updateAdd);
+      unit.addEventListener("change", updateAdd);
+
+      // (c) age of an entry on a date
+      const ageBox = tool("Age on a date");
+      let chosen = null;
+      const pickRow = ageBox.createDiv({ cls: "azur-datecalc-field" });
+      pickRow.createEl("label", { text: "Entry" });
+      const pick = pickRow.createEl("button", { cls: "azur-datecalc-pick", text: "Choose an entry…", attr: { type: "button" } });
+      const ageOn = input(ageBox, "On");
+      const ageOut = resultBox(ageBox);
+      const updateAge = () => {
+        if (!chosen) { say(ageOut, ["Choose an entry that has a start date."]); return; }
+        const parsed = parseDate(cal(), months(), ageOn.value);
+        if (settle(ageOut, [parsed])) return;
+        say(ageOut, ageLines(cal(), months(), chosen.name, chosen.date, parsed.date));
+      };
+      pick.addEventListener("click", () => {
+        const items = datedEntries();
+        if (!items.length) { new obsidian.Notice("No entry has a valid start date yet."); return; }
+        new EntryPicker(this.app, items, (item) => {
+          chosen = item;
+          pick.setText(`${item.name} (${item.startText})`);
+          updateAge();
+        }).open();
+      });
+      ageOn.addEventListener("input", updateAge);
+      updateAge();
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  plugin.addCommand({ id: "date-calculator", name: "Date calculator", callback: () => new DateCalculatorModal(plugin.app).open() });
+}
+azurDateCalculator.helpers = { parseDate, parseAmount, differenceLines, addLines, ageLines, isoText };
+return azurDateCalculator;
+})();
+
 // ---------- The Lorebook menu: one place for every function ----------
 // Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "toggle-radio", "open-living-atlas"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "toggle-radio", "open-living-atlas", "look-up-word"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -9525,9 +10346,11 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
   { sec: "Create", id: "edit-entry", ctx: true, icon: "pencil", label: "Edit this entry", desc: "Properties, summary, picture, songs and face position" },
   { sec: "Create", id: "make-folio", ctx: true, icon: "scroll-text", label: "Folio of this entry", desc: "One illuminated page as a picture, to share or print" },
+  { sec: "Create", id: "new-manuscript", icon: "book-open", label: "New manuscript", desc: "A book made of your chapter notes" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "Explore", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "Explore", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
+  { sec: "Explore", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "Explore", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "Explore", id: "board-from-family", ctx: true, icon: "network", label: "Board from family", desc: "An editable canvas of the family, by generation" },
@@ -9536,6 +10359,9 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
   { sec: "Explore", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Maps, and the lore behind each place" },
+  { sec: "Explore", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
+  { sec: "Explore", id: "open-world-stats", icon: "bar-chart-3", label: "World statistics", desc: "Counts, completion and gaps" },
+  { sec: "Explore", id: "open-dictionary", icon: "book-a", label: "Dictionary", desc: "Words of your invented languages" },
   { sec: "Radio", id: "toggle-radio", strip: true, chip: true, icon: "music", label: "Radio", desc: "Open or close the docked song player" },
   { sec: "Radio", id: "radio-previous", strip: true, icon: "skip-back", label: "Previous song", desc: "" },
   { sec: "Radio", id: "radio-play-pause", strip: true, icon: "play", label: "Play or pause", desc: "" },
@@ -9546,7 +10372,9 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-disconnect", strip: true, chip: true, icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "tidy-ties-all", icon: "git-merge", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
+  { sec: "Tools", id: "compile-manuscript", ctx: true, icon: "book-marked", label: "Compile manuscript", desc: "Chapters into one book: Markdown, HTML or EPUB" },
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
+  { sec: "Tools", id: "date-calculator", icon: "calendar-days", label: "Date calculator", desc: "Weekdays, ages and differences in your calendar" },
   { sec: "Tools", id: "refresh-record", ctx: true, icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
   { sec: "Tools", id: "make-note-private", ctx: true, entryOnly: true, vis: "private", icon: "lock", label: "Make this note private", desc: "Only you can see it" },
@@ -10425,6 +11253,11 @@ const VIEW_TYPE = "azur-family";
 const ENTRY_TYPES = ["encyclopedia", "location"];
 const REL_KEYS = ["parents", "children", "spouses", "partners", "lovers", "family"];
 const ELL = "…";
+// the four mode buttons, in the family and in the other tree kinds
+const MODE_WORDS = {
+  family: { lineage: "Lineage", ancestors: "Ancestors", descendants: "Descendants", whole: "Whole family" },
+  kind: { lineage: "Line", ancestors: "Above", descendants: "Below", whole: "Whole tree" },
+};
 
 // ---------- pure helpers ----------
 function flat(v) {
@@ -10451,8 +11284,10 @@ function dateKey(v) {
   return m ? parseInt(m[1], 10) * 10000 + (m[2] ? parseInt(m[2], 10) : 0) * 100 + (m[3] ? parseInt(m[3], 10) : 0) : null;
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
-function dateLabel(fm) {
+function dateLabel(fm, kind) {
   const b = yearOf(flat(fm && fm.start)[0]), d = yearOf(flat(fm && fm.end)[0]);
+  // outside the family a card may be a group: "912 to 990", not "b. 912"
+  if (isKindTree(kind)) return b !== null && d !== null ? b + " to " + d : b !== null ? "from " + b : d !== null ? "until " + d : "";
   return [b !== null ? "b. " + b : "", d !== null ? "d. " + d : ""].filter(Boolean).join("  ");
 }
 // Greedy word wrap for the card name; the last line is truncated with an ellipsis.
@@ -10521,10 +11356,53 @@ function roman(n) {
   return s;
 }
 
+// ---------- tree kinds ----------
+// The same drawing engine shows other hierarchies. A kind is data: { id, label, upKeys, downKeys, upWord, downWord }.
+// A property in `upKeys` lists the SUPERIORS of the entry that holds it (the target sits above the entry); one in
+// `downKeys` lists its SUBORDINATES (the target sits below). `upWord` is what a subordinate does towards its
+// superior ("reports to"), `downWord` what a superior does ("commands"); both are used in tooltips and the legend.
+// Each listed link becomes a synthetic parent -> child edge, symmetric like the family graph: once one note names
+// another the edge exists from both sides. The `family` kind has no keys of its own; it is the family graph.
+// `members` keeps its meaning in the vault whatever list it is in: on a Faction it names the faction's people
+// (below it), on any other entry it names the groups the entry belongs to (above it).
+const TREE_KINDS = [
+  { id: "family", label: "Family tree", upKeys: [], downKeys: [], upWord: "child of", downWord: "parent of" },
+  { id: "command", label: "Chain of command", upKeys: [], downKeys: ["subordinates"], upWord: "reports to", downWord: "commands" },
+  { id: "membership", label: "Membership", upKeys: ["members", "parent_factions"], downKeys: [], upWord: "belongs to", downWord: "contains" },
+  { id: "mentorship", label: "Mentorship", upKeys: ["mentors"], downKeys: [], upWord: "taught by", downWord: "teaches" },
+];
+const isKindTree = (kind) => !!kind && kind.id !== "family";
+const capFirst = (s) => String(s === null || s === undefined ? "" : s).replace(/^./, (c) => c.toUpperCase());
+// The kinds on offer: the built-in ones, then `settings.treeKinds` merged over them by id (a custom id adds a kind).
+// A custom entry may leave any field out; the family kind can only be renamed.
+function treeKinds(settings) {
+  const out = TREE_KINDS.map((k) => Object.assign({}, k, { upKeys: k.upKeys.slice(), downKeys: k.downKeys.slice() }));
+  const custom = settings && Array.isArray(settings.treeKinds) ? settings.treeKinds : [];
+  const word = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const keys = (v) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []).map((x) => String(x).trim()).filter(Boolean);
+  for (const c of custom) {
+    if (!c || typeof c !== "object") continue;
+    const id = String(c.id === undefined || c.id === null ? "" : c.id).trim().toLowerCase();
+    if (!id) continue;
+    let k = out.find((x) => x.id === id);
+    if (!k) { k = { id, label: id, upKeys: [], downKeys: [], upWord: "reports to", downWord: "commands" }; out.push(k); }
+    if (word(c.label)) k.label = word(c.label);
+    if (word(c.upWord)) k.upWord = word(c.upWord);
+    if (word(c.downWord)) k.downWord = word(c.downWord);
+    if (id === "family") continue;
+    if (c.upKeys !== undefined) k.upKeys = keys(c.upKeys);
+    if (c.downKeys !== undefined) k.downKeys = keys(c.downKeys);
+  }
+  return out.filter((k) => k.id === "family" || k.upKeys.length || k.downKeys.length);
+}
+const treeKindById = (settings, id) => { const all = treeKinds(settings); return all.find((k) => k.id === String(id || "").trim().toLowerCase()) || all[0]; };
+
 // entries: [{path, name, category, fm}] -> {nodes: Map path -> node, unions: Map, unresolved: [{path,key,name}]}
 // `spouses` and `partners` both make a union (stored in node.spouses, so generations and ordering treat them alike);
 // graph.unions tells them apart and keeps the dates from the free text.
-function buildFamilyGraph(entries) {
+// With a `kind` other than family (see treeKinds) the edges come from that kind's properties instead, there are no
+// unions, and the graph carries `kind`; without one, nothing differs from the family graph.
+function buildFamilyGraph(entries, kind) {
   const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map(), bonds = new Map();
   const setBond = (parent, child, text) => { const k = parseBond(text); if (k && !bonds.has(parent + "|" + child)) bonds.set(parent + "|" + child, k); };
   const mk =(path, name, category, fm, missing) => {
@@ -10566,7 +11444,27 @@ function buildFamilyGraph(entries) {
     if (!ghosts.has(id)) ghosts.set(id, mk(id, name, "", {}, true));
     return ghosts.get(id);
   };
+  const asKind = isKindTree(kind) ? kind : null;
+  const kindLinks = (n) => {
+    const faction = String(n.category || "").trim().toLowerCase() === "faction";
+    for (const [keys, side] of [[asKind.upKeys, "up"], [asKind.downKeys, "down"]]) for (const key of keys) {
+      const dir = key === "members" ? (faction ? "down" : "up") : side;
+      for (const raw of flat(n.fm[key])) {
+        const it = splitItem(raw), name = linkName(it.link), p = name ? resolve(it.link) : null;
+        let other = null;
+        if (name && !p) {
+          if (azurHiddenLink(it.link, n.path)) continue;
+          unresolved.push({ path: n.path, key, name });
+          other = ghostFor(name);
+        } else if (p && p !== n.path) other = nodes.get(p);
+        if (!other) continue;
+        const [above, below] = dir === "up" ? [other, n] : [n, other];
+        above.children.add(below.path); below.parents.add(above.path);
+      }
+    }
+  };
   for (const n of Array.from(nodes.values())) {
+    if (asKind) { kindLinks(n); continue; }
     // what the note says about each tie: words after the link (older notes) or its tie_details list
     const said = azurTieDetails(n.fm);
     for (const key of REL_KEYS) for (const raw of flat(n.fm[key])) {
@@ -10580,8 +11478,10 @@ function buildFamilyGraph(entries) {
     }
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
-  return { nodes, unresolved, unions, bonds };
+  return asKind ? { nodes, unresolved, unions, bonds, kind: asKind } : { nodes, unresolved, unions, bonds };
 }
+// The graph of a tree kind from entries (see treeKinds); kind `family` or none gives the family graph.
+const buildKindGraph = (entries, kind) => buildFamilyGraph(entries, kind);
 
 // The partners of a person in life order: by marriage start when written, else as listed in the person's own
 // `spouses` / `partners` (listing order counts as time), else by the partner's birth. A dated partner keeps to
@@ -10655,6 +11555,7 @@ function describeEdge(graph, e) {
   }
   if (e.kind === "kin") return "Kin: " + nm(e.from) + " and " + nm(e.to);
   const ps = (e.parents || []).map(nm).join(" and ");
+  if (graph.kind) return e.kind === "leg" ? nm(e.to) + " " + graph.kind.upWord + " " + ps : ps + " " + graph.kind.downWord + " the ones below";
   if (e.kind === "leg") return (e.bond ? BOND_WORDS[e.bond].parent.replace(/^./, (c) => c.toUpperCase()) : "Parent") + ": " + ps + " to " + nm(e.to);
   return "Parent: " + ps + ", to the children below";
 }
@@ -11010,8 +11911,9 @@ function layoutMarriages(graph, paths, opts) {
 // Messages about data problems; `only` (a Set of paths) limits them to people on screen.
 function findProblems(graph, only) {
   const found = [], nm = (p) => graph.nodes.get(p).name, yr = (k) => Math.floor(k / 10000);
-  for (const cyc of findCycles(graph)) found.push({ paths: cyc, msg: nm(cyc[0]) + " is their own ancestor (" + cyc.map(nm).concat(nm(cyc[0])).join(" > ") + ")" });
-  for (const n of graph.nodes.values()) {
+  for (const cyc of findCycles(graph)) found.push({ paths: cyc, msg: nm(cyc[0]) + (graph.kind ? " is above themselves (" : " is their own ancestor (") + cyc.map(nm).concat(nm(cyc[0])).join(" > ") + ")" });
+  // births, parent counts and bonds are about families only
+  if (!graph.kind) for (const n of graph.nodes.values()) {
     const cb = birthOf(graph, n.path);
     for (const p of n.parents) {
       const pb = birthOf(graph, p);
@@ -11038,12 +11940,26 @@ function relationOf(graph, focusPath, path, ctx) {
   if (((ctx && ctx.down) || walk(graph, [focusPath], (x) => x.children)).has(path)) return "descendant";
   return "relative";
 }
-// Whole pipeline, pure: entries + focus -> everything the view draws.
-function computeTree(entries, focusPath, mode, showKin) {
-  const graph = buildFamilyGraph(entries), focus = graph.nodes.get(focusPath);
+// What a card says about its place next to the focus in a tree kind, in the kind's words ("commands Mira",
+// "reports to Mira", "above Mira"); "" for the focus and for a graph without a kind.
+function kindRelation(graph, focusPath, path, rel) {
+  const k = graph && graph.kind, f = graph && graph.nodes.get(focusPath);
+  if (!k || !f || !rel || rel === "focus") return "";
+  const fn = f.name;
+  if (rel === "parent") return k.downWord + " " + fn;
+  if (rel === "child") return k.upWord + " " + fn;
+  if (rel === "ancestor") return "above " + fn;
+  if (rel === "descendant") return "below " + fn;
+  if (rel === "sibling") return "same level as " + fn;
+  return "";
+}
+// Whole pipeline, pure: entries + focus -> everything the view draws. `kind` (see treeKinds) picks another
+// hierarchy than the family; kin and unions never appear in it.
+function computeTree(entries, focusPath, mode, showKin, kind) {
+  const graph = buildFamilyGraph(entries, kind), focus = graph.nodes.get(focusPath);
   if (!focus) return { graph, empty: true, set: new Set(), problems: [] };
   const set = familyComponent(graph, focusPath, mode);
-  const kin = showKin ? sortedPaths(graph, focus.kin).filter((k) => !set.has(k)) : [];
+  const kin = showKin && !graph.kind ? sortedPaths(graph, focus.kin).filter((k) => !set.has(k)) : [];
   const problems = findProblems(graph, set);
   if (set.size <= 1 && !kin.length) return { graph, empty: true, set, problems };
   const ag = assignGenerations(set, graph, focusPath);
@@ -11095,7 +12011,7 @@ function defineView(plugin) {
   class FamilyView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
-      Object.assign(this, { file: null, mode: "lineage", showKin: false, legend: false, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null, closed: false, unsubFocus: null, focusSeen: new Map() });
+      Object.assign(this, { file: null, kindId: "family", kindSig: "", headerLabel: "", mode: "lineage", showKin: false, legend: false, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null, closed: false, unsubFocus: null, focusSeen: new Map() });
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 500);
       // a picture was measured: draw again, keeping the zoom and the place in the canvas
@@ -11108,9 +12024,25 @@ function defineView(plugin) {
       }, 200);
     }
     getViewType() { return VIEW_TYPE; }
-    getDisplayText() { return "Family tree"; }
-    getIcon() { return "git-branch"; }
-    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend }; }
+    getDisplayText() { return this.kind().label; }
+    getIcon() { return this.isKindTree() ? "git-fork" : "git-branch"; }
+    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend, kind: this.kindId }; }
+    // the tree kinds on offer (built in, with the user's own from the settings) and the one in use
+    kinds() { return treeKinds(plugin.settings); }
+    kind() { return treeKindById(plugin.settings, this.kindId); }
+    isKindTree() { return isKindTree(this.kind()); }
+    setKind(id, silent) {
+      const k = String(id || "family");
+      if (k === this.kindId) return;
+      this.kindId = k; this.autoFit = true;
+      if (!silent) this.render();
+    }
+    // used by the open commands: another kind and/or another entry, drawn once
+    showKind(id, file) {
+      if (id) this.setKind(id, true);
+      if (file) this.setFile(file, true);
+      this.autoFit = true; this.render();
+    }
     async setState(state, result) {
       if (state) {
         const f = state.path ? app.vault.getAbstractFileByPath(state.path) : null;
@@ -11118,6 +12050,7 @@ function defineView(plugin) {
         if (["lineage", "ancestors", "descendants", "whole"].includes(state.mode)) this.mode = state.mode;
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
+        if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
       }
       await super.setState(state, result);
       this.autoFit = true; this.render();
@@ -11129,9 +12062,15 @@ function defineView(plugin) {
       const btn = (parent, text, fn) => { const b = parent.createEl("button", { cls: "azur-family-btn", text }); b.addEventListener("click", fn); return b; };
       this.backBtn = btn(bar, "Back", () => this.goBack());
       this.titleEl = bar.createDiv({ cls: "azur-family-title" });
+      this.kindSel = bar.createEl("select", { cls: "azur-family-select" });
+      this.kindSel.setAttribute("aria-label", "Kind of tree");
+      this.kindSel.addEventListener("change", () => {
+        this.setKind(this.kindSel.value);
+        try { app.workspace.requestSaveLayout(); } catch (e) { /* the kind is kept for this session */ }
+      });
       const seg = bar.createDiv({ cls: "azur-family-seg" });
       this.modeBtns = {};
-      [["lineage", "Lineage"], ["ancestors", "Ancestors"], ["descendants", "Descendants"], ["whole", "Whole family"]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
+      [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
       this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
@@ -11150,7 +12089,7 @@ function defineView(plugin) {
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         const fm = cache && cache.frontmatter;
-        if (this.file && (this.shown.has(file.path) || (fm && REL_KEYS.some((k) => fm[k])))) this.renderSoon();
+        if (this.file && (this.shown.has(file.path) || (fm && REL_KEYS.concat(this.kind().upKeys, this.kind().downKeys).some((k) => fm[k])))) this.renderSoon();
       }));
       this.registerEvent(app.metadataCache.on("deleted", (file) => { if (this.shown.has(file.path)) this.renderSoon(); }));
       try {
@@ -11216,7 +12155,7 @@ function defineView(plugin) {
     // the fonts in use are embedded.
     async savePicture() {
       if (!this.svgEl || !this.tree || !this.file) { new obsidian.Notice("Open an entry with a family first."); return; }
-      const notice = new obsidian.Notice("Drawing the family tree of " + this.file.basename + "…", 0);
+      const notice = new obsidian.Notice("Drawing the " + this.kind().label.toLowerCase() + " of " + this.file.basename + "…", 0);
       let url = null;
       try {
         const L = this.tree.layout, src = this.svgEl, clone = src.cloneNode(true);
@@ -11268,7 +12207,7 @@ function defineView(plugin) {
         const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
         const folder = ex.find((p) => this.file.path.startsWith(p + "/")) || azurOutputFolder(plugin.settings, "folioFolder", "Folios");
         if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
-        const base = this.file.basename + " family tree" + (this.mode === "lineage" ? "" : " (" + this.mode + ")");
+        const base = this.file.basename + " " + this.kind().label.toLowerCase() + (this.mode === "lineage" ? "" : " (" + this.mode + ")");
         let path = folder + "/" + base + ".png";
         for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + base + " " + i + ".png";
         const made = await app.vault.createBinary(path, await blob.arrayBuffer());
@@ -11338,8 +12277,21 @@ function defineView(plugin) {
       this.backBtn.disabled = !this.history.length;
       this.titleEl.setText(this.file ? this.file.basename : "");
       const pressed = (b, on) => { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", String(on)); };
-      for (const k in this.modeBtns) pressed(this.modeBtns[k], this.mode === k);
+      const kd = this.kind(), words = isKindTree(kd) ? MODE_WORDS.kind : MODE_WORDS.family;
+      const sig = this.kinds().map((k) => k.id + ":" + k.label).join("|");
+      if (this.kindSel && this.kindSig !== sig) {
+        this.kindSel.empty();
+        this.kinds().forEach((k) => this.kindSel.createEl("option", { value: k.id, text: k.label }));
+        this.kindSig = sig;
+      }
+      if (this.kindSel) this.kindSel.value = kd.id;
+      for (const k in this.modeBtns) { pressed(this.modeBtns[k], this.mode === k); this.modeBtns[k].setText(words[k]); }
+      this.kinBtn.toggleClass("is-hidden", isKindTree(kd));
       pressed(this.kinBtn, this.showKin);
+      if (this.headerLabel !== kd.label) {
+        this.headerLabel = kd.label;
+        try { if (this.leaf && typeof this.leaf.updateHeader === "function") this.leaf.updateHeader(); } catch (e) { /* the tab keeps its old name */ }
+      }
       if (this.legendBtn) pressed(this.legendBtn, this.legend);
     }
     // the legend: a small sample of every kind of line, top right of the drawing area
@@ -11350,11 +12302,14 @@ function defineView(plugin) {
         el.empty();
         if (!this.legend) return;
         el.createDiv({ cls: "azur-family-legend-title", text: "Lines" });
-        const rows = [["marriage", "Marriage"], ["partner", "Partners"], ["lover", "Lovers"], ["death", "Ended by death"], ["parent", "Parent to child"]];
-        // adopted, step and foster lines are listed only when the drawing has one
-        const bonds = new Set(((this.tree && this.tree.layout && this.tree.layout.edges) || []).filter((e) => e.bond).map((e) => e.bond));
-        [["adopted", "Adopted"], ["step", "Stepchild"], ["foster", "Foster child"]].forEach(([k, t]) => { if (bonds.has(k)) rows.push([k, t]); });
-        if (this.showKin) rows.push(["kin", "Kin"]);
+        // another kind of tree has one kind of line: the superior to the one below, named by the kind's word
+        const rows = this.isKindTree() ? [["parent", capFirst(this.kind().downWord)]] : [["marriage", "Marriage"], ["partner", "Partners"], ["lover", "Lovers"], ["death", "Ended by death"], ["parent", "Parent to child"]];
+        if (!this.isKindTree()) {
+          // adopted, step and foster lines are listed only when the drawing has one
+          const bonds = new Set(((this.tree && this.tree.layout && this.tree.layout.edges) || []).filter((e) => e.bond).map((e) => e.bond));
+          [["adopted", "Adopted"], ["step", "Stepchild"], ["foster", "Foster child"]].forEach(([k, t]) => { if (bonds.has(k)) rows.push([k, t]); });
+          if (this.showKin) rows.push(["kin", "Kin"]);
+        }
         rows.forEach(([k, t]) => {
           const row = el.createDiv({ cls: "azur-family-legend-row" });
           const s = svg(row, "svg", { class: "azur-family-legend-icon", width: 52, height: 16, viewBox: "0 0 52 16" });
@@ -11391,22 +12346,36 @@ function defineView(plugin) {
         c.empty(); this.footEl.empty();
         this.svgEl = this.tree = null;
         this.shown = new Set(this.file ? [this.file.path] : []);
-        if (!this.file) return this.message("No entry selected", ["Open a character entry and its family tree appears here."]);
-        const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin);
+        const kd = this.isKindTree() ? this.kind() : null;
+        if (!this.file) return this.message("No entry selected", [kd ? "Open an entry and its " + kd.label.toLowerCase() + " appears here." : "Open a character entry and its family tree appears here."]);
+        const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin, kd);
         this.drawProblems(t.problems);
+        if (t.empty && kd) return this.kindMessage(kd);
         if (t.empty && (this.mode === "ancestors" || this.mode === "descendants")) {
           return this.message("No " + this.mode + " recorded for " + this.file.basename, ["Try Lineage or Whole family, or add " + (this.mode === "ancestors" ? "parents" : "children") + " to this entry."]);
         }
         if (t.empty) {
           return this.message("No family recorded for " + this.file.basename, [
             "Add the properties parents, children, spouses, partners or lovers to this entry. Each one is a list of links.",
-            "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button. After a spouse or partner you can write the years, for example \"[[Mira]] m. 0201, div. 0209\".",
-          ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]] m. 0170\"\nchildren:\n  - \"[[Vsevolod]]\"");
+            "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button. The dates of a marriage and adopted, step or foster ties are set in Edit this entry; they are kept in the tie_details property.",
+          ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]]\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
         this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t); this.updateLegend();
         if (this.autoFit) { this.fit(); this.centerFocus(); }
         else { this.applySize(); c.scrollLeft = keepL; c.scrollTop = keepT; }
       } catch (e) { console.error("Lorebook Family: render failed", e); }
+    }
+    // nothing recorded in a tree kind: say which properties the view reads and which way they point
+    kindMessage(kd) {
+      const f = this.file.basename, lc = kd.label.toLowerCase(), all = kd.downKeys.concat(kd.upKeys);
+      if (this.mode === "ancestors" || this.mode === "descendants") {
+        return this.message("Nobody " + (this.mode === "ancestors" ? "above " : "below ") + f + " in the " + lc, ["Try Line or Whole tree, or add " + all.join(", ") + " to this entry or another."]);
+      }
+      const paras = ["This view reads " + all.join(", ") + ". Each is a list of links."];
+      if (kd.downKeys.length) paras.push("A note listed under " + kd.downKeys.join(" or ") + " is below the entry that lists it: the entry " + kd.downWord + " it.");
+      if (kd.upKeys.length) paras.push("A note listed under " + kd.upKeys.join(" or ") + " is above the entry that lists it: it " + kd.downWord + " the entry.");
+      paras.push("Links work both ways: naming a note on either side is enough. Any entry can be the focus, a faction as well as a character.");
+      return this.message("Nothing recorded for " + f + " in the " + lc, paras, all[0] + ":\n  - \"[[Name]]\"");
     }
     drawProblems(list) {
       if (!list || !list.length) return;
@@ -11416,14 +12385,17 @@ function defineView(plugin) {
     }
     draw(t) {
       const L = t.layout, focus = this.file.path;
-      const el = this.svgEl = svg(this.canvasEl, "svg", { class: "azur-family-svg", viewBox: "0 0 " + L.width + " " + L.height, role: "group", "aria-label": "Family tree of " + this.file.basename });
+      const el = this.svgEl = svg(this.canvasEl, "svg", { class: "azur-family-svg", viewBox: "0 0 " + L.width + " " + L.height, role: "group", "aria-label": this.kind().label + " of " + this.file.basename });
       const eg = svg(el, "g", { class: "azur-family-edges" });
       L.edges.forEach((e) => { try { this.edge(eg, e, t.graph); } catch (err) { console.error("Lorebook Family: line failed", err); } });
       const cg = svg(el, "g", { class: "azur-family-cards" });
       const ctx = { up: walk(t.graph, [focus], (x) => x.parents), down: walk(t.graph, [focus], (x) => x.children) };
       Array.from(L.nodes.keys()).sort((a, b) => L.nodes.get(a).y - L.nodes.get(b).y || L.nodes.get(a).x - L.nodes.get(b).x)
         .forEach((p) => {
-          try { this.card(cg, t.graph.nodes.get(p), L.nodes.get(p), focus, relationOf(t.graph, focus, p, ctx), halfSiblings(t.graph, p, this.shown).map((q) => t.graph.nodes.get(q).name)); }
+          try {
+            const rel = relationOf(t.graph, focus, p, ctx), isKind = !!t.graph.kind;
+            this.card(cg, t.graph.nodes.get(p), L.nodes.get(p), focus, isKind ? kindRelation(t.graph, focus, p, rel) : rel, isKind ? [] : halfSiblings(t.graph, p, this.shown).map((q) => t.graph.nodes.get(q).name));
+          }
           catch (err) { console.error("Lorebook Family: card failed", err); }
         });
       // signs on the bars go above the lines and below the cards
@@ -11491,7 +12463,7 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: focus ensure failed", e); }
     }
     card(parent, n, b, focus, rel, half) {
-      const isFocus = n.path === focus, dates = dateLabel(n.fm), src = this.coverUrl(n);
+      const isFocus = n.path === focus, dates = dateLabel(n.fm, this.tree && this.tree.graph.kind), src = this.coverUrl(n);
       const g = svg(parent, "g", {
         class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (flat(n.fm.end).length ? " is-dead" : ""),
         transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": n.name + (rel ? ", " + rel : ""),
@@ -11527,7 +12499,7 @@ function azurFamily(plugin) {
     if (plugin.settings && plugin.settings.familyTree === false) return;
     const { FamilyView, isEntryFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new FamilyView(leaf));
-    const open = async (file, side) => {
+    const open = async (file, side, kind) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
@@ -11537,15 +12509,23 @@ function azurFamily(plugin) {
         if (leaf && !!side !== inSide) { leaf.detach(); leaf = null; }
         if (!leaf) {
           leaf = (side ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
-          await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
-        } else if (file && leaf.view && typeof leaf.view.setFile === "function") leaf.view.setFile(file);
+          await leaf.setViewState({ type: VIEW_TYPE, active: true, state: Object.assign(file ? { path: file.path } : {}, kind ? { kind } : {}) });
+        } else if (leaf.view && typeof leaf.view.showKind === "function") leaf.view.showKind(kind, file);
+        else {
+          // A tab restored from the last session is not loaded yet and has no view methods: load it with the state asked for.
+          await leaf.setViewState({ type: VIEW_TYPE, active: true, state: Object.assign(file ? { path: file.path } : {}, kind ? { kind } : {}) });
+        }
         ws.revealLeaf(leaf);
       } catch (e) { console.error("Lorebook Family: open failed", e); }
     };
     plugin.addCommand({ id: "open-family-tree", name: "Open family tree",
-      callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null); } });
+      callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null, false, "family"); } });
     plugin.addCommand({ id: "open-family-tree-side", name: "Open family tree in the side panel",
-      callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null, true); } });
+      callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null, true, "family"); } });
+    // the same view for the other hierarchies: chain of command, membership, mentorship
+    [["open-command-tree", "Open chain of command", "command"], ["open-membership-tree", "Open membership tree", "membership"], ["open-mentorship-tree", "Open mentorship tree", "mentorship"]].forEach(([id, name, kind]) => {
+      plugin.addCommand({ id, name, callback: () => { const f = plugin.app.workspace.getActiveFile(); open(f && isEntryFile(f) ? f : null, false, kind); } });
+    });
     plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
       try {
         if (isEntryFile(file)) {
@@ -11556,7 +12536,7 @@ function azurFamily(plugin) {
     }));
   } catch (e) { console.error("Lorebook Family: init failed", e); }
 }
-azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, parseBond, bondOf, tieSplit: azurTieSplit, tieNorm: azurTieNorm, tieDetails: azurTieDetails, tieFor: azurTieFor, tieStrings: azurTieStrings, tieYaml: azurTieYaml, tieBond: azurTieBond, orderPartners, layoutMarriages, halfSiblings };
+azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, parseBond, bondOf, tieSplit: azurTieSplit, tieNorm: azurTieNorm, tieDetails: azurTieDetails, tieFor: azurTieFor, tieStrings: azurTieStrings, tieYaml: azurTieYaml, tieBond: azurTieBond, orderPartners, layoutMarriages, halfSiblings, buildKindGraph, treeKinds, treeKindById, TREE_KINDS, kindRelation, describeEdge };
 return azurFamily;
 })();
 
@@ -11812,6 +12792,394 @@ azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, writeBoa
 return azurBoardsSetup;
 })();
 
+// ---------- World statistics: the state of the world at a glance ----------
+// A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
+// summary, no ties, no cover or a link to a note that does not exist, the span of in-world years, the entries
+// touched last, and the best tied. Display only: it reads the entries and never writes to a note. The sums are
+// made by computeWorldStats, a pure function that the tests call.
+const azurWorldStats = (function () {
+"use strict";
+
+const VIEW_TYPE = "azur-worldstats";
+const SHOW_UNFINISHED = 12, SHOW_GAP = 8, SHOW_RECENT = 5, SHOW_BUSIEST = 8;
+const NO_CATEGORY = "No category", NO_TYPE = "No type";
+
+// ---------- pure helpers ----------
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined || v === "" ? [] : [String(v)]);
+const byName = (a, b) => String(a.name).localeCompare(String(b.name)) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+const pct = (done, total) => (total ? Math.round((100 * done) / total) : 0);
+const noExt = (s) => String(s).replace(/\.md$/i, "");
+const tail = (s) => String(s).split("/").pop();
+
+// A note's text without its frontmatter.
+function stripFrontmatter(text) {
+  return String(text === null || text === undefined ? "" : text).replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
+}
+// The Record callout is written by the plugin, so it is not the author's words.
+function stripRecord(body) {
+  const out = [];
+  let inRecord = false;
+  for (const line of String(body === null || body === undefined ? "" : body).split(/\r?\n/)) {
+    if (/^>\s*\[!azur-auto\]/i.test(line)) { inRecord = true; continue; }
+    if (inRecord && /^>/.test(line)) continue;
+    inRecord = false;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+// Words of a note body (frontmatter already taken off): the Record callout, picture embeds and comments are left
+// out; a token counts when it has a letter or a digit, so a rule or a lone "#" is not a word.
+function countWords(body) {
+  const text = stripRecord(body).replace(/<!--[\s\S]*?-->/g, " ").replace(/%%[\s\S]*?%%/g, " ").replace(/!\[\[[^\]]*\]\]/g, " ");
+  let n = 0;
+  for (const t of text.split(/\s+/)) if (/[\p{L}\p{N}]/u.test(t)) n++;
+  return n;
+}
+// "[[Folder/Note#Head|Alias]] m. 0201" and a list of such -> ["folder/note"]; lower case, without ".md"
+function linkKeys(value) {
+  const out = [];
+  for (const s of flat(value)) {
+    const re = /!?\[\[([^\]]*)\]\]/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const t = noExt(m[1].split("|")[0].split("#")[0].trim()).toLowerCase();
+      if (t) out.push(t);
+    }
+  }
+  return out;
+}
+const isDone = (v) => v === true || (typeof v === "string" && /^(?:true|yes)$/i.test(v.trim()));
+// The year of an in-world date: "0234-01-01", "0234", or a date that the YAML reader turned into a Date.
+function startYear(v) {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (x instanceof Date) return Number.isFinite(x.getTime()) ? x.getUTCFullYear() : null;
+  const s = String(x === null || x === undefined ? "" : x).trim();
+  if (!s) return null;
+  const d = azurLoreDate(s);
+  if (d) return d.year;
+  const m = /^(\d{3,4})(?!\d)/.exec(s);
+  return m ? parseInt(m[1], 10) : null;
+}
+const yearText = (y) => String(y).padStart(4, "0");
+// "updated" as a time in ms and as the day to show, or null
+function updatedOf(v) {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (x === null || x === undefined || x === "") return null;
+  if (x instanceof Date) return Number.isFinite(x.getTime()) ? { time: x.getTime(), label: x.toISOString().slice(0, 10) } : null;
+  const s = String(x).trim(), time = Date.parse(s);
+  if (!Number.isFinite(time)) return null;
+  return { time, label: /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s };
+}
+function makeDebounce(fn, ms) {
+  let t = null;
+  const f = () => { clearTimeout(t); t = setTimeout(() => { t = null; fn(); }, ms); };
+  f.cancel = () => { clearTimeout(t); t = null; };
+  return f;
+}
+const tally = (map) => Array.from(map, ([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+
+// entries: [{path, name, type, category, fm, body}], body = the note without its frontmatter.
+// relKeys: the property names that hold relation links. known: a Set of lower case note paths (without ".md") and
+// names that exist in the vault, to tell a link to a missing note from a link to a note that is not an entry; when
+// it is left out, only the entries count as existing.
+// A tie is a pair of entries joined by a link in either direction, however many properties name it.
+function computeWorldStats(entries, relKeys, known) {
+  const list = Array.isArray(entries) ? entries : [];
+  const keys = Array.isArray(relKeys) ? relKeys : [];
+  const byPath = new Map(), byBase = new Map();
+  for (const e of list) {
+    byPath.set(noExt(e.path).toLowerCase(), e.path);
+    const b = tail(noExt(e.path)).toLowerCase(), n = String(e.name === undefined ? "" : e.name).toLowerCase();
+    if (!byBase.has(b)) byBase.set(b, e.path);
+    if (n && !byBase.has(n)) byBase.set(n, e.path);
+  }
+  const resolve = (t) => byPath.get(t) || (t.includes("/") && byBase.get(tail(t))) || byBase.get(t) || null;
+  const exists = (t) => !!resolve(t) || !!(known && (known.has(t) || known.has(tail(t))));
+
+  const types = new Map(), cats = new Map(), catDone = new Map();
+  const out = new Map(), inn = new Map(), dangling = new Map(), pairs = new Set();
+  let words = 0, done = 0;
+  const unfinished = [], noSummary = [], noCover = [];
+  const years = [], recent = [];
+  for (const e of list) {
+    const fm = e.fm || {}, cat = flat(e.category)[0] || NO_CATEGORY, type = String(e.type || "").trim() || NO_TYPE;
+    types.set(type, (types.get(type) || 0) + 1);
+    cats.set(cat, (cats.get(cat) || 0) + 1);
+    words += countWords(e.body);
+    const item = { path: e.path, name: e.name, category: cat };
+    if (isDone(fm.complete)) { done++; catDone.set(cat, (catDone.get(cat) || 0) + 1); } else unfinished.push(item);
+    if (!/\S/.test(readSummary(String(e.body === undefined || e.body === null ? "" : e.body)))) noSummary.push(item);
+    if (!flat(fm.cover_image).some((x) => x.trim())) noCover.push(item);
+    const y = startYear(fm.start);
+    if (y !== null) years.push({ path: e.path, name: e.name, year: y });
+    const u = updatedOf(fm.updated);
+    if (u) recent.push({ path: e.path, name: e.name, category: cat, time: u.time, updated: u.label });
+    out.set(e.path, new Set()); inn.set(e.path, new Set());
+  }
+  for (const e of list) {
+    const gone = new Set();
+    for (const key of keys) for (const t of linkKeys((e.fm || {})[key])) {
+      const to = resolve(t);
+      if (to) {
+        if (to === e.path) continue;
+        out.get(e.path).add(to); inn.get(to).add(e.path);
+        pairs.add(e.path < to ? e.path + "\u0000" + to : to + "\u0000" + e.path);
+      } else if (!exists(t)) gone.add(t);
+    }
+    if (gone.size) dangling.set(e.path, gone.size);
+  }
+  const degree = (p) => { const s = new Set(out.get(p)); for (const x of inn.get(p)) s.add(x); return s.size; };
+  const orphans = list.filter((e) => degree(e.path) === 0).map((e) => ({ path: e.path, name: e.name, category: flat(e.category)[0] || NO_CATEGORY }));
+  const busiest = list.map((e) => ({ path: e.path, name: e.name, category: flat(e.category)[0] || NO_CATEGORY, ties: degree(e.path), out: out.get(e.path).size, in: inn.get(e.path).size }))
+    .filter((x) => x.ties > 0).sort((a, b) => b.ties - a.ties || byName(a, b)).slice(0, SHOW_BUSIEST);
+  const byCat = tally(cats).map((c) => ({ key: c.key, total: c.count, done: catDone.get(c.key) || 0, pct: pct(catDone.get(c.key) || 0, c.count) }));
+  years.sort((a, b) => a.year - b.year || byName(a, b));
+  recent.sort((a, b) => b.time - a.time || byName(a, b));
+  let danglingLinks = 0;
+  for (const n of dangling.values()) danglingLinks += n;
+  return {
+    total: list.length,
+    byType: tally(types),
+    byCategory: tally(cats),
+    words,
+    ties: pairs.size,
+    complete: { done, total: list.length, pct: pct(done, list.length), byCategory: byCat },
+    unfinished: unfinished.sort(byName),
+    gaps: {
+      noSummary: noSummary.sort(byName),
+      orphans: orphans.sort(byName),
+      noCover: noCover.sort(byName),
+      dangling: { links: danglingLinks, entries: dangling.size },
+    },
+    span: years.length ? { min: years[0].year, max: years[years.length - 1].year, count: years.length, first: years[0], last: years[years.length - 1] } : null,
+    recent: recent.slice(0, SHOW_RECENT).map((r) => ({ path: r.path, name: r.name, category: r.category, updated: r.updated })),
+    busiest,
+  };
+}
+
+// ---------- the view ----------
+
+function defineView(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
+  const relKeys = () => Array.from(new Set(Object.keys(azurRelations.helpers.KIND_MAP).concat(Object.keys(CFG.relations || {}))));
+  const homes = () => (plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [])
+    .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
+  // the excluded folder a note lives in is its own world; "" is the main world
+  const homeOf = (path) => (path ? homes().find((p) => String(path).startsWith(p)) || "" : "");
+  const worldLabel = (path) => { const h = homeOf(path); return h ? h.replace(/\/$/, "").split("/").pop() : (CFG.worldName || "Main world"); };
+  const fmt = (n) => Number(n).toLocaleString();
+  const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
+
+  async function collect(focusPath, stale) {
+    const inScope = azurScope(plugin.settings, focusPath), rows = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (!inScope(f.path)) continue;
+      const fm = fmOf(f);
+      if (azurIsEntryFm(fm) && azurFmVisible(fm)) rows.push({ f, fm });
+    }
+    const entries = [];
+    for (let i = 0; i < rows.length; i += 40) {
+      const part = await Promise.all(rows.slice(i, i + 40).map(async ({ f, fm }) => {
+        let text = "";
+        try { text = await app.vault.cachedRead(f); } catch (e) { console.error("Lorebook World statistics: could not read " + f.path, e); }
+        return { path: f.path, name: f.basename, type: String(fm.type || ""), category: flat(fm.category)[0] || "", fm, body: azurHideSecretsFor(stripFrontmatter(text), fm) };
+      }));
+      if (stale()) return null;
+      entries.push(...part);
+    }
+    const known = new Set();
+    const files = typeof app.vault.getFiles === "function" ? app.vault.getFiles() : app.vault.getMarkdownFiles();
+    for (const f of files) {
+      known.add(noExt(f.path).toLowerCase()); known.add(String(f.name || tail(f.path)).toLowerCase());
+      if (f.basename) known.add(String(f.basename).toLowerCase());
+    }
+    return computeWorldStats(entries, relKeys(), known);
+  }
+
+  class StatsView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      Object.assign(this, { focusPath: null, token: 0, closed: false, shown: false });
+      this.renderSoon = makeDebounce(() => this.render(), 800);
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "World statistics"; }
+    getIcon() { return "bar-chart-3"; }
+    async onOpen() {
+      const root = this.contentEl;
+      root.addClass("azur-wstats");
+      const bar = root.createDiv({ cls: "azur-wstats-toolbar" });
+      this.titleEl2 = bar.createDiv({ cls: "azur-wstats-title", text: "World statistics" });
+      this.worldEl = bar.createDiv({ cls: "azur-wstats-world" });
+      const btn = bar.createEl("button", { cls: "azur-wstats-btn", text: "Refresh" });
+      btn.setAttribute("aria-label", "Count the world again");
+      btn.addEventListener("click", () => { this.renderSoon.cancel(); this.render(); });
+      this.bodyEl = root.createDiv({ cls: "azur-wstats-body" });
+      this.follow();
+      this.registerEvent(app.workspace.on("file-open", () => this.follow()));
+      this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));
+      this.registerEvent(app.metadataCache.on("changed", (file) => { if (file && file.extension === "md") this.renderSoon(); }));
+      this.registerEvent(app.metadataCache.on("deleted", () => this.renderSoon()));
+      this.registerEvent(app.vault.on("rename", () => this.renderSoon()));
+      this.render();
+    }
+    async onClose() {
+      this.closed = true;
+      this.token++;
+      this.renderSoon.cancel();
+    }
+    // The world is the one of the note that is open; with no note open yet, the main world.
+    follow() {
+      try {
+        const mv = app.workspace.getActiveViewOfType(obsidian.MarkdownView), f = mv && mv.file;
+        if (!f || f.path === this.focusPath) return;
+        const before = homeOf(this.focusPath);
+        this.focusPath = f.path;
+        if (this.shown && homeOf(f.path) !== before) this.renderSoon();
+      } catch (e) { console.error("Lorebook World statistics: follow failed", e); }
+    }
+    openEntry(path, ev) {
+      const f = app.vault.getAbstractFileByPath(path), lf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
+      if (!(f instanceof obsidian.TFile)) return;
+      (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook World statistics: open failed", e));
+    }
+    async render() {
+      const my = ++this.token;
+      try {
+        if (!this.bodyEl) return;
+        if (!this.shown) { this.bodyEl.empty(); this.bodyEl.createDiv({ cls: "azur-wstats-note", text: "Counting the world…" }); }
+        const stats = await collect(this.focusPath, () => this.closed || my !== this.token);
+        if (!stats || this.closed || my !== this.token) return;
+        this.shown = true;
+        this.worldEl.setText(worldLabel(this.focusPath));
+        this.draw(stats);
+      } catch (e) {
+        console.error("Lorebook World statistics: render failed", e);
+        if (!this.closed && this.bodyEl && my === this.token) { this.bodyEl.empty(); this.bodyEl.createDiv({ cls: "azur-wstats-note", text: "The statistics could not be counted. See the developer console." }); }
+      }
+    }
+    draw(s) {
+      const body = this.bodyEl;
+      body.empty();
+      if (!s.total) {
+        body.createDiv({ cls: "azur-wstats-note", text: "This world has no entries yet. Create one with New entry in the Lorebook menu." });
+        return;
+      }
+      const cards = body.createDiv({ cls: "azur-wstats-cards" });
+      const card = (title, wide) => {
+        const c = cards.createDiv({ cls: "azur-wstats-card" + (wide ? " is-wide" : "") });
+        c.createDiv({ cls: "azur-wstats-card-title", text: title });
+        return c;
+      };
+      const sub = (parent, text) => parent.createDiv({ cls: "azur-wstats-sub", text });
+      const bars = (parent, rows, max, label) => {
+        const box = parent.createDiv({ cls: "azur-wstats-bars" });
+        for (const r of rows) {
+          const row = box.createDiv({ cls: "azur-wstats-bar" });
+          row.createSpan({ cls: "azur-wstats-bar-label", text: r.key });
+          const track = row.createDiv({ cls: "azur-wstats-track" });
+          track.createDiv({ cls: "azur-wstats-fill" }).style.width = (max ? Math.max(2, Math.round((100 * r.value) / max)) : 0) + "%";
+          row.createSpan({ cls: "azur-wstats-bar-val", text: label(r) });
+        }
+      };
+      const links = (parent, items, limit, note) => {
+        if (!items.length) { parent.createDiv({ cls: "azur-wstats-ok", text: "None. Nothing to fix here." }); return; }
+        const ul = parent.createEl("ul", { cls: "azur-wstats-list" });
+        for (const it of items.slice(0, limit)) {
+          const a = ul.createEl("li").createEl("a", { cls: "azur-wstats-link", text: it.name, href: "#" });
+          const more = note && note(it);
+          if (more) a.parentElement.createSpan({ cls: "azur-wstats-aside", text: more });
+          a.addEventListener("click", (ev) => { ev.preventDefault(); this.openEntry(it.path, ev); });
+        }
+        if (items.length > limit) ul.createEl("li", { cls: "azur-wstats-more", text: "and " + fmt(items.length - limit) + " more" });
+      };
+
+      const t = card("Totals", true);
+      const nums = t.createDiv({ cls: "azur-wstats-nums" });
+      [[s.total, "entries"], [s.words, "words"], [s.ties, "ties"]].forEach(([n, l]) => {
+        const d = nums.createDiv({ cls: "azur-wstats-num" });
+        d.createDiv({ cls: "azur-wstats-big", text: fmt(n) });
+        d.createDiv({ cls: "azur-wstats-numlabel", text: l });
+      });
+      const two = t.createDiv({ cls: "azur-wstats-two" });
+      const left = two.createDiv(), right = two.createDiv();
+      sub(left, "By type");
+      bars(left, s.byType.map((r) => ({ key: r.key, value: r.count })), s.byType[0].count, (r) => fmt(r.value));
+      sub(right, "By category");
+      bars(right, s.byCategory.map((r) => ({ key: r.key, value: r.count })), s.byCategory[0].count, (r) => fmt(r.value));
+
+      const c = card("Completion");
+      const big = c.createDiv({ cls: "azur-wstats-nums" }).createDiv({ cls: "azur-wstats-num" });
+      big.createDiv({ cls: "azur-wstats-big", text: s.complete.pct + "%" });
+      big.createDiv({ cls: "azur-wstats-numlabel", text: fmt(s.complete.done) + " of " + plural(s.complete.total, "entry", "entries") + " finished" });
+      bars(c, [{ key: "All entries", value: s.complete.pct, raw: s.complete }].concat(s.complete.byCategory.map((r) => ({ key: r.key, value: r.pct, raw: r }))), 100, (r) => r.raw.pct + "%  (" + r.raw.done + "/" + r.raw.total + ")");
+      sub(c, s.unfinished.length ? "Unfinished" : "Every entry is finished");
+      if (s.unfinished.length) links(c, s.unfinished, SHOW_UNFINISHED, (it) => it.category);
+
+      const g = card("Gaps worth fixing");
+      sub(g, "No summary (" + fmt(s.gaps.noSummary.length) + ")");
+      links(g, s.gaps.noSummary, SHOW_GAP);
+      sub(g, "No ties at all (" + fmt(s.gaps.orphans.length) + ")");
+      links(g, s.gaps.orphans, SHOW_GAP);
+      sub(g, "No cover picture (" + fmt(s.gaps.noCover.length) + ")");
+      links(g, s.gaps.noCover, SHOW_GAP);
+      sub(g, "Links to notes that do not exist");
+      const d = s.gaps.dangling;
+      g.createDiv({ cls: d.links ? "azur-wstats-warn" : "azur-wstats-ok", text: d.links ? plural(d.links, "link", "links") + " in " + plural(d.entries, "entry", "entries") + ". The Missing names list shows them." : "None. Every link leads somewhere." });
+
+      const tm = card("Time");
+      sub(tm, "In-world years");
+      if (s.span) {
+        tm.createDiv({ cls: "azur-wstats-span", text: yearText(s.span.min) + (s.span.max !== s.span.min ? " to " + yearText(s.span.max) : "") });
+        tm.createDiv({ cls: "azur-wstats-aside", text: plural(s.span.count, "entry has", "entries have") + " a start date" + (s.span.max !== s.span.min ? ", from " + s.span.first.name + " to " + s.span.last.name : "") });
+      } else tm.createDiv({ cls: "azur-wstats-note", text: "No entry has a start date yet." });
+      sub(tm, "Touched last");
+      if (s.recent.length) links(tm, s.recent, SHOW_RECENT, (it) => it.updated);
+      else tm.createDiv({ cls: "azur-wstats-note", text: "No entry has an updated date." });
+
+      const b = card("Busiest entries");
+      if (s.busiest.length) {
+        const rows = s.busiest.map((r) => ({ key: r.name, value: r.ties, raw: r }));
+        const box = b.createDiv({ cls: "azur-wstats-bars" });
+        for (const r of rows) {
+          const row = box.createDiv({ cls: "azur-wstats-bar" });
+          const a = row.createEl("a", { cls: "azur-wstats-link azur-wstats-bar-label", text: r.key, href: "#" });
+          a.addEventListener("click", (ev) => { ev.preventDefault(); this.openEntry(r.raw.path, ev); });
+          row.createDiv({ cls: "azur-wstats-track" }).createDiv({ cls: "azur-wstats-fill" }).style.width = Math.max(2, Math.round((100 * r.value) / rows[0].value)) + "%";
+          const val = row.createSpan({ cls: "azur-wstats-bar-val", text: fmt(r.value) });
+          val.setAttribute("title", r.raw.out + " outgoing, " + r.raw.in + " incoming");
+        }
+      } else b.createDiv({ cls: "azur-wstats-note", text: "No entry is tied to another yet." });
+    }
+  }
+  return { StatsView };
+}
+
+// ---------- plugin hook ----------
+
+function azurWorldStats(plugin) {
+  try {
+    if (plugin.settings && plugin.settings.worldStats === false) return;
+    const { StatsView } = defineView(plugin);
+    plugin.registerView(VIEW_TYPE, (leaf) => new StatsView(leaf));
+    const open = async () => {
+      try {
+        const ws = plugin.app.workspace;
+        let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+        if (!leaf) await (leaf = ws.getLeaf("tab")).setViewState({ type: VIEW_TYPE, active: true });
+        ws.revealLeaf(leaf);
+      } catch (e) { console.error("Lorebook World statistics: open failed", e); }
+    };
+    plugin.addCommand({ id: "open-world-stats", name: "Open world statistics", callback: () => open() });
+  } catch (e) { console.error("Lorebook World statistics: init failed", e); }
+}
+azurWorldStats.helpers = { computeWorldStats, countWords, stripFrontmatter, stripRecord, linkKeys, startYear };
+return azurWorldStats;
+})();
+
 // ---------- World graph: the whole world as a network of portraits ----------
 // A view of every entry that has a relation, drawn as face-cropped medallions joined by threads in the
 // relation colours (the same as the relations wheel). Filter by category and kind, find a name, hover for a
@@ -11847,13 +13215,14 @@ const ROLE = {
   mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
   members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
   counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
+  contains: ["contains", "part of"],   // the diplomacy web's one tie for a parent faction and its part
 };
 const roleWord = (key, listedByMe) => { const r = ROLE[key]; return r ? r[listedByMe ? 0 : 1] : String(key).replace(/_/g, " "); };
 // the same tie written from the other side is one tie: "children" is "parents" turned round
 const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "spouses", "partners", "lovers", "romantic", "complicated", "counterparts"]);
 const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
 // the one word a thread carries for a pair of entries
-const PAIR_WORD = { parents: "parent–child", mentors: "mentor–mentee", members: "member", parent_factions: "member", creators: "creator–creation" };
+const PAIR_WORD = { parents: "parent–child", mentors: "mentor–mentee", members: "member", parent_factions: "member", creators: "creator–creation", contains: "parent of" };
 function addTie(ed, tie) {
   let t = tie;
   if (FLIP_KEYS[t.key]) t = { from: t.to, to: t.from, key: FLIP_KEYS[t.key], kind: t.kind, text: t.text };
@@ -12102,6 +13471,72 @@ function catColourVar(category, known) {
   return CAT_CYCLE[i % CAT_CYCLE.length];
 }
 
+// ---------- the diplomacy web: how the factions stand to each other ----------
+// The world graph cut down to Faction entries and to the ties that say how groups stand to each other. A tie is kept
+// by the property that wrote it, not by its colour: `allies` and `friends` share a colour, and `members` of a
+// character is membership, not diplomacy. Between two factions `members` lists the parts of a body and
+// `parent_factions` its parent, which is one fact written from either side, so both become a single `contains` tie
+// that runs from the parent to the part.
+const DIPLOMACY_KEYS = ["allies", "friends", "respect", "rivals", "enemies", "deep_hatred", "afraid_of", "complicated", "parent_factions", "members"];
+// the order the words of a thread come in, and the short word each tie puts on its thread (read from the tie's own
+// end towards the arrowhead: "A fears B", "A is parent of B")
+const DIP_ORDER = ["allies", "friends", "respect", "rivals", "enemies", "deep_hatred", "afraid_of", "complicated", "contains"];
+const DIP_WORD = { allies: "allied", friends: "friends", respect: "respects", rivals: "rival", enemies: "enemy", deep_hatred: "hates", afraid_of: "fears", complicated: "complicated", contains: "parent of" };
+const DIP_WORD_ZOOM = 0.55;   // below this zoom the words come off the threads
+const isFaction = (n) => String((n && n.category) || "").trim().toLowerCase() === "faction";
+const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const tieId = (t) => (SYMMETRIC_KEYS.has(t.key) ? t.key + "|" + [t.from, t.to].sort().join("|") : t.key + "|" + t.from + "|" + t.to);
+
+// The diplomatic ties of one edge, turned into `contains` where they are about a parent body, without twins, in a fixed order.
+function diplomacyTies(edge) {
+  const seen = new Map();
+  for (const t of edge.ties || []) {
+    if (!DIPLOMACY_KEYS.includes(t.key)) continue;
+    let x = { from: t.from, to: t.to, key: t.key, kind: t.kind, text: t.text };
+    if (t.key === "parent_factions") x = { from: t.to, to: t.from, key: "contains", kind: t.kind, text: t.text };
+    else if (t.key === "members") x.key = "contains";
+    if (SYMMETRIC_KEYS.has(x.key) && x.from > x.to) x = { from: x.to, to: x.from, key: x.key, kind: x.kind, text: x.text };   // no side to a symmetric tie
+    const id = tieId(x), have = seen.get(id);
+    if (have) { if (!have.text && x.text) have.text = x.text; } else seen.set(id, x);
+  }
+  return Array.from(seen.values()).sort((p, q) => DIP_ORDER.indexOf(p.key) - DIP_ORDER.indexOf(q.key) || cmpStr(p.from, q.from) || cmpStr(p.to, q.to));
+}
+// The short words on a thread of the diplomacy web: ["allied", "parent of"]
+function diplomacyWords(edge) {
+  const out = [];
+  for (const t of edge.ties || []) { const w = DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
+  return out;
+}
+// The graph of the factions alone: only entries whose category is Faction, only edges between two of them, and of
+// those only the diplomatic ties (a pair joined by nothing diplomatic has no edge). A faction with no diplomatic tie
+// stays in `nodes` with degree 0, exactly as an entry without a relation does in the world graph: it is drawn only
+// when "Show everyone" is on. The nodes are copies, so the world graph keeps its own degrees and places. An edge
+// takes the strongest colour kind of its ties (the order of KIND_PRIORITY) and an arrowhead when its directed ties
+// all run one way; a mutual or symmetric tie (allied, rival) has none. Edges are sorted by id, ties by kind then by name,
+// so the same notes always give the same graph.
+function diplomacyFilter(graph) {
+  const nodes = new Map();
+  for (const n of graph.nodes.values()) if (isFaction(n)) nodes.set(n.id, Object.assign({}, n, { degree: 0 }));
+  const edges = [];
+  for (const e of graph.edges) {
+    if (!nodes.has(e.a) || !nodes.has(e.b)) continue;
+    const ties = diplomacyTies(e);
+    if (!ties.length) continue;
+    const kinds = KIND_PRIORITY.filter((k) => ties.some((t) => t.kind === k));
+    const keys = [];
+    for (const t of ties) if (!keys.includes(t.key)) keys.push(t.key);
+    const sides = new Set(ties.filter((t) => !SYMMETRIC_KEYS.has(t.key)).map((t) => (t.from === e.a ? "ab" : "ba")));
+    edges.push({ id: e.id, a: e.a, b: e.b, kind: kinds[0] || ties[0].kind, kinds, keys, dir: sides.size === 1 ? Array.from(sides)[0] : "both", spans: [], open: true, ties });
+    nodes.get(e.a).degree++;
+    nodes.get(e.b).degree++;
+  }
+  edges.sort((x, y) => cmpStr(x.id, y.id));
+  const adj = new Map();
+  for (const id of nodes.keys()) adj.set(id, []);
+  for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
+  return { nodes, edges, adj };
+}
+
 // A canvas from a chain of entries: the cards left to right, a labelled thread between each pair.
 function pathBoard(graph, path, opts) {
   opts = opts || {};
@@ -12169,10 +13604,27 @@ function defineView(plugin) {
       this.labelMode = (plugin.settings && plugin.settings.worldGraphLabels) || "hover";   // words on the threads: hover, auto, on or off
       this.threadMode = (plugin.settings && plugin.settings.worldGraphThreads) === "each" ? "each" : "one";   // one thread for a pair, or one for each kind of tie
       this.playTimer = 0;
+      this.mode = "world";                     // "world", or "diplomacy": the factions and how they stand to each other
+      this.dipPinned = new Map();              // the cards you dragged in the diplomacy web; kept while the view is open, not saved
     }
     getViewType() { return VIEW_TYPE; }
-    getDisplayText() { return "World graph"; }
-    getIcon() { return "share-2"; }
+    getDisplayText() { return this.mode === "diplomacy" ? "Diplomacy web" : "World graph"; }
+    getIcon() { return this.mode === "diplomacy" ? "swords" : "share-2"; }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode }); }
+    async setState(state, result) {
+      if (state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode) this.setMode(state.mode);
+      if (super.setState) await super.setState(state, result);
+    }
+    // Switch between the whole world and the diplomacy web: another graph, so another layout.
+    setMode(mode) {
+      if (mode !== "diplomacy") mode = "world";
+      if (mode === this.mode) return;
+      this.mode = mode;
+      this.pathMode = false; this.pathFrom = null; this.pathTo = null; this.path = null;
+      this.fitted = false;
+      if (this.graph) this.refresh(true);   // not opened yet: onOpen draws it in this mode
+      try { if (this.leaf && this.leaf.updateHeader) this.leaf.updateHeader(); if (app.workspace.requestSaveLayout) app.workspace.requestSaveLayout(); } catch (err) { /* the tab title is not worth a failure */ }
+    }
 
     async onOpen() {
       const root = this.contentEl;
@@ -12182,7 +13634,7 @@ function defineView(plugin) {
       if (saved && typeof saved === "object") for (const p of Object.keys(saved)) if (Array.isArray(saved[p])) this.pinned.set(p, saved[p]);
 
       const bar = root.createDiv({ cls: "azur-wg-toolbar" });
-      bar.createDiv({ cls: "azur-wg-title", text: "World graph" });
+      this.titleEl = bar.createDiv({ cls: "azur-wg-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
       const search = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
       search.addEventListener("input", () => { this.query = search.value; this.applyState(); });
       const btn = (text, fn, cls, label, parent) => { const b = (parent || bar).createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
@@ -12192,6 +13644,7 @@ function defineView(plugin) {
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
       this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a given year: entries appear when they start and fade when they end");
+      this.dipBtn = btn("Diplomacy", () => this.setMode(this.mode === "diplomacy" ? "world" : "diplomacy"), "", "Only the factions, and only how they stand to each other: allies, rivals, enemies, fear and parent bodies");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -12283,9 +13736,11 @@ function defineView(plugin) {
     refresh(relayout) {
       const entries = this.collect();
       const old = this.graph;
-      this.graph = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      const whole = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
+      const pins = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const n of this.graph.nodes.values()) {
-        const p = this.pinned.get(n.id), o = old && old.nodes.get(n.id);
+        const p = pins.get(n.id), o = old && old.nodes.get(n.id);
         if (p) { n.x = p[0]; n.y = p[1]; n.fixed = true; } else if (o && !relayout) { n.x = o.x; n.y = o.y; n.placed = true; }
       }
       this.cats = Array.from(new Set(Array.from(this.graph.nodes.values()).map((n) => n.category))).sort();
@@ -12380,9 +13835,13 @@ function defineView(plugin) {
       this.nodeEls.clear();
       this.edgeEls.clear();
       this.emptyEl.toggleClass("is-on", shown.nodes.size === 0);
-      this.emptyEl.setText(g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
+      const dip = this.mode === "diplomacy";
+      this.emptyEl.setText(dip && g.nodes.size === 0 ? "No Faction entries yet. Give a faction allies, rivals, enemies, afraid_of, parent_factions or members and the faction web appears here." : dip && !this.range ? "No faction stands in a diplomatic tie to another faction yet, or the filters hide it. Allies, rivals, enemies, fear and parent bodies count." : g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
       this.everyoneBtn.classList.toggle("is-on", this.everyone);
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      this.dipBtn.classList.toggle("is-on", dip);
+      this.dipBtn.setAttribute("aria-pressed", String(dip));
+      this.titleEl.setText(dip ? "Diplomacy web" : "World graph");
       this.filterUi.setCount(this.hiddenCats.size + this.hiddenKinds.size + (this.everyone ? 1 : 0));
       for (const e of shown.edges) this.drawEdge(e);
       const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
@@ -12395,7 +13854,8 @@ function defineView(plugin) {
       const g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
       const gone = this.shown && this.shown.gone && (this.shown.gone.has(e.a) || this.shown.gone.has(e.b));
       const grp = svg(this.edgesEl, "g", { class: "azur-wg-edge azur-relations-k-" + e.kind + (gone ? " is-gone" : "") });
-      svg(grp, "title", {}, a.name + " and " + b.name + ": " + threadWords(e).join(", "));
+      const dip = this.mode === "diplomacy";
+      svg(grp, "title", {}, a.name + " and " + b.name + ": " + (dip ? diplomacyWords(e) : threadWords(e)).join(", "));
       // a pair tied in several ways gets a thread for each kind, side by side, each in its own colour; a marriage is a
       // double rule, a partnership dashes, a lover dots
       const lines = [], inners = [];
@@ -12420,7 +13880,7 @@ function defineView(plugin) {
       let head = null;
       if (e.dir !== "both") head = svg(grp, "path", { class: "azur-wg-arrow azur-relations-arrowhead", d: "M-5 -4 L5 0 L-5 4 Z" });
       let label = null;
-      const words = threadWords(e).join(" · ");
+      const words = (dip ? diplomacyWords(e) : threadWords(e)).join(" · ");
       if (words) {
         const lg = svg(grp, "g", { class: "azur-wg-elabel" });
         const w = Math.round(words.length * 5.6 + 12);
@@ -12730,6 +14190,10 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("is-far", this.view.k < 0.55);
       this.svgEl.classList.toggle("show-labels", this.labelMode === "on" || (this.labelMode === "auto" && this.view.k >= 0.85));
       this.svgEl.classList.toggle("labels-hot", this.labelMode === "hover" || this.labelMode === "auto");
+      // the diplomacy web puts its short words on every thread, until the picture is too far away to read them
+      const dip = this.mode === "diplomacy";
+      this.svgEl.classList.toggle("is-diplomacy", dip);
+      this.svgEl.classList.toggle("show-dipwords", dip && this.labelMode !== "off" && this.view.k >= DIP_WORD_ZOOM);
     }
     zoomAt(f, cx, cy) {
       const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
@@ -12790,7 +14254,8 @@ function defineView(plugin) {
         if (!moved && id) this.choose(id, e);
         else if (moved && id) {
           const node = this.graph.nodes.get(id);
-          if (node) { node.fixed = true; this.pinned.set(id, [node.x, node.y]); this.savePins(false); }
+          if (node && this.mode === "diplomacy") { node.fixed = true; this.dipPinned.set(id, [node.x, node.y]); }
+          else if (node) { node.fixed = true; this.pinned.set(id, [node.x, node.y]); this.savePins(false); }
         }
       };
       this.stageEl.classList.add("is-dragging");
@@ -12828,6 +14293,18 @@ function azurWorldGraphSetup(plugin) {
     } catch (e) { console.error("Lorebook World graph: open failed", e); }
   };
   plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: open });
+  // The same view in its diplomacy mode: a new tab starts in it, and an open one is switched to it.
+  const openDiplomacy = async () => {
+    try {
+      const ws = app.workspace;
+      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+      if (!leaf) leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { mode: "diplomacy" } });
+      if (leaf.view && typeof leaf.view.setMode === "function") leaf.view.setMode("diplomacy");
+      ws.revealLeaf(leaf);
+    } catch (e) { console.error("Lorebook Diplomacy web: open failed", e); }
+  };
+  plugin.addCommand({ id: "open-diplomacy-web", name: "Open diplomacy web", callback: openDiplomacy });
 
   plugin.addCommand({
     id: "colour-graph",
@@ -12865,7 +14342,7 @@ function azurWorldGraphSetup(plugin) {
     },
   });
 }
-azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf, presence, tieActive, yearSpan, ageText, yearOf, roleWord, threadWords, tieSentence, sortedTies };
+azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf, presence, tieActive, yearSpan, ageText, yearOf, roleWord, threadWords, tieSentence, sortedTies, diplomacyFilter, diplomacyWords, DIPLOMACY_KEYS };
 return azurWorldGraphSetup;
 })();
 
@@ -12886,6 +14363,7 @@ const EVENT = { type: "History", category: "Historical Event" };
 const KEY_GUESS = {
   species: E("Species"), members: E("Faction"), parent_factions: E("Faction"), factions_involved: E("Faction"), governing_faction: E("Faction"),
   associated_locations: PLACE, part_of: PLACE, caused_by: EVENT, led_to: EVENT,
+  language: E("Language"), related_words: E("Word"),
   participants: E("Character"), creators: E("Character"), owners: E("Character"), used_by: E("Character"), derived_from: E("Item"),
 };
 const PEOPLE_KEYS = new Set(["parents", "children", "spouses", "partners", "lovers", "family", "allies", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
@@ -13060,6 +14538,640 @@ azurWantedSetup.helpers = { wantedFromEntries, guessFor, fitChoice };
 return azurWantedSetup;
 })();
 
+
+// ---------- Dictionary: the words of invented languages ----------
+// An entry of the category Language describes a language (its family, script and alphabet); an entry of the
+// category Word is one word of it (meaning, pronunciation, forms). The note's name is the word, so a Word entry
+// named "kelva" means the word kelva wherever it is written. Reading view shows the definition of such a word on
+// hover, a Dictionary tab lists the words in the order of the language's alphabet, and a selection in the editor
+// can be looked up or added. Display only: it reads the entries and writes a note only through the New entry form.
+// Notes in an excluded folder are a world of their own, as everywhere else.
+const azurDictionary = (function () {
+"use strict";
+
+const VIEW_TYPE = "azur-dictionary";
+const UNKNOWN = "Unknown language";
+const MIN_LENGTH = 3;        // a shorter word is never marked in the text
+const HOVER_DELAY = 350;
+const SKIP_IN_TEXT = "code, pre, a, h1, h2, h3, h4, h5, h6, .frontmatter, .metadata-container, .properties, .azur-word, " +
+  ".callout[data-callout='azur-auto'], .tag, .math, button, input, textarea, select, script, style, svg, .azur-hc, .internal-link, .external-link";
+
+// ---------- pure helpers ----------
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined || v === "" ? [] : [String(v)]);
+const first = (v) => (flat(v)[0] || "").trim();
+const norm = (s) => String(s === null || s === undefined ? "" : s).trim().replace(/\s+/g, " ").toLowerCase();
+const noExt = (s) => String(s).replace(/\.md$/i, "");
+const isNo = (v) => /^(?:no|false|off)$/i.test(String(v === null || v === undefined ? "" : v).trim());
+
+// "[[Folder/Note#Head|Alias]]" -> "Folder/Note"; a plain name stays as it is
+function linkTarget(raw) {
+  const m = /\[\[([^\]]*)\]\]/.exec(String(raw));
+  return noExt((m ? m[1] : String(raw)).split("|")[0].split("#")[0].trim());
+}
+// link markup out of a line of text: "[[Folder/Note|the Note]]" -> "the Note"
+function plain(s) {
+  return String(s === null || s === undefined ? "" : s)
+    .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/!?\[\[([^\]]*)\]\]/g, (m, a) => a.split("#")[0].split("/").pop())
+    .replace(/\s+/g, " ").trim();
+}
+const plainAll = (v, glue) => flat(v).map(plain).filter(Boolean).join(glue || "; ");
+
+// "a b c č d" -> ["a", "b", "c", "č", "d"]; lower case, each letter once, in the order written. A digraph is a
+// letter of its own: "a b c ch d".
+function parseAlphabet(value) {
+  const raw = Array.isArray(value) ? value.join(" ") : String(value === null || value === undefined ? "" : value);
+  const seen = new Set(), out = [];
+  for (const token of raw.split(/[\s,;]+/)) {
+    const t = token.toLowerCase();
+    if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  return out;
+}
+
+// The sort key of a name: the letters of the alphabet it starts with, the longest letter first, so that "ch" counts
+// as one letter when the alphabet has it. A character outside the alphabet sorts after every letter.
+function makeCollator(letters) {
+  const rank = new Map(letters.map((l, i) => [l, i]));
+  const bySize = letters.slice().sort((a, b) => b.length - a.length);
+  return (name) => {
+    const s = String(name).toLowerCase(), key = [];
+    let i = 0;
+    while (i < s.length) {
+      const hit = bySize.find((l) => s.startsWith(l, i));
+      if (hit) { key.push({ r: rank.get(hit), c: hit }); i += hit.length; continue; }
+      const ch = String.fromCodePoint(s.codePointAt(i));
+      key.push({ r: letters.length, c: ch });
+      i += ch.length;
+    }
+    return key;
+  };
+}
+function compareKeys(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i].r !== b[i].r) return a[i].r - b[i].r;
+    if (a[i].c !== b[i].c) return a[i].c.localeCompare(b[i].c);
+  }
+  return a.length - b.length;
+}
+const tieBreak = (a, b) => String(a.name).localeCompare(String(b.name)) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+// The words in the order of an alphabet ("a b c č d"; a string or a list), case blind. Without an alphabet the
+// order is the locale's. Returns a new list.
+function sortWords(words, alphabet) {
+  const letters = parseAlphabet(alphabet);
+  if (!letters.length) {
+    return words.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" }) || tieBreak(a, b));
+  }
+  const collate = makeCollator(letters);
+  return words.map((w) => ({ w, k: collate(w.name) })).sort((x, y) => compareKeys(x.k, y.k) || tieBreak(x.w, y.w)).map((x) => x.w);
+}
+
+// The letter a word is filed under in a list: a letter of the alphabet (or a digraph) it starts with, else its first character.
+function initialOf(name, alphabet) {
+  const s = String(name === null || name === undefined ? "" : name);
+  if (!s) return "";
+  const low = s.toLowerCase();
+  const hit = parseAlphabet(alphabet).sort((a, b) => b.length - a.length).find((l) => low.startsWith(l));
+  if (hit) return hit.charAt(0).toUpperCase() + hit.slice(1);
+  return String.fromCodePoint(s.codePointAt(0)).toUpperCase();
+}
+
+// entries: [{ path, name, category, fm }] (the Language and Word entries of one world); resolve(target, sourcePath)
+// may return the path a link points at. Returns { languages: Map(name -> language), words, index, byPath, paths }.
+// A word whose language is not written as a note gets a language of that name; a word with no language goes into
+// "Unknown language". index maps the lower case name and every form of a word to the words that carry it.
+function buildDictionary(entries, resolve) {
+  const list = (entries || []).filter((e) => e && e.path).slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const languages = new Map(), byPath = new Map(), byName = new Map(), paths = new Set(), words = [], index = new Map();
+  const nameKey = (name) => { let key = name, n = 2; while (languages.has(key)) key = name + " (" + n++ + ")"; return key; };
+  const addLanguage = (lang) => {
+    lang.key = nameKey(lang.name);
+    languages.set(lang.key, lang);
+    if (!byName.has(norm(lang.name))) byName.set(norm(lang.name), lang);
+    return lang;
+  };
+  for (const e of list) {
+    if (norm(e.category) !== "language") continue;
+    const fm = e.fm || {};
+    paths.add(e.path);
+    const lang = addLanguage({
+      name: e.name, path: e.path, family: plainAll(fm.family), script: plainAll(fm.script),
+      alphabet: parseAlphabet(fm.alphabet), speakers: flat(fm.speakers).map(plain).filter(Boolean),
+      hover: !isNo(first(fm.hover_definitions)), words: [], unknown: false, missing: false,
+    });
+    byPath.set(e.path, lang);
+  }
+  let unknown = null;
+  for (const e of list) {
+    if (norm(e.category) !== "word") continue;
+    const fm = e.fm || {};
+    paths.add(e.path);
+    const target = linkTarget(first(fm.language));
+    let lang = null;
+    if (target) {
+      const via = resolve ? resolve(target, e.path) : undefined;
+      if (via && byPath.has(via)) lang = byPath.get(via);
+      if (!lang && target.includes("/")) lang = byPath.get(target + ".md") || null;
+      const shortName = target.split("/").pop();
+      if (!lang) lang = byName.get(norm(shortName)) || null;
+      if (!lang) lang = addLanguage({ name: shortName, path: "", family: "", script: "", alphabet: [], speakers: [], hover: true, words: [], unknown: false, missing: true });
+    } else {
+      if (!unknown) unknown = addLanguage({ name: UNKNOWN, path: "", family: "", script: "", alphabet: [], speakers: [], hover: true, words: [], unknown: true, missing: false });
+      lang = unknown;
+    }
+    const forms = Array.from(new Set(flat(fm.forms).map(plain).filter(Boolean)));
+    const word = {
+      path: e.path, name: e.name, language: lang.name, languageKey: lang.key, languagePath: lang.path, hover: lang.hover,
+      meaning: plainAll(fm.meaning), pronunciation: plainAll(fm.pronunciation), partOfSpeech: first(fm.part_of_speech),
+      forms, etymology: plainAll(fm.etymology), related: flat(fm.related_words).map(linkTarget).filter(Boolean),
+    };
+    words.push(word);
+    lang.words.push(word);
+    for (const key of new Set([word.name, ...forms].map(norm))) {
+      if (!key) continue;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(word);
+    }
+  }
+  const wordsByPath = new Map(words.map((w) => [w.path, w]));
+  return { languages, words, index, byPath: wordsByPath, languageByPath: byPath, paths };
+}
+
+// Words that match a search: its name, forms or meaning contain the text, case blind.
+function filterWords(words, query) {
+  const q = norm(query);
+  if (!q) return words.slice();
+  return words.filter((w) => [w.name, ...(w.forms || []), w.meaning].some((s) => norm(s).includes(q)));
+}
+
+// What a view lists: one group per language (all of them, or the one named), each with its words in the order
+// of its alphabet. Languages in name order, the unknown one last; a language with nothing to show is left out.
+function groups(dict, languageName, query) {
+  const out = [];
+  for (const lang of dict.languages.values()) {
+    if (languageName && lang.key !== languageName && lang.name !== languageName) continue;
+    const list = filterWords(lang.words, query);
+    if (list.length) out.push({ language: lang, words: sortWords(list, lang.alphabet) });
+  }
+  out.sort((a, b) => (a.language.unknown ? 1 : 0) - (b.language.unknown ? 1 : 0) || String(a.language.name).localeCompare(String(b.language.name)));
+  return out;
+}
+
+// One matcher per dictionary: whole words only, case blind, the longest name first, for the words of the
+// languages that show their definitions. The edges are letters, digits and marks, not \b, so "č" or "ž" count.
+const matchers = new WeakMap();
+function matcherFor(dict) {
+  if (matchers.has(dict)) return matchers.get(dict);
+  const keys = [];
+  for (const [key, list] of dict.index) {
+    if (Array.from(key).length < MIN_LENGTH) continue;
+    if (list.some((w) => w.hover)) keys.push(key);
+  }
+  let re = null;
+  if (keys.length) {
+    keys.sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+    const parts = keys.map((k) => k.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&").replace(/ /g, "\\s+"));
+    re = new RegExp("(?<![\\p{L}\\p{N}\\p{M}])(?:" + parts.join("|") + ")(?![\\p{L}\\p{N}\\p{M}])", "giu");
+  }
+  matchers.set(dict, re);
+  return re;
+}
+
+// The words of the dictionary found in a text: [{ start, end, word }], in order, never overlapping. At each place
+// the longest name wins ("kel va" before "kel"); a word of fewer than 3 characters or of a language whose
+// hover_definitions is "No" is never found.
+function findWords(dict, text) {
+  const out = [];
+  const s = String(text === null || text === undefined ? "" : text);
+  const re = dict && s ? matcherFor(dict) : null;
+  if (!re) return out;
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    const word = (dict.index.get(norm(m[0])) || []).find((w) => w.hover);
+    if (word) out.push({ start: m.index, end: m.index + m[0].length, word });
+  }
+  return out;
+}
+
+// The text cut into pieces at the found words: [{ text }, { text, word }, ...]
+function pieces(text, found) {
+  const out = [];
+  let at = 0;
+  for (const f of found) {
+    if (f.start > at) out.push({ text: text.slice(at, f.start) });
+    out.push({ text: text.slice(f.start, f.end), word: f.word });
+    at = f.end;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+
+// Every word that goes by this text (its name or one of its forms)
+const lookup = (dict, text) => (dict && dict.index.get(norm(text))) || [];
+
+// A selection that can be looked up: one token or a short phrase on one line, without the punctuation round it.
+// "" when it is not one.
+function cleanSelection(text) {
+  const s = String(text === null || text === undefined ? "" : text).trim();
+  if (!s || /[\r\n]/.test(s)) return "";
+  const t = s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/\s+/g, " ");
+  if (!t || t.length > 40 || t.split(" ").length > 4) return "";
+  return t;
+}
+
+// "/ˈkɛl.va/" for a pronunciation written without its slashes; one already in slashes or brackets stays
+const slashed = (p) => (!p ? "" : /^[\/\[].*[\/\]]$/.test(p) ? p : "/" + p + "/");
+
+// ---------- the view ----------
+
+function defineView(plugin, api) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const makeDebounce = (fn, ms) => {
+    let t = null;
+    const f = () => { clearTimeout(t); t = setTimeout(() => { t = null; fn(); }, ms); };
+    f.cancel = () => { clearTimeout(t); t = null; };
+    return f;
+  };
+
+  class DictionaryView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      Object.assign(this, { focusPath: null, language: "", query: "", dict: null, closed: false });
+      this.renderSoon = makeDebounce(() => this.render(), 500);
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Dictionary"; }
+    getIcon() { return "book-a"; }
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-dict");
+      const bar = root.createDiv({ cls: "azur-dict-toolbar" });
+      bar.createDiv({ cls: "azur-dict-title", text: "Dictionary" });
+      this.selectEl = bar.createEl("select", { cls: "azur-dict-select", attr: { "aria-label": "Language" } });
+      this.selectEl.addEventListener("change", () => { this.language = this.selectEl.value; this.draw(); });
+      this.searchEl = bar.createEl("input", { cls: "azur-dict-search", attr: { type: "search", placeholder: "Search words, forms and meanings", "aria-label": "Search the dictionary" } });
+      this.searchEl.addEventListener("input", () => { this.query = this.searchEl.value; this.draw(); });
+      const add = bar.createEl("button", { cls: "azur-dict-btn", text: "Add word", attr: { type: "button" } });
+      add.addEventListener("click", () => {
+        const lang = this.dict && this.language ? this.dict.languages.get(this.language) : null;
+        const none = this.dict && !api.groups(this.dict, this.language, this.query).length;
+        api.addWord(lang || null, none ? this.query.trim() : "");
+      });
+      this.bodyEl = root.createDiv({ cls: "azur-dict-body" });
+      this.follow();
+      this.registerEvent(app.workspace.on("file-open", () => this.follow()));
+      this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));
+      this.unsubscribe = api.onChange(() => this.renderSoon());
+      this.render();
+    }
+    async onClose() {
+      this.closed = true;
+      this.renderSoon.cancel();
+      if (this.unsubscribe) this.unsubscribe();
+    }
+    // The world is the one of the note that is open; with no note open yet, the main world.
+    follow() {
+      try {
+        const mv = app.workspace.getActiveViewOfType(obsidian.MarkdownView), f = mv && mv.file;
+        if (!f || f.path === this.focusPath) return;
+        const before = api.homeOf(this.focusPath);
+        this.focusPath = f.path;
+        if (this.dict && api.homeOf(f.path) !== before) this.renderSoon();
+      } catch (e) { console.error("Lorebook Dictionary: follow failed", e); }
+    }
+    openEntry(path, ev) {
+      const f = app.vault.getAbstractFileByPath(path), lf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
+      if (!(f instanceof obsidian.TFile)) return;
+      (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook Dictionary: open failed", e));
+    }
+    render() {
+      try {
+        if (this.closed || !this.bodyEl) return;
+        this.dict = api.get(this.focusPath);
+        const names = Array.from(this.dict.languages.values())
+          .sort((a, b) => (a.unknown ? 1 : 0) - (b.unknown ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+        if (this.language && !this.dict.languages.has(this.language)) this.language = "";
+        this.selectEl.empty();
+        this.selectEl.createEl("option", { value: "", text: "All languages" });
+        for (const lang of names) this.selectEl.createEl("option", { value: lang.key, text: lang.name });
+        this.selectEl.value = this.language;
+        this.draw();
+      } catch (e) {
+        console.error("Lorebook Dictionary: render failed", e);
+        if (!this.closed && this.bodyEl) { this.bodyEl.empty(); this.bodyEl.createDiv({ cls: "azur-dict-note", text: "The dictionary could not be read. See the developer console." }); }
+      }
+    }
+    draw() {
+      const body = this.bodyEl, dict = this.dict;
+      body.empty();
+      if (!dict) return;
+      if (!dict.words.length) {
+        body.createDiv({ cls: "azur-dict-note", text: "No words yet. Make a Language entry with New entry, then press Add word." });
+        return;
+      }
+      const found = api.groups(dict, this.language, this.query);
+      if (!found.length) {
+        body.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
+        return;
+      }
+      for (const g of found) {
+        const lang = g.language, sec = body.createDiv({ cls: "azur-dict-lang" });
+        const head = sec.createDiv({ cls: "azur-dict-lang-head" });
+        const title = head.createSpan({ cls: "azur-dict-lang-name", text: lang.name });
+        if (lang.path) {
+          title.addClass("is-link");
+          title.setAttribute("role", "link");
+          title.setAttribute("tabindex", "0");
+          title.addEventListener("click", (ev) => this.openEntry(lang.path, ev));
+          title.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(lang.path, ev); });
+        }
+        const about = [lang.family, lang.script].filter(Boolean).join(" · ");
+        if (about) head.createSpan({ cls: "azur-dict-lang-about", text: about });
+        head.createSpan({ cls: "azur-dict-count", text: g.words.length + (g.words.length === 1 ? " word" : " words") });
+        let letter = null;
+        for (const w of g.words) {
+          const l = initialOf(w.name, lang.alphabet);
+          if (l !== letter) { letter = l; sec.createDiv({ cls: "azur-dict-letter", text: l }); }
+          const row = sec.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
+          row.createSpan({ cls: "azur-dict-word", text: w.name });
+          if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
+          if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
+          if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
+          row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
+          row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
+        }
+      }
+    }
+  }
+  return { DictionaryView };
+}
+
+// ---------- plugin hook ----------
+
+function azurDictionarySetup(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+
+  // the excluded folder a note lives in is a world of its own; "" is the main world
+  const homeOf = (path) => {
+    const ex = (plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [])
+      .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
+    return path ? ex.find((p) => String(path).startsWith(p)) || "" : "";
+  };
+
+  // One dictionary per world, built when it is first wanted and dropped (after a short pause) when a Language or
+  // Word entry changes. With no Word entry in the vault nothing is marked, and a change to any other note is only
+  // looked at, not rebuilt.
+  const cache = new Map(), listeners = new Set();
+  function build(path) {
+    const inScope = azurScope(plugin.settings, path), entries = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (!inScope(f.path)) continue;
+      const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
+      if (!fm) continue;
+      const category = norm(first(fm.category));
+      if (category !== "word" && category !== "language") continue;
+      if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
+      entries.push({ path: f.path, name: f.basename, category, fm });
+    }
+    return buildDictionary(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+  }
+  function get(path) {
+    const home = homeOf(path);
+    let dict = cache.get(home);
+    if (!dict) { dict = build(path); cache.set(home, dict); }
+    return dict;
+  }
+  let timer = 0;
+  const invalidate = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = 0; cache.clear(); for (const fn of Array.from(listeners)) { try { fn(); } catch (e) { console.error("Lorebook Dictionary: update failed", e); } } }, 400);
+  };
+  const known = (path) => { for (const d of cache.values()) if (d.paths.has(path)) return true; return false; };
+  const touched = (file) => {
+    if (!file || file.extension !== "md") return;
+    const fm = (app.metadataCache.getFileCache(file) || {}).frontmatter;
+    const category = fm ? norm(first(fm.category)) : "";
+    if (category === "word" || category === "language" || known(file.path)) invalidate();
+  };
+  let settled = false;
+  plugin.registerEvent(app.metadataCache.on("changed", touched));
+  plugin.registerEvent(app.metadataCache.on("deleted", (file) => { if (file && known(file.path)) invalidate(); }));
+  plugin.registerEvent(app.vault.on("rename", (file, old) => { if (known(old) || known(file.path)) invalidate(); }));
+  // the first time the vault is indexed the notes may not have been read when the dictionary was first built
+  plugin.registerEvent(app.metadataCache.on("resolved", () => { if (!settled) { settled = true; if (cache.size) invalidate(); } }));
+  plugin.register(() => { clearTimeout(timer); cache.clear(); listeners.clear(); });
+
+  // [[Name]] for a language, with its folder when another note has the same name
+  const languageLink = (lang) => {
+    if (!lang || lang.unknown) return null;
+    if (!lang.path) return "[[" + lang.name + "]]";
+    const base = lang.path.split("/").pop().replace(/\.md$/i, "");
+    const twin = app.vault.getMarkdownFiles().some((f) => f.path !== lang.path && f.basename === base);
+    return "[[" + (twin ? noExt(lang.path) : base) + "]]";
+  };
+  // the New entry form on a Word, with the language filled in when there is one
+  function addWord(lang, name) {
+    const form = plugin.azurEntryForm;
+    if (!form) { new obsidian.Notice("The New entry form is not available."); return; }
+    const seed = { name: name || "", type: "Encyclopedia", category: "Word" };
+    const link = languageLink(lang);
+    if (link) seed.values = { language: [link] };
+    form.open(seed);
+  }
+  const api = { get, homeOf, groups, addWord, onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } };
+
+  const openPath = (path, ev) => {
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof obsidian.TFile)) return;
+    app.workspace.getLeaf(ev ? obsidian.Keymap.isModEvent(ev) : false).openFile(f).catch((e) => console.error("Lorebook Dictionary: open failed", e));
+  };
+
+  // ---- the Dictionary tab ----
+  try {
+    const { DictionaryView } = defineView(plugin, api);
+    plugin.registerView(VIEW_TYPE, (leaf) => new DictionaryView(leaf));
+    const open = async () => {
+      try {
+        const ws = app.workspace;
+        let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+        if (!leaf) await (leaf = ws.getLeaf("tab")).setViewState({ type: VIEW_TYPE, active: true });
+        ws.revealLeaf(leaf);
+      } catch (e) { console.error("Lorebook Dictionary: open failed", e); }
+    };
+    plugin.addCommand({ id: "open-dictionary", name: "Open dictionary", callback: () => open() });
+  } catch (e) { console.error("Lorebook Dictionary: view failed to start", e); }
+
+  // ---- look a word up ----
+  class WordSuggest extends obsidian.FuzzySuggestModal {
+    constructor(words) {
+      super(app);
+      this.words = words;
+      this.setPlaceholder("Look up a word");
+    }
+    getItems() { return this.words; }
+    getItemText(w) { return [w.name, ...w.forms, w.meaning, w.language].filter(Boolean).join(" "); }
+    renderSuggestion(match, el) {
+      const w = match.item;
+      el.createDiv({ text: w.name });
+      el.createDiv({ cls: "azur-dict-sub", text: [w.language, w.meaning].filter(Boolean).join(" · ") });
+    }
+    onChooseItem(w) { openPath(w.path); }
+  }
+  const currentPath = () => { const f = app.workspace.getActiveFile(); return f ? f.path : ""; };
+  plugin.addCommand({
+    id: "look-up-word",
+    name: "Look up word",
+    callback: () => {
+      const dict = get(currentPath());
+      if (!dict.words.length) { new obsidian.Notice("No words yet. Make a Language entry, then add words."); return; }
+      new WordSuggest(dict.words).open();
+    },
+  });
+  // a word found opens its note; none found offers the New entry form on a Word of that name
+  function lookUp(text, sourcePath) {
+    const dict = get(sourcePath), hits = lookup(dict, text);
+    if (hits.length === 1) { openPath(hits[0].path); return; }
+    if (hits.length > 1) { new WordSuggest(hits).open(); return; }
+    const real = Array.from(dict.languages.values()).filter((l) => l.path);
+    addWord(real.length === 1 ? real[0] : null, text);
+  }
+  plugin.registerEvent(app.workspace.on("editor-menu", (menu, editor, info) => {
+    try {
+      const text = cleanSelection(editor && editor.getSelection ? editor.getSelection() : "");
+      if (!text) return;
+      const shown = text.length > 28 ? text.slice(0, 27) + "…" : text;
+      const source = info && info.file ? info.file.path : currentPath();
+      menu.addItem((item) => item.setTitle("Look up or add word “" + shown + "”").setIcon("book-a").onClick(() => lookUp(text, source)));
+    } catch (e) { console.error("Lorebook Dictionary: menu failed", e); }
+  }));
+
+  // ---- definitions on hover, in Reading view ----
+  plugin.registerMarkdownPostProcessor((el, ctx) => {
+    try {
+      const source = (ctx && ctx.sourcePath) || "";
+      const dict = get(source);
+      if (!dict.words.length || typeof document === "undefined") return;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.nodeValue.length < MIN_LENGTH || !/\S/.test(n.nodeValue)) continue;
+        const parent = n.parentElement;
+        if (!parent || parent.closest(SKIP_IN_TEXT)) continue;
+        nodes.push(n);
+      }
+      for (const node of nodes) {
+        const text = node.nodeValue;
+        const found = findWords(dict, text).filter((f) => f.word.path !== source);
+        if (!found.length) continue;
+        const frag = document.createDocumentFragment();
+        for (const p of pieces(text, found)) {
+          if (!p.word) { frag.appendChild(document.createTextNode(p.text)); continue; }
+          const span = document.createElement("span");
+          span.className = "azur-word";
+          span.dataset.azurWord = p.word.path;
+          span.textContent = p.text;
+          frag.appendChild(span);
+        }
+        node.parentNode.replaceChild(frag, node);
+      }
+    } catch (e) { console.error("Lorebook Dictionary: marking words failed", e); }
+  });
+
+  let hoverTimer = 0, card = null, anchor = null;
+  function hide() {
+    clearTimeout(hoverTimer);
+    hoverTimer = 0;
+    anchor = null;
+    if (card) { card.remove(); card = null; }
+  }
+  function place() {
+    if (!card || !anchor || !anchor.isConnected) return;
+    const r = anchor.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    const x = Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8));
+    let y = r.bottom + 6;
+    if (y + h > vh - 8) y = Math.max(8, r.top - h - 6);
+    card.style.left = x + "px";
+    card.style.top = y + "px";
+  }
+  function show(span) {
+    hide();
+    const dict = get(span.dataset.azurWord);
+    const main = dict.byPath.get(span.dataset.azurWord);
+    if (!main) return;
+    // a spelling that two languages share shows both
+    const same = lookup(dict, span.textContent).filter((w) => w.hover);
+    const list = same.includes(main) ? same : [main];
+    anchor = span;
+    card = document.createElement("div");
+    card.className = "azur-hc azur-hc-word";
+    for (const w of list.slice(0, 4)) {
+      const block = card.appendChild(document.createElement("div"));
+      block.className = "azur-hc-wordblock";
+      const name = block.appendChild(document.createElement("div"));
+      name.className = "azur-hc-name";
+      name.textContent = w.name;
+      if (w.pronunciation) {
+        const pron = name.appendChild(document.createElement("span"));
+        pron.className = "azur-hc-pron";
+        pron.textContent = " " + slashed(w.pronunciation);
+      }
+      const cat = block.appendChild(document.createElement("div"));
+      cat.className = "azur-hc-cat";
+      cat.textContent = [w.partOfSpeech, w.language].filter(Boolean).join(" · ");
+      if (w.meaning) {
+        const sum = block.appendChild(document.createElement("div"));
+        sum.className = "azur-hc-sum";
+        sum.textContent = w.meaning;
+      }
+    }
+    document.body.appendChild(card);
+    place();
+  }
+  const wordOf = (e) => (e && e.target && e.target.closest ? e.target.closest(".azur-word") : null);
+  plugin.registerDomEvent(document, "mouseover", (e) => {
+    const t = wordOf(e);
+    if (!t || t === anchor) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => { if (t.isConnected) show(t); }, HOVER_DELAY);
+  });
+  plugin.registerDomEvent(document, "mouseout", (e) => {
+    const t = wordOf(e);
+    if (!t || (e.relatedTarget && t.contains(e.relatedTarget))) return;
+    hide();
+  });
+  plugin.registerDomEvent(document, "click", (e) => {
+    const t = wordOf(e);
+    if (!t) return;
+    // selecting words with the mouse ends in a click: leave that alone
+    const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
+    if (selection && String(selection).length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // on a phone the first tap shows the definition and the second opens the note
+    if (document.body.classList.contains("is-mobile") && anchor !== t) { show(t); return; }
+    hide();
+    openPath(t.dataset.azurWord, e);
+  }, true);
+  plugin.registerEvent(app.workspace.on("active-leaf-change", hide));
+  plugin.registerDomEvent(document, "keydown", () => hide());
+  plugin.registerDomEvent(document, "pointerdown", (e) => { if (!wordOf(e)) hide(); }, true);
+  plugin.registerDomEvent(document, "scroll", () => hide(), true);
+  plugin.register(hide);
+}
+azurDictionarySetup.helpers = {
+  buildDictionary, sortWords, findWords, filterWords, groups, initialOf, parseAlphabet, pieces, lookup, cleanSelection, slashed,
+  UNKNOWN, MIN_LENGTH,
+};
+return azurDictionarySetup;
+})();
 
 // ---------- Entry hover card ----------
 // Hover a link to an entry for a small dossier in the plugin's style: the portrait cropped on the face, the
@@ -13542,6 +15654,1134 @@ azurFolioSetup.helpers = { plainText, wrapLines, clampLines, folioFacts, folioDa
 return azurFolioSetup;
 })();
 
+
+// ---------- Manuscript: chapter notes compiled into one book ----------
+// A note with `type: Manuscript` lists its chapters (ordinary notes, as [[links]]). "Compile manuscript" gathers them into
+// one Markdown note, one print-ready HTML file and/or one EPUB, with a title page, contents, drop caps, scene breaks and
+// the cast and places the chapters name. It reads notes and writes only the files it makes: nothing in the manuscript
+// or the chapters is changed. Privacy is the same as in the player export: a chapter the viewer may not see is left out,
+// secret callouts for others are stripped, the auto-generated Record callout is dropped. The text work is pure (see
+// azurManuscript.helpers); the commands and modals are at the end.
+const azurManuscript = (function () {
+"use strict";
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined || v === "" ? [] : [String(v)]);
+const KINDS = ["chapter", "prologue", "epilogue", "interlude", "foreword", "afterword"];
+const KIND_LABEL = { chapter: "Chapter", prologue: "Prologue", epilogue: "Epilogue", interlude: "Interlude", foreword: "Foreword", afterword: "Afterword" };
+const ORNAMENTS = [
+  { id: "stars", label: "* * *", text: "* * *" },
+  { id: "floret", label: "❦", text: "❦" },
+  { id: "asterism", label: "⁂", text: "⁂" },
+  { id: "diamond", label: "◆", text: "◆" },
+  { id: "blank", label: "Blank line", text: "" },
+];
+const GENERATOR = "Lorebook manuscript compile";
+const GENERATOR_META = '<meta name="generator" content="' + GENERATOR + '">';
+const CAST_TITLE = "Dramatis personae";
+const PLACES_TITLE = "Gazetteer";
+const DEFAULT_OPTIONS = { md: true, html: true, epub: false, titlePage: true, contents: true, cast: false, gazetteer: false, ornament: "stars", hideSecrets: true };
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const xmlSafe = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, "");
+const q = (s) => JSON.stringify(String(s));
+
+// ===== options =====
+function cleanOptions(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const out = {};
+  for (const k of Object.keys(DEFAULT_OPTIONS)) {
+    if (k === "ornament") out[k] = ORNAMENTS.some((o) => o.id === r[k]) ? r[k] : DEFAULT_OPTIONS[k];
+    else out[k] = typeof r[k] === "boolean" ? r[k] : DEFAULT_OPTIONS[k];
+  }
+  return out;
+}
+const ornamentOf = (id) => ORNAMENTS.find((o) => o.id === id) || ORNAMENTS[0];
+
+// ===== small text helpers =====
+/** Run fn over the stretches of a text that are not inside a fenced code block; the fences are kept as they were. */
+function outsideFences(text, fn) {
+  const out = [];
+  let buf = [], fence = "";
+  const flush = () => { if (buf.length) { out.push(fn(buf.join("\n"))); buf = []; } };
+  for (const line of String(text).split("\n")) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      if (!fence) { flush(); fence = f[1][0]; }
+      else if (f[1][0] === fence) fence = "";
+      out.push(line);
+      continue;
+    }
+    if (fence) out.push(line); else buf.push(line);
+  }
+  flush();
+  return out.join("\n");
+}
+
+/** "[[Folder/Name#Head|Alias]]", "Name" -> { target: "Folder/Name", alias: "Alias" } */
+function linkParts(raw) {
+  let t = String(raw === null || raw === undefined ? "" : raw).trim();
+  const m = /^!?\[\[([\s\S]*?)\]\]$/.exec(t);
+  if (m) t = m[1];
+  const bar = t.indexOf("|");
+  const alias = bar < 0 ? "" : t.slice(bar + 1).trim();
+  const target = (bar < 0 ? t : t.slice(0, bar)).split("#")[0].trim();
+  return { target, alias };
+}
+
+/** Wikilinks [[X]], [[X|alias]], [[X#Heading]] become plain text (alias, else X); links to notes become their text. Returns { text, targets }. */
+function flattenLinks(md) {
+  const targets = [];
+  const text = outsideFences(String(md), (seg) => seg
+    .replace(/!?\[\[([^\]\n]*?)\]\]/g, (all, inner) => {
+      const bar = inner.indexOf("|");
+      const whole = (bar < 0 ? inner : inner.slice(0, bar)).trim();
+      const alias = bar < 0 ? "" : inner.slice(bar + 1).trim();
+      const target = whole.split("#")[0].trim();
+      if (target) targets.push(target);
+      if (alias) return alias;
+      if (target) return azurLinkLabel(target, "", false);
+      const head = whole.replace(/^#+\s*/, "");
+      return head.startsWith("^") ? "" : head;
+    })
+    .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (all, label, href, off, str) => (str[off - 1] === "!" || /^\s*(?:https?:|mailto:|#)/i.test(href) ? all : label)));
+  return { text, targets: Array.from(new Set(targets)) };
+}
+
+const plainTitle = (s) => flattenLinks(String(s === null || s === undefined ? "" : s)).text.replace(/[*`]|~~/g, "").replace(/\s+/g, " ").trim();
+
+function countWords(text) {
+  const t = String(text).replace(/\[![^\]]*\]/g, " ").replace(/[*_~`>#|\\]/g, " ");
+  let n = 0;
+  for (const w of t.split(/\s+/)) if (w && /[\p{L}\p{N}]/u.test(w)) n++;
+  return n;
+}
+
+let COLLATOR = null;
+/** Natural order: "Chapter 2" before "Chapter 10". */
+function naturalCompare(a, b) {
+  if (!COLLATOR) COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+  const r = COLLATOR.compare(String(a), String(b));
+  return r || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+}
+
+// ===== the manuscript note and its chapter list =====
+/** The chapter links of a manuscript, in order: [{ index, raw, target, alias, ref }]. ref is what resolve(target) found, or null. */
+function parseChapters(fm, resolve) {
+  const out = [];
+  // a link written without quotes in a YAML list ([[A]]) arrives as a nested list: flat() undoes that
+  for (const raw of flat(fm && fm.chapters)) {
+    const p = linkParts(raw);
+    if (!p.target) continue;
+    out.push({ index: out.length, raw, target: p.target, alias: p.alias, ref: typeof resolve === "function" ? resolve(p.target) || null : null });
+  }
+  return out;
+}
+
+function firstH1(body) {
+  let found = "";
+  outsideFences(String(body).replace(/\r\n?/g, "\n"), (seg) => {
+    if (found) return seg;
+    for (const line of seg.split("\n")) {
+      const m = /^#[ \t]+(\S.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+      if (m) { found = plainTitle(m[1]); break; }
+    }
+    return seg;
+  });
+  return found;
+}
+
+/** What a chapter note says about itself: { title, kind, part }. Title: chapter_title, else the first # heading, else the note name. */
+function chapterMeta(fm, body, fileName) {
+  const f = fm && typeof fm === "object" ? fm : {};
+  const own = plainTitle(flat(f.chapter_title)[0] || "");
+  const title = own || firstH1(azurSplitMd(String(body === null || body === undefined ? "" : body).replace(/\r\n?/g, "\n")).body) || String(fileName || "").replace(/\.md$/i, "").trim() || "Untitled";
+  let kind = String(flat(f.kind)[0] || "").trim().toLowerCase();
+  if (!KINDS.includes(kind)) kind = "chapter";
+  const part = plainTitle(flat(f.part)[0] || "");
+  return { title, kind, part };
+}
+
+/**
+ * Number the chapters and find where the parts start. items: [{ title, kind, part }]. Only kind "chapter" is numbered.
+ * A chapter without a part stays in the part before it, except an epilogue or afterword, which ends it.
+ * Adds number, partStart, partNo, part (the effective part), kicker ("Chapter 3", "Prologue" or "") and heading.
+ */
+function numberChapters(items) {
+  let n = 0, part = "", partNo = 0;
+  return items.map((c) => {
+    const out = Object.assign({}, c);
+    out.number = null; out.partStart = false; out.partNo = 0;
+    if (c.part) {
+      if (c.part !== part) { part = c.part; partNo++; out.partStart = true; }
+    } else if (c.kind === "epilogue" || c.kind === "afterword") part = "";
+    out.part = c.part || part;
+    if (out.part) out.partNo = partNo;
+    if (c.kind === "chapter") out.number = ++n;
+    const label = c.kind === "chapter" ? "Chapter " + out.number : KIND_LABEL[c.kind];
+    out.heading = c.title;
+    out.kicker = String(c.title).trim().toLowerCase() === label.toLowerCase() ? "" : label;
+    return out;
+  });
+}
+
+const tocText = (c) => (c.kicker ? c.kicker + ". " + c.heading : c.heading);
+
+// ===== one chapter's text =====
+function stripComments(text) {
+  return outsideFences(text, (seg) => seg.replace(/%%[\s\S]*?%%/g, "").replace(/<!--[\s\S]*?-->/g, ""));
+}
+function dropEmbeds(text) {
+  return outsideFences(text, (seg) => seg.replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ""));
+}
+function dropFirstH1(text) {
+  let done = false;
+  return outsideFences(text, (seg) => {
+    if (done) return seg;
+    const lines = seg.split("\n");
+    const at = lines.findIndex((l) => /^#[ \t]+\S/.test(l));
+    if (at < 0) return seg;
+    done = true;
+    lines.splice(at, 1);
+    return lines.join("\n");
+  });
+}
+
+/**
+ * A chapter note as book text: frontmatter, the first # heading (the title), the Record callout, comments (%% %% and
+ * <!-- -->), embeds and pictures out; the secret callouts the audience may not see out (audienceCanSee(list) as for
+ * azurStripSecrets; without it nothing is held back). Everything else stays.
+ */
+function cleanBody(md, opts) {
+  const canSee = opts && typeof opts.audienceCanSee === "function" ? opts.audienceCanSee : () => true;
+  let text = String(md === null || md === undefined ? "" : md).replace(/\r\n?/g, "\n");
+  text = azurSplitMd(text).body;
+  text = azurStripSecrets(text, canSee).text;   // before the rest: a comment must never hide the start of a secret
+  text = azurStripRecord(text);
+  text = stripComments(text);
+  text = dropEmbeds(text);
+  text = dropFirstH1(text);
+  return text.replace(/\n{3,}/g, "\n\n").replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "");
+}
+
+const BREAK_LINE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|#(?:[ \t]+#){2,}|⁂+)[ \t]*$/;
+/** The scenes of a chapter body: a line of only * * *, ***, ---, ___, # # # or an asterism is a break. Breaks collapse, and none is kept at the start or the end. */
+function splitScenes(body) {
+  const scenes = [];
+  let cur = [], fence = "";
+  const end = () => { const s = cur.join("\n").replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, ""); if (s) scenes.push(s); cur = []; };
+  for (const line of String(body === null || body === undefined ? "" : body).replace(/\r\n?/g, "\n").split("\n")) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ""; cur.push(line); continue; }
+    if (!fence && BREAK_LINE.test(line)) { end(); continue; }
+    cur.push(line);
+  }
+  end();
+  return scenes;
+}
+
+const hasSecret = (text) => String(text).split("\n").some((l) => AZUR_SECRET_HEAD.test(l));
+
+/** A chapter ready for the book: { scenes, named (the link targets in its text), words, secret (a secret callout is still in it) }. */
+function prepareChapter(md, opts) {
+  const cleaned = cleanBody(md, opts);
+  const f = flattenLinks(cleaned);
+  const scenes = splitScenes(f.text);
+  return { scenes, named: f.targets, words: countWords(scenes.join("\n")), secret: hasSecret(cleaned) };
+}
+
+// ===== Markdown to HTML (prose) =====
+const LETTER_KINDS = ["letter", "message", "email"];
+
+/** Inline Markdown: *em* _em_ **strong** ~~strike~~ `code` [text](url); everything else is escaped. Hard breaks are \u0002. */
+function inline(src) {
+  const holds = [];
+  const hold = (html) => "\u0000" + (holds.push(html) - 1) + "\u0000";
+  let t = String(src).replace(/\u0000/g, "");
+  t = t.replace(/\\([\\`*_{}\[\]()#+\-.!~>|<&"'])/g, (all, c) => hold(esc(c)));
+  t = t.replace(/(`{1,2})([^`](?:[\s\S]*?[^`])?)\1(?!`)/g, (all, tick, code) => hold("<code>" + esc(code.trim()) + "</code>"));
+  t = esc(t);
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\)/g, (all, text, url) => (/^(?:https?:\/\/|mailto:|#)/i.test(url) ? hold('<a href="' + url + '">') + text + hold("</a>") : text));
+  t = t.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>");
+  t = t.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1<strong>$2</strong>");
+  t = t.replace(/(^|[^*\w])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)/g, "$1<em>$2</em>");
+  t = t.replace(/(^|[^\w])_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)/g, "$1<em>$2</em>");
+  t = t.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>");
+  for (let i = 0; i < 3 && /\u0000\d+\u0000/.test(t); i++) t = t.replace(/\u0000(\d+)\u0000/g, (all, n) => holds[Number(n)]);
+  return t.replace(/\u0002/g, "<br />");
+}
+
+const FENCE_LINE = /^\s{0,3}(`{3,}|~{3,})/;
+const HEADING_LINE = /^\s{0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const QUOTE_LINE = /^\s{0,3}>/;
+const LIST_LINE = /^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+
+function parseBlocks(lines) {
+  const blocks = [];
+  let i = 0;
+  const startsBlock = (l) => FENCE_LINE.test(l) || HEADING_LINE.test(l) || QUOTE_LINE.test(l) || LIST_LINE.test(l);
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = FENCE_LINE.exec(line);
+    if (fence) {
+      const code = [];
+      i++;
+      while (i < lines.length && !(FENCE_LINE.test(lines[i]) && FENCE_LINE.exec(lines[i])[1][0] === fence[1][0])) code.push(lines[i++]);
+      i++;
+      blocks.push({ type: "code", text: code.join("\n") });
+      continue;
+    }
+    const h = HEADING_LINE.exec(line);
+    if (h) { blocks.push({ type: "h", level: h[1].length <= 3 ? 3 : h[1].length === 4 ? 4 : 5, text: h[2] }); i++; continue; }
+    if (QUOTE_LINE.test(line)) {
+      const inner = [];
+      while (i < lines.length && QUOTE_LINE.test(lines[i])) inner.push(lines[i++].replace(/^\s{0,3}>[ \t]?/, ""));
+      const c = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*(.*)$/.exec(inner[0] || "");
+      if (c) blocks.push({ type: "callout", kind: c[1].toLowerCase(), title: c[2].trim(), inner: inner.slice(1) });
+      else blocks.push({ type: "quote", inner });
+      continue;
+    }
+    const li = LIST_LINE.exec(line);
+    if (li) {
+      const ordered = /\d/.test(li[2]);
+      const items = [];
+      while (i < lines.length) {
+        const m = LIST_LINE.exec(lines[i]);
+        if (m && /\d/.test(m[2]) === ordered) { items.push(m[3]); i++; continue; }
+        if (m) break;
+        if (lines[i].trim() && /^\s{2,}\S/.test(lines[i]) && items.length) { items[items.length - 1] += " " + lines[i].trim(); i++; continue; }
+        if (!lines[i].trim() && i + 1 < lines.length) { const nx = LIST_LINE.exec(lines[i + 1]); if (nx && /\d/.test(nx[2]) === ordered) { i++; continue; } }
+        break;
+      }
+      blocks.push({ type: ordered ? "ol" : "ul", items });
+      continue;
+    }
+    if (/^\s*\|/.test(line)) {   // a table is passed through as plain lines
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++].trim());
+      blocks.push({ type: "p", text: rows.join("\u0002") });
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && (!para.length || !startsBlock(lines[i]))) para.push(lines[i++]);
+    let text = "";
+    para.forEach((l, k) => {
+      const hard = /( {2,}|\\)$/.test(l);
+      text += l.replace(/( {2,}|\\)$/, "").trim();
+      if (k < para.length - 1) text += hard ? "\u0002" : " ";
+    });
+    blocks.push({ type: "p", text: text.replace(/^\s+/, "") });
+  }
+  return blocks;
+}
+
+function renderBlocks(blocks, firstClass) {
+  let marked = !firstClass;
+  const out = [];
+  for (const b of blocks) {
+    if (b.type === "p") {
+      const cls = !marked ? ' class="' + firstClass + '"' : "";
+      marked = true;
+      out.push("<p" + cls + ">" + inline(b.text) + "</p>");
+    } else if (b.type === "h") out.push("<h" + b.level + ">" + inline(b.text) + "</h" + b.level + ">");
+    else if (b.type === "code") out.push("<pre><code>" + esc(b.text) + "</code></pre>");
+    else if (b.type === "ul" || b.type === "ol") out.push("<" + b.type + ">" + b.items.map((x) => "<li>" + inline(x) + "</li>").join("") + "</" + b.type + ">");
+    else if (b.type === "quote") out.push("<blockquote>" + renderBlocks(parseBlocks(b.inner)) + "</blockquote>");
+    else if (b.type === "callout") {
+      const title = b.title ? '<p class="letter-title">' + inline(b.title) + "</p>" : "";
+      const body = renderBlocks(parseBlocks(b.inner));
+      if (LETTER_KINDS.includes(b.kind)) out.push('<div class="letter letter-' + b.kind + '">' + title + body + "</div>");
+      else out.push('<blockquote class="callout callout-' + b.kind.replace(/[^a-z0-9-]/g, "") + '">' + title + body + "</blockquote>");
+    }
+  }
+  return out.join("\n");
+}
+
+/**
+ * Prose Markdown as HTML (XHTML-safe). Paragraphs, em, strong, strike, code, links (web and mail only), block quotes,
+ * flat bullet and numbered lists, headings (# to ### become h3, #### h4, deeper h5), hard breaks (two spaces or a backslash),
+ * and the callouts > [!letter], > [!message], > [!email] as <div class="letter">. Tables and footnotes are passed through
+ * as plain lines. HTML in the text is escaped. opts.firstClass: a class for the first paragraph ("first", "after-break").
+ */
+function mdToHtml(md, opts) {
+  const lines = String(md === null || md === undefined ? "" : md).replace(/[\u0000\u0002]/g, "").replace(/\r\n?/g, "\n").split("\n");
+  return renderBlocks(parseBlocks(lines), opts && opts.firstClass);
+}
+
+// ===== appendices: the cast and the places named in the chapters =====
+const categoryOf = (rec) => String((rec && rec.category) || flat(rec && rec.fm && rec.fm.category)[0] || "").trim().toLowerCase();
+const typeOf = (rec) => String((rec && rec.type) || flat(rec && rec.fm && rec.fm.type)[0] || "").trim().toLowerCase();
+function entryKind(rec) {
+  if (categoryOf(rec) === "character") return "cast";
+  if (typeOf(rec) === "location" || categoryOf(rec) === "location") return "place";
+  return null;
+}
+function buildList(entries, kind, canSee) {
+  const seen = new Set(), out = [];
+  for (const e of entries || []) {
+    if (!e || entryKind(e) !== kind || seen.has(e.path || e.name)) continue;
+    if (typeof canSee === "function" && !canSee(e.fm)) continue;
+    seen.add(e.path || e.name);
+    out.push({ path: e.path, name: String(e.name), summary: String(e.summary || "").trim() });
+  }
+  return out.sort((a, b) => naturalCompare(a.name, b.name));
+}
+/** Characters named in the chapters, by name, without the ones this viewer may not see ("Dramatis personae"). */
+const buildCast = (entries, canSee) => buildList(entries, "cast", canSee);
+/** Locations named in the chapters, by name, without the ones this viewer may not see. */
+const buildGazetteer = (entries, canSee) => buildList(entries, "place", canSee);
+
+/** The Argumentum of an entry as one line of book text, without what the audience may not read. */
+function entrySummary(text, audienceCanSee) {
+  const canSee = typeof audienceCanSee === "function" ? audienceCanSee : () => true;
+  const body = azurStripSecrets(String(text === null || text === undefined ? "" : text).replace(/\r\n?/g, "\n"), canSee).text;
+  return flattenLinks(readSummary(body)).text.replace(/\s+/g, " ").trim();
+}
+
+// ===== the book model =====
+const isRestricted = (fm) => !!fm && azurAudienceList(fm.visible_to) !== null;
+const textBlock = (v) => flattenLinks(Array.isArray(v) ? v.join("\n") : v === null || v === undefined ? "" : String(v)).text.trim();
+
+/**
+ * Everything the outputs need, from plain data. input: { name, fm, links (parseChapters, each ref: { path, basename, fm, text }),
+ * resolveEntry(target, fromPath) -> { path, name, fm, text } | null, noteCanSee(fm), secretCanSee(fm) -> (list) => bool }.
+ * A chapter that does not resolve is "missing", one the viewer may not see is "hidden"; both are skipped. opts.hideSecrets
+ * holds back every secret callout whoever the viewer is.
+ */
+function assemble(input, opts) {
+  const o = cleanOptions(opts);
+  const fm = input.fm || {};
+  const noteCanSee = input.noteCanSee || (() => true);
+  const secretCanSee = input.secretCanSee || (() => () => true);
+  const rows = [], raw = [];
+  for (const link of input.links || []) {
+    const ref = link.ref;
+    if (!ref) { rows.push({ status: "missing", label: link.alias || link.target }); continue; }
+    if (!noteCanSee(ref.fm)) { rows.push({ status: "hidden", label: "" }); continue; }
+    const meta = chapterMeta(ref.fm, ref.text, ref.basename);
+    const prep = prepareChapter(ref.text, { audienceCanSee: o.hideSecrets ? () => false : secretCanSee(ref.fm) });
+    raw.push(Object.assign({ path: ref.path, restricted: isRestricted(ref.fm) }, meta, prep));
+    rows.push({ status: "ok", at: raw.length - 1 });
+  }
+  const chapters = numberChapters(raw).map((c, i) => Object.assign(c, { id: "chapter-" + (i + 1), index: i + 1 }));
+  for (const r of rows) if (r.status === "ok") { r.chapter = chapters[r.at]; r.empty = !r.chapter.scenes.length; }
+
+  // the entries named in the chapters
+  const found = new Map();
+  for (const c of chapters) {
+    for (const target of c.named) {
+      const rec = typeof input.resolveEntry === "function" ? input.resolveEntry(target, c.path) : null;
+      if (!rec || found.has(rec.path)) continue;
+      const entry = { path: rec.path, name: rec.name, fm: rec.fm || {}, category: flat(rec.fm && rec.fm.category)[0] || "", type: String((rec.fm && rec.fm.type) || "") };
+      found.set(rec.path, entry);
+      entry.summary = entryKind(entry) ? entrySummary(rec.text, o.hideSecrets ? () => false : secretCanSee(entry.fm)) : "";
+    }
+  }
+  const entries = Array.from(found.values());
+  const cast = buildCast(entries, noteCanSee), places = buildGazetteer(entries, noteCanSee);
+  const listed = new Set(cast.concat(places).map((e) => e.path));
+  const restricted = chapters.some((c) => c.restricted || c.secret) || entries.some((e) => listed.has(e.path) && isRestricted(e.fm));
+  const language = String(flat(fm.language)[0] || "").trim();
+  const words = chapters.reduce((s, c) => s + c.words, 0);
+  return {
+    name: String(input.name || ""), path: String(input.path || input.name || ""),
+    title: plainTitle(flat(fm.title)[0] || "") || String(input.name || "Manuscript"),
+    subtitle: plainTitle(flat(fm.subtitle)[0] || ""), author: plainTitle(flat(fm.author)[0] || ""),
+    dedication: textBlock(fm.dedication), epigraph: textBlock(fm.epigraph),
+    language: /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*$/.test(language) ? language : "en",
+    chapters, rows, cast, places, restricted,
+    totals: { words, chapters: chapters.length, skipped: rows.filter((r) => r.status === "missing" || r.status === "hidden").length },
+  };
+}
+
+/** The contents as a flat list: { type: "part" | "chapter" | "appendix", id, text, inPart }. */
+function buildToc(model, opts) {
+  const o = cleanOptions(opts);
+  const items = [];
+  for (const c of model.chapters) {
+    if (c.partStart) items.push({ type: "part", id: "part-" + c.partNo, text: c.part, inPart: false });
+    items.push({ type: "chapter", id: c.id, text: tocText(c), inPart: !!c.part });
+  }
+  if (o.cast && model.cast.length) items.push({ type: "appendix", id: "cast", text: CAST_TITLE, inPart: false });
+  if (o.gazetteer && model.places.length) items.push({ type: "appendix", id: "gazetteer", text: PLACES_TITLE, inPart: false });
+  return items;
+}
+/** The contents as a tree: parts hold their chapters. */
+function tocTree(items) {
+  const tree = [];
+  for (const it of items) {
+    const node = { id: it.id, text: it.text, type: it.type, children: [] };
+    const last = tree[tree.length - 1];
+    if (it.type === "chapter" && it.inPart && last && last.type === "part") last.children.push(node);
+    else tree.push(node);
+  }
+  return tree;
+}
+
+// ===== Markdown =====
+const headingText = (s) => String(s).replace(/[#|^:%\[\]]/g, " ").replace(/\s+/g, " ").trim();
+const shiftHeadings = (md) => outsideFences(md, (seg) => seg.replace(/^(#{1,6})([ \t])/gm, (all, h, sp) => "###".slice(0, Math.max(0, 3 - h.length)) + h + sp));
+const isoDay = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+/** One Markdown note: properties (compiled_from marks it as made here), title block, contents, chapters as # headings, appendices. */
+function toMarkdownBook(model, opts) {
+  const o = cleanOptions(opts);
+  const orn = ornamentOf(o.ornament);
+  const now = model.now instanceof Date ? model.now : new Date();
+  const L = ["---", "title: " + q(model.title)];
+  if (model.subtitle) L.push("subtitle: " + q(model.subtitle));
+  if (model.author) L.push("book_author: " + q(model.author));
+  L.push("compiled_from: " + q("[[" + model.name + "]]"), "compiled: " + isoDay(now), "words: " + model.totals.words);
+  // what only some people may read stays theirs: the note is private to whoever compiled it
+  if (opts && opts.restrictTo && model.restricted) L.push("author: " + q(opts.restrictTo), "visible_to: []");
+  L.push("---", "");
+  const centre = (html) => '<p align="center">' + html + "</p>";
+  if (o.titlePage) {
+    L.push(centre("<strong>" + esc(model.title) + "</strong>"), "");
+    if (model.subtitle) L.push(centre("<em>" + esc(model.subtitle) + "</em>"), "");
+    if (model.author) L.push(centre("by " + esc(model.author)), "");
+    if (model.dedication) L.push(centre("<em>" + esc(model.dedication).replace(/\n/g, "<br>") + "</em>"), "");
+    if (model.epigraph) L.push(model.epigraph.split("\n").map((l) => "> " + l).join("\n"), "");
+  }
+  const toc = buildToc(model, o);
+  if (o.contents && toc.length) {
+    L.push("## Contents", "");
+    const headOf = new Map(model.chapters.map((c) => [c.id, headingText(tocText(c))]));
+    for (const it of toc) {
+      if (it.type === "part") L.push("- **" + it.text + "**");
+      else L.push((it.inPart ? "    " : "") + "- [[#" + (headOf.get(it.id) || headingText(it.text)) + "]]");
+    }
+    L.push("");
+  }
+  for (const c of model.chapters) {
+    if (c.partStart) L.push(centre("<strong>" + esc(c.part) + "</strong>"), "");
+    L.push("# " + headingText(tocText(c)), "");
+    c.scenes.forEach((s, i) => {
+      if (i) L.push(centre(orn.text ? esc(orn.text) : "&nbsp;"), "");
+      L.push(shiftHeadings(s), "");
+    });
+  }
+  const appendix = (title, list) => {
+    L.push("# " + title, "");
+    for (const e of list) L.push("**" + e.name + "**" + (e.summary ? ". " + e.summary : ""), "");
+  };
+  if (o.cast && model.cast.length) appendix(CAST_TITLE, model.cast);
+  if (o.gazetteer && model.places.length) appendix(PLACES_TITLE, model.places);
+  return L.join("\n").replace(/\n+$/, "\n");
+}
+
+// ===== HTML =====
+const BASE_CSS = [
+  "body { margin: 0; background: #efe8d6; color: #1f1a14; font-family: Georgia, Garamond, 'Times New Roman', serif; font-size: 12pt; line-height: 1.5; }",
+  ".book { max-width: 34em; margin: 2rem auto; padding: 3rem 3.2rem; background: #fbf8ee; box-shadow: 0 1px 8px rgba(60, 40, 10, .25); }",
+  "h1, h2, h3, h4, h5 { font-weight: normal; line-height: 1.25; break-after: avoid; page-break-after: avoid; }",
+  "a { color: inherit; text-decoration: none; }",
+  "p { margin: 0; text-indent: 1.4em; text-align: justify; hyphens: auto; orphans: 3; widows: 3; }",
+  "p.first, p.after-break, h3 + p, h4 + p, h5 + p, blockquote + p, .letter + p, .scene-break + p { text-indent: 0; }",
+  "p.first::first-letter { float: left; font-size: 3.4em; line-height: .8; padding: .06em .1em 0 0; }",
+  "p.after-break::first-line { font-variant: small-caps; letter-spacing: .03em; }",
+  ".titlepage { text-align: center; padding: 16vh 0 10vh; page: front; }",
+  ".titlepage h1 { font-size: 2.5em; letter-spacing: .04em; margin: 0 0 .4em; }",
+  ".titlepage .subtitle { font-style: italic; font-size: 1.25em; text-indent: 0; text-align: center; margin: 0 0 2.6em; }",
+  ".titlepage .author { font-size: 1.1em; letter-spacing: .14em; text-transform: uppercase; text-indent: 0; text-align: center; }",
+  ".dedication, .epigraph { text-align: center; font-style: italic; padding: 18vh 1.5em 8vh; page: front; }",
+  ".epigraph { padding-top: 6vh; }",
+  ".dedication p, .epigraph p { text-indent: 0; text-align: center; margin: 0 0 .6em; }",
+  ".contents h2 { text-align: center; font-size: 1.5em; margin: 0 0 1.4em; }",
+  ".contents ol { list-style: none; margin: 0; padding: 0; }",
+  ".contents li { margin: .35em 0; }",
+  ".contents li.toc-part { margin-top: 1em; font-variant: small-caps; letter-spacing: .06em; }",
+  ".contents li.toc-part > ol { font-variant: normal; letter-spacing: 0; padding-left: 1.4em; }",
+  ".part { text-align: center; padding: 30vh 0; }",
+  ".part-title { font-size: 2em; letter-spacing: .06em; margin: 0; }",
+  ".chapter-head { text-align: center; margin: 3.2em 0 2.2em; }",
+  ".chapter-kicker { text-indent: 0; text-align: center; text-transform: uppercase; letter-spacing: .22em; font-size: .78em; margin: 0 0 .6em; }",
+  ".chapter-title { font-size: 1.7em; margin: 0; }",
+  "h3 { font-size: 1.1em; font-style: italic; text-align: center; margin: 1.6em 0 .7em; }",
+  "h4, h5 { font-size: 1em; font-style: italic; margin: 1.3em 0 .5em; }",
+  ".scene-break { text-align: center; margin: 1.1em 0; letter-spacing: .4em; text-indent: 0; break-inside: avoid; page-break-inside: avoid; }",
+  ".scene-break.blank { height: 1.4em; }",
+  "blockquote { margin: 1em 2em; font-style: italic; }",
+  "blockquote p { text-indent: 0; }",
+  ".letter { margin: 1.2em 1.4em; padding: .7em 1.1em .3em; border-left: 3px solid #8a6d3b; background: rgba(120, 90, 30, .07); break-inside: avoid; page-break-inside: avoid; }",
+  ".letter p { text-indent: 0; text-align: left; margin: 0 0 .6em; }",
+  ".letter-title { font-variant: small-caps; letter-spacing: .08em; }",
+  "ul, ol { margin: .8em 0 .8em 1.6em; padding: 0; }",
+  "pre { white-space: pre-wrap; font-size: .85em; margin: 1em 0; }",
+  "dl.entries { margin: 0; }",
+  "dl.entries dt { font-weight: bold; margin-top: .8em; break-after: avoid; page-break-after: avoid; }",
+  "dl.entries dd { margin: 0; text-align: justify; }",
+  ".appendix h2 { text-align: center; font-size: 1.6em; margin: 0 0 1.4em; }",
+].join("\n");
+
+const HTML_CSS = BASE_CSS + "\n" + [
+  "section.chapter, section.appendix, section.part { margin-top: 4.5rem; break-before: page; page-break-before: always; }",
+  "section.part { break-after: page; page-break-after: always; }",
+  "@page { size: 6in 9in; margin: .8in .7in .95in; @bottom-center { content: counter(page); font-size: 9pt; } }",
+  "@page front { @bottom-center { content: none; } }",
+  "@media print {",
+  "  body { background: #fff; font-size: 11pt; }",
+  "  .book { max-width: none; margin: 0; padding: 0; background: none; box-shadow: none; }",
+  "  section.chapter, section.appendix, section.part { margin-top: 0; }",
+  "  .titlepage, .dedication, .epigraph, .part { padding-top: 0; padding-bottom: 0; }",
+  "  .titlepage { padding-top: 2.4in; }",
+  "  .dedication { padding-top: 2.8in; }",
+  "  .part { padding-top: 3in; }",
+  "}",
+].join("\n");
+
+const EPUB_CSS = BASE_CSS.replace(/^body \{[^\n]*\n/, "body { margin: 0; font-family: Georgia, Garamond, 'Times New Roman', serif; line-height: 1.45; }\n")
+  .replace(/^\.book \{[^\n]*\n/m, "")
+  .replace(/^\.part \{[^\n]*\n/m, ".part { text-align: center; margin-top: 30%; }\n")
+  .replace(/^\.titlepage \{[^\n]*\n/m, ".titlepage { text-align: center; margin-top: 20%; }\n") + "\nsection.chapter, section.appendix { margin: 0; }\nimg.cover { max-width: 100%; max-height: 100%; }\n";
+
+function sceneBreakHtml(orn) {
+  return orn.text ? '<div class="scene-break">' + esc(orn.text) + "</div>" : '<div class="scene-break blank"></div>';
+}
+function chapterHtml(c, orn) {
+  const parts = ['<header class="chapter-head">' + (c.kicker ? '<p class="chapter-kicker">' + esc(c.kicker) + "</p>" : "") + '<h2 class="chapter-title">' + esc(c.heading) + "</h2></header>"];
+  c.scenes.forEach((s, i) => {
+    if (i) parts.push(sceneBreakHtml(orn));
+    parts.push(mdToHtml(s, { firstClass: i ? "after-break" : "first" }));
+  });
+  return parts.join("\n");
+}
+function entriesHtml(list) {
+  return '<dl class="entries">' + list.map((e) => "<dt>" + esc(e.name) + "</dt><dd>" + (e.summary ? inline(e.summary) : "") + "</dd>").join("\n") + "</dl>";
+}
+function frontHtml(model) {
+  const out = ['<section class="titlepage" id="title"><h1>' + esc(model.title) + "</h1>"];
+  if (model.subtitle) out.push('<p class="subtitle">' + esc(model.subtitle) + "</p>");
+  if (model.author) out.push('<p class="author">' + esc(model.author) + "</p>");
+  out.push("</section>");
+  if (model.dedication) out.push('<section class="dedication" id="dedication">' + mdToHtml(model.dedication) + "</section>");
+  if (model.epigraph) out.push('<section class="epigraph" id="epigraph">' + mdToHtml(model.epigraph) + "</section>");
+  return out.join("\n");
+}
+function tocHtml(tree, href) {
+  const li = (n) => '<li' + (n.type === "part" ? ' class="toc-part"' : "") + '><a href="' + esc(href(n)) + '">' + esc(n.text) + "</a>" + (n.children.length ? "<ol>" + n.children.map(li).join("") + "</ol>" : "") + "</li>";
+  return "<ol>" + tree.map(li).join("\n") + "</ol>";
+}
+
+/** One self-contained HTML file for the screen and for printing (6 x 9 in pages, numbered, chapters on new pages). */
+function toHtmlBook(model, opts) {
+  const o = cleanOptions(opts);
+  const orn = ornamentOf(o.ornament);
+  const toc = buildToc(model, o);
+  const body = [];
+  if (o.titlePage) body.push(frontHtml(model));
+  if (o.contents && toc.length) body.push('<nav class="contents" id="contents"><h2>Contents</h2>' + tocHtml(tocTree(toc), (n) => "#" + n.id) + "</nav>");
+  for (const c of model.chapters) {
+    if (c.partStart) body.push('<section class="part" id="part-' + c.partNo + '"><h2 class="part-title">' + esc(c.part) + "</h2></section>");
+    body.push('<section class="chapter kind-' + c.kind + '" id="' + c.id + '">\n' + chapterHtml(c, orn) + "\n</section>");
+  }
+  if (o.cast && model.cast.length) body.push('<section class="appendix" id="cast"><h2>' + CAST_TITLE + "</h2>" + entriesHtml(model.cast) + "</section>");
+  if (o.gazetteer && model.places.length) body.push('<section class="appendix" id="gazetteer"><h2>' + PLACES_TITLE + "</h2>" + entriesHtml(model.places) + "</section>");
+  return xmlSafe([
+    "<!DOCTYPE html>",
+    '<html lang="' + esc(model.language) + '">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    GENERATOR_META,
+    model.author ? '<meta name="author" content="' + esc(model.author) + '">' : "",
+    "<title>" + esc(model.title) + "</title>",
+    "<style>", HTML_CSS, "</style>",
+    "</head>",
+    "<body>",
+    "<!-- Compiled by Lorebook from " + esc(model.name).replace(/--/g, "- -") + ". To make a PDF: open this file in a browser and print it (margins: none, no headers or footers). -->",
+    '<main class="book">',
+    body.join("\n"),
+    "</main>",
+    "</body>",
+    "</html>",
+  ].filter((l) => l !== "").join("\n") + "\n");
+}
+
+// ===== ZIP (stored, no compression) and EPUB =====
+const utf8 = (s) => new TextEncoder().encode(String(s));
+let CRC_TABLE = null;
+function crc32(bytes) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A ZIP file as bytes. entries: [{ name, data (string or bytes) }], written in this order, all STORED with a CRC-32. */
+function zipStore(entries, when) {
+  const d = when instanceof Date ? when : new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const chunks = [], central = [];
+  let offset = 0, size = 0;
+  for (const e of entries) {
+    const name = utf8(e.name);
+    const data = typeof e.data === "string" ? utf8(e.data) : e.data;
+    const crc = crc32(data);
+    const lh = new Uint8Array(30 + name.length), lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 0, true);
+    lv.setUint16(10, time, true); lv.setUint16(12, date, true); lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, name.length, true); lv.setUint16(28, 0, true);
+    lh.set(name, 30);
+    const ch = new Uint8Array(46 + name.length), cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true);
+    cv.setUint16(12, time, true); cv.setUint16(14, date, true); cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true); cv.setUint16(28, name.length, true);
+    cv.setUint16(30, 0, true); cv.setUint16(32, 0, true); cv.setUint16(34, 0, true); cv.setUint16(36, 0, true); cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(name, 46);
+    chunks.push(lh, data);
+    central.push(ch);
+    offset += lh.length + data.length;
+    size += ch.length;
+  }
+  const end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, size, true); ev.setUint32(16, offset, true); ev.setUint16(20, 0, true);
+  const all = chunks.concat(central, [end]);
+  const out = new Uint8Array(all.reduce((s, c) => s + c.length, 0));
+  let at = 0;
+  for (const c of all) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** A stable UUID-shaped identifier from a text, so a rerun gives the book the same one. */
+function uuidFrom(text) {
+  const b = utf8(text);
+  const h = [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35];
+  for (let i = 0; i < b.length; i++) for (let k = 0; k < 4; k++) h[k] = Math.imul(h[k] ^ (b[i] + k * 31), 0x01000193 + k * 2) >>> 0;
+  for (let k = 0; k < 4; k++) { h[k] = Math.imul(h[k] ^ (h[k] >>> 15), 0x2c1b3c6d) >>> 0; h[k] = (h[k] ^ (h[(k + 1) % 4] >>> 7)) >>> 0; }
+  const hex = h.map((x) => x.toString(16).padStart(8, "0")).join("");
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-4" + hex.slice(13, 16) + "-" + "89ab"[parseInt(hex[16], 16) & 3] + hex.slice(17, 20) + "-" + hex.slice(20, 32);
+}
+
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
+function xhtml(title, lang, body, cls) {
+  return xmlSafe([
+    XML_HEAD,
+    "<!DOCTYPE html>",
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="' + esc(lang) + '" xml:lang="' + esc(lang) + '">',
+    '<head><meta charset="utf-8" /><title>' + esc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css" /></head>',
+    "<body" + (cls ? ' class="' + cls + '"' : "") + ">", body, "</body>", "</html>", "",
+  ].join("\n"));
+}
+const IMAGE_MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", svg: "image/svg+xml", webp: "image/webp" };
+
+/**
+ * A valid EPUB 3 as bytes: mimetype stored first, container.xml, content.opf (title, creator, language, uuid, modified date),
+ * nav.xhtml, style.css, a page for the cover, the title page, every chapter and the appendices. assets.cover: { ext, bytes }.
+ */
+function toEpub(model, opts, assets) {
+  const o = cleanOptions(opts);
+  const orn = ornamentOf(o.ornament);
+  const now = model.now instanceof Date ? model.now : new Date();
+  const lang = model.language;
+  const files = [];        // { name (under OEBPS), data, id, media, props }
+  const spine = [];        // { id, linear }
+  const add = (name, data, media, props) => { const id = "i" + (files.length + 1); files.push({ name, data, id, media, props }); return id; };
+  const cover = assets && assets.cover && IMAGE_MIME[String(assets.cover.ext).toLowerCase()] ? assets.cover : null;
+  if (cover) {
+    const ext = String(cover.ext).toLowerCase();
+    add("cover." + ext, cover.bytes, IMAGE_MIME[ext], "cover-image");
+    spine.push({ id: add("cover.xhtml", xhtml(model.title, lang, '<section class="cover"><img class="cover" src="cover.' + ext + '" alt="Cover" /></section>', "cover"), "application/xhtml+xml"), linear: true });
+  }
+  if (o.titlePage) spine.push({ id: add("title.xhtml", xhtml(model.title, lang, frontHtml(model)), "application/xhtml+xml"), linear: true });
+  const toc = buildToc(model, o);
+  const where = new Map();    // contents id -> file
+  const navAt = spine.length;
+  // the chapters, and which file each part and chapter lives in
+  const pages = [];
+  model.chapters.forEach((c, i) => {
+    const file = "ch" + String(i + 1).padStart(3, "0") + ".xhtml";
+    where.set(c.id, file);
+    let html = "";
+    if (c.partStart) { where.set("part-" + c.partNo, file); html += '<section class="part" id="part-' + c.partNo + '"><h2 class="part-title">' + esc(c.part) + "</h2></section>\n"; }
+    html += '<section class="chapter kind-' + c.kind + '" id="' + c.id + '">\n' + chapterHtml(c, orn) + "\n</section>";
+    pages.push({ file, title: tocText(c), html });
+  });
+  const appendices = [];
+  if (o.cast && model.cast.length) { where.set("cast", "cast.xhtml"); appendices.push({ file: "cast.xhtml", title: CAST_TITLE, html: '<section class="appendix" id="cast"><h2>' + CAST_TITLE + "</h2>" + entriesHtml(model.cast) + "</section>" }); }
+  if (o.gazetteer && model.places.length) { where.set("gazetteer", "gazetteer.xhtml"); appendices.push({ file: "gazetteer.xhtml", title: PLACES_TITLE, html: '<section class="appendix" id="gazetteer"><h2>' + PLACES_TITLE + "</h2>" + entriesHtml(model.places) + "</section>" }); }
+  const hrefOf = (n) => (where.get(n.id) || "title.xhtml") + (n.type === "part" || n.type === "appendix" ? "#" + n.id : "");
+  const tree = tocTree(toc);
+  const navList = tree.length ? tocHtml(tree, (n) => (n.type === "chapter" ? where.get(n.id) : hrefOf(n))) : '<ol><li><a href="title.xhtml">' + esc(model.title) + "</a></li></ol>";
+  const navDoc = xmlSafe([XML_HEAD, "<!DOCTYPE html>",
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="' + esc(lang) + '" xml:lang="' + esc(lang) + '">',
+    '<head><meta charset="utf-8" /><title>Contents</title><link rel="stylesheet" type="text/css" href="style.css" /></head>',
+    '<body><nav epub:type="toc" id="toc" class="contents"><h2>Contents</h2>' + navList + "</nav></body>", "</html>", ""].join("\n"));
+  const navId = add("nav.xhtml", navDoc, "application/xhtml+xml", "nav");
+  spine.splice(navAt, 0, { id: navId, linear: !!o.contents });
+  for (const p of pages.concat(appendices)) spine.push({ id: add(p.file, xhtml(p.title, lang, p.html), "application/xhtml+xml"), linear: true });
+  add("style.css", EPUB_CSS, "text/css");
+  const attr = (s) => esc(s);
+  const opf = xmlSafe([
+    XML_HEAD,
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="' + attr(lang) + '">',
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">',
+    '<dc:identifier id="bookid">urn:uuid:' + uuidFrom(model.path || model.name) + "</dc:identifier>",
+    "<dc:title>" + esc(model.title) + "</dc:title>",
+    model.author ? "<dc:creator>" + esc(model.author) + "</dc:creator>" : "",
+    "<dc:language>" + esc(lang) + "</dc:language>",
+    '<meta property="dcterms:modified">' + now.toISOString().replace(/\.\d+Z$/, "Z") + "</meta>",
+    '<meta name="generator" content="' + GENERATOR + '" />',
+    cover ? '<meta name="cover" content="' + files.find((f) => f.props === "cover-image").id + '" />' : "",
+    "</metadata>",
+    "<manifest>",
+    files.map((f) => '<item id="' + f.id + '" href="' + attr(f.name) + '" media-type="' + f.media + '"' + (f.props ? ' properties="' + f.props + '"' : "") + " />").join("\n"),
+    "</manifest>",
+    "<spine>",
+    spine.map((s) => '<itemref idref="' + s.id + '"' + (s.linear ? "" : ' linear="no"') + " />").join("\n"),
+    "</spine>",
+    "</package>",
+  ].filter((l) => l !== "").join("\n") + "\n");
+  const zip = [
+    { name: "mimetype", data: "application/epub+zip" },
+    { name: "META-INF/container.xml", data: [XML_HEAD, '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">', '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml" /></rootfiles>', "</container>", ""].join("\n") },
+    { name: "OEBPS/content.opf", data: opf },
+  ].concat(files.map((f) => ({ name: "OEBPS/" + f.name, data: f.data })));
+  return zipStore(zip, now);
+}
+
+// ===== never replace a file that was not made here =====
+/** Does this text say it was compiled here? ext: "md", "html" or "epub" (the bytes of an EPUB as latin1 text: it is stored, so the marker is readable). */
+function isCompiledText(ext, text) {
+  const t = String(text === null || text === undefined ? "" : text);
+  if (ext === "md") { const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(t); return !!m && /^compiled_from:[ \t]*["']?\[\[/m.test(m[1]); }
+  if (ext === "html") return t.includes(GENERATOR_META);
+  if (ext === "epub") return t.includes('<meta name="generator" content="' + GENERATOR + '"');
+  return false;
+}
+function bytesToText(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, Array.prototype.slice.call(bytes, i, i + 8192));
+  return s;
+}
+function safeFileName(s) {
+  return String(s === null || s === undefined ? "" : s).replace(/[\\/:*?"<>|#^\[\]]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "").slice(0, 120).trim() || "Manuscript";
+}
+const candidatePath = (folder, base, ext, n) => folder + "/" + (n <= 1 ? base : base + " " + n) + "." + ext;
+/**
+ * Where a compiled file goes: the plain name when free, the same name when it is a compiled file of ours (replaced),
+ * otherwise "Name 2", "Name 3"... statusOf(path) -> "none" | "ours" | "foreign". Returns { path, replace }.
+ */
+function outputPath(folder, base, ext, statusOf) {
+  for (let n = 1; n < 1000; n++) {
+    const path = candidatePath(folder, base, ext, n);
+    const st = statusOf(path);
+    if (st === "none") return { path, replace: false };
+    if (st === "ours") return { path, replace: true };
+  }
+  throw new Error("Too many files named " + base);
+}
+
+// ===== the new manuscript note =====
+function manuscriptNoteText(info) {
+  const L = ["---", "type: Manuscript", "title: " + q(info.title || "")];
+  L.push("author: " + q(info.author || ""), 'subtitle: ""', 'cover_image: ""', 'dedication: ""', 'epigraph: ""');
+  if (info.chapters && info.chapters.length) { L.push("chapters:"); for (const c of info.chapters) L.push("  - " + q("[[" + c + "]]")); }
+  else L.push("chapters: []");
+  L.push("---", "", "# " + (info.title || "Manuscript"), "",
+    "The chapters are the notes listed under `chapters`, in that order. Run \"Compile manuscript\" from the Lorebook menu to make a book of them.", "");
+  return L.join("\n");
+}
+
+// ===== commands and windows =====
+function azurManuscriptSetup(plugin) {
+  const obsidian = require("obsidian");
+  const { TFile, Notice, Modal, FuzzySuggestModal } = obsidian;
+  const app = plugin.app;
+  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
+  const isManuscript = (fm) => !!fm && String(flat(fm.type)[0] || "").trim().toLowerCase() === "manuscript";
+  const canSeeSecretFor = (fm) => (aud) => azurCanSee({ author: fm && fm.author, visibleTo: aud }, AZUR_PRIVACY.viewer, AZUR_PRIVACY.groups);
+  const mdOf = (path, from) => { const d = app.metadataCache.getFirstLinkpathDest(path, from || ""); return d && d.extension === "md" ? d : null; };
+
+  /** Read what the book is made of: the chapter notes the viewer may see, and the entries they name. */
+  async function gather(file) {
+    const fm = fmOf(file) || {};
+    const links = parseChapters(fm, (t) => mdOf(t, file.path));
+    const entries = new Map();
+    for (const l of links) {
+      if (!l.ref) continue;
+      const f = l.ref, cfm = fmOf(f) || {};
+      l.ref = { path: f.path, basename: f.basename, fm: cfm, text: azurFmVisible(cfm) ? await app.vault.cachedRead(f) : "" };
+      for (const t of flattenLinks(l.ref.text).targets) {
+        const e = mdOf(t, f.path);
+        if (!e || entries.has(e.path)) continue;
+        const efm = fmOf(e);
+        if (!azurIsEntryFm(efm) || !azurFmVisible(efm) || !entryKind({ fm: efm })) continue;
+        entries.set(e.path, { path: e.path, name: e.basename, fm: efm, text: await app.vault.cachedRead(e) });
+      }
+    }
+    return {
+      file, name: file.basename, path: file.path, fm, links,
+      resolveEntry: (target, from) => { const e = mdOf(target, from); return e ? entries.get(e.path) || null : null; },
+      noteCanSee: (f) => azurFmVisible(f), secretCanSee: canSeeSecretFor,
+    };
+  }
+
+  async function readCover(fm, file) {
+    const name = coverName(fm.cover_image);
+    if (!name) return null;
+    const dest = app.metadataCache.getFirstLinkpathDest(name, file.path);
+    const ext = dest ? String(dest.extension).toLowerCase() : "";
+    if (!dest || !IMAGE_MIME[ext]) return null;
+    try { return { ext, bytes: new Uint8Array(await app.vault.readBinary(dest)) }; } catch (e) { console.error("Lorebook manuscript: could not read the cover", e); return null; }
+  }
+
+  async function ensureFolder(path) {
+    let cur = "";
+    for (const part of path.split("/").filter(Boolean)) {
+      cur = cur ? cur + "/" + part : part;
+      if (app.vault.getAbstractFileByPath(cur)) continue;
+      try { await app.vault.createFolder(cur); } catch (e) { /* already there */ }
+    }
+  }
+
+  /** Write one compiled file: replace an earlier compiled one, never anything else. */
+  async function put(folder, base, ext, data) {
+    const known = {};
+    for (let n = 1; n < 1000; n++) {
+      const path = candidatePath(folder, base, ext, n);
+      const ex = app.vault.getAbstractFileByPath(path);
+      if (!ex) known[path] = "none";
+      else if (!(ex instanceof TFile)) known[path] = "foreign";
+      else {
+        let text = "";
+        try { text = ext === "epub" ? bytesToText(new Uint8Array(await app.vault.readBinary(ex))) : await app.vault.read(ex); } catch (e) { text = ""; }
+        known[path] = isCompiledText(ext, text) ? "ours" : "foreign";
+      }
+      if (known[path] !== "foreign") break;
+    }
+    const target = outputPath(folder, base, ext, (p) => known[p] || "foreign");
+    if (target.replace) {
+      const ex = app.vault.getAbstractFileByPath(target.path);
+      if (ext === "epub") await app.vault.modifyBinary(ex, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+      else await app.vault.modify(ex, data);
+      return ex;
+    }
+    if (ext === "epub") return app.vault.createBinary(target.path, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    return app.vault.create(target.path, data);
+  }
+
+  async function compile(loaded, raw) {
+    const opts = cleanOptions(raw);
+    const model = assemble(loaded, opts);
+    if (!model.chapters.length) throw new Error("There are no chapters to compile.");
+    model.now = new Date();
+    const folder = azurOutputFolder(plugin.settings, "manuscriptFolder", "Manuscripts");
+    await ensureFolder(folder);
+    const base = safeFileName(model.title);
+    const made = [];
+    let coverMissing = false;
+    if (opts.md) made.push(await put(folder, base, "md", toMarkdownBook(model, Object.assign({ restrictTo: AZUR_PRIVACY.viewer }, opts))));
+    if (opts.html) made.push(await put(folder, base, "html", toHtmlBook(model, opts)));
+    if (opts.epub) {
+      const cover = await readCover(loaded.fm, loaded.file);
+      coverMissing = !cover && !!coverName(loaded.fm.cover_image);
+      made.push(await put(folder, base, "epub", toEpub(model, opts, { cover })));
+    }
+    new Notice("Compiled " + model.totals.chapters + " chapters, " + model.totals.words + " words: " + made.map((f) => f.path).join(", ") + (coverMissing ? ". The cover picture was not found." : "."));
+    return { made, model };
+  }
+
+  class CompileModal extends Modal {
+    constructor(a, file) { super(a); this.file = file; }
+    async onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.addClass("azur-ms-modal");
+      el.createEl("h2", { text: "Compile manuscript" });
+      el.createDiv({ cls: "azur-privacy-note", text: "Reading " + this.file.basename + "…" });
+      try { this.loaded = await gather(this.file); } catch (e) {
+        console.error("Lorebook manuscript: could not read the chapters", e);
+        el.empty(); el.createEl("h2", { text: "Compile manuscript" });
+        el.createDiv({ cls: "azur-privacy-note", text: "Could not read the chapters: " + (e && e.message ? e.message : e) });
+        return;
+      }
+      this.opts = cleanOptions(plugin.settings.manuscriptLast);
+      this.draw();
+    }
+    draw() {
+      const el = this.contentEl;
+      el.empty();
+      el.createEl("h2", { text: "Compile manuscript" });
+      el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
+      this.listEl = el.createDiv({ cls: "azur-ms-chapters" });
+      this.totalEl = el.createDiv({ cls: "azur-privacy-note azur-ms-total" });
+      const group = (title) => { const box = el.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
+      const check = (box, key, label, redraw) => {
+        const row = box.createEl("label", { cls: "azur-ms-check" });
+        const input = row.createEl("input", { type: "checkbox" });
+        input.checked = !!this.opts[key];
+        row.createSpan({ text: label });
+        input.addEventListener("change", () => { this.opts[key] = input.checked; if (redraw) this.paint(); this.sync(); });
+        return input;
+      };
+      const formats = group("Formats");
+      check(formats, "md", "Markdown note");
+      check(formats, "html", "HTML (print-ready)");
+      check(formats, "epub", "EPUB");
+      const parts = group("In the book");
+      check(parts, "titlePage", "Title page (with dedication and epigraph)");
+      check(parts, "contents", "Contents page");
+      check(parts, "cast", "Cast list (\"Dramatis personae\")");
+      check(parts, "gazetteer", "Gazetteer");
+      check(parts, "hideSecrets", "Leave out every secret callout", true);
+      const row = el.createDiv({ cls: "azur-privacy-row" });
+      row.createSpan({ text: "Scene break" });
+      const sel = row.createEl("select", { cls: "dropdown" });
+      for (const orn of ORNAMENTS) sel.createEl("option", { value: orn.id, text: orn.label });
+      sel.value = this.opts.ornament;
+      sel.addEventListener("change", () => { this.opts.ornament = sel.value; });
+      this.statusEl = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      this.go = bar.createEl("button", { cls: "mod-cta", text: "Compile", attr: { type: "button" } });
+      const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      cancel.addEventListener("click", () => this.close());
+      this.go.addEventListener("click", () => this.run());
+      this.paint();
+      this.sync();
+    }
+    paint() {
+      this.model = assemble(this.loaded, this.opts);
+      this.listEl.empty();
+      let k = 0;
+      for (const r of this.model.rows) {
+        const row = this.listEl.createDiv({ cls: "azur-ms-row" + (r.status === "ok" && !r.empty ? "" : " is-skipped") });
+        if (r.status === "ok") {
+          const c = r.chapter;
+          row.createSpan({ cls: "azur-ms-num", text: c.number ? String(c.number) : "" });
+          row.createSpan({ cls: "azur-ms-title", text: c.title });
+          row.createSpan({ cls: "azur-ms-kind", text: (c.partStart ? c.part + " · " : "") + KIND_LABEL[c.kind] });
+          row.createSpan({ cls: "azur-ms-words", text: r.empty ? "empty" : c.words + " words" });
+        } else {
+          row.createSpan({ cls: "azur-ms-num", text: "!" });
+          row.createSpan({ cls: "azur-ms-title", text: r.status === "missing" ? r.label : "A chapter you may not see" });
+          row.createSpan({ cls: "azur-ms-kind", text: r.status === "missing" ? "Not found, skipped" : "Hidden by privacy, skipped" });
+          row.createSpan({ cls: "azur-ms-words", text: "" });
+        }
+        k++;
+      }
+      if (!k) this.listEl.createDiv({ cls: "azur-audience-empty", text: "This manuscript lists no chapters yet. Add [[links]] under chapters in its properties." });
+      const t = this.model.totals;
+      this.totalEl.setText(t.chapters + " chapters, " + t.words + " words" + (t.skipped ? ", " + t.skipped + " skipped" : "") + (AZUR_PRIVACY.viewer ? "" : ". Privacy is off: no name is set on this device, so nothing is hidden by it."));
+    }
+    sync() {
+      const any = this.opts.md || this.opts.html || this.opts.epub;
+      this.go.disabled = !any || !this.model.chapters.length;
+      this.statusEl.setText(!any ? "Choose at least one format." : "");
+    }
+    async run() {
+      this.go.disabled = true;
+      this.statusEl.setText("Compiling…");
+      try {
+        plugin.settings.manuscriptLast = cleanOptions(this.opts);
+        await plugin.saveSettings();
+        const r = await compile(this.loaded, this.opts);
+        this.close();
+        const md = r.made.find((f) => /\.md$/i.test(f.path));
+        if (md) { try { await app.workspace.getLeaf("tab").openFile(md); } catch (e) { /* the files are written either way */ } }
+      } catch (e) {
+        console.error("Lorebook manuscript compile failed", e);
+        this.go.disabled = false;
+        this.statusEl.setText("Could not compile: " + (e && e.message ? e.message : e));
+      }
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  class ManuscriptPicker extends FuzzySuggestModal {
+    constructor(a, files) { super(a); this.files = files; this.setPlaceholder("Choose a manuscript"); }
+    getItems() { return this.files; }
+    getItemText(f) { return f.basename; }
+    onChooseItem(f) { new CompileModal(app, f).open(); }
+  }
+
+  function compileCommand() {
+    const f = app.workspace.getActiveFile();
+    if (f instanceof TFile && f.extension === "md" && isManuscript(fmOf(f)) && azurFmVisible(fmOf(f))) { new CompileModal(app, f).open(); return; }
+    const all = app.vault.getMarkdownFiles().filter((x) => { const fm = fmOf(x); return isManuscript(fm) && azurFmVisible(fm); });
+    if (!all.length) { new Notice("There is no manuscript yet. Make one with New manuscript."); return; }
+    new ManuscriptPicker(app, all.sort((a, b) => naturalCompare(a.basename, b.basename))).open();
+  }
+
+  // ---- a new manuscript ----
+  const linkFor = (f) => (app.metadataCache.getFirstLinkpathDest(f.basename, "") === f ? f.basename : f.path.replace(/\.md$/i, ""));
+  async function createManuscript(info) {
+    const { TFolder } = obsidian;
+    let chapters = [], dir = "";
+    const want = String(info.folder || "").trim().replace(/^\/+|\/+$/g, "");
+    if (want) {
+      const folder = app.vault.getAbstractFileByPath(want);
+      if (!(folder instanceof TFolder)) throw new Error("There is no folder " + want + ".");
+      chapters = (folder.children || []).filter((x) => x instanceof TFile && x.extension === "md" && !isManuscript(fmOf(x))).sort((a, b) => naturalCompare(a.basename, b.basename)).map(linkFor);
+      dir = folder.parent && folder.parent.path && folder.parent.path !== "/" ? folder.parent.path : "";
+    }
+    const base = safeFileName(info.title);
+    let path;
+    for (let n = 1; ; n++) { path = (dir ? dir + "/" : "") + (n === 1 ? base : base + " " + n) + ".md"; if (!app.vault.getAbstractFileByPath(path)) break; }
+    const file = await app.vault.create(path, manuscriptNoteText({ title: info.title, author: info.author, chapters }));
+    try { await app.workspace.getLeaf("tab").openFile(file); } catch (e) { /* made either way */ }
+    new Notice("Made " + file.path + (chapters.length ? " with " + chapters.length + " chapters." : "."));
+    return file;
+  }
+
+  class NewManuscriptModal extends Modal {
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.createEl("h2", { text: "New manuscript" });
+      el.createDiv({ cls: "azur-privacy-note", text: "A note that lists your chapter notes in order. Compile it into one book from the Lorebook menu." });
+      const field = (label, attrs) => { const r = el.createDiv({ cls: "azur-privacy-row" }); r.createSpan({ text: label }); return r.createEl("input", { type: "text", attr: attrs || {} }); };
+      const title = field("Title", { placeholder: "The name of the book" });
+      const author = field("Author");
+      author.value = AZUR_PRIVACY.viewer || "";
+      const folder = field("Chapters from", { placeholder: "Optional: a folder whose notes become the chapters", list: "azur-ms-folders" });
+      const list = el.createEl("datalist", { attr: { id: "azur-ms-folders" } });
+      try {
+        for (const f of app.vault.getAllLoadedFiles()) if (f instanceof obsidian.TFolder && f.path && f.path !== "/") list.createEl("option", { value: f.path });
+      } catch (e) { /* no suggestions */ }
+      const status = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const go = bar.createEl("button", { cls: "mod-cta", text: "Create", attr: { type: "button" } });
+      const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      cancel.addEventListener("click", () => this.close());
+      go.addEventListener("click", async () => {
+        if (!title.value.trim()) { status.setText("Give the book a title."); return; }
+        go.disabled = true;
+        try { await createManuscript({ title: title.value.trim(), author: author.value.trim(), folder: folder.value }); this.close(); } catch (e) {
+          console.error("Lorebook manuscript: could not create", e);
+          go.disabled = false;
+          status.setText("Could not make it: " + (e && e.message ? e.message : e));
+        }
+      });
+      title.focus();
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  plugin.addCommand({ id: "new-manuscript", name: "New manuscript", callback: () => new NewManuscriptModal(app).open() });
+  plugin.addCommand({ id: "compile-manuscript", name: "Compile manuscript", callback: () => compileCommand() });
+  plugin.azurManuscript = { gather, compile, create: createManuscript };
+  plugin.register(() => { delete plugin.azurManuscript; });
+}
+azurManuscriptSetup.helpers = {
+  KINDS, ORNAMENTS, DEFAULT_OPTIONS, GENERATOR,
+  cleanOptions, parseChapters, chapterMeta, numberChapters, tocText, cleanBody, splitScenes, flattenLinks, prepareChapter, countWords,
+  inline, mdToHtml, entryKind, buildCast, buildGazetteer, entrySummary, assemble, buildToc, tocTree,
+  toMarkdownBook, toHtmlBook, toEpub, zipStore, crc32, uuidFrom, naturalCompare,
+  isCompiledText, bytesToText, safeFileName, candidatePath, outputPath, manuscriptNoteText,
+};
+return azurManuscriptSetup;
+})();
 
 // ---------- Portrait focus: where the face is in a picture ----------
 // A square crop of a portrait (family tree cards, relations medallions, covers)
@@ -14427,6 +17667,7 @@ module.exports = class LorebookPlugin extends Plugin {
     list("excludedFolders", () => true);
     list("months", (l) => l.length === 12);
     list("dateKeys", () => true);
+    this.settings.calendar = azurCalendar.clean(this.settings.calendar);
     this.settings.monthsEnabled = this.settings.monthsEnabled !== false;
     this.settings.extraRelations = lbCleanRelations(this.settings.extraRelations) || {};
     if (typeof this.settings.worldName !== "string") this.settings.worldName = "";
@@ -14486,6 +17727,9 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.timeline !== false) try { azurTimeline(this); } catch (e) { console.error("Lorebook: azurTimeline failed to start", e); }
     if (this.settings.factionChart !== false) try { azurFactions(this); } catch (e) { console.error("Lorebook: azurFactions failed to start", e); }
     if (this.settings.locationTree !== false) try { azurLocations(this); } catch (e) { console.error("Lorebook: azurLocations failed to start", e); }
+    if (this.settings.worldStats !== false) try { azurWorldStats(this); } catch (e) { console.error("Lorebook: azurWorldStats failed to start", e); }
+    if (this.settings.dictionary !== false) try { azurDictionary(this); } catch (e) { console.error("Lorebook: azurDictionary failed to start", e); }
+    if (this.settings.manuscripts !== false) try { azurManuscript(this); } catch (e) { console.error("Lorebook: azurManuscript failed to start", e); }
     if (this.settings.storyThreads !== false) azurStoryThreads(this);
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
@@ -14497,6 +17741,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
     try { azurWanted(this); } catch (e) { console.error("Lorebook: azurWanted failed to start", e); }
+    try { azurDateCalculator(this); } catch (e) { console.error("Lorebook: azurDateCalculator failed to start", e); }
 
     this.addCommand({
       id: "refresh-record",
@@ -14594,6 +17839,7 @@ module.exports = class LorebookPlugin extends Plugin {
 };
 
 // Pure text helpers, exposed for test/smoke.js.
+module.exports.calendarHelpers = Object.assign({}, azurCalendar, { auditDays: azurAuditCalendarDays, calculator: azurDateCalculator.helpers });
 module.exports.editorHelpers = { applySongs, applySummary, readSongs, readSummary, applyFrontmatter, azurTieTidyText, readFrontmatter };
 
 // Pure view helpers (relations wheel, mentions, timeline, faction chart), exposed for test/smoke.js.
@@ -14606,12 +17852,17 @@ module.exports.viewHelpers = {
 
 // Pure view helpers for the family and location trees, exposed for test/smoke.js.
 module.exports.familyHelpers = azurFamily.helpers;
+module.exports.timelineHelpers = azurTimeline.helpers;
+module.exports.statsHelpers = azurWorldStats.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
 module.exports.worldGraphHelpers = azurWorldGraph.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
+module.exports.manuscriptHelpers = azurManuscript.helpers;
+module.exports.manuscriptSetup = azurManuscript;
+module.exports.dictionaryHelpers = Object.assign({}, azurDictionary.helpers, { defaultSchema: AZUR_DEFAULT_SCHEMA, entrySchema: azurEntrySchema });
 
 module.exports.worldHelpers = {
   graph: azurLoreGraph, graphFor: azurLoreGraphFor, continuityIssues: azurContinuityIssues,

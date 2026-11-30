@@ -266,6 +266,86 @@ function makeApp(files) {
     assert.strictEqual(typeof Lorebook.locationHelpers.buildLocationTree, "function");
   });
 
+  // world statistics
+  const worldStatsFixture = () => {
+    const entries = [
+      { path: "E/A.md", name: "A", type: "Encyclopedia", category: "Character",
+        fm: { complete: true, cover_image: "x.png", start: "0100-01-01", updated: "2024-01-02", friends: ["[[B]]"], parents: ["[[Ghost]]"] },
+        body: "> [!summary]\n> A is a hero.\n\nOne two three.\n> [!azur-auto]- Record\n> - hidden words here\n" },
+      { path: "E/B.md", name: "B", type: "Encyclopedia", category: "Character",
+        fm: { complete: "true", friends: ["[[E/A|alias]]"] }, body: "No summary here at all" },
+      { path: "L/C.md", name: "C", type: "Location", category: "City",
+        fm: { start: "0050-03-04", updated: "2024-03-01", members: "[[A]]" }, body: "" },
+      { path: "E/D.md", name: "D", type: "Encyclopedia", category: "Character",
+        fm: { complete: false, start: "0200-01-01", friends: ["[[Sub/Plain Note]]", "[[Nowhere]]"] }, body: "" },
+    ];
+    const known = new Set(["e/a", "a", "e/b", "b", "l/c", "c", "e/d", "d", "notes/plain note", "plain note"]);
+    return { entries, known, keys: ["friends", "parents", "members", "enemies"] };
+  };
+  check("world statistics: helpers are exposed", () => {
+    assert.strictEqual(typeof Lorebook.statsHelpers, "object");
+    assert.strictEqual(typeof Lorebook.statsHelpers.computeWorldStats, "function");
+  });
+  check("world statistics: totals by type and category, and ties", () => {
+    const f = worldStatsFixture(), s = Lorebook.statsHelpers.computeWorldStats(f.entries, f.keys, f.known);
+    assert.strictEqual(s.total, 4);
+    assert.deepStrictEqual(s.byType, [{ key: "Encyclopedia", count: 3 }, { key: "Location", count: 1 }]);
+    assert.deepStrictEqual(s.byCategory, [{ key: "Character", count: 3 }, { key: "City", count: 1 }]);
+    // A and B name each other (one tie), C names A (a second tie); links to missing or non-entry notes are no tie
+    assert.strictEqual(s.ties, 2);
+  });
+  check("world statistics: completion overall and per category", () => {
+    const f = worldStatsFixture(), s = Lorebook.statsHelpers.computeWorldStats(f.entries, f.keys, f.known);
+    assert.deepStrictEqual([s.complete.done, s.complete.total, s.complete.pct], [2, 4, 50]);
+    assert.deepStrictEqual(s.complete.byCategory, [{ key: "Character", total: 3, done: 2, pct: 67 }, { key: "City", total: 1, done: 0, pct: 0 }]);
+    assert.deepStrictEqual(s.unfinished.map((x) => x.name), ["C", "D"]);
+  });
+  check("world statistics: orphans, summaries and covers", () => {
+    const f = worldStatsFixture(), s = Lorebook.statsHelpers.computeWorldStats(f.entries, f.keys, f.known);
+    assert.deepStrictEqual(s.gaps.orphans.map((x) => x.name), ["D"]);
+    assert.deepStrictEqual(s.gaps.noSummary.map((x) => x.name), ["B", "C", "D"]);
+    assert.deepStrictEqual(s.gaps.noCover.map((x) => x.name), ["B", "C", "D"]);
+  });
+  check("world statistics: links to notes that do not exist", () => {
+    const f = worldStatsFixture(), H = Lorebook.statsHelpers;
+    // Ghost (from A) and Nowhere (from D) are missing; Sub/Plain Note exists though it is not an entry
+    assert.deepStrictEqual(H.computeWorldStats(f.entries, f.keys, f.known).gaps.dangling, { links: 2, entries: 2 });
+    // without a list of known notes only entries exist
+    assert.deepStrictEqual(H.computeWorldStats(f.entries, f.keys).gaps.dangling, { links: 3, entries: 2 });
+    // a property that is not a relation key is not read
+    assert.deepStrictEqual(H.computeWorldStats(f.entries, ["members"], f.known).gaps.dangling, { links: 0, entries: 0 });
+  });
+  check("world statistics: in-world span and the entries touched last", () => {
+    const f = worldStatsFixture(), s = Lorebook.statsHelpers.computeWorldStats(f.entries, f.keys, f.known);
+    assert.deepStrictEqual([s.span.min, s.span.max, s.span.count], [50, 200, 3]);
+    assert.deepStrictEqual([s.span.first.name, s.span.last.name], ["C", "D"]);
+    assert.deepStrictEqual(s.recent.map((x) => [x.name, x.updated]), [["C", "2024-03-01"], ["A", "2024-01-02"]]);
+    assert.strictEqual(Lorebook.statsHelpers.computeWorldStats([{ path: "x.md", name: "x", type: "T", fm: {}, body: "" }], []).span, null);
+  });
+  check("world statistics: busiest entries count ties in and out", () => {
+    const f = worldStatsFixture(), s = Lorebook.statsHelpers.computeWorldStats(f.entries, f.keys, f.known);
+    assert.deepStrictEqual(s.busiest.map((x) => [x.name, x.ties]), [["A", 2], ["B", 1], ["C", 1]]);
+    assert.deepStrictEqual([s.busiest[0].out, s.busiest[0].in], [1, 2]);
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push({ path: "n" + i + ".md", name: "n" + i, type: "T", fm: i ? { friends: ["[[n0]]"] } : {}, body: "" });
+    const m = Lorebook.statsHelpers.computeWorldStats(many, ["friends"]);
+    assert.strictEqual(m.busiest.length, 8);
+    assert.deepStrictEqual([m.busiest[0].name, m.busiest[0].ties], ["n0", 11]);
+  });
+  check("world statistics: word counting", () => {
+    const f = worldStatsFixture(), H = Lorebook.statsHelpers;
+    // the Record callout is left out; the syntax of other callouts is counted as the words it holds
+    assert.strictEqual(H.computeWorldStats(f.entries, f.keys, f.known).words, 13);
+    assert.strictEqual(H.countWords("# Title\n\n---\n\nHello ![[pic.png]] world %%secret note%% <!-- c --> end"), 4);
+    assert.strictEqual(H.countWords("one\r\n> [!azur-auto]- Record\r\n> - skipped words\r\n\r\ntwo"), 2);
+    assert.strictEqual(H.countWords(""), 0);
+    assert.strictEqual(H.stripFrontmatter("---\ntype: X\n---\nBody text"), "Body text");
+  });
+  check("world statistics: an empty world", () => {
+    const s = Lorebook.statsHelpers.computeWorldStats([], ["friends"], new Set());
+    assert.deepStrictEqual([s.total, s.words, s.ties, s.complete.pct, s.span, s.busiest.length], [0, 0, 0, 0, null, 0]);
+  });
+
   const W = Lorebook.worldHelpers;
   const demoDir = path.join(__dirname, "..", "examples", "Lorebook showcase");
   const demoFolder = "00 - Theme demo/Lorebook showcase";
@@ -527,6 +607,112 @@ function makeApp(files) {
     assert.ok(F.computeTree(entries, "Gran.md", "ancestors", false).empty === false, "a couple is still drawn");
     assert.ok(F.computeTree(entries, "Kid.md", "descendants", false).empty, "no descendants means nothing to draw");
   });
+  // Tree kinds: the family engine drawing other hierarchies from other properties.
+  check("tree kinds: chain of command puts the lister above the listed, from either side", () => {
+    const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "command");
+    const q = (n, fm, cat) => ({ path: n + ".md", name: n, category: cat || "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [q("Boss", { subordinates: ["[[Mid]]", "[[Other]]"] }), q("Mid", { subordinates: ["[[Grunt]]"] }), q("Other", {}), q("Grunt", {})];
+    const g = F.buildKindGraph(entries, kind);
+    assert.deepStrictEqual(Array.from(g.nodes.get("Boss.md").children).sort(), ["Mid.md", "Other.md"]);
+    assert.ok(g.nodes.get("Grunt.md").parents.has("Mid.md"));
+    // focus on the bottom: the superiors are found although Grunt lists nothing
+    const t = F.computeTree(entries, "Grunt.md", "whole", false, kind);
+    assert.ok(!t.empty && t.layout.nodes.size === 4);
+    const y = (p) => t.layout.nodes.get(p).y;
+    assert.ok(y("Boss.md") < y("Mid.md") && y("Mid.md") < y("Grunt.md") && y("Other.md") === y("Mid.md"));
+    assert.strictEqual(F.computeTree(entries, "Grunt.md", "ancestors", false, kind).layout.nodes.size, 3);
+    assert.ok(F.computeTree(entries, "Boss.md", "descendants", false, kind).layout.nodes.has("Grunt.md"));
+  });
+  check("tree kinds: membership points the member up, a faction's own members down", () => {
+    const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "membership");
+    const q = (n, cat, fm) => ({ path: n + ".md", name: n, category: cat, fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("Ana", "Character", { members: ["[[Order]]"] }), q("Bo", "Character", {}),
+      q("Order", "Faction", { members: ["[[Bo]]"], parent_factions: ["[[Empire]]"] }), q("Empire", "Faction", {}),
+    ];
+    const g = F.buildKindGraph(entries, kind);
+    assert.ok(g.nodes.get("Ana.md").parents.has("Order.md"), "a character lists the group it belongs to");
+    assert.ok(g.nodes.get("Bo.md").parents.has("Order.md"), "a faction lists its members");
+    assert.ok(g.nodes.get("Order.md").parents.has("Empire.md"), "parent_factions is above");
+    const t = F.computeTree(entries, "Ana.md", "ancestors", false, kind);
+    assert.deepStrictEqual(Array.from(t.layout.nodes.keys()).sort(), ["Ana.md", "Empire.md", "Order.md"]);
+  });
+  check("tree kinds: mentors point up", () => {
+    const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "mentorship");
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const g = F.buildKindGraph([q("Sage", {}), q("Pupil", { mentors: ["[[Sage]]"] })], kind);
+    assert.ok(g.nodes.get("Pupil.md").parents.has("Sage.md") && g.nodes.get("Sage.md").children.has("Pupil.md"));
+    assert.strictEqual(kind.downWord, "teaches");
+    assert.strictEqual(kind.upWord, "taught by");
+  });
+  check("tree kinds: no unions, kin, birth or parent-count notes outside the family", () => {
+    const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "command");
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("Boss", { spouses: ["[[Wife]]"], family: ["[[Cousin]]"], subordinates: ["[[Kid]]"], start: "0900" }), q("Wife", { subordinates: ["[[Kid]]"] }),
+      q("Third", { subordinates: ["[[Kid]]"] }), q("Cousin", {}), q("Kid", { start: "0800" }),
+    ];
+    const g = F.buildKindGraph(entries, kind);
+    assert.strictEqual(g.unions.size, 0);
+    assert.ok(Array.from(g.nodes.values()).every((n) => n.spouses.size === 0 && n.kin.size === 0));
+    const t = F.computeTree(entries, "Kid.md", "whole", true, kind);
+    assert.strictEqual(t.problems.length, 0, "three superiors and an older kid are not problems");
+    assert.ok(!t.layout.edges.some((e) => e.kind === "couple" || e.kind === "kin"));
+    assert.ok(t.layout.nodes.has("Wife.md") && !t.layout.nodes.has("Cousin.md"));
+  });
+  check("tree kinds: a cycle is reported and the layout still ends", () => {
+    const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "command");
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [q("A", { subordinates: ["[[B]]", "[[A]]"] }), q("B", { subordinates: ["[[C]]"] }), q("C", { subordinates: ["[[A]]"] })];
+    const g = F.buildKindGraph(entries, kind);
+    assert.strictEqual(F.findCycles(g).length, 1);
+    const t = F.computeTree(entries, "A.md", "whole", false, kind);
+    assert.ok(t.layout.nodes.size === 3);
+    assert.ok(t.problems.some((m) => /is above themselves/.test(m)), t.problems.join("|"));
+  });
+  check("tree kinds: settings.treeKinds renames words and adds kinds, the family only its label", () => {
+    const F = Lorebook.familyHelpers;
+    const st = { treeKinds: [
+      { id: "command", upWord: "answers to", downWord: "leads" },
+      { id: "Court", label: "Royal court", upKeys: ["liege"], downKeys: "vassals, retainers", upWord: "reports to", downWord: "commands" },
+      { id: "family", label: "Bloodlines", upKeys: ["bogus"] },
+      { id: "empty" }, null, { label: "no id" },
+    ] };
+    const all = F.treeKinds(st), by = Object.fromEntries(all.map((k) => [k.id, k]));
+    assert.deepStrictEqual(all.map((k) => k.id), ["family", "command", "membership", "mentorship", "court"]);
+    assert.strictEqual(by.command.label, "Chain of command");
+    assert.deepStrictEqual(by.command.downKeys, ["subordinates"]);
+    assert.strictEqual(by.command.upWord, "answers to");
+    assert.deepStrictEqual([by.court.label, by.court.upKeys, by.court.downKeys], ["Royal court", ["liege"], ["vassals", "retainers"]]);
+    assert.strictEqual(by.family.label, "Bloodlines");
+    assert.deepStrictEqual(by.family.upKeys, []);
+    assert.strictEqual(F.treeKindById(st, "nonsense").id, "family");
+    // a kind from the settings builds a graph and its words reach the tooltips
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [q("King", { vassals: ["[[Duke]]"] }), q("Duke", {}), q("Page", { liege: ["[[Duke]]"] })];
+    const t = F.computeTree(entries, "Duke.md", "whole", false, by.court);
+    assert.strictEqual(t.layout.nodes.size, 3);
+    const leg = t.layout.edges.find((e) => e.kind === "leg" && e.to === "Page.md");
+    assert.strictEqual(F.describeEdge(t.graph, leg), "Page reports to Duke");
+    const dukeLeg = t.layout.edges.find((e) => e.kind === "leg" && e.to === "Duke.md");
+    assert.strictEqual(F.describeEdge(t.graph, dukeLeg), "Duke reports to King");
+    assert.strictEqual(F.kindRelation(t.graph, "Duke.md", "King.md", "parent"), "commands Duke");
+    assert.strictEqual(F.kindRelation(t.graph, "Duke.md", "Page.md", "child"), "reports to Duke");
+    const t2 = F.computeTree(entries, "Duke.md", "whole", false, F.treeKindById(st, "command"));
+    assert.ok(t2.empty, "the command kind does not read vassals");
+  });
+  check("tree kinds: the family kind is the family graph, unchanged", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [q("Mum", { spouses: ["[[Dad]] m. 0170"], children: ["[[Me]]"] }), q("Dad", {}), q("Me", { family: ["[[Aunt]]"] }), q("Aunt", {})];
+    const g0 = F.buildFamilyGraph(entries), g1 = F.buildKindGraph(entries, F.treeKindById({}, "family")), g2 = F.buildKindGraph(entries);
+    assert.ok(!("kind" in g0) && !("kind" in g1) && !("kind" in g2));
+    assert.deepStrictEqual(Array.from(g1.nodes.keys()), Array.from(g0.nodes.keys()));
+    assert.strictEqual(g1.unions.size, 1);
+    const t0 = F.computeTree(entries, "Me.md", "lineage", true), t1 = F.computeTree(entries, "Me.md", "lineage", true, F.treeKindById({}, "family"));
+    assert.deepStrictEqual([t1.layout.width, t1.layout.height, t1.layout.edges.length, t1.problems], [t0.layout.width, t0.layout.height, t0.layout.edges.length, t0.problems]);
+    assert.ok(t1.layout.edges.some((e) => e.kind === "couple") && t1.layout.nodes.has("Aunt.md"));
+  });
   check("tie details: split, normalise and store one line per person", () => {
     const F = Lorebook.familyHelpers;
     assert.deepStrictEqual(F.tieSplit("[[Dov Fenn]] m. 0875"), { link: "[[Dov Fenn]]", text: "m. 0875" });
@@ -738,6 +924,69 @@ function makeApp(files) {
     assert.deepStrictEqual(Array.from(W.filterGraph(g, { query: "ita" }).match), ["Itako.md"]);
     assert.strictEqual(W.targetOf("[[Name|alias]] m. 0176"), "Name");
     assert.strictEqual(W.catColourVar("Character", []), "--az-rubric");
+  });
+  check("diplomacy web: only factions and only the ties that say how groups stand to each other", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const f = (n, fm, cat) => ({ path: n + ".md", name: n, category: cat || "Faction", type: "Encyclopedia", fm: fm || {} });
+    const entries = [
+      f("Crown", { allies: ["[[Guild]]"], enemies: ["[[Cult]]"], members: ["[[Order]]"], family: ["[[Guild]]"], creators: ["[[Cult]]"] }),
+      f("Guild", { afraid_of: ["[[Cult]]"], friends: ["[[Hero]]"] }),
+      f("Cult", { deep_hatred: ["[[Crown]]"] }),
+      f("Order", { parent_factions: ["[[Crown]]"], respect: ["[[Guild]]"] }),
+      f("Lone"),                                       // no tie at all
+      f("Pact", { creators: ["[[Lone]]"] }),            // a tie, but not a diplomatic one
+      f("Hero", { allies: ["[[Crown]]"], members: ["[[Crown]]"] }, "Character"),
+    ];
+    const g = W.buildWorldGraph(entries, wgResolve);
+    const d = W.diplomacyFilter(g);
+    // factions are kept, the character is not, and no edge touches it
+    assert.deepStrictEqual(Array.from(d.nodes.keys()).sort(), ["Crown.md", "Cult.md", "Guild.md", "Lone.md", "Order.md", "Pact.md"]);
+    assert.ok(d.edges.every((e) => d.nodes.has(e.a) && d.nodes.has(e.b)), "an edge joins two factions");
+    // isolated factions stay as nodes with no degree (the view draws them only with "Show everyone"); a tie that is not diplomatic does not count
+    assert.strictEqual(d.nodes.get("Lone.md").degree, 0);
+    assert.strictEqual(d.nodes.get("Pact.md").degree, 0);
+    assert.ok(!W.filterGraph(d, {}).nodes.has("Lone.md") && W.filterGraph(d, { everyone: true }).nodes.has("Lone.md"));
+    const pair = (a, b) => d.edges.find((e) => e.a === a + ".md" && e.b === b + ".md");
+    // Crown and Guild: allies stays, family is dropped
+    const cg = pair("Crown", "Guild");
+    assert.deepStrictEqual(cg.ties.map((t) => t.key), ["allies"]);
+    assert.strictEqual(cg.kind, "friends");
+    assert.strictEqual(cg.dir, "both", "an alliance has no arrowhead");
+    assert.deepStrictEqual(W.diplomacyWords(cg), ["allied"]);
+    // Crown and Order: `members` and `parent_factions` are one tie, parent to part
+    const co = pair("Crown", "Order");
+    assert.deepStrictEqual(co.ties.map((t) => [t.key, t.from, t.to]), [["contains", "Crown.md", "Order.md"]]);
+    assert.strictEqual(co.dir, "ab", "the arrowhead is on the part");
+    assert.deepStrictEqual(W.diplomacyWords(co), ["parent of"]);
+    // Crown and Cult: enemies and deep hatred together, the strongest colour wins, the words keep a fixed order
+    const cc = pair("Crown", "Cult");
+    assert.deepStrictEqual(cc.ties.map((t) => t.key), ["enemies", "deep_hatred"]);
+    assert.strictEqual(cc.kind, "enemies");
+    assert.deepStrictEqual(W.diplomacyWords(cc), ["enemy", "hates"]);
+    assert.strictEqual(cc.dir, "ba", "Cult hates Crown: the arrowhead is on Crown, the first of the pair");
+    // fear is directed: Guild fears Cult
+    const gc = pair("Cult", "Guild");
+    assert.deepStrictEqual(W.diplomacyWords(gc), ["fears"]);
+    assert.strictEqual(gc.dir, "ba");
+    assert.strictEqual(gc.kind, "afraid_of");
+    // the degree counts the diplomatic edges only, and the world graph is left as it was
+    assert.strictEqual(d.nodes.get("Crown.md").degree, 3);
+    assert.ok(g.nodes.get("Crown.md").degree > 3 && g.nodes.has("Hero.md"), "the whole graph is not changed");
+    assert.strictEqual(d.adj.get("Crown.md").length, 3);
+    // deterministic: the same notes in another order give the same graph
+    const again = W.diplomacyFilter(W.buildWorldGraph(entries.slice().reverse(), wgResolve));
+    const sig = (x) => JSON.stringify([Array.from(x.nodes.keys()).sort(), x.edges.map((e) => [e.id, e.kind, e.dir, e.keys, e.ties.map((t) => t.key + t.from + t.to)])]);
+    assert.strictEqual(sig(again), sig(d));
+    // a mutual fear has no arrowhead; a mixed tie keeps the arrow of the directed one
+    const mutual = W.diplomacyFilter(W.buildWorldGraph([f("A", { afraid_of: ["[[B]]"], allies: ["[[B]]"] }), f("B", { afraid_of: ["[[A]]"] })], wgResolve));
+    assert.strictEqual(mutual.edges[0].dir, "both");
+    const mixed = W.diplomacyFilter(W.buildWorldGraph([f("A", { afraid_of: ["[[B]]"], allies: ["[[B]]"] }), f("B")], wgResolve));
+    assert.strictEqual(mixed.edges[0].dir, "ab");
+    assert.deepStrictEqual(W.diplomacyWords(mixed.edges[0]), ["allied", "fears"]);
+    // nothing in, nothing out; a world without factions is an empty graph
+    assert.strictEqual(W.diplomacyFilter(W.buildWorldGraph([], wgResolve)).nodes.size, 0);
+    assert.strictEqual(W.diplomacyFilter(W.buildWorldGraph([f("Hero", { allies: ["[[Hero2]]"] }, "Character"), f("Hero2", {}, "Character")], wgResolve)).edges.length, 0);
+    assert.ok(W.DIPLOMACY_KEYS.includes("parent_factions") && !W.DIPLOMACY_KEYS.includes("family"));
   });
   check("world graph: every tie is kept with who listed it, so a thread can say what it is", () => {
     const W = Lorebook.worldGraphHelpers;
@@ -1125,7 +1374,1105 @@ function makeApp(files) {
     assert.deepStrictEqual(PR.basesVerdicts(undefined, "Mira", pathOf, may), []);
   });
 
+  // The timeline's lanes: the chart split into bands by category, place or faction.
+  check("timeline lanes: assignLanes splits entries by category, place or faction", () => {
+    const TL = Lorebook.timelineHelpers;
+    const it = (name, category, places, factions) => ({ name, category, places: places || [], factions: factions || [] });
+    const items = [
+      it("Shah", "Character", ["Azur"], ["Crown", "Guild"]),
+      it("Daiyta", "Character", ["Azur", "Saltreach"], ["Crown"]),
+      it("Itako", "Character", [], []),
+      it("Crown", "Faction", ["Azur"], []),
+      it("Siege", "Event", ["Saltreach"], ["Crown", "Guild", "Crown"]),
+      it("Rumour", "", ["Other"], []),
+    ];
+    const names = (lane) => lane.items.map((x) => x.name);
+    // none: one lane with everything, in the order given
+    const none = TL.assignLanes(items, "none");
+    assert.strictEqual(none.length, 1);
+    assert.deepStrictEqual(names(none[0]), items.map((x) => x.name));
+    assert.deepStrictEqual(TL.assignLanes(items, "nonsense").map((l) => l.label), ["All entries"], "an unknown mode is none");
+    assert.deepStrictEqual(TL.assignLanes([], "place"), [], "no entries, no lanes");
+    assert.deepStrictEqual(TL.assignLanes(undefined, "category"), []);
+    // category: most entries first, Other last (an entry with no category goes there)
+    const cat = TL.assignLanes(items, "category");
+    assert.deepStrictEqual(cat.map((l) => l.label), ["Character", "Event", "Faction", "Other"]);
+    assert.deepStrictEqual(names(cat[0]), ["Shah", "Daiyta", "Itako"]);
+    assert.deepStrictEqual(names(cat[3]), ["Rumour"]);
+    // place: an entry in two places is in both lanes; no place is Other, and so is the place called Other
+    const place = TL.assignLanes(items, "place");
+    assert.deepStrictEqual(place.map((l) => l.label), ["Azur", "Saltreach", "Other"]);
+    assert.deepStrictEqual(names(place[0]), ["Shah", "Daiyta", "Crown"]);
+    assert.deepStrictEqual(names(place[1]), ["Daiyta", "Siege"]);
+    assert.deepStrictEqual(names(place[2]), ["Itako", "Rumour"]);
+    assert.strictEqual(place.reduce((n, l) => n + l.items.filter((x) => x.name === "Daiyta").length, 0), 2, "drawn once per lane");
+    // faction: a value written twice is one lane entry; the order is by count, then by name
+    const fac = TL.assignLanes(items, "faction");
+    assert.deepStrictEqual(fac.map((l) => l.label), ["Crown", "Guild", "Other"]);
+    assert.deepStrictEqual(names(fac[0]), ["Shah", "Daiyta", "Siege"]);
+    assert.deepStrictEqual(names(fac[1]), ["Shah", "Siege"]);
+    assert.deepStrictEqual(names(fac[2]), ["Itako", "Crown", "Rumour"]);
+    // a tie in count is broken by name, whatever the order the entries come in
+    const tie = [it("a", "X", ["Zed"]), it("b", "X", ["alpha"]), it("c", "X", ["Mid"])];
+    assert.deepStrictEqual(TL.assignLanes(tie, "place").map((l) => l.label), ["alpha", "Mid", "Zed"]);
+    assert.deepStrictEqual(TL.assignLanes(tie.slice().reverse(), "place").map((l) => l.label), ["alpha", "Mid", "Zed"]);
+    // the Other lane stays last even when it is the biggest
+    const big = [it("p", "X", []), it("q", "X", []), it("r", "X", ["Only"])];
+    assert.deepStrictEqual(TL.assignLanes(big, "place").map((l) => l.label), ["Only", "Other"]);
+    assert.ok(TL.LANE_MODES.includes("faction"));
+  });
+  check("timeline lanes: an entry knows its places and factions from its links", () => {
+    const TL = Lorebook.timelineHelpers;
+    const resolve = (target) => ({ Azur: "Atlas/Azur.md", Crown: "Factions/Crown.md" })[target];
+    const e = (name, category, fm) => ({ path: name + ".md", name, category, type: "encyclopedia", fm: Object.assign({ start: "0100-01-01" }, fm) });
+    const model = TL.buildTimeline([
+      e("Shah", "Character", { associated_locations: ["[[Azur]]", "[[Nowhere|the void]]"], members: ["[[Crown]]"] }),
+      e("Crown", "Faction", { part_of: "[[Azur]]", members: ["[[Shah]]"], parent_factions: ["[[Guild]]"] }),
+      e("Siege", "Event", { factions_involved: ["[[Crown]]", "[[Guild]]"] }),
+    ], resolve);
+    const by = Object.fromEntries(model.items.map((x) => [x.name, x]));
+    assert.deepStrictEqual(by.Shah.places, ["Azur", "Nowhere"], "a resolved link takes the note's name, an unresolved one its text");
+    assert.deepStrictEqual(by.Shah.factions, ["Crown"], "members of a character name its factions");
+    assert.deepStrictEqual(by.Crown.places, ["Azur"]);
+    assert.deepStrictEqual(by.Crown.factions, ["Guild"], "the members of a faction are not its factions");
+    assert.deepStrictEqual(by.Siege.factions, ["Crown", "Guild"]);
+    assert.deepStrictEqual(TL.assignLanes(model.items, "faction").map((l) => l.label), ["Crown", "Guild"]);
+  });
+
+  // ---------- calendars and eras ----------
+  const CAL = Lorebook.calendarHelpers;
+  const CAL_MONTHS = p1.settings.months;
+  const CAL_DEFAULT = { weekdays: [], monthDays: null, leap: { every: 0, month: 1, extraDays: 1 }, eras: [], firstWeekday: 0 };
+  const GREG = CAL.clean({ monthDays: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], leap: { every: 4, month: 2, extraDays: 1 } });
+  const WEEK = ["Firstday", "Seconday", "Thirday", "Fourthday", "Quintday", "Sixthday", "Seventhday"];
+
+  check("calendar: nothing configured, or bad data, cleans to the defaults", () => {
+    assert.deepStrictEqual(CAL.clean(null), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean(undefined), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean("nonsense"), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean([1, 2]), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean({}), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean({
+      weekdays: 5, monthDays: [1, 2, 3], leap: { every: "x", month: 40 }, eras: "no", firstWeekday: 99,
+    }), CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean({ monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 0] }).monthDays, null, "a zero length is not a month");
+    assert.deepStrictEqual(CAL.clean({ monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 2.5] }).monthDays, null);
+  });
+  check("calendar: good data is kept, tidied and sorted", () => {
+    const c = CAL.clean({
+      weekdays: [" Moonday ", "", "Fireday"], monthDays: ["31", 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+      leap: { every: "4", month: "12", extraDays: 2 },
+      eras: [{ name: "Ash", short: "AA", start: 700 }, { name: "Sails", start: "1" }, { name: "", start: 5 }, { name: "Dup", start: 700 }, { name: "Bad", start: "x" }, null],
+      firstWeekday: 1,
+    });
+    assert.deepStrictEqual(c.weekdays, ["Moonday", "Fireday"]);
+    assert.strictEqual(c.monthDays[0], 31);
+    assert.deepStrictEqual(c.leap, { every: 4, month: 12, extraDays: 2 });
+    assert.deepStrictEqual(c.eras, [{ name: "Sails", short: "Sails", start: 1 }, { name: "Ash", short: "AA", start: 700 }]);
+    assert.strictEqual(c.firstWeekday, 1);
+    assert.strictEqual(CAL.clean({ weekdays: ["A", "B"], firstWeekday: 2 }).firstWeekday, 0, "a first weekday past the list resets");
+    assert.strictEqual(CAL.clean({ firstWeekday: 3 }).firstWeekday, 0, "no weekdays, no first weekday");
+    assert.deepStrictEqual(CAL.clean({ leap: { every: 0, month: 5, extraDays: 3 } }).leap, CAL_DEFAULT.leap, "no leap years normalises the rest");
+    assert.deepStrictEqual(CAL.clean({ leap: { every: 4, month: 13, extraDays: 1 } }).leap, CAL_DEFAULT.leap, "one bad leap field drops the whole rule");
+  });
+  check("calendar: an unconfigured calendar changes nothing in a fresh plugin", () => {
+    assert.deepStrictEqual(p1.settings.calendar, CAL_DEFAULT);
+    assert.deepStrictEqual(CAL.clean(p1.settings.calendar), CAL_DEFAULT, "cleaning is stable");
+    const stale = { calendar: { weekdays: "x", monthDays: 7 } };
+    assert.deepStrictEqual(CAL.clean(stale.calendar), CAL_DEFAULT);
+  });
+
+  check("calendar: days in a month and leap years", () => {
+    assert.strictEqual(CAL.daysInMonth(null, 853, 9), 30, "no lengths set: 30 for arithmetic");
+    assert.strictEqual(CAL.daysInMonth(GREG, 3, 2), 28);
+    assert.strictEqual(CAL.daysInMonth(GREG, 4, 2), 29);
+    assert.strictEqual(CAL.daysInMonth(GREG, 4, 3), 31);
+    assert.strictEqual(CAL.daysInMonth(GREG, 4, 13), 0);
+    assert.strictEqual(CAL.daysInYear(GREG, 3), 365);
+    assert.strictEqual(CAL.daysInYear(GREG, 4), 366);
+    assert.strictEqual(CAL.daysInYear(null, 4), 360);
+    assert.ok(CAL.isLeapYear(GREG, 4) && CAL.isLeapYear(GREG, 100) && CAL.isLeapYear(GREG, 852));
+    assert.ok(!CAL.isLeapYear(GREG, 3) && !CAL.isLeapYear(GREG, 0) && !CAL.isLeapYear(GREG, -4), "year zero and below are never leap");
+    assert.ok(!CAL.isLeapYear(null, 4));
+    const odd = CAL.clean({ monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35], leap: { every: 5, month: 12, extraDays: 3 } });
+    assert.strictEqual(CAL.daysInMonth(odd, 5, 12), 38);
+    assert.strictEqual(CAL.daysInMonth(odd, 6, 12), 35);
+    assert.strictEqual(CAL.daysInYear(odd, 10), 365 + 3);
+  });
+
+  check("calendar: day numbers start at 1/1/1 and run on across year zero", () => {
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 1, month: 1, day: 1 }), 0);
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 1, month: 2, day: 1 }), 31);
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 2, month: 1, day: 1 }), 365);
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 5, month: 1, day: 1 }), 365 * 4 + 1, "year 4 was a leap year");
+    assert.deepStrictEqual(CAL.fromDayNumber(GREG, -1), { year: 0, month: 12, day: 31 });
+    assert.deepStrictEqual(CAL.fromDayNumber(GREG, -365), { year: 0, month: 1, day: 1 });
+    assert.deepStrictEqual(CAL.fromDayNumber(GREG, -366), { year: -1, month: 12, day: 31 });
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 1, month: 13, day: 1 }), null);
+    assert.strictEqual(CAL.toDayNumber(GREG, { year: 1, month: 1, day: 0 }), null);
+    assert.strictEqual(CAL.fromDayNumber(GREG, 1.5), null);
+  });
+  check("calendar: day numbers round-trip exactly, for several calendars, over a wide range", () => {
+    const calendars = [
+      null, GREG,
+      CAL.clean({ monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35], leap: { every: 5, month: 12, extraDays: 3 } }),
+      CAL.clean({ monthDays: [10, 20, 5, 40, 7, 1, 99, 13, 28, 31, 30, 29], leap: { every: 1, month: 6, extraDays: 4 } }),
+      CAL.clean({ leap: { every: 7, month: 1, extraDays: 2 } }),
+      CAL.clean({ monthDays: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], leap: { every: 3, month: 12, extraDays: 1 } }),
+    ];
+    for (const cal of calendars) {
+      let previous = null;
+      for (let n = -30000; n <= 30000; n++) {
+        const d = CAL.fromDayNumber(cal, n);
+        assert.strictEqual(CAL.toDayNumber(cal, d), n, "day number " + n);
+        assert.ok(d.day >= 1 && d.day <= CAL.daysInMonth(cal, d.year, d.month), "day inside its month at " + n);
+        if (previous) {
+          const next = previous.day < CAL.daysInMonth(cal, previous.year, previous.month)
+            ? { year: previous.year, month: previous.month, day: previous.day + 1 }
+            : previous.month < 12 ? { year: previous.year, month: previous.month + 1, day: 1 } : { year: previous.year + 1, month: 1, day: 1 };
+          assert.deepStrictEqual(d, next, "consecutive at " + n);
+        }
+        previous = d;
+      }
+      for (let year = -60; year <= 80; year++) {
+        for (let month = 1; month <= 12; month++) {
+          for (const day of [1, CAL.daysInMonth(cal, year, month)]) {
+            const date = { year, month, day };
+            assert.deepStrictEqual(CAL.fromDayNumber(cal, CAL.toDayNumber(cal, date)), date);
+          }
+        }
+      }
+      for (const n of [1e6, -1e6, 123456789, -987654321]) assert.strictEqual(CAL.toDayNumber(cal, CAL.fromDayNumber(cal, n)), n);
+    }
+  });
+
+  check("calendar: weekdays cycle with the days, also before year 1", () => {
+    const cal = CAL.clean({ weekdays: WEEK, firstWeekday: 2, monthDays: GREG.monthDays, leap: GREG.leap });
+    const day = (year, month, d) => CAL.weekdayOf(cal, { year, month, day: d });
+    assert.deepStrictEqual(day(1, 1, 1), { index: 2, name: "Thirday" });
+    assert.strictEqual(day(1, 1, 2).name, "Fourthday");
+    assert.strictEqual(day(1, 1, 8).index, 2, "a week later is the same weekday");
+    assert.strictEqual(day(0, 12, 31).name, "Seconday", "the day before year 1");
+    assert.strictEqual(day(-1, 12, 31).index, ((2 - 366) % 7 + 7) % 7);
+    for (let n = -800; n <= 800; n += 37) {
+      assert.strictEqual(CAL.weekdayOf(cal, CAL.fromDayNumber(cal, n)).index, (((2 + n) % 7) + 7) % 7, "weekday of day " + n);
+    }
+    assert.strictEqual(CAL.weekdayOf(GREG, { year: 1, month: 1, day: 1 }), null, "no weekdays configured");
+    assert.strictEqual(CAL.weekdayOf(null, { year: 1, month: 1, day: 1 }), null);
+  });
+
+  check("calendar: adding days, months and years", () => {
+    assert.deepStrictEqual(CAL.addDays(GREG, { year: 3, month: 2, day: 28 }, 1), { year: 3, month: 3, day: 1 });
+    assert.deepStrictEqual(CAL.addDays(GREG, { year: 4, month: 2, day: 28 }, 1), { year: 4, month: 2, day: 29 });
+    assert.deepStrictEqual(CAL.addDays(GREG, { year: 4, month: 12, day: 31 }, 1), { year: 5, month: 1, day: 1 });
+    assert.deepStrictEqual(CAL.addDays(GREG, { year: 1, month: 1, day: 1 }, -1), { year: 0, month: 12, day: 31 });
+    assert.deepStrictEqual(CAL.addDays(GREG, { year: 1, month: 1, day: 1 }, 365 * 4 + 1), { year: 5, month: 1, day: 1 });
+    assert.strictEqual(CAL.addDays(GREG, { year: 1, month: 1, day: 1 }, 1.5), null);
+    // the day is cut back to the length of the month it lands in
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 3, month: 1, day: 31 }, 1), { year: 3, month: 2, day: 28 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 4, month: 1, day: 31 }, 1), { year: 4, month: 2, day: 29 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 3, month: 1, day: 31 }, 3), { year: 3, month: 4, day: 30 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 3, month: 11, day: 15 }, 3), { year: 4, month: 2, day: 15 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 3, month: 1, day: 15 }, -1), { year: 2, month: 12, day: 15 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 1, month: 1, day: 15 }, -13), { year: -1, month: 12, day: 15 });
+    assert.deepStrictEqual(CAL.addMonths(GREG, { year: 3, month: 5, day: 9 }, 0), { year: 3, month: 5, day: 9 });
+    assert.deepStrictEqual(CAL.addYears(GREG, { year: 4, month: 2, day: 29 }, 1), { year: 5, month: 2, day: 28 });
+    assert.deepStrictEqual(CAL.addYears(GREG, { year: 4, month: 2, day: 29 }, 4), { year: 8, month: 2, day: 29 });
+    assert.deepStrictEqual(CAL.addYears(GREG, { year: 4, month: 2, day: 29 }, -4), { year: 0, month: 2, day: 28 });
+    assert.deepStrictEqual(CAL.addYears(null, { year: 100, month: 3, day: 31 }, 5), { year: 105, month: 3, day: 30 }, "30-day months while none are set");
+  });
+
+  check("calendar: the difference between two dates", () => {
+    const a = { year: 3, month: 2, day: 27 };
+    assert.strictEqual(CAL.diffDays(GREG, a, a), 0);
+    assert.strictEqual(CAL.diffDays(GREG, a, { year: 3, month: 3, day: 2 }), 3);
+    assert.strictEqual(CAL.diffDays(GREG, { year: 3, month: 3, day: 2 }, a), -3);
+    assert.strictEqual(CAL.diffDays(GREG, { year: 4, month: 1, day: 1 }, { year: 5, month: 1, day: 1 }), 366);
+    assert.strictEqual(CAL.diffDays(GREG, { year: 3, month: 1, day: 1 }, { year: 4, month: 1, day: 1 }), 365);
+    assert.strictEqual(CAL.diffDays(null, { year: 100, month: 1, day: 1 }, { year: 101, month: 1, day: 1 }), 360);
+    assert.strictEqual(CAL.diffDays(GREG, { year: -1, month: 1, day: 1 }, { year: 1, month: 1, day: 1 }), 730);
+    assert.strictEqual(CAL.diffDays(GREG, { year: 1, month: 14, day: 1 }, a), null);
+  });
+
+  check("calendar: age in years, months and days with the calendar's own months", () => {
+    const birth = { year: 100, month: 3, day: 15 };
+    assert.deepStrictEqual(CAL.age(GREG, birth, { year: 153, month: 5, day: 20 }), { years: 53, months: 2, days: 5 });
+    assert.deepStrictEqual(CAL.age(GREG, birth, { year: 153, month: 3, day: 15 }), { years: 53, months: 0, days: 0 }, "on the birthday");
+    assert.deepStrictEqual(CAL.age(GREG, birth, { year: 153, month: 3, day: 14 }), { years: 52, months: 11, days: 27 }, "the day before: 52 years, 11 months and the rest of February and March");
+    assert.deepStrictEqual(CAL.age(GREG, birth, birth), { years: 0, months: 0, days: 0 });
+    assert.strictEqual(CAL.age(GREG, birth, { year: 100, month: 3, day: 14 }), null, "before the start");
+    // the days of the last part follow the months of this calendar
+    assert.deepStrictEqual(CAL.age(null, { year: 100, month: 1, day: 10 }, { year: 100, month: 2, day: 5 }), { years: 0, months: 0, days: 25 }, "30-day months");
+    assert.deepStrictEqual(CAL.age(GREG, { year: 100, month: 1, day: 10 }, { year: 100, month: 2, day: 5 }), { years: 0, months: 0, days: 26 }, "a 31-day January");
+    // a leap-day birthday is kept on the last day of the month in other years
+    assert.deepStrictEqual(CAL.age(GREG, { year: 4, month: 2, day: 29 }, { year: 5, month: 2, day: 28 }), { years: 1, months: 0, days: 0 });
+    assert.deepStrictEqual(CAL.age(GREG, { year: 4, month: 2, day: 29 }, { year: 8, month: 2, day: 29 }), { years: 4, months: 0, days: 0 });
+    // years, months and days always add back up to the date
+    const weird = CAL.clean({ monthDays: [10, 20, 5, 40, 7, 1, 99, 13, 28, 31, 30, 29], leap: { every: 3, month: 6, extraDays: 4 } });
+    for (let i = 0; i < 400; i++) {
+      const from = CAL.fromDayNumber(weird, i * 311 - 4000);
+      const to = CAL.fromDayNumber(weird, i * 311 - 4000 + (i * 97) % 5000);
+      const span = CAL.age(weird, from, to);
+      const back = CAL.addMonths(weird, from, span.years * 12 + span.months);
+      assert.strictEqual(CAL.toDayNumber(weird, back) + span.days, CAL.toDayNumber(weird, to), "age adds back at step " + i);
+      assert.ok(span.months < 12 && span.days >= 0);
+    }
+  });
+
+  check("calendar: eras and year labels", () => {
+    assert.strictEqual(CAL.eraLabel(null, 853), "853");
+    assert.strictEqual(CAL.eraLabel(GREG, 853), "853");
+    assert.strictEqual(CAL.eraOf(null, 853), null);
+    const cal = CAL.clean({ eras: [{ name: "Age of Ash", short: "AA", start: 700 }, { name: "Age of Sails", short: "AS", start: 1 }] });
+    assert.strictEqual(CAL.eraLabel(cal, 0), "0", "before the first era: the plain year");
+    assert.strictEqual(CAL.eraLabel(cal, -40), "-40");
+    assert.strictEqual(CAL.eraLabel(cal, 1), "1 AS", "the start year is year 1 of the era");
+    assert.strictEqual(CAL.eraLabel(cal, 699), "699 AS");
+    assert.strictEqual(CAL.eraLabel(cal, 700), "1 AA", "boundary: the new era starts");
+    assert.strictEqual(CAL.eraLabel(cal, 853), "154 AA");
+    assert.deepStrictEqual(CAL.eraOf(cal, 853), { name: "Age of Ash", short: "AA", start: 700, yearInEra: 154 });
+    assert.deepStrictEqual(CAL.eraOf(cal, 5), { name: "Age of Sails", short: "AS", start: 1, yearInEra: 5 });
+    // an era may start at zero or in a negative year
+    const old = CAL.clean({ eras: [{ name: "Old Age", short: "OA", start: -500 }, { name: "New", short: "N", start: 1 }] });
+    assert.strictEqual(CAL.eraLabel(old, -500), "1 OA");
+    assert.strictEqual(CAL.eraLabel(old, -1), "500 OA");
+    assert.strictEqual(CAL.eraLabel(old, 0), "501 OA");
+    assert.strictEqual(CAL.eraLabel(old, 1), "1 N");
+    assert.strictEqual(CAL.eraLabel(old, -501), "-501");
+    assert.strictEqual(CAL.eraLabel(CAL.clean({ eras: [{ name: "Long", start: 10 }] }), 12), "3 Long", "the short form falls back to the name");
+  });
+
+  check("calendar: dates read as text, with or without a weekday and an era", () => {
+    const date = { year: 853, month: 9, day: 19 };
+    const base = CAL.clean({ weekdays: WEEK, eras: [{ name: "Age of Sails", short: "AS", start: 1 }] });
+    // choose the first weekday so that this date is a Quintday (index 4)
+    const first = (((4 - CAL.toDayNumber(base, date)) % 7) + 7) % 7;
+    const cal = CAL.clean(Object.assign({}, base, { firstWeekday: first }));
+    assert.strictEqual(CAL.formatDate(cal, CAL_MONTHS, date), "Quintday, 19 Veresen (09), 853 AS");
+    assert.strictEqual(CAL.formatDate(cal, CAL_MONTHS, date, { weekday: false }), "19 Veresen (09), 853 AS");
+    assert.strictEqual(CAL.formatDate(cal, CAL_MONTHS, date, { era: false }), "Quintday, 19 Veresen (09), 853");
+    assert.strictEqual(CAL.formatDate(cal, CAL_MONTHS, date, { era: false, weekday: false }), "19 Veresen (09), 853");
+    assert.deepStrictEqual(CAL.formatDateParts(cal, CAL_MONTHS, date), { weekday: "Quintday", day: 19, month: "Veresen", mm: "09", year: "853 AS" });
+    const onlyWeek = CAL.clean({ weekdays: WEEK });
+    assert.ok(/^\w+day, 19 Veresen \(09\), 853$/.test(CAL.formatDate(onlyWeek, CAL_MONTHS, date)));
+    const onlyEra = CAL.clean({ eras: [{ name: "Age of Sails", short: "AS", start: 1 }] });
+    assert.strictEqual(CAL.formatDate(onlyEra, CAL_MONTHS, date), "19 Veresen (09), 853 AS");
+    // nothing configured: exactly the text used before calendars existed
+    for (const d of [date, { year: 100, month: 1, day: 5 }, { year: 1204, month: 12, day: 31 }]) {
+      const old = `${d.day} ${CAL_MONTHS[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${d.year}`;
+      assert.strictEqual(CAL.formatDate(null, CAL_MONTHS, d), old);
+      assert.strictEqual(CAL.formatDate(CAL.clean(null), CAL_MONTHS, d), old);
+      assert.strictEqual(CAL.formatDate(GREG, CAL_MONTHS, d), old, "month lengths alone add nothing");
+      assert.strictEqual(Lorebook.timelineHelpers.formatWorldDate(d, CAL_MONTHS), old, "the timeline text is unchanged");
+      assert.strictEqual(Lorebook.timelineHelpers.formatWorldDate(d, CAL_MONTHS, CAL.clean(null)), old);
+    }
+    assert.strictEqual(Lorebook.timelineHelpers.formatWorldDate(date, CAL_MONTHS, cal), "19 Veresen (09), 853 AS", "the timeline year takes the era");
+    assert.strictEqual(CAL.formatDate(null, null, date), "19 Veresen (09), 853", "missing month names use the default twelve");
+  });
+
+  check("calendar: the audit reports impossible days only when month lengths are configured", () => {
+    const fm = { start: "0853-02-29", end: "0853-02-31" };
+    p1.settings.calendar = CAL.clean(null);
+    p1.applyConfig();
+    assert.deepStrictEqual(CAL.auditDays(fm), [], "no month lengths: nothing reported");
+    assert.deepStrictEqual(CAL.auditDays({ start: "0853-02-30" }), []);
+    // leap rule only, no month lengths: still nothing
+    p1.settings.calendar = CAL.clean({ leap: { every: 4, month: 2, extraDays: 1 }, weekdays: WEEK, eras: [{ name: "A", short: "A", start: 1 }] });
+    p1.applyConfig();
+    assert.deepStrictEqual(CAL.auditDays(fm), []);
+    // configured
+    p1.settings.calendar = GREG;
+    p1.applyConfig();
+    const found = CAL.auditDays(fm);
+    assert.strictEqual(found.length, 2, found.join(" | "));
+    assert.ok(/start: invalid leap day/.test(found[0]) && /not a leap year/.test(found[0]), found[0]);
+    assert.ok(/end: day 31 is past the end of .+ in year 853/.test(found[1]), found[1]);
+    assert.deepStrictEqual(CAL.auditDays({ start: "0852-02-29", end: "0852-02-28" }), [], "852 is a leap year");
+    assert.deepStrictEqual(CAL.auditDays({ start: "0853-01-31", end: "0853-12-31" }), []);
+    assert.ok(/day 31 is past the end of .+ in year 853/.test(CAL.auditDays({ start: "0853-04-31" })[0]));
+    assert.deepStrictEqual(CAL.auditDays({ start: "not a date", end: "" }), [], "malformed dates are the old finding, not this one");
+    assert.deepStrictEqual(CAL.auditDays({}), []);
+    // a month longer than 31 days lets a day up to its length be written
+    p1.settings.calendar = CAL.clean({ monthDays: [40, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30] });
+    p1.applyConfig();
+    assert.strictEqual(Lorebook.viewHelpers.parseWorldDate("0853-01-40").day, 40);
+    assert.deepStrictEqual(CAL.auditDays({ start: "0853-01-40" }), []);
+    assert.ok(CAL.auditDays({ start: "0853-02-31" }).length === 1);
+    assert.strictEqual(Lorebook.viewHelpers.parseWorldDate("0853-01-41"), null);
+    // back to the defaults: reading dates is exactly as before
+    p1.settings.calendar = CAL.clean(null);
+    p1.applyConfig();
+    assert.strictEqual(Lorebook.viewHelpers.parseWorldDate("0853-01-40"), null);
+    assert.strictEqual(Lorebook.viewHelpers.parseWorldDate("0853-02-31").day, 31, "any day 1-31 as before");
+    assert.deepStrictEqual(CAL.auditDays(fm), []);
+  });
+
+  check("calendar: the settings text is read, shown and refused with a reason", () => {
+    assert.deepStrictEqual(CAL.parseWeekdaysText(" Moonday, ,Fireday "), { value: ["Moonday", "Fireday"], problem: "" });
+    assert.deepStrictEqual(CAL.parseWeekdaysText(""), { value: [], problem: "" });
+    assert.deepStrictEqual(CAL.parseMonthDaysText(""), { value: null, problem: "" });
+    assert.deepStrictEqual(CAL.parseMonthDaysText("30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35").value, [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35]);
+    assert.ok(CAL.parseMonthDaysText("30, 30, 30").problem, "three numbers are not twelve months");
+    assert.ok(CAL.parseMonthDaysText("30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, x").problem);
+    assert.ok(CAL.parseMonthDaysText("30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 0").problem);
+    const eras = CAL.parseErasText("Age of Ash | AA | 700\n\nAge of Sails | AS | 1\r\nEarly | -20");
+    assert.strictEqual(eras.problem, "");
+    assert.deepStrictEqual(eras.value.map((e) => [e.name, e.short, e.start]), [["Early", "Early", -20], ["Age of Sails", "AS", 1], ["Age of Ash", "AA", 700]]);
+    assert.ok(CAL.parseErasText("Age of Ash | AA | soon").problem.startsWith("Line 1"));
+    assert.ok(CAL.parseErasText("A | A | 1\nB | B").problem.startsWith("Line 2"));
+    assert.ok(CAL.parseErasText("A | A | 1\nB | B | 1").problem, "two eras may not start in the same year");
+    assert.deepStrictEqual(CAL.parseErasText(""), { value: [], problem: "" });
+    const c = CAL.clean({ weekdays: ["A", "B"], monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35], eras: eras.value });
+    assert.deepStrictEqual(CAL.parseErasText(CAL.erasText(c)).value, c.eras, "eras survive being shown and read back");
+    assert.strictEqual(CAL.weekdaysText(c), "A, B");
+    assert.deepStrictEqual(CAL.parseMonthDaysText(CAL.monthDaysText(c)).value, c.monthDays);
+    assert.strictEqual(CAL.checkLeap({ every: "4", month: 2, extraDays: 1 }, null).problem, "");
+    assert.ok(CAL.checkLeap({ every: "four", month: 2, extraDays: 1 }, null).problem);
+    assert.ok(CAL.checkLeap({ every: 4, month: 2, extraDays: 0 }, null).problem);
+    assert.ok(CAL.checkLeap({ every: 4, month: 2, extraDays: 99 }, null).problem, "a month cannot pass 99 days");
+    assert.strictEqual(CAL.checkLeap({ every: "", month: "", extraDays: "" }, null).problem, "", "empty means no leap years");
+  });
+
+  const pcal = new Lorebook(makeApp({}));
+  pcal._data = { calendar: { weekdays: ["A", "B", "C"], monthDays: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 35], leap: { every: 4, month: 12, extraDays: 1 }, eras: [{ name: "X", short: "X", start: 1 }], firstWeekday: 1 } };
+  await pcal.loadSettings();
+  await pcal.saveSettings();
+  const pbad = new Lorebook(makeApp({}));
+  pbad._data = { calendar: "broken" };
+  await pbad.loadSettings();
+  p1.settings.calendar = CAL.clean(null); // loading applied the config of the last plugin; put the defaults back
+  p1.applyConfig();
+  check("calendar: a saved calendar survives a reload, a bad one falls back", () => {
+    assert.deepStrictEqual(pcal.settings.calendar.weekdays, ["A", "B", "C"]);
+    assert.strictEqual(pcal.settings.calendar.firstWeekday, 1);
+    assert.deepStrictEqual(pcal._data.calendar, pcal.settings.calendar);
+    assert.deepStrictEqual(pbad.settings.calendar, CAL_DEFAULT);
+  });
+
+  check("date calculator: dates are read with the calendar and answered in plain text", () => {
+    const K = CAL.calculator;
+    const cal = CAL.clean({ weekdays: WEEK, monthDays: GREG.monthDays, leap: GREG.leap, eras: [{ name: "Age of Sails", short: "AS", start: 1 }], firstWeekday: 0 });
+    p1.settings.calendar = cal;
+    p1.applyConfig();
+    assert.deepStrictEqual(K.parseDate(cal, CAL_MONTHS, ""), { error: "" });
+    assert.ok(K.parseDate(cal, CAL_MONTHS, "soon").error.includes("YYYY-MM-DD"));
+    assert.deepStrictEqual(K.parseDate(cal, CAL_MONTHS, " 0853-09-19 "), { date: { year: 853, month: 9, day: 19 } });
+    assert.ok(/leap day/.test(K.parseDate(cal, CAL_MONTHS, "0853-02-29").error));
+    assert.ok(/only 30 days/.test(K.parseDate(cal, CAL_MONTHS, "0853-04-31").error));
+    assert.strictEqual(K.parseAmount("-3"), -3);
+    assert.strictEqual(K.parseAmount("+12"), 12);
+    assert.strictEqual(K.parseAmount("1.5"), null);
+    assert.strictEqual(K.parseAmount(""), null);
+
+    const a = { year: 853, month: 1, day: 1 }, b = { year: 854, month: 1, day: 1 };
+    const diff = K.differenceLines(cal, CAL_MONTHS, a, b);
+    assert.strictEqual(diff[1], "365 days");
+    assert.strictEqual(diff[2], "1 year, 0 months, 0 days");
+    assert.ok(diff[0].includes(" to ") && diff[0].includes("853 AS"));
+    const back = K.differenceLines(cal, CAL_MONTHS, b, a);
+    assert.strictEqual(back[1], "365 days (the second date is earlier)");
+    assert.strictEqual(K.differenceLines(cal, CAL_MONTHS, a, a)[1], "0 days");
+
+    const plus = K.addLines(cal, CAL_MONTHS, { year: 4, month: 1, day: 31 }, 1, "months");
+    assert.ok(plus[0].startsWith("1 month after "));
+    assert.ok(/^\w+day, 29 .+ \(02\), 4 AS$/.test(plus[1]), plus[1]);
+    assert.strictEqual(plus[2], "As a property: 0004-02-29");
+    assert.ok(plus[3].includes("cut back to 29"));
+    const minus = K.addLines(cal, CAL_MONTHS, { year: 1, month: 1, day: 1 }, -1, "days");
+    assert.ok(minus[0].startsWith("1 day before "));
+    assert.ok(minus[1].includes("(12), 0"), "year zero is a plain year before the first era: " + minus[1]);
+    assert.ok(minus[2].startsWith("As a property: 0000-12-31"));
+    assert.ok(K.addLines(cal, CAL_MONTHS, { year: 1, month: 1, day: 1 }, -2, "years")[2].includes("below zero"));
+    assert.deepStrictEqual(K.addLines(cal, CAL_MONTHS, a, 3, "weeks"), []);
+    assert.ok(K.addLines(cal, CAL_MONTHS, a, 400, "days")[0].startsWith("400 days after"));
+
+    const age = K.ageLines(cal, CAL_MONTHS, "Mira", { year: 100, month: 3, day: 15 }, { year: 153, month: 5, day: 20 });
+    assert.ok(age[0].startsWith("Mira, from "));
+    assert.ok(age[1].endsWith("53 years, 2 months, 5 days"), age[1]);
+    assert.strictEqual(age[2], String(CAL.diffDays(cal, { year: 100, month: 3, day: 15 }, { year: 153, month: 5, day: 20 })) + " days in all");
+    assert.ok(K.ageLines(cal, CAL_MONTHS, "Mira", b, a)[0].includes("is before the start of Mira"));
+    p1.settings.calendar = CAL.clean(null);
+    p1.applyConfig();
+  });
+
+  check("date calculator: the command and its menu row exist", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(/id: "date-calculator", name: "Date calculator"/.test(src), "command registered");
+    assert.ok(/sec: "Tools", id: "date-calculator", icon: "calendar-days", label: "Date calculator", desc: "Weekdays, ages and differences in your calendar"/.test(src), "menu row");
+  });
+
+  // ---- Dictionary for invented languages ----
+  const DICT = Lorebook.dictionaryHelpers;
+  check("dictionary: the schema gains Language and Word at the end and the old categories are unchanged", () => {
+    const types = DICT.defaultSchema.types;
+    assert.deepStrictEqual(Object.keys(types), ["Encyclopedia", "History", "Location"]);
+    assert.deepStrictEqual(Object.keys(types.Encyclopedia.categories), ["Character", "Faction", "Species", "Item", "Event", "Concept", "Language", "Word"]);
+    assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event"]);
+    assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
+    const count = (t, c) => types[t].categories[c].fields.length;
+    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [22, 13, 2, 3, 4, 1]);
+    assert.deepStrictEqual(types.Encyclopedia.categories.Concept.fields.map((f) => f.key), ["related_to"]);
+    assert.deepStrictEqual(types.Encyclopedia.categories.Species.fields.map((f) => f.key), ["status", "related_to"]);
+    const lang = types.Encyclopedia.categories.Language.fields, word = types.Encyclopedia.categories.Word.fields;
+    assert.deepStrictEqual(lang.map((f) => [f.key, f.kind]), [["family", "text"], ["script", "text"], ["alphabet", "text"], ["speakers", "links"], ["hover_definitions", "select"]]);
+    assert.deepStrictEqual(lang[4].options, ["", "Yes", "No"]);
+    assert.deepStrictEqual(word.map((f) => [f.key, f.kind]), [["language", "link"], ["meaning", "text"], ["pronunciation", "text"], ["part_of_speech", "select"], ["forms", "list"], ["etymology", "text"], ["related_words", "links"]]);
+    assert.deepStrictEqual(word[3].options, ["", "noun", "verb", "adjective", "adverb", "pronoun", "particle", "other"]);
+    // the merged schema, which the form uses, keeps the same order
+    assert.deepStrictEqual(Object.keys(DICT.entrySchema({}).types.Encyclopedia.categories), Object.keys(types.Encyclopedia.categories));
+  });
+
+  check("dictionary: the setting is on by default and the feature is wired in", () => {
+    assert.strictEqual(p1.settings.dictionary, true);
+    const src = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(/\{ key: "dictionary", name: "Dictionary", desc: /.test(src), "settings toggle");
+    assert.ok(/sec: "Explore", id: "open-dictionary", icon: "book-a", label: "Dictionary", desc: "Words of your invented languages"/.test(src), "menu row");
+    assert.ok(/id: "open-dictionary", name: /.test(src) && /id: "look-up-word",\s*name: "Look up word"/.test(src), "commands");
+    assert.ok(/on\("editor-menu"/.test(src) && /Look up or add word/.test(src), "editor menu item");
+    assert.ok(/this\.settings\.dictionary !== false\) try \{ azurDictionary\(this\)/.test(src), "started from onload");
+  });
+
+  const appDic = makeApp({
+    "Kelvic.md": ["---", "type: Encyclopedia", "category: Language", "family: Old Tongues", "script: Angular runes", "alphabet: a b c č d", "---", "# Kelvic", ""].join("\n"),
+    "kelva.md": ["---", "type: Encyclopedia", "category: Word", 'language: "[[Kelvic]]"', "meaning: water.", "pronunciation: ˈkɛl.va", "part_of_speech: noun", "forms:", "  - kelvan", "  - kelvi", "etymology: from the old river cry", "related_words:", '  - "[[kelvor]]"', "---", "# kelva", ""].join("\n"),
+    "ore.md": ["---", "type: Encyclopedia", "category: Word", "pronunciation: /o.re/", "part_of_speech: other", "---", "# ore", ""].join("\n"),
+  });
+  const pDic = new Lorebook(appDic);
+  await pDic.loadSettings();
+  for (const name of ["Kelvic.md", "kelva.md", "ore.md"]) await pDic.refresh(appDic.tfiles[name], false);
+  check("dictionary: Record sentences for a Language and a Word", () => {
+    const language = appDic.files["Kelvic.md"], word = appDic.files["kelva.md"], bare = appDic.files["ore.md"];
+    assert.ok(language.includes("> - Kelvic is a language."), language);
+    assert.ok(language.includes("> - Kelvic belongs to the language family Old Tongues."), language);
+    assert.ok(language.includes("> - Kelvic is written in this script: Angular runes."), language);
+    assert.ok(language.includes("> - Kelvic has the alphabet a b c č d."), language);
+    assert.ok(!/is family of/.test(language), "the family of a language is text, not a tie");
+    assert.ok(word.includes("> - kelva is a word of the language [[Kelvic]]."), word);
+    assert.ok(word.includes("> - kelva is a noun."), word);
+    assert.ok(word.includes("> - kelva means water."), word);
+    assert.ok(word.includes("> - kelva is pronounced /ˈkɛl.va/."), word);
+    assert.ok(word.includes("> - kelva also appears as kelvan and kelvi."), word);
+    assert.ok(word.includes("> - kelva has this etymology: from the old river cry."), word);
+    assert.ok(word.includes("> - kelva is related to the words [[kelvor]]."), word);
+    assert.ok(bare.includes("> - ore is a word."), bare);
+    assert.ok(bare.includes("> - ore is pronounced /o.re/."), "a pronunciation already in slashes is not wrapped twice: " + bare);
+    assert.ok(!/ore is (?:a|an) other/.test(bare), bare);
+    assert.ok(!/ore means/.test(bare), bare);
+  });
+
+  const entry = (name, category, fm, folder) => ({ path: (folder || "Words/") + name + ".md", name, category, fm });
+  const langKelvic = entry("Kelvic", "Language", { alphabet: "a b c č d e k l v", family: "Old Tongues" });
+  const langTarn = entry("Tarn", "Language", { alphabet: ["a", "b", "ch", "c", "d", "h"], hover_definitions: "No" });
+  const dictFixture = () => DICT.buildDictionary([
+    langKelvic, langTarn,
+    entry("kelva", "Word", { language: "[[Kelvic]]", meaning: "water", pronunciation: "ˈkɛl.va", part_of_speech: "noun", forms: ["kelvan", "kelvi"] }),
+    entry("kel va", "Word", { language: "[[Kelvic]]", meaning: "water spirit" }),
+    entry("kel", "Word", { language: "[[Words/Kelvic]]", meaning: "stream" }),
+    entry("čas", "Word", { language: "[[Kelvic]]", meaning: "time" }),
+    entry("ab", "Word", { language: "[[Kelvic]]", meaning: "too short", forms: ["abi"] }),
+    entry("mute", "Word", { language: "[[Tarn]]", meaning: "silent" }),
+    entry("orphan", "Word", { meaning: "nobody's" }),
+    entry("ghostly", "Word", { language: "[[Ghost]]", meaning: "of a ghost" }),
+    entry("Notes", "Character", { language: "[[Kelvic]]" }),
+  ]);
+
+  check("dictionary: buildDictionary gathers languages, words, forms and the unknown bucket", () => {
+    const d = dictFixture();
+    assert.deepStrictEqual(Array.from(d.languages.keys()).sort(), ["Ghost", "Kelvic", "Tarn", "Unknown language"]);
+    assert.strictEqual(d.words.length, 8, "a Character is not a word");
+    const kelva = d.byPath.get("Words/kelva.md");
+    assert.deepStrictEqual([kelva.language, kelva.meaning, kelva.pronunciation, kelva.partOfSpeech, kelva.forms], ["Kelvic", "water", "ˈkɛl.va", "noun", ["kelvan", "kelvi"]]);
+    assert.strictEqual(d.byPath.get("Words/kel.md").language, "Kelvic", "a link with a folder reaches the language");
+    assert.strictEqual(d.byPath.get("Words/orphan.md").language, DICT.UNKNOWN);
+    assert.strictEqual(d.languages.get("Unknown language").unknown, true);
+    assert.strictEqual(d.languages.get("Ghost").missing, true, "a language named but not written is still a group");
+    assert.strictEqual(d.languages.get("Kelvic").family, "Old Tongues");
+    assert.deepStrictEqual(d.languages.get("Kelvic").alphabet, ["a", "b", "c", "č", "d", "e", "k", "l", "v"]);
+    assert.strictEqual(d.languages.get("Tarn").hover, false);
+    assert.strictEqual(d.languages.get("Kelvic").hover, true);
+    assert.deepStrictEqual(d.index.get("kelvan").map((w) => w.name), ["kelva"]);
+    assert.deepStrictEqual(DICT.lookup(d, "  KELVI ").map((w) => w.name), ["kelva"]);
+    assert.deepStrictEqual(DICT.lookup(d, "nothing"), []);
+    assert.strictEqual(DICT.buildDictionary([]).words.length, 0);
+    assert.strictEqual(DICT.buildDictionary(null).languages.size, 0);
+    // resolve() may point a link at a path
+    const viaResolve = DICT.buildDictionary([entry("Kelvic", "Language", {}, "Langs/"), entry("kelva", "Word", { language: "[[Kelvic]]" })], (t) => (t === "Kelvic" ? "Langs/Kelvic.md" : undefined));
+    assert.strictEqual(viaResolve.languages.size, 1);
+    assert.strictEqual(viaResolve.byPath.get("Words/kelva.md").languagePath, "Langs/Kelvic.md");
+    // a switch written as a YAML boolean
+    assert.strictEqual(DICT.buildDictionary([entry("X", "Language", { hover_definitions: false })]).languages.get("X").hover, false);
+  });
+
+  check("dictionary: sortWords follows the alphabet, digraphs and letters outside the Latin order included", () => {
+    const w = (...names) => names.map((name) => ({ name, path: name }));
+    const names = (list) => list.map((x) => x.name);
+    // č is a letter after c, not a c with a mark
+    assert.deepStrictEqual(names(DICT.sortWords(w("dar", "čas", "cas", "abe", "caz"), "a b c č d")), ["abe", "cas", "caz", "čas", "dar"]);
+    // a digraph in the alphabet is matched first: "ch" is its own letter, before c here
+    assert.deepStrictEqual(names(DICT.sortWords(w("cab", "dab", "chad"), "a b ch c d h")), ["chad", "cab", "dab"]);
+    assert.deepStrictEqual(names(DICT.sortWords(w("cab", "dab", "chad"), "a b c d h")), ["cab", "chad", "dab"], "without the digraph it is c then h");
+    // case does not matter, in the words or in the alphabet
+    assert.deepStrictEqual(names(DICT.sortWords(w("Cas", "abe", "BAR"), "A B C")), ["abe", "BAR", "Cas"]);
+    // a letter outside the alphabet goes after the letters; a prefix comes first
+    assert.deepStrictEqual(names(DICT.sortWords(w("ax", "a", "ab"), "a b")), ["a", "ab", "ax"]);
+    // no alphabet: the locale's order, blind to case; the list given is not changed
+    const given = w("beta", "Alpha", "alpha2", "gamma");
+    assert.deepStrictEqual(names(DICT.sortWords(given, "")), ["Alpha", "alpha2", "beta", "gamma"]);
+    assert.deepStrictEqual(names(given), ["beta", "Alpha", "alpha2", "gamma"]);
+    assert.deepStrictEqual(names(DICT.sortWords(w("b", "a"), undefined)), ["a", "b"]);
+    assert.deepStrictEqual(DICT.parseAlphabet("a  B, c;a ch"), ["a", "b", "c", "ch"]);
+    assert.strictEqual(DICT.initialOf("čas", "a b c č d"), "Č");
+    assert.strictEqual(DICT.initialOf("chad", "a ch c"), "Ch");
+    assert.strictEqual(DICT.initialOf("chad", "a c"), "C");
+    assert.strictEqual(DICT.initialOf("zed", ""), "Z");
+    assert.strictEqual(DICT.initialOf("", "a"), "");
+  });
+
+  check("dictionary: findWords finds whole words, names and forms, longest first, never overlapping", () => {
+    const d = dictFixture();
+    const hit = (text) => DICT.findWords(d, text).map((f) => [text.slice(f.start, f.end), f.word.name]);
+    assert.deepStrictEqual(hit("The kelva flows."), [["kelva", "kelva"]]);
+    assert.deepStrictEqual(hit("KELVA and Kelvan and kelvi"), [["KELVA", "kelva"], ["Kelvan", "kelva"], ["kelvi", "kelva"]], "case does not matter and forms count");
+    assert.deepStrictEqual(hit("xkelva kelvas kelvarin"), [], "inside a longer word is not a word");
+    assert.deepStrictEqual(hit("(kelva), kelva's, kelva-dal"), [["kelva", "kelva"], ["kelva", "kelva"], ["kelva", "kelva"]], "punctuation is an edge");
+    assert.deepStrictEqual(hit("by the kel va spring"), [["kel va", "kel va"]], "a phrase beats the shorter word inside it");
+    assert.deepStrictEqual(hit("by the  kel\n va  spring"), [["kel\n va", "kel va"]], "any run of spaces fits a space in a name");
+    assert.deepStrictEqual(hit("the kel flows"), [["kel", "kel"]]);
+    assert.deepStrictEqual(hit("Čas a ČAS času časový"), [["Čas", "čas"], ["ČAS", "čas"]], "unicode letters are letters: no match inside časový or času");
+    assert.deepStrictEqual(hit("ab abi ab"), [["abi", "ab"]], "a name of fewer than 3 characters is skipped");
+    assert.deepStrictEqual(hit("so mute and silent"), [], "a language with hover_definitions No shows nothing");
+    assert.deepStrictEqual(hit("orphan ghostly"), [["orphan", "orphan"], ["ghostly", "ghostly"]]);
+    assert.deepStrictEqual(hit(""), []);
+    assert.deepStrictEqual(DICT.findWords(DICT.buildDictionary([]), "kelva"), []);
+    assert.deepStrictEqual(DICT.findWords(null, "kelva"), []);
+    // offsets are into the text, in order
+    const found = DICT.findWords(d, "kelva kel va kel");
+    assert.deepStrictEqual(found.map((f) => [f.start, f.end]), [[0, 5], [6, 12], [13, 16]]);
+    for (let i = 1; i < found.length; i++) assert.ok(found[i].start >= found[i - 1].end, "overlap");
+    // names with characters that mean something in a pattern
+    const odd = DICT.buildDictionary([entry("a.b*c", "Word", {}), entry("(x+y)", "Word", {}), entry("d'kel", "Word", {})]);
+    assert.deepStrictEqual(DICT.findWords(odd, "a.b*c aXbbc d'kel").map((f) => f.word.name), ["a.b*c", "d'kel"]);
+    // two languages that share a spelling: the first is the one marked, both are in the index
+    const twin = DICT.buildDictionary([entry("Aaa", "Language", {}), entry("Bbb", "Language", {}), entry("sol", "Word", { language: "[[Bbb]]" }, "W2/"), entry("sol", "Word", { language: "[[Aaa]]" }, "W1/")]);
+    assert.strictEqual(DICT.lookup(twin, "sol").length, 2);
+    assert.strictEqual(DICT.findWords(twin, "sol")[0].word.language, "Aaa");
+    // pieces: the text cut at the words
+    const text = "a kelva b";
+    assert.deepStrictEqual(DICT.pieces(text, DICT.findWords(d, text)).map((p) => [p.text, !!p.word]), [["a ", false], ["kelva", true], [" b", false]]);
+    assert.deepStrictEqual(DICT.pieces("none", []).map((p) => p.text), ["none"]);
+    assert.deepStrictEqual(DICT.pieces("kelva", DICT.findWords(d, "kelva")).map((p) => p.text), ["kelva"]);
+  });
+
+  check("dictionary: groups, search and the selection to look up", () => {
+    const d = dictFixture();
+    const g = DICT.groups(d, "", "");
+    assert.deepStrictEqual(g.map((x) => x.language.name), ["Ghost", "Kelvic", "Tarn", "Unknown language"]);
+    assert.deepStrictEqual(g[1].words.map((x) => x.name), ["ab", "čas", "kel", "kelva", "kel va"], "in the order of the Kelvic alphabet: č before k, a space after every letter");
+    assert.deepStrictEqual(DICT.groups(d, "Tarn", "").map((x) => x.words.map((w) => w.name)), [["mute"]]);
+    assert.deepStrictEqual(DICT.groups(d, "", "water").map((x) => x.words.map((w) => w.name)), [["kelva", "kel va"]], "meaning");
+    assert.deepStrictEqual(DICT.groups(d, "", "KELVAN").map((x) => x.words.map((w) => w.name)), [["kelva"]], "forms");
+    assert.deepStrictEqual(DICT.groups(d, "Kelvic", "zzz"), []);
+    assert.strictEqual(DICT.filterWords(d.words, "  ").length, d.words.length);
+    assert.strictEqual(DICT.cleanSelection("  kelva "), "kelva");
+    assert.strictEqual(DICT.cleanSelection("“kelva,”"), "kelva");
+    assert.strictEqual(DICT.cleanSelection("kel va"), "kel va");
+    assert.strictEqual(DICT.cleanSelection("d'kel."), "d'kel");
+    assert.strictEqual(DICT.cleanSelection("čas"), "čas");
+    assert.strictEqual(DICT.cleanSelection("one\ntwo"), "");
+    assert.strictEqual(DICT.cleanSelection("a b c d e"), "");
+    assert.strictEqual(DICT.cleanSelection("..."), "");
+    assert.strictEqual(DICT.cleanSelection(""), "");
+    assert.strictEqual(DICT.slashed("ˈkɛl.va"), "/ˈkɛl.va/");
+    assert.strictEqual(DICT.slashed("/o.re/"), "/o.re/");
+    assert.strictEqual(DICT.slashed("[o]"), "[o]");
+    assert.strictEqual(DICT.slashed(""), "");
+  });
+
+  check("dictionary: the New entry form can start on a Word with properties filled in", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(/if \(seed\.values && typeof seed\.values === "object"\) Object\.assign\(this\.values, seed\.values\)/.test(src));
+  });
+
+  // ---- manuscript: chapter notes compiled into one book ----
+  const MS = Lorebook.manuscriptHelpers;
+
+  check("manuscript: parseChapters keeps the order, reads quoted and unquoted links and aliases, and leaves unresolved ones without a ref", () => {
+    const known = { "Ch One": { path: "Ch One.md" }, "Ch Two": { path: "x/Ch Two.md" } };
+    const r = MS.parseChapters({ chapters: ["[[Ch One]]", "[[Ch Two|Two]]", [["Ch Three"]], "[[Lost#Head]]", "", null] }, (t) => known[t]);
+    assert.deepStrictEqual(r.map((x) => x.target), ["Ch One", "Ch Two", "Ch Three", "Lost"]);
+    assert.strictEqual(r[1].alias, "Two");
+    assert.strictEqual(r[0].ref.path, "Ch One.md");
+    assert.strictEqual(r[2].ref, null);
+    assert.strictEqual(r[3].ref, null);
+    assert.deepStrictEqual(MS.parseChapters({}, () => null), []);
+    assert.deepStrictEqual(MS.parseChapters(null, () => null), []);
+  });
+
+  check("manuscript: chapterMeta takes the title from chapter_title, the first # heading or the note name", () => {
+    assert.deepStrictEqual(MS.chapterMeta({ chapter_title: "Own", kind: "Prologue", part: "Part One" }, "# Heading\n", "File"), { title: "Own", kind: "prologue", part: "Part One" });
+    assert.strictEqual(MS.chapterMeta({}, "---\ntype: x\n---\nintro\n\n# The *Gate* [[Saltreach|Town]]\n", "File").title, "The Gate Town");
+    assert.strictEqual(MS.chapterMeta({}, "```\n# not a title\n```\n\ntext", "File.md").title, "File");
+    assert.strictEqual(MS.chapterMeta(null, "", "").title, "Untitled");
+    assert.strictEqual(MS.chapterMeta({ kind: "nonsense" }, "", "F").kind, "chapter");
+    for (const k of ["chapter", "prologue", "epilogue", "interlude", "foreword", "afterword"]) assert.strictEqual(MS.chapterMeta({ kind: k }, "", "F").kind, k);
+  });
+
+  check("manuscript: only chapters are numbered; prologue and epilogue are named; parts start when they change", () => {
+    const n = MS.numberChapters([
+      { title: "Before", kind: "foreword", part: "" },
+      { title: "Prologue", kind: "prologue", part: "" },
+      { title: "The Gate", kind: "chapter", part: "Part One" },
+      { title: "The Wall", kind: "chapter", part: "Part One" },
+      { title: "Meanwhile", kind: "interlude", part: "" },
+      { title: "The Door", kind: "chapter", part: "Part Two" },
+      { title: "The Roof", kind: "chapter", part: "" },
+      { title: "After", kind: "epilogue", part: "" },
+    ]);
+    assert.deepStrictEqual(n.map((c) => c.number), [null, null, 1, 2, null, 3, 4, null]);
+    assert.deepStrictEqual(n.map((c) => c.partStart), [false, false, true, false, false, true, false, false]);
+    assert.deepStrictEqual(n.map((c) => c.part), ["", "", "Part One", "Part One", "Part One", "Part Two", "Part Two", ""]);
+    assert.deepStrictEqual(n.map((c) => c.kicker), ["Foreword", "", "Chapter 1", "Chapter 2", "Interlude", "Chapter 3", "Chapter 4", "Epilogue"]);
+    assert.strictEqual(MS.tocText(n[2]), "Chapter 1. The Gate");
+    assert.strictEqual(MS.tocText(n[1]), "Prologue");
+    assert.strictEqual(MS.tocText(n[4]), "Interlude. Meanwhile");
+  });
+
+  const MS_NOTE = ["---", "type: Note", "---", "# The Gate", "", "> [!azur-auto]-", "> Record text", "", "First %%hidden%% para <!-- gone --> end.", "",
+    "> [!secret|Bob] Only Bob", "> Bob's secret", "", "![[map.png]]", "", "![pic](a.png)", "![[Other Note]]", "", "Tail."].join("\n");
+  check("manuscript: cleanBody drops the frontmatter, the title heading, the Record, comments, embeds and the secrets the audience may not see", () => {
+    const out = MS.cleanBody(MS_NOTE, { audienceCanSee: () => false });
+    for (const gone of ["type: Note", "The Gate", "Record text", "hidden", "gone", "Bob", "map.png", "a.png", "Other Note", "azur-auto"]) assert.ok(!out.includes(gone), "left in: " + gone);
+    assert.ok(out.startsWith("First") && out.endsWith("Tail."), out);
+    const seen = MS.cleanBody(MS_NOTE, { audienceCanSee: () => true });
+    assert.ok(seen.includes("Only Bob") && seen.includes("Bob's secret"));
+    assert.ok(!seen.includes("Record text"));
+    assert.ok(MS.cleanBody(MS_NOTE).includes("Only Bob"), "without a rule nothing is held back");
+    const some = MS.cleanBody(MS_NOTE, { audienceCanSee: (aud) => aud.includes("bob") });
+    assert.ok(some.includes("Only Bob"));
+    assert.strictEqual(MS.cleanBody(MS_NOTE.replace(/\n/g, "\r\n"), { audienceCanSee: () => false }), MS.cleanBody(MS_NOTE, { audienceCanSee: () => false }));
+    assert.ok(MS.cleanBody("# T\n\n```\n%% kept %%\n![[x]]\n# also kept\n```\n").includes("%% kept %%"), "code is left alone");
+    assert.ok(MS.cleanBody("%%\n> [!secret] x\n> hidden\n%%\n\ntext", { audienceCanSee: () => false }).trim() === "text");
+  });
+
+  check("manuscript: splitScenes follows the break rules", () => {
+    assert.deepStrictEqual(MS.splitScenes("One\n\n* * *\n\nTwo\n***\nThree\n---\n___\n# # #\n⁂\nFour"), ["One", "Two", "Three", "Four"]);
+    assert.deepStrictEqual(MS.splitScenes("***\n\nOnly\n\n---\n"), ["Only"]);
+    assert.deepStrictEqual(MS.splitScenes("a\n\n```\n***\n```\n\nb"), ["a\n\n```\n***\n```\n\nb"]);
+    assert.deepStrictEqual(MS.splitScenes("a\n- - -\nb\n_ _ _\nc"), ["a", "b", "c"]);
+    assert.deepStrictEqual(MS.splitScenes("* item\n* item two"), ["* item\n* item two"]);
+    assert.deepStrictEqual(MS.splitScenes("##\ntext"), ["##\ntext"]);
+    assert.deepStrictEqual(MS.splitScenes(""), []);
+    assert.deepStrictEqual(MS.splitScenes("* * *\n* * *"), []);
+  });
+
+  check("manuscript: wikilinks become plain text and the names are kept", () => {
+    const r = MS.flattenLinks("See [[Ilsa Vandrel]], [[Ilsa Vandrel|the ferrywoman]], [[Saltreach#Layout]] and [[folder/Deep Note]], [text](Note.md), [web](https://x.org) ![i](a.png) [[#Head]].");
+    assert.strictEqual(r.text, "See Ilsa Vandrel, the ferrywoman, Saltreach and Deep Note, text, [web](https://x.org) ![i](a.png) Head.");
+    assert.deepStrictEqual(r.targets, ["Ilsa Vandrel", "Saltreach", "folder/Deep Note"]);
+  });
+
+  check("manuscript: mdToHtml escapes HTML and renders prose", () => {
+    const esc = MS.mdToHtml("a <script>x</script> & \"q\"");
+    assert.ok(esc.includes("&lt;script&gt;") && esc.includes("&amp;") && esc.includes("&quot;q&quot;") && !esc.includes("<script>"), esc);
+    const inl = MS.mdToHtml("*em* _em2_ **st** ***both*** ~~no~~ `a<b` [t](https://x.org?a=1&b=2) [bad](javascript:alert) snake_case_word 2 * 3 \\*lit\\*");
+    for (const want of ["<em>em</em>", "<em>em2</em>", "<strong>st</strong>", "<strong><em>both</em></strong>", "<del>no</del>", "<code>a&lt;b</code>", '<a href="https://x.org?a=1&amp;b=2">t</a>', "snake_case_word", "2 * 3", "*lit*"]) assert.ok(inl.includes(want), "missing " + want + " in " + inl);
+    assert.ok(!/href="javascript/.test(inl) && !inl.includes("<em>case"));
+    assert.strictEqual(MS.mdToHtml("a\nb"), "<p>a b</p>");
+    assert.strictEqual(MS.mdToHtml("a  \nb\\\nc"), "<p>a<br />b<br />c</p>");
+    assert.strictEqual(MS.mdToHtml("- a\n- b\n\n1. x\n2. y"), "<ul><li>a</li><li>b</li></ul>\n<ol><li>x</li><li>y</li></ol>");
+    assert.strictEqual(MS.mdToHtml("> quoted\n> more"), "<blockquote><p>quoted more</p></blockquote>");
+    assert.strictEqual(MS.mdToHtml("# H1\n\n## H2\n\n#### H4\n\ntext"), "<h3>H1</h3>\n<h3>H2</h3>\n<h4>H4</h4>\n<p>text</p>");
+    const table = MS.mdToHtml("| a | b |\n|---|---|\n| 1 | 2 |");
+    assert.ok(!table.includes("<table") && table.startsWith("<p>") && table.includes("<br />"), table);
+    assert.strictEqual(MS.mdToHtml("One.\n\nTwo.", { firstClass: "first" }), '<p class="first">One.</p>\n<p>Two.</p>');
+    assert.strictEqual(MS.mdToHtml("> [!quote] x\n> y\n\nafter", { firstClass: "after-break" }), '<blockquote class="callout callout-quote"><p class="letter-title">x</p><p>y</p></blockquote>\n<p class="after-break">after</p>');
+  });
+
+  check("manuscript: letter, message and email callouts become styled blocks", () => {
+    const l = MS.mdToHtml("> [!letter] To a friend\n> Dear *Ana*,\n>\n> Come soon.");
+    assert.strictEqual(l, '<div class="letter letter-letter"><p class="letter-title">To a friend</p><p>Dear <em>Ana</em>,</p>\n<p>Come soon.</p></div>');
+    assert.ok(MS.mdToHtml("> [!email]\n> Hi").startsWith('<div class="letter letter-email"><p>Hi</p>'));
+    assert.ok(MS.mdToHtml("> [!MESSAGE]\n> Hi").includes('letter-message'));
+    assert.ok(!MS.mdToHtml("> [!letter]\n> <b>x</b>").includes("<b>"));
+  });
+
+  // a small book: a prologue, two chapters in a part (one with a scene break and a letter), one a viewer may not see, a missing one, an epilogue
+  const msFile = (p, fm, text) => ({ path: p, basename: p.replace(/^.*\//, "").replace(/\.md$/, ""), fm, text });
+  const MS_FILES = [
+    msFile("Prologue.md", { kind: "prologue" }, "# The Night Before\n\nIt was dark. See [[Ilsa Vandrel]] at [[Saltreach]].\n"),
+    msFile("Ch1.md", { part: "Part One" }, "---\ntype: Note\n---\n# The Ferry\n\n> [!azur-auto]-\n> Record\n\nIlsa poled the ferry.\n\n* * *\n\nLater, \"quoted\" & <b>bold</b>.\n\n> [!letter] A note\n> Dear *friend*,\n\n> [!secret|Bob] hush\n> The key is under the mat.\n"),
+    msFile("Ch2.md", { part: "Part One", chapter_title: "Salt & Water" }, "Text of two. [[Hidden Person]] ran.\n"),
+    msFile("Ch3.md", { part: "Part Two", visible_to: ["Bob"], author: "Ann" }, "Secret chapter text.\n"),
+    msFile("Epilogue.md", { kind: "epilogue" }, "# Afterwards\n\nThe end.\n"),
+  ];
+  const MS_ENTRIES = {
+    "Ilsa Vandrel": { path: "Ilsa Vandrel.md", name: "Ilsa Vandrel", fm: { type: "Encyclopedia", category: "Character" }, text: "---\ntype: Encyclopedia\n---\n# Ilsa Vandrel\n\n> [!summary]\n> A ferrywoman who knows [[Saltreach]].\n> > [!secret|Bob] a hidden thing\n" },
+    "Saltreach": { path: "Saltreach.md", name: "Saltreach", fm: { type: "Location", category: "City" }, text: "# Saltreach\n\n> [!summary]\n> A river town.\n" },
+    "Hidden Person": { path: "Hidden Person.md", name: "Hidden Person", fm: { type: "Encyclopedia", category: "Character", visible_to: ["Bob"], author: "Ann" }, text: "> [!summary]\n> Should never show.\n" },
+  };
+  const msInput = (viewer) => ({
+    name: "The Book", path: "Books/The Book.md",
+    fm: { type: "Manuscript", title: "The Book", subtitle: "A [[Tale]]", author: "Ann", dedication: "For Mira", epigraph: "Salt keeps.\n- an old saying", language: "en-GB" },
+    links: MS_FILES.map((f, i) => ({ index: i, target: f.basename, alias: "", ref: f })).concat([{ index: 5, target: "Nowhere", alias: "", ref: null }]),
+    resolveEntry: (t) => MS_ENTRIES[t] || null,
+    noteCanSee: (fm) => PR.canSee({ author: fm && fm.author, visibleTo: fm && fm.visible_to }, viewer, {}),
+    secretCanSee: (fm) => (aud) => PR.canSee({ author: fm && fm.author, visibleTo: aud }, viewer, {}),
+  });
+  const MS_ALL = { md: true, html: true, epub: true, titlePage: true, contents: true, cast: true, gazetteer: true, ornament: "floret", hideSecrets: false };
+
+  check("manuscript: assemble numbers the chapters, flags the skipped ones and counts words", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    assert.deepStrictEqual(m.rows.map((r) => r.status), ["ok", "ok", "ok", "hidden", "ok", "missing"]);
+    assert.strictEqual(m.rows[5].label, "Nowhere");
+    assert.strictEqual(m.rows[3].label, "", "a hidden chapter is not named");
+    assert.deepStrictEqual(m.chapters.map((c) => c.title), ["The Night Before", "The Ferry", "Salt & Water", "Afterwards"]);
+    assert.deepStrictEqual(m.chapters.map((c) => c.number), [null, 1, 2, null]);
+    assert.deepStrictEqual(m.chapters.map((c) => c.partStart), [false, true, false, false]);
+    assert.strictEqual(m.chapters[1].part, "Part One");
+    assert.strictEqual(m.chapters[3].part, "");
+    assert.strictEqual(m.chapters[1].scenes.length, 2);
+    assert.ok(m.chapters.every((c) => c.words > 0));
+    assert.strictEqual(m.totals.words, m.chapters.reduce((s, c) => s + c.words, 0));
+    assert.strictEqual(m.totals.skipped, 2);
+    assert.strictEqual(m.title, "The Book");
+    assert.strictEqual(m.subtitle, "A Tale");
+    assert.strictEqual(m.language, "en-GB");
+    assert.strictEqual(MS.assemble(msInput("Cleo"), Object.assign({}, MS_ALL)).chapters[0].id, "chapter-1");
+  });
+
+  check("manuscript: the cast and the gazetteer name only the visible entries, by name, with their summaries", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    assert.deepStrictEqual(m.cast.map((e) => e.name), ["Ilsa Vandrel"]);
+    assert.deepStrictEqual(m.places.map((e) => e.name), ["Saltreach"]);
+    assert.strictEqual(m.cast[0].summary, "A ferrywoman who knows Saltreach.", "links flattened, the secret left out");
+    assert.strictEqual(m.places[0].summary, "A river town.");
+    const bob = MS.assemble(msInput("Bob"), MS_ALL);
+    assert.deepStrictEqual(bob.cast.map((e) => e.name), ["Hidden Person", "Ilsa Vandrel"], "sorted by name; Bob may see the hidden one");
+    assert.strictEqual(bob.rows[3].status, "ok");
+    const sorted = MS.buildCast([{ path: "b", name: "Zed", category: "Character" }, { path: "a", name: "Amy", category: "character" }, { path: "c", name: "Zed2", category: "Faction" }, { path: "a", name: "Amy", category: "Character" }]);
+    assert.deepStrictEqual(sorted.map((e) => e.name), ["Amy", "Zed"]);
+    assert.deepStrictEqual(MS.buildGazetteer([{ path: "x", name: "X", type: "Location", fm: {} }, { path: "y", name: "Y", category: "Character" }], (fm) => !fm || fm.ok !== false).map((e) => e.name), ["X"]);
+    assert.strictEqual(MS.buildGazetteer([{ path: "x", name: "X", type: "Location", fm: { ok: false } }], (fm) => fm.ok !== false).length, 0);
+  });
+
+  check("manuscript: privacy: the secret and the hidden never reach any output", () => {
+    for (const hide of [true, false]) {
+      const m = MS.assemble(msInput("Cleo"), Object.assign({}, MS_ALL, { hideSecrets: hide }));
+      const html = MS.toHtmlBook(m, MS_ALL), md = MS.toMarkdownBook(m, MS_ALL);
+      const epub = MS.bytesToText(MS.toEpub(m, MS_ALL));
+      for (const text of [html, md, epub]) {
+        for (const gone of ["under the mat", "Secret chapter text", "Should never show", "<dt>Hidden Person", "**Hidden Person", "hidden thing", "Record"]) assert.ok(!text.includes(gone), "leaked: " + gone);
+      }
+      assert.ok(!m.restricted);
+    }
+    const bob = MS.assemble(msInput("Bob"), MS_ALL);
+    assert.ok(MS.toHtmlBook(bob, MS_ALL).includes("under the mat"), "Bob may read his own secret");
+    assert.ok(bob.restricted, "so the Markdown note is private to the viewer");
+    const held = MS.assemble(msInput("Bob"), Object.assign({}, MS_ALL, { hideSecrets: true }));
+    assert.ok(!MS.toHtmlBook(held, MS_ALL).includes("under the mat"), "the option holds every secret back");
+    assert.ok(MS.toMarkdownBook(bob, Object.assign({ restrictTo: "Bob" }, MS_ALL)).includes('author: "Bob"\nvisible_to: []'));
+    const open = MS.assemble(msInput("Cleo"), MS_ALL);
+    assert.ok(!MS.toMarkdownBook(open, Object.assign({ restrictTo: "Cleo" }, MS_ALL)).includes("visible_to"));
+    assert.ok(MS.assemble(msInput(""), MS_ALL).chapters.length === 5, "privacy off: nothing is hidden");
+  });
+
+  check("manuscript: the contents list parts and chapters with anchors", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    const toc = MS.buildToc(m, MS_ALL);
+    assert.deepStrictEqual(toc.map((t) => t.id), ["chapter-1", "part-1", "chapter-2", "chapter-3", "chapter-4", "cast", "gazetteer"]);
+    assert.deepStrictEqual(toc.map((t) => t.text), ["Prologue. The Night Before", "Part One", "Chapter 1. The Ferry", "Chapter 2. Salt & Water", "Epilogue. Afterwards", "Dramatis personae", "Gazetteer"]);
+    const tree = MS.tocTree(toc);
+    assert.strictEqual(tree.length, 5);
+    assert.deepStrictEqual(tree[1].children.map((c) => c.id), ["chapter-2", "chapter-3"]);
+    assert.strictEqual(MS.buildToc(m, Object.assign({}, MS_ALL, { cast: false, gazetteer: false })).length, 5);
+  });
+
+  check("manuscript: the HTML book has its structure, classes, print rules and no embedded fonts", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    const html = MS.toHtmlBook(m, MS_ALL);
+    assert.ok(html.startsWith("<!DOCTYPE html>") && html.includes('lang="en-GB"') && html.includes('<meta name="generator" content="Lorebook manuscript compile">'));
+    assert.ok(html.includes("<title>The Book</title>") && html.includes('<h1>The Book</h1>') && html.includes('class="subtitle">A Tale<') && html.includes('class="author">Ann<'));
+    assert.ok(html.includes('id="dedication"') && html.includes("For Mira") && html.includes('id="epigraph"') && html.includes("Salt keeps."));
+    assert.ok(html.includes('<nav class="contents" id="contents">') && html.includes('<a href="#chapter-2">Chapter 1. The Ferry</a>') && html.includes('<a href="#part-1">Part One</a>') && html.includes('<a href="#cast">'));
+    for (const id of ["chapter-1", "chapter-2", "chapter-3", "chapter-4", "part-1", "cast", "gazetteer"]) assert.ok(html.includes('id="' + id + '"'), "anchor " + id);
+    assert.ok(html.includes('<p class="chapter-kicker">Chapter 1</p>') && html.includes('<p class="chapter-kicker">Chapter 2</p>') && !html.includes("Chapter 3"));
+    assert.ok(html.includes('<p class="chapter-kicker">Prologue</p>') && html.includes('<h2 class="chapter-title">The Night Before</h2>'));
+    assert.strictEqual((html.match(/<p class="first">/g) || []).length, 4, "one first paragraph in each chapter");
+    assert.strictEqual((html.match(/<p class="after-break">/g) || []).length, 1);
+    assert.ok(html.includes('<div class="scene-break">❦</div>'));
+    assert.ok(html.includes('class="letter letter-letter"') && html.includes("<em>friend</em>"));
+    assert.ok(html.includes("&lt;b&gt;bold&lt;/b&gt;") && html.includes("&amp; ") && !html.includes("<b>bold"));
+    assert.ok(html.includes("<h2>Dramatis personae</h2>") && html.includes("<dt>Ilsa Vandrel</dt><dd>A ferrywoman who knows Saltreach.</dd>") && html.includes("<h2>Gazetteer</h2>"));
+    for (const want of ["font-family: Georgia, Garamond, 'Times New Roman', serif", "@page {", "size: 6in 9in", "@bottom-center", "counter(page)", "p.first::first-letter", "@media print", "break-before: page", "widows: 3", "orphans: 3"]) assert.ok(html.includes(want), "css: " + want);
+    assert.ok(!/@font-face|<script|<img|url\(/.test(html), "self-contained, no fonts, no script");
+    const plain = MS.toHtmlBook(m, Object.assign({}, MS_ALL, { titlePage: false, contents: false, cast: false, gazetteer: false, ornament: "blank" }));
+    assert.ok(!plain.includes('id="title"') && !plain.includes('id="contents"') && !plain.includes('id="cast"') && plain.includes('<div class="scene-break blank"></div>'));
+    assert.ok(MS.toHtmlBook(m, Object.assign({}, MS_ALL, { ornament: "stars" })).includes('<div class="scene-break">* * *</div>'));
+  });
+
+  check("manuscript: the Markdown book carries the compiled_from marker, the contents and the chosen ornament", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    m.now = new Date(2026, 4, 3, 10, 0, 0);
+    const md = MS.toMarkdownBook(m, MS_ALL);
+    assert.ok(md.startsWith('---\ntitle: "The Book"\nsubtitle: "A Tale"\nbook_author: "Ann"\ncompiled_from: "[[The Book]]"\ncompiled: 2026-05-03\n'), md.slice(0, 200));
+    const fm = Lorebook.editorHelpers.readFrontmatter(md);
+    assert.strictEqual(fm.compiled_from, "[[The Book]]");
+    assert.ok(!/^author:/m.test(md.split("\n---")[0]), "the book's author is not the privacy author");
+    assert.ok(md.includes("- [[#Chapter 1. The Ferry]]") && md.includes("    - [[#Chapter 2. Salt & Water]]") && md.includes("- **Part One**"));
+    assert.ok(md.includes("\n# Chapter 1. The Ferry\n") && md.includes("\n# Prologue. The Night Before\n") && md.includes("\n# Dramatis personae\n"));
+    assert.ok(md.includes('<p align="center">❦</p>') && md.includes('<p align="center"><strong>Part One</strong></p>'));
+    assert.ok(MS.toMarkdownBook(m, Object.assign({}, MS_ALL, { ornament: "blank" })).includes('<p align="center">&nbsp;</p>'));
+    assert.ok(MS.toMarkdownBook(m, Object.assign({}, MS_ALL, { ornament: "stars" })).includes('<p align="center">* * *</p>'));
+    assert.ok(md.includes("**Ilsa Vandrel**. A ferrywoman who knows Saltreach."));
+    assert.ok(!MS.toMarkdownBook(m, Object.assign({}, MS_ALL, { contents: false })).includes("## Contents"));
+    assert.ok(MS.toMarkdownBook({ chapters: [{ id: "c", title: "T", kicker: "", heading: "T", kind: "interlude", part: "", partStart: false, scenes: ["# Big\n\ntext", "## Mid"] }].map((c) => c), places: [], cast: [], totals: { words: 0 }, name: "N", title: "T", subtitle: "", author: "", dedication: "", epigraph: "" }, MS_ALL).includes("### Big"));
+  });
+
+  // a zip reader for the tests: end record, central directory, local headers, CRC
+  function readZip(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const eo = bytes.length - 22;
+    assert.strictEqual(dv.getUint32(eo, true), 0x06054b50, "end of central directory");
+    const n = dv.getUint16(eo + 10, true), size = dv.getUint32(eo + 12, true), at = dv.getUint32(eo + 16, true);
+    const entries = [];
+    let p = at;
+    for (let i = 0; i < n; i++) {
+      assert.strictEqual(dv.getUint32(p, true), 0x02014b50, "central header " + i);
+      const e = { method: dv.getUint16(p + 10, true), crc: dv.getUint32(p + 16, true), size: dv.getUint32(p + 20, true), usize: dv.getUint32(p + 24, true) };
+      const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      e.offset = dv.getUint32(p + 42, true);
+      e.name = Buffer.from(bytes.subarray(p + 46, p + 46 + nl)).toString("utf8");
+      assert.strictEqual(dv.getUint32(e.offset, true), 0x04034b50, "local header " + e.name);
+      const ln = dv.getUint16(e.offset + 26, true), lx = dv.getUint16(e.offset + 28, true);
+      assert.strictEqual(Buffer.from(bytes.subarray(e.offset + 30, e.offset + 30 + ln)).toString("utf8"), e.name);
+      assert.strictEqual(dv.getUint32(e.offset + 14, true), e.crc, "local crc " + e.name);
+      e.data = bytes.subarray(e.offset + 30 + ln + lx, e.offset + 30 + ln + lx + e.size);
+      e.text = Buffer.from(e.data).toString("utf8");
+      entries.push(e);
+      p += 46 + nl + xl + cl;
+    }
+    assert.strictEqual(p, at + size, "central directory size");
+    return entries;
+  }
+  // a tiny well-formedness check: every tag closes in order
+  function wellFormed(xml, name) {
+    const body = xml.replace(/<\?xml[^>]*\?>/, "").replace(/<!DOCTYPE[^>]*>/, "");
+    const stack = [];
+    for (const m of body.matchAll(/<(\/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>/g)) {
+      if (m[4]) continue;
+      if (m[1]) assert.strictEqual(stack.pop(), m[2], name + ": closing " + m[2]);
+      else stack.push(m[2]);
+    }
+    assert.strictEqual(stack.length, 0, name + ": unclosed " + stack.join());
+    assert.ok(!/&(?!amp;|lt;|gt;|quot;|#\d+;)/.test(body), name + ": a bare ampersand or an unknown entity");
+  }
+
+  check("manuscript: the zip writer stores every file with a correct CRC-32", () => {
+    assert.strictEqual(MS.crc32(Buffer.from("123456789")), 0xcbf43926);
+    assert.strictEqual(MS.crc32(new Uint8Array(0)), 0);
+    const zip = MS.zipStore([{ name: "a.txt", data: "hello" }, { name: "dir/bé.bin", data: new Uint8Array([0, 1, 2, 255]) }, { name: "empty", data: "" }], new Date(2026, 0, 2, 3, 4, 6));
+    const files = readZip(zip);
+    assert.deepStrictEqual(files.map((f) => f.name), ["a.txt", "dir/bé.bin", "empty"]);
+    assert.ok(files.every((f) => f.method === 0 && f.size === f.usize));
+    assert.ok(files.every((f) => MS.crc32(f.data) === f.crc), "crc matches");
+    assert.strictEqual(files[0].text, "hello");
+    assert.deepStrictEqual(Array.from(files[1].data), [0, 1, 2, 255]);
+    assert.strictEqual(files[0].offset, 0);
+  });
+
+  check("manuscript: the EPUB is a valid package: mimetype first and stored, container, opf, nav, one page per chapter", () => {
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    m.now = new Date(Date.UTC(2026, 4, 3, 10, 0, 0));
+    const bytes = MS.toEpub(m, MS_ALL, { cover: { ext: "png", bytes: new Uint8Array([137, 80, 78, 71]) } });
+    const files = readZip(bytes);
+    assert.strictEqual(files[0].name, "mimetype");
+    assert.strictEqual(files[0].method, 0);
+    assert.strictEqual(files[0].text, "application/epub+zip");
+    assert.strictEqual(Buffer.from(bytes.subarray(0, 4)).toString("latin1"), "PK\u0003\u0004");
+    assert.strictEqual(Buffer.from(bytes.subarray(30, 38)).toString("latin1"), "mimetype");
+    assert.strictEqual(Buffer.from(bytes.subarray(38, 58)).toString("latin1"), "application/epub+zip");
+    assert.ok(files.every((f) => MS.crc32(f.data) === f.crc));
+    const by = Object.fromEntries(files.map((f) => [f.name, f]));
+    assert.ok(by["META-INF/container.xml"].text.includes('full-path="OEBPS/content.opf"'));
+    const opf = by["OEBPS/content.opf"].text;
+    for (const want of ['version="3.0"', "<dc:title>The Book</dc:title>", "<dc:creator>Ann</dc:creator>", "<dc:language>en-GB</dc:language>", 'name="generator" content="Lorebook manuscript compile"', 'properties="cover-image"', 'properties="nav"']) assert.ok(opf.includes(want), "opf: " + want);
+    assert.ok(/<dc:identifier id="bookid">urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}<\/dc:identifier>/.test(opf));
+    assert.ok(opf.includes('<meta property="dcterms:modified">2026-05-03T10:00:00Z</meta>'));
+    // the manifest lists every file under OEBPS (but the package itself), and the spine only manifest ids
+    const hrefs = [...opf.matchAll(/<item id="([^"]+)" href="([^"]+)"/g)];
+    assert.deepStrictEqual(hrefs.map((h) => "OEBPS/" + h[2]).sort(), files.map((f) => f.name).filter((n) => n.startsWith("OEBPS/") && n !== "OEBPS/content.opf").sort());
+    const ids = new Set(hrefs.map((h) => h[1]));
+    const spine = [...opf.matchAll(/<itemref idref="([^"]+)"/g)].map((s) => s[1]);
+    assert.ok(spine.length >= 8 && spine.every((s) => ids.has(s)));
+    const pages = files.filter((f) => /^OEBPS\/ch\d+\.xhtml$/.test(f.name));
+    assert.strictEqual(pages.length, 4);
+    const nav = by["OEBPS/nav.xhtml"].text;
+    assert.ok(nav.includes('epub:type="toc"'));
+    for (const p of pages) assert.ok(nav.includes('href="' + p.name.replace("OEBPS/", "") + '"'), "nav lists " + p.name);
+    assert.ok(nav.includes('href="ch002.xhtml#part-1"') && nav.includes('href="cast.xhtml#cast"') && nav.includes("Chapter 1. The Ferry"));
+    assert.ok(by["OEBPS/cover.png"] && by["OEBPS/cover.xhtml"] && by["OEBPS/title.xhtml"] && by["OEBPS/cast.xhtml"] && by["OEBPS/gazetteer.xhtml"] && by["OEBPS/style.css"]);
+    for (const f of files) if (/\.(xhtml|opf|xml)$/.test(f.name)) wellFormed(f.text, f.name);
+    assert.ok(pages[1].text.includes('<p class="first">Ilsa poled the ferry.</p>') && pages[1].text.includes('<h2 class="part-title">Part One</h2>'));
+    assert.ok(by["OEBPS/style.css"].text.includes("p.first::first-letter") && !/@page|@font-face/.test(by["OEBPS/style.css"].text));
+    assert.ok(MS.isCompiledText("epub", MS.bytesToText(bytes)));
+    // same book, same identifier; no cover, no appendices, no contents page in the reading order
+    const plain = readZip(MS.toEpub(m, Object.assign({}, MS_ALL, { cast: false, gazetteer: false, contents: false })));
+    const opf2 = plain.find((f) => f.name === "OEBPS/content.opf").text;
+    assert.strictEqual(opf2.match(/urn:uuid:[^<]+/)[0], opf.match(/urn:uuid:[^<]+/)[0]);
+    assert.ok(!plain.some((f) => /cover|cast|gazetteer/.test(f.name)) && /linear="no"/.test(opf2) && !opf2.includes("cover-image"));
+    for (const f of plain) if (/\.(xhtml|opf|xml)$/.test(f.name)) wellFormed(f.text, f.name);
+  });
+
+  check("manuscript: a compiled file is replaced, a file that was not made by compile never is", () => {
+    const st = { "Out/Book.md": "foreign", "Out/Book 2.md": "foreign" };
+    assert.deepStrictEqual(MS.outputPath("Out", "Book", "md", (p) => st[p] || "none"), { path: "Out/Book 3.md", replace: false });
+    st["Out/Book 3.md"] = "ours";
+    assert.deepStrictEqual(MS.outputPath("Out", "Book", "md", (p) => st[p] || "none"), { path: "Out/Book 3.md", replace: true });
+    assert.deepStrictEqual(MS.outputPath("Out", "Book", "html", () => "none"), { path: "Out/Book.html", replace: false });
+    assert.deepStrictEqual(MS.outputPath("Out", "Book", "html", (p) => (p === "Out/Book.html" ? "ours" : "none")), { path: "Out/Book.html", replace: true });
+    assert.strictEqual(MS.candidatePath("O", "B", "epub", 1), "O/B.epub");
+    assert.strictEqual(MS.candidatePath("O", "B", "epub", 4), "O/B 4.epub");
+    const m = MS.assemble(msInput("Cleo"), MS_ALL);
+    assert.ok(MS.isCompiledText("md", MS.toMarkdownBook(m, MS_ALL)));
+    assert.ok(MS.isCompiledText("html", MS.toHtmlBook(m, MS_ALL)));
+    assert.ok(!MS.isCompiledText("md", "# My own note\n\nno properties"));
+    assert.ok(!MS.isCompiledText("md", "---\ntype: Note\n---\ncompiled_from: \"[[x]]\""), "only in the properties");
+    assert.ok(!MS.isCompiledText("html", "<html><body>my page</body></html>"));
+    assert.ok(!MS.isCompiledText("epub", MS.bytesToText(MS.zipStore([{ name: "mimetype", data: "application/epub+zip" }]))));
+    assert.ok(!MS.isCompiledText("txt", "anything"));
+    assert.strictEqual(MS.safeFileName("A/B:C?*\"<>|#^[x]  "), "A B C x");
+    assert.strictEqual(MS.safeFileName("   "), "Manuscript");
+    assert.strictEqual(MS.safeFileName("Ends with dots..."), "Ends with dots");
+  });
+
+  check("manuscript: folder notes are ordered with natural numbers, and the new note round-trips", () => {
+    const names = ["Chapter 10", "chapter 2", "Chapter 1", "02 - B", "01 - A", "10 - C", "Epilogue", "Chapter 1b"];
+    assert.deepStrictEqual(names.slice().sort(MS.naturalCompare), ["01 - A", "02 - B", "10 - C", "Chapter 1", "Chapter 1b", "chapter 2", "Chapter 10", "Epilogue"]);
+    assert.strictEqual(MS.naturalCompare("a", "a"), 0);
+    const text = MS.manuscriptNoteText({ title: 'The "Book"', author: "Ann", chapters: ["Chapter 1", "Folder/Chapter 2"] });
+    const fm = Lorebook.editorHelpers.readFrontmatter(text);
+    assert.strictEqual(fm.type, "Manuscript");
+    assert.ok(text.includes('title: "The \\"Book\\""') && text.includes('  - "[[Chapter 1]]"') && text.includes('  - "[[Folder/Chapter 2]]"'));
+    assert.deepStrictEqual(MS.parseChapters(fm, () => null).map((c) => c.target), ["Chapter 1", "Folder/Chapter 2"]);
+    assert.ok(MS.manuscriptNoteText({ title: "X", author: "" }).includes("chapters: []"));
+    assert.deepStrictEqual(MS.cleanOptions({ md: false, ornament: "nonsense", epub: "yes" }), { md: false, html: true, epub: false, titlePage: true, contents: true, cast: false, gazetteer: false, ornament: "stars", hideSecrets: true });
+    assert.deepStrictEqual(MS.cleanOptions(null), MS.DEFAULT_OPTIONS);
+  });
+
+  check("manuscript: the setting is on by default and the feature is wired in", () => {
+    assert.strictEqual(p1.settings.manuscripts, true);
+    assert.strictEqual(p1.settings.manuscriptFolder, "");
+    const src = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+    assert.ok(/\{ key: "manuscripts", name: "Manuscripts", desc: /.test(src), "settings toggle");
+    assert.ok(/sec: "Create", id: "new-manuscript", icon: "book-open", label: "New manuscript", desc: "A book made of your chapter notes"/.test(src), "create row");
+    assert.ok(/sec: "Tools", id: "compile-manuscript", ctx: true, icon: "book-marked", label: "Compile manuscript", desc: "Chapters into one book: Markdown, HTML or EPUB"/.test(src), "tools row");
+    assert.ok(/id: "new-manuscript", name: "New manuscript"/.test(src) && /id: "compile-manuscript", name: "Compile manuscript"/.test(src), "commands");
+    assert.ok(/this\.settings\.manuscripts !== false\) try \{ azurManuscript\(this\)/.test(src), "started from onload");
+    assert.ok(/azurOutputFolder\(plugin\.settings, "manuscriptFolder", "Manuscripts"\)/.test(src), "output folder");
+  });
+
+  {
+    // the commands' own code, against a small fake vault: it reads notes and writes only its own files
+    const PRIV = Lorebook.privacyHelpers.state;
+    const msStore = {}, msTFiles = {}, msFolders = {}, msFm = {};
+    const mkFile = (p, content, fm) => {
+      const f = new TFile(p);
+      f.extension = p.split(".").pop(); f.basename = p.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
+      msStore[p] = content; msTFiles[p] = f; msFm[p] = fm || null;
+      return f;
+    };
+    const bytesOf = (v) => { const b = v instanceof Uint8Array ? v : new TextEncoder().encode(v); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+    const fakeApp = {
+      vault: {
+        getAbstractFileByPath: (p) => msTFiles[p] || msFolders[p] || null,
+        createFolder: async (p) => { msFolders[p] = { path: p, children: [] }; },
+        create: async (p, text) => { if (msTFiles[p]) throw new Error("exists"); return mkFile(p, text); },
+        createBinary: async (p, buf) => { if (msTFiles[p]) throw new Error("exists"); return mkFile(p, new Uint8Array(buf)); },
+        modify: async (f, text) => { msStore[f.path] = text; },
+        modifyBinary: async (f, buf) => { msStore[f.path] = new Uint8Array(buf); },
+        read: async (f) => msStore[f.path], cachedRead: async (f) => msStore[f.path], readBinary: async (f) => bytesOf(msStore[f.path]),
+        getMarkdownFiles: () => Object.values(msTFiles).filter((f) => f.extension === "md"),
+      },
+      metadataCache: {
+        getFileCache: (f) => ({ frontmatter: msFm[f.path] }),
+        getFirstLinkpathDest: (t) => { const n = String(t).replace(/\.md$/, ""); return Object.values(msTFiles).find((f) => f.extension === "md" && (f.basename === n || f.path.replace(/\.md$/, "") === n)) || null; },
+      },
+      workspace: { getActiveFile: () => null, getLeaf: () => ({ openFile: async () => {} }) },
+    };
+    const cmds = {};
+    const plug = { app: fakeApp, settings: Object.assign({}, p1.settings, { manuscriptLast: null }), addCommand: (c) => { cmds[c.id] = c; }, register() {}, saveSettings: async () => {} };
+    let failure = null;
+    const was = PRIV.viewer;
+    try {
+      const book = mkFile("Books/The Book.md", "---\ntype: Manuscript\n---\n", Object.assign({}, msInput("").fm, { chapters: ["[[Prologue]]", "[[Ch1]]", "[[Ch2]]", "[[Ch3]]", "[[Epilogue]]", "[[Nowhere]]"] }));
+      for (const f of MS_FILES) mkFile(f.path, f.text, f.fm);
+      for (const e of Object.values(MS_ENTRIES)) mkFile(e.path, e.text, e.fm);
+      const originals = JSON.stringify(msStore);
+      Lorebook.manuscriptSetup(plug);
+      assert.ok(cmds["new-manuscript"] && cmds["compile-manuscript"]);
+      assert.strictEqual(typeof cmds["compile-manuscript"].callback, "function");
+      PRIV.viewer = "Cleo";
+      const loaded = await plug.azurManuscript.gather(book);
+      assert.strictEqual(loaded.links.length, 6);
+      assert.strictEqual(loaded.links[3].ref.text, "", "a chapter the viewer may not see is never read");
+      assert.strictEqual(loaded.links[5].ref, null);
+      assert.ok(loaded.resolveEntry("Ilsa Vandrel", "Ch1.md") && !loaded.resolveEntry("Hidden Person", "Ch2.md"), "hidden entries are never read");
+      const all = { md: true, html: true, epub: true, cast: true, gazetteer: true, ornament: "floret", hideSecrets: true };
+      const r = await plug.azurManuscript.compile(loaded, all);
+      assert.strictEqual(r.made.length, 3);
+      const folder = r.made[0].path.replace(/\/[^/]+$/, "");
+      assert.ok(/\/Manuscripts$/.test(folder), folder);
+      assert.deepStrictEqual(r.made.map((f) => f.path), [folder + "/The Book.md", folder + "/The Book.html", folder + "/The Book.epub"]);
+      assert.ok(msStore[folder + "/The Book.md"].includes("compiled_from") && msStore[folder + "/The Book.html"].includes("scene-break") && msStore[folder + "/The Book.epub"] instanceof Uint8Array);
+      assert.ok(!msStore[folder + "/The Book.md"].includes("under the mat"));
+      assert.ok(Notice.log.some((m) => /^Compiled 4 chapters, \d+ words: /.test(m)));
+      const written = Object.keys(msStore).filter((p) => !(p in JSON.parse(originals)));
+      assert.deepStrictEqual(written.sort(), r.made.map((f) => f.path).sort(), "only the output files are new");
+      for (const [p, v] of Object.entries(JSON.parse(originals))) assert.strictEqual(msStore[p], v, "unchanged: " + p);
+      // again: the compiled files are replaced, not numbered
+      const again = await plug.azurManuscript.compile(loaded, Object.assign({}, all, { ornament: "diamond" }));
+      assert.deepStrictEqual(again.made.map((f) => f.path), r.made.map((f) => f.path));
+      assert.ok(msStore[folder + "/The Book.md"].includes("◆") && !msStore[folder + "/The Book.md"].includes("❦"));
+      assert.strictEqual(Object.keys(msStore).length, Object.keys(JSON.parse(originals)).length + 3);
+      // a file with the same name that compile did not make is left alone
+      msStore[folder + "/The Book.md"] = "my own notes";
+      msStore[folder + "/The Book.html"] = "<html>mine</html>";
+      const third = await plug.azurManuscript.compile(loaded, all);
+      assert.deepStrictEqual(third.made.map((f) => f.path), [folder + "/The Book 2.md", folder + "/The Book 2.html", folder + "/The Book.epub"]);
+      assert.strictEqual(msStore[folder + "/The Book.md"], "my own notes");
+      assert.strictEqual(msStore[folder + "/The Book.html"], "<html>mine</html>");
+      // no chapters: nothing is written
+      const before = Object.keys(msStore).length;
+      await assert.rejects(() => plug.azurManuscript.compile(Object.assign({}, loaded, { links: [] }), all), /no chapters/);
+      assert.strictEqual(Object.keys(msStore).length, before);
+      // a new manuscript from a folder, in natural order, next to the folder
+      stub.TFolder = class TFolder {};
+      const draft = Object.assign(new stub.TFolder(), { path: "Books/Draft", parent: { path: "Books" }, children: [] });
+      for (const n of ["Chapter 10", "Chapter 2", "Chapter 1"]) draft.children.push(mkFile("Books/Draft/" + n + ".md", "text", {}));
+      draft.children.push(mkFile("Books/Draft/Old book.md", "x", { type: "Manuscript" }), mkFile("Books/Draft/pic.png", "x", null));
+      msFolders["Books/Draft"] = draft;
+      const made = await plug.azurManuscript.create({ title: "Draft: Book", author: "Ann", folder: "Books/Draft/" });
+      assert.strictEqual(made.path, "Books/Draft Book.md");
+      assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(msStore[made.path]).chapters, ["[[Chapter 1]]", "[[Chapter 2]]", "[[Chapter 10]]"]);
+      const second = await plug.azurManuscript.create({ title: "Draft: Book", author: "Ann", folder: "" });
+      assert.strictEqual(second.path, "Draft Book.md");
+      assert.ok(msStore[second.path].includes("chapters: []"));
+      await assert.rejects(() => plug.azurManuscript.create({ title: "X", folder: "Nowhere" }), /no folder/);
+    } catch (e) { failure = e; }
+    PRIV.viewer = was;
+    check("manuscript: compile and New manuscript write only their own files and never replace a foreign one", () => { if (failure) throw failure; });
+  }
+
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
+  // Obsidian calls open(parentEl), close(), load() and unload() on every view itself. A view that defines a
+  // method of one of those names (for example open(path, ev) to open a note) stops opening, with an error
+  // only in the developer console ("o.startsWith is not a function").
+  check("views do not shadow the built-in methods of Obsidian's View", () => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8").replace(/\r\n/g, "\n");
+    const re = /^ {4}(?:async )?(?:open|close|load|unload)\([^)]*\) \{/;
+    const clash = text.split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => re.test(x.l));
+    assert.deepStrictEqual(clash, [], "a class defines a View built-in at line " + clash.map((x) => x.n).join(", "));
+  });
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");
     assert.strictEqual(G.gateSelector(".foo .bar"), ":where(:root:not(.lorebook-plain)) .foo .bar");

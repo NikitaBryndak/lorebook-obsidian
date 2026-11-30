@@ -12,7 +12,7 @@ Either of these opens it:
 ## Fill in the form
 
 1. **Type.** Choose `Encyclopedia`, `Location`, `History` or a custom template type. Changing the type resets the category and the fields below it.
-2. **Category.** Encyclopedia offers Character, Faction, Species, Item and Concept. Location offers Kingdom, Region, City and Landmark. Choose **History → Historical Event** for a new event. Existing Encyclopedia / Event notes can still be edited.
+2. **Category.** Encyclopedia offers Character, Faction, Species, Item, Concept, Language and Word. Location offers Kingdom, Region, City and Landmark. Choose **History → Historical Event** for a new event. Existing Encyclopedia / Event notes can still be edited.
 3. **Name.** Required. This becomes the file name and the title of the note. Any of these characters is removed from it: `\ / : * ? " < > | # ^ [ ]`. Pressing Enter in this field creates the note.
 4. **Fields.** The form shows the fields for the chosen category. See the tables below. Leave any of them empty.
 5. **Cover picture.** Optional. "Choose from vault" lists the pictures already in the vault, searchable by name. "Add from computer" copies a picture into the pictures folder (see below) and chooses it. "Clear" removes the choice. A chosen picture is written to `cover_image` and shown as `![[name|300]]` on the line under the title.
@@ -63,6 +63,8 @@ Encyclopedia entries always have these common fields, written after the category
 | Item | `owners`, `derived_from`, `used_by` |
 | Historical Event (and legacy Event) | `participants`, `factions_involved`, `caused_by`, `led_to`; also `era`, `start`, `end` and `associated_locations` |
 | Concept | `related_to` |
+| Language | `family` (text), `script` (text), `alphabet` (text), `speakers`, `hover_definitions` |
+| Word | `language` (link), `meaning`, `pronunciation`, `part_of_speech`, `forms` (list), `etymology`, `related_words` |
 | Kingdom, Region, City, Landmark | `part_of`, `governing_faction`, `population`, `safety_rating` |
 
 Locations have no common fields. The allowed values for each choice are listed in [properties.md](properties.md).

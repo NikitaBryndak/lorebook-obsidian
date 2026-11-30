@@ -26,7 +26,7 @@ Only `type` is required. Every other property is optional, and a missing propert
 
 ### Values offered by the guided form
 
-Categories for new `type: Encyclopedia` entries: `Character`, `Faction`, `Species`, `Item`, `Concept`. Existing `category: Event` entries remain supported.
+Categories for new `type: Encyclopedia` entries: `Character`, `Faction`, `Species`, `Item`, `Concept`, `Language`, `Word`. Existing `category: Event` entries remain supported.
 
 Categories for `type: Location`: `Kingdom`, `Region`, `City`, `Landmark`.
 
@@ -107,6 +107,8 @@ The Relations wheel draws each relation in one of eight colours: `enemies` and `
 
 `parents`, `children`, `spouses`, `partners` and `lovers` hold plain `[[links]]`. What is said about a tie is kept in `tie_details`, a list with one line per person: `[[Mira]]: m. 0201, div. 0209` for a union, or `[[Mira]]: adopted` (also `step`, `foster`) for a parent or child who is not tied by birth. Edit this entry manages the list for you; it keeps it in step with the links. Older notes that wrote the words after the link still work, and the Tidy family links command moves them. The Family tree reads `parents`, `children`, `spouses` and `partners` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.
 
+The tree views read some of the same properties as hierarchies: `subordinates` (chain of command, the lister is above), `members` and `parent_factions` (membership, the group is above; on a Faction `members` lists its people below it) and `mentors` (mentorship, the mentor is above). A kind of your own is defined by `treeKinds` in the plugin's `data.json`, for example `{"id": "court", "label": "Royal court", "upKeys": ["liege"], "downKeys": ["vassals"]}`. See "Other trees" under Family tree in the README.
+
 `quote` is an optional property for the Relations wheel. It holds one short line of speech, as text, and is shown in the speech bubbles.
 
 ## Other properties used by the Record block
@@ -124,6 +126,60 @@ These are plain facts. The Record reports them as written.
 | `governing_faction` | For locations. A list of links. |
 | `start_point`, `end_point` | For routes. Both are needed for the sentence "runs from X to Y". |
 | `access_point` | For locations. Links to where it can be reached from. |
+
+## Dictionary properties
+
+An invented language is a `Language` entry and its words are `Word` entries, both with `type: Encyclopedia`. They are kept in the Encyclopedia folder. The note's name is the word. See the Dictionary section of the README.
+
+`category: Language`
+
+| Property | Used for |
+| --- | --- |
+| `family` | Text: the language family. Not a link, and not a relation. |
+| `script` | Text: describes the writing system. |
+| `alphabet` | Text: the letters in sort order, separated by spaces, for example `a b c č d`. A digraph listed as a letter (`ch`) is matched before its parts. The Dictionary tab sorts by it; without it the words are in locale order. |
+| `speakers` | A list of links to the peoples, factions or species that speak it. |
+| `hover_definitions` | `Yes` or `No`. `No` keeps the words of this language from showing a definition on hover in Reading view. Empty counts as `Yes`. |
+
+`category: Word`
+
+| Property | Used for |
+| --- | --- |
+| `language` | A link to a `Language` entry. A word with no language is listed under "Unknown language". |
+| `meaning` | Text: the definition shown on hover. |
+| `pronunciation` | Text: IPA or a respelling, written without slashes (the dictionary adds them). |
+| `part_of_speech` | `noun`, `verb`, `adjective`, `adverb`, `pronoun`, `particle` or `other`. |
+| `forms` | A list of inflected or alternative spellings that count as this word too. They are marked in Reading view and found by the search. |
+| `etymology` | Text. |
+| `related_words` | A list of links to other `Word` entries. |
+
+The Record block says, for example, "kelva is a word of the language [[Kelvic]]." "kelva means water." "kelva is pronounced /ˈkɛl.va/."
+
+## Manuscript properties
+
+A book made of chapter notes. The manuscript is a note with `type: Manuscript` (not an entry type), and its chapters are ordinary notes. See the Manuscript section of the README.
+
+| Property | Used for |
+| --- | --- |
+| `type` | `Manuscript`. |
+| `title` | The book's title. Without it, the note's name. |
+| `author` | The book's author, shown on the title page. This is also the property Lorebook's privacy reads as the note's author. |
+| `subtitle` | Optional text under the title. |
+| `cover_image` | Optional picture for the EPUB cover, as a link such as `"[[cover.png]]"` (png, jpg, gif, svg or webp). |
+| `chapters` | The chapter notes in order, as a list of quoted links: `"[[The ferry]]"`. A link that does not resolve, or a chapter you may not see, is skipped. |
+| `dedication` | Optional text for the dedication page. |
+| `epigraph` | Optional text for the epigraph page. Markdown, several lines allowed. |
+| `language` | Optional language code of the book, for the HTML and EPUB. Default `en`. |
+
+A chapter is any note. These properties are optional:
+
+| Property | Used for |
+| --- | --- |
+| `chapter_title` | The chapter's title. Without it: the first `# heading` of the note, else the note's name. |
+| `kind` | `chapter` (default), `prologue`, `epilogue`, `interlude`, `foreword` or `afterword`. Only `chapter` is numbered. |
+| `part` | A part title. A new part starts when it changes. A chapter without it stays in the part before it, except an epilogue or an afterword, which ends it. |
+
+A compiled Markdown note has `compiled_from: "[[Manuscript]]"`, `book_author`, `compiled` and `words`; when it holds anything private it also has `author` (you) and `visible_to: []`.
 
 ## Living Atlas
 
