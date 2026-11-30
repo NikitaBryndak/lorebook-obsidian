@@ -655,6 +655,39 @@ function azurHiddenLink(raw, sourcePath) {
   return !!dest && dest.extension === "md" && !azurPathVisible(dest.path);
 }
 
+// Bases (the core plugin) lists notes by a query Lorebook does not control, so hidden notes are hidden
+// on screen. A rendered item (table row, card, list item, kanban card) carries no path of its own; the
+// note it stands for is the file link in its `file.name` cell. cands are the links found inside one
+// item, in page order: { prop: the data-property of the cell holding the link, href, isPath: href is
+// the exact path of a file }. The `file.name` link wins; without that column the first link that is a
+// file's exact path (a plain link property holds link text, not a path) stands in. null: unknown.
+function azurBasesPick(cands) {
+  const list = Array.isArray(cands) ? cands : [];
+  const named = list.find((c) => c && c.href && c.prop === "file.name");
+  if (named) return named.href;
+  const pathed = list.find((c) => c && c.href && c.isPath);
+  if (pathed) return pathed.href;
+  // Cards (and lists) often show the note's name as plain text, not a link: the name is then all there is, and it
+  // is marked with a leading NUL so it is looked up by file name instead of by path
+  const plain = list.find((c) => c && !c.href && c.name && c.prop === "file.name");
+  return plain ? "\u0000" + String(plain.name).trim() : null;
+}
+
+/**
+ * What to do with each rendered Bases item: "hide", "show", or "keep" (the item could not be tied to a
+ * note, so its mark stays as it was). hrefs: one per item (null when unknown). pathOf turns an href into
+ * a note path (or null), canSee says whether the viewer may see that path. No viewer: nothing is hidden.
+ */
+function azurBasesVerdicts(hrefs, viewer, pathOf, canSee) {
+  return (hrefs || []).map((href) => {
+    if (!azurPrivNorm(viewer)) return "show";
+    if (href == null || href === "") return "keep";
+    const path = pathOf(href);
+    if (!path) return "keep";
+    return canSee(path) ? "show" : "hide";
+  });
+}
+
 /** A note's text as this viewer may read it: the secret callouts meant for others are taken out. */
 function azurHideSecretsFor(md, fm) {
   if (!AZUR_PRIVACY.viewer) return md;
@@ -2536,7 +2569,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -5113,8 +5146,6 @@ views:
         - file.folder.endsWith("04 - Encyclopedia")
     order:
       - file.name
-      - category
-      - complete
     cardSize: 220
     imageAspectRatio: 1.25
     image: note.cover_image
@@ -5132,7 +5163,6 @@ views:
         - file.folder.endsWith("03 - Atlas")
     order:
       - file.name
-      - category
     cardSize: 220
     imageAspectRatio: 1.25
     image: note.cover_image
@@ -8000,7 +8030,7 @@ function azurRelations(plugin) {
 
 azurRelations.helpers = {
   azurRelations, radioKinds, relationKind, buildWheel, layoutRing, firstSentence,
-  extractSummary, wrapText, describeEdges, KIND_MAP, VIEW_TYPE,
+  extractSummary, wrapText, describeEdges, KIND_MAP, VIEW_TYPE, PHRASE, INV_PHRASE,
 };
 return azurRelations;
 })();
@@ -11785,6 +11815,50 @@ function targetOf(raw) {
   return (m ? m[1] : String(raw)).trim();
 }
 
+// What each relation property makes of the entry it points to, as the note that lists it sees it and as the note it
+// points to sees it: Shah lists Many-Faced under `mentors`, so Many-Faced is Shah's "mentor" and Shah is Many-Faced's "mentee".
+const ROLE = {
+  allies: ["ally", "ally"], friends: ["friend", "friend"], rivals: ["rival", "rival"], enemies: ["enemy", "enemy"],
+  deep_hatred: ["hates", "hated by"], afraid_of: ["fears", "feared by"], romantic: ["romantic tie", "romantic tie"], lovers: ["lover", "lover"],
+  family: ["kin", "kin"], parents: ["parent", "child"], children: ["child", "parent"], spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
+  mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
+  members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
+  counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
+};
+const roleWord = (key, listedByMe) => { const r = ROLE[key]; return r ? r[listedByMe ? 0 : 1] : String(key).replace(/_/g, " "); };
+// the same tie written from the other side is one tie: "children" is "parents" turned round
+const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "spouses", "partners", "lovers", "romantic", "complicated", "counterparts"]);
+const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
+// the one word a thread carries for a pair of entries
+const PAIR_WORD = { parents: "parent–child", mentors: "mentor–mentee", members: "member", parent_factions: "member", creators: "creator–creation" };
+function addTie(ed, tie) {
+  let t = tie;
+  if (FLIP_KEYS[t.key]) t = { from: t.to, to: t.from, key: FLIP_KEYS[t.key], kind: t.kind, text: t.text };
+  const id = SYMMETRIC_KEYS.has(t.key) ? t.key + "|" + [t.from, t.to].sort().join("|") : t.key + "|" + t.from + "|" + t.to;
+  const have = ed.tieIds.get(id);
+  if (have) { if (!have.text && t.text) have.text = t.text; return; }
+  ed.tieIds.set(id, t);
+  ed.ties.push(t);
+}
+// ties in order of strength, then name
+function sortedTies(edge) {
+  return (edge.ties || []).slice().sort((a, b) => KIND_PRIORITY.indexOf(a.kind) - KIND_PRIORITY.indexOf(b.kind) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+// the words on a thread: "friend · mentor–mentee"
+function threadWords(edge) {
+  const out = [];
+  for (const t of sortedTies(edge)) { const w = PAIR_WORD[t.key] || roleWord(t.key, true); if (!out.includes(w)) out.push(w); }
+  return out;
+}
+// "Shah is mentored by Many-Faced (m. 0201)": one sentence for one tie
+const PHRASE_FIX = { members: "is a member of" };
+function tieSentence(tie, nameOf) {
+  const R = azurRelations.helpers;
+  const phrase = PHRASE_FIX[tie.key] || (R.PHRASE && R.PHRASE[tie.key]) || (CFG.relations && CFG.relations[tie.key]) || String(tie.key).replace(/_/g, " ");
+  const text = String(tie.text || "").replace(/^[\s,;]+|[\s,;]+$/g, "");
+  return nameOf(tie.from) + " " + phrase + " " + nameOf(tie.to) + (text ? " (" + text + ")" : "");
+}
+
 // The year of an in-world date: "0234-01-01", "0234", or a date the YAML reader turned into a Date.
 function yearOf(v) {
   const x = Array.isArray(v) ? v[0] : v;
@@ -11813,10 +11887,11 @@ function buildWorldGraph(entries, resolve) {
         if (!to || to === e.path || !nodes.has(to)) continue;
         const a = e.path < to ? e.path : to, b = e.path < to ? to : e.path, k = a + "\u0000" + b;
         let ed = raw.get(k);
-        if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false }; raw.set(k, ed); }
+        if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false, ties: [], tieIds: new Map() }; raw.set(k, ed); }
         ed.kinds.add(km[key]);
         ed.keys.add(key);
         ed.dirs.add(e.path === a ? "ab" : "ba");
+        addTie(ed, { from: e.path, to, key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(String(item).replace(/!?\[\[[^\]]*\]\]/, ""));
           if (info.start !== null || info.end !== null) ed.spans.push({ s: info.start === null ? -Infinity : info.start, e: info.end });
@@ -11827,7 +11902,7 @@ function buildWorldGraph(entries, resolve) {
   const edges = [];
   for (const ed of raw.values()) {
     const kind = KIND_PRIORITY.find((k) => ed.kinds.has(k)) || Array.from(ed.kinds)[0];
-    edges.push({ id: ed.a + "\u0000" + ed.b, a: ed.a, b: ed.b, kind, kinds: Array.from(ed.kinds), keys: Array.from(ed.keys), dir: ed.dirs.size === 2 ? "both" : Array.from(ed.dirs)[0], spans: ed.spans, open: ed.plain || !ed.spans.length });
+    edges.push({ id: ed.a + "\u0000" + ed.b, a: ed.a, b: ed.b, kind, kinds: Array.from(ed.kinds), keys: Array.from(ed.keys), dir: ed.dirs.size === 2 ? "both" : Array.from(ed.dirs)[0], spans: ed.spans, open: ed.plain || !ed.spans.length, ties: ed.ties });
     nodes.get(ed.a).degree++;
     nodes.get(ed.b).degree++;
   }
@@ -12068,6 +12143,7 @@ function defineView(plugin) {
       this.fitted = false;
       this.timer = 0;
       this.range = null;                       // { from, to }: the years being shown, or null for the whole world at once
+      this.labelMode = (plugin.settings && plugin.settings.worldGraphLabels) || "hover";   // words on the threads: hover, auto, on or off
       this.playTimer = 0;
     }
     getViewType() { return VIEW_TYPE; }
@@ -12106,6 +12182,17 @@ function defineView(plugin) {
       vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
       const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
       this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      // the same width whatever it says, so the panel never changes height when it is pressed
+      const LABELS = { hover: "Words: on hover", auto: "Words: when zoomed in", on: "Words: always", off: "Words: never" };
+      if (!LABELS[this.labelMode]) this.labelMode = "hover";
+      this.labelBtn = vb(LABELS[this.labelMode], () => {
+        const order = ["hover", "auto", "on", "off"];
+        this.labelMode = order[(order.indexOf(this.labelMode) + 1) % order.length];
+        this.labelBtn.textContent = LABELS[this.labelMode];
+        if (plugin.settings) { plugin.settings.worldGraphLabels = this.labelMode; if (plugin.saveSettings) plugin.saveSettings(); }
+        this.applyTransform();
+      }, "Words on the threads, saying what each tie is: on the ties of the entry you hover, also when zoomed in, always, or never");
+      this.labelBtn.classList.add("azur-wg-labelbtn");
       vb("Tidy the layout", () => this.tidy(), "Lay the cards out again; the ones you moved stay where you put them");
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
@@ -12118,6 +12205,13 @@ function defineView(plugin) {
       this.cardEl = this.stageEl.createDiv({ cls: "azur-wg-card" });
       this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
 
+      // when the Filters panel, the year strip or the path line opens or wraps, the stage moves down or up: keep the
+      // picture where it was on the screen instead of letting it jump
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => this.keepInPlace());
+        ro.observe(this.stageEl);
+        this.register(() => ro.disconnect());
+      }
       this.registerDomEvent(this.svgEl, "wheel", (ev) => {
         ev.preventDefault();
         this.zoomAt(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX, ev.clientY);
@@ -12174,6 +12268,20 @@ function defineView(plugin) {
       this.render();
       if (!this.fitted) { this.fitted = true; setTimeout(() => this.fit(), 30); }
     }
+    // where the stage sits inside the view, as the top and left edge
+    stageOffset() {
+      const r = this.stageEl.getBoundingClientRect(), root = this.contentEl.getBoundingClientRect();
+      return { top: r.top - root.top, left: r.left - root.left };
+    }
+    keepInPlace() {
+      if (!this.stageEl || !this.stageEl.isConnected || !this.contentEl) return;
+      const now = this.stageOffset();
+      if (this.stageAt && this.fitted) {
+        const dy = now.top - this.stageAt.top, dx = now.left - this.stageAt.left;
+        if (dx || dy) { this.view.x -= dx; this.view.y -= dy; this.applyTransform(); }
+      }
+      this.stageAt = now;
+    }
     tidy() {
       for (const n of this.graph.nodes.values()) if (!n.fixed) n.placed = false;
       seedPositions(this.graph);
@@ -12204,6 +12312,7 @@ function defineView(plugin) {
         b.style.setProperty("--wgc", "var(" + catColourVar(c, this.cats) + ")");
         b.createSpan({ cls: "azur-wg-swatch" });
         b.createSpan({ text: c || "Other" });
+        b.createSpan({ cls: "azur-wg-count", text: String(Array.from(this.graph.nodes.values()).filter((n) => n.category === c && n.degree > 0).length) });
         b.toggleClass("is-off", this.hiddenCats.has(c));
         b.addEventListener("click", () => { if (this.hiddenCats.has(c)) this.hiddenCats.delete(c); else this.hiddenCats.add(c); b.toggleClass("is-off", this.hiddenCats.has(c)); this.render(); });
       }
@@ -12215,6 +12324,7 @@ function defineView(plugin) {
         const b = kg.createEl("button", { cls: "azur-wg-chip azur-relations-k-" + k.id, attr: { type: "button" } });
         b.createSpan({ cls: "azur-wg-line" });
         b.createSpan({ text: k.label });
+        b.createSpan({ cls: "azur-wg-count", text: String(this.graph.edges.filter((e) => e.kinds.includes(k.id)).length) });
         b.toggleClass("is-off", this.hiddenKinds.has(k.id));
         b.addEventListener("click", () => { if (this.hiddenKinds.has(k.id)) this.hiddenKinds.delete(k.id); else this.hiddenKinds.add(k.id); b.toggleClass("is-off", this.hiddenKinds.has(k.id)); this.render(); });
       }
@@ -12245,22 +12355,47 @@ function defineView(plugin) {
       const g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
       const gone = this.shown && this.shown.gone && (this.shown.gone.has(e.a) || this.shown.gone.has(e.b));
       const grp = svg(this.edgesEl, "g", { class: "azur-wg-edge azur-relations-k-" + e.kind + (gone ? " is-gone" : "") });
-      svg(grp, "title", {}, a.name + " and " + b.name + ": " + e.keys.map((k) => k.replace(/_/g, " ")).join(", "));
-      svg(grp, "line", { class: "azur-wg-thread azur-relations-line", x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      svg(grp, "title", {}, a.name + " and " + b.name + ": " + threadWords(e).join(", "));
+      // a pair tied in several ways gets a thread for each kind, side by side, each in its own colour; a marriage is a
+      // double rule, a partnership dashes, a lover dots
+      const lines = [], inners = [];
+      for (const k of KIND_PRIORITY.filter((x) => e.kinds.includes(x))) {
+        const keys = (e.ties || []).filter((t) => t.kind === k).map((t) => t.key);
+        const style = ["spouses", "partners", "lovers"].find((x) => keys.includes(x)) || "";
+        lines.push(svg(grp, "line", { class: "azur-wg-thread azur-relations-line azur-relations-k-" + k + (style ? " is-" + style : "") }));
+        inners.push(style === "spouses" ? svg(grp, "line", { class: "azur-wg-thread-inner" }) : null);
+      }
+      const hit = svg(grp, "line", { class: "azur-wg-hit" });
       let head = null;
       if (e.dir !== "both") head = svg(grp, "path", { class: "azur-wg-arrow azur-relations-arrowhead", d: "M-5 -4 L5 0 L-5 4 Z" });
-      this.edgeEls.set(e.id, { grp, edge: e, head });
+      let label = null;
+      const words = threadWords(e).join(" · ");
+      if (words) {
+        const lg = svg(grp, "g", { class: "azur-wg-elabel" });
+        const w = Math.round(words.length * 5.6 + 12);
+        svg(lg, "rect", { x: -w / 2, y: -8, width: w, height: 16 });
+        svg(lg, "text", { "text-anchor": "middle", y: 3.5 }, words);
+        label = lg;
+      }
+      hit.addEventListener("pointerenter", (ev) => this.hoverEdge(e.id, ev));
+      hit.addEventListener("pointermove", (ev) => this.placeCard(ev));
+      hit.addEventListener("pointerleave", () => this.hover(null));
+      this.edgeEls.set(e.id, { grp, edge: e, lines, inners, hit, head, label });
       this.placeEdge(this.edgeEls.get(e.id));
     }
     placeEdge(rec) {
       const e = rec.edge, g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
-      const line = rec.grp.querySelector("line");
-      line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+      const n = rec.lines.length, GAP = 5;
+      const put = (l, o) => { l.setAttribute("x1", a.x + nx * o); l.setAttribute("y1", a.y + ny * o); l.setAttribute("x2", b.x + nx * o); l.setAttribute("y2", b.y + ny * o); };
+      rec.lines.forEach((l, i) => { const o = (i - (n - 1) / 2) * GAP; put(l, o); if (rec.inners[i]) put(rec.inners[i], o); });
+      put(rec.hit, 0);
       if (rec.head) {
         const to = e.dir === "ab" ? b : a, from = e.dir === "ab" ? a : b;
-        const ang = Math.atan2(to.y - from.y, to.x - from.x), r = radiusOf(to) + 9;
-        rec.head.setAttribute("transform", "translate(" + (to.x - Math.cos(ang) * r) + " " + (to.y - Math.sin(ang) * r) + ") rotate(" + (ang * 180 / Math.PI) + ")");
+        const ang = Math.atan2(to.y - from.y, to.x - from.x), r = radiusOf(to) + 9, o0 = -((n - 1) / 2) * GAP;
+        rec.head.setAttribute("transform", "translate(" + (to.x - Math.cos(ang) * r + nx * o0 * (e.dir === "ab" ? 1 : -1)) + " " + (to.y - Math.sin(ang) * r + ny * o0 * (e.dir === "ab" ? 1 : -1)) + ") rotate(" + (ang * 180 / Math.PI) + ")");
       }
+      if (rec.label) rec.label.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + (a.y + b.y) / 2 + ")");
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
@@ -12332,6 +12467,30 @@ function defineView(plugin) {
       for (const [eid, rec] of this.edgeEls) rec.grp.classList.toggle("is-hot", hotEdges.has(eid));
       if (!id || this.dragging) { this.cardEl.classList.remove("is-open"); this.cardId = null; return; }
       this.showCard(id, ev);
+    }
+
+    // hovering a thread: the two ends light up and a card says in sentences how they are tied
+    hoverEdge(eid, ev) {
+      if (this.dragging) return;
+      const rec = this.edgeEls.get(eid);
+      if (!rec) return;
+      const e = rec.edge, g = this.graph, nameOf = (p) => g.nodes.get(p).name;
+      this.svgEl.classList.add("has-hot");
+      for (const [nid, nr] of this.nodeEls) nr.grp.classList.toggle("is-hot", nid === e.a || nid === e.b);
+      for (const [id2, er] of this.edgeEls) er.grp.classList.toggle("is-hot", id2 === eid);
+      const c = this.cardEl;
+      this.cardId = null;
+      c.empty();
+      c.createDiv({ cls: "azur-wg-cardname", text: nameOf(e.a) + " and " + nameOf(e.b) });
+      c.createDiv({ cls: "azur-wg-cardcat", text: KIND_PRIORITY.filter((k) => e.kinds.includes(k)).map(kindLabel).join(" · ") });
+      const rel = c.createDiv({ cls: "azur-wg-cardrel" });
+      for (const t of sortedTies(e)) {
+        const row = rel.createDiv({ cls: "azur-wg-cardrow azur-relations-k-" + t.kind });
+        row.createSpan({ cls: "azur-wg-line" });
+        row.createSpan({ text: tieSentence(t, nameOf) });
+      }
+      c.classList.add("is-open");
+      this.placeCard(ev);
     }
 
     // ----- the world between two years -----
@@ -12423,15 +12582,24 @@ function defineView(plugin) {
       c.createDiv({ cls: "azur-wg-cardname", text: n.name });
       const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
       c.createDiv({ cls: "azur-wg-cardcat", text: [n.category || n.type, when, this.range ? ageText(n, this.range.to) + (ageText(n, this.range.to) && this.range.from !== this.range.to ? " in " + this.range.to : "") : ""].filter(Boolean).join(" · ") });
+      const adjAll = this.graph.adj.get(id);
+      if (adjAll.length) {
+        const counts = new Map();
+        for (const { edge } of adjAll) for (const k of edge.kinds) counts.set(k, (counts.get(k) || 0) + 1);
+        c.createDiv({ cls: "azur-wg-cardcount", text: adjAll.length + (adjAll.length === 1 ? " tie: " : " ties: ") + KIND_PRIORITY.filter((k) => counts.has(k)).map((k) => kindLabel(k).toLowerCase() + " " + counts.get(k)).join(", ") });
+      }
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       const rel = c.createDiv({ cls: "azur-wg-cardrel" });
-      const lines = this.graph.adj.get(id).slice().sort((a, b) => KIND_PRIORITY.indexOf(a.edge.kind) - KIND_PRIORITY.indexOf(b.edge.kind)).slice(0, 5);
+      const lines = adjAll.slice().sort((a, b) => KIND_PRIORITY.indexOf(a.edge.kind) - KIND_PRIORITY.indexOf(b.edge.kind)).slice(0, 6);
       for (const { to, edge } of lines) {
         const row = rel.createDiv({ cls: "azur-wg-cardrow azur-relations-k-" + edge.kind });
         row.createSpan({ cls: "azur-wg-line" });
-        row.createSpan({ text: kindLabel(edge.kind) + ": " + this.graph.nodes.get(to).name });
+        const words = [];
+        for (const t of sortedTies(edge)) { const w = roleWord(t.key, t.from === id); if (!words.includes(w)) words.push(w); }
+        const label = words.join(", ") || kindLabel(edge.kind);
+        row.createSpan({ text: label.charAt(0).toUpperCase() + label.slice(1) + ": " + this.graph.nodes.get(to).name });
       }
-      if (this.graph.adj.get(id).length > lines.length) rel.createDiv({ cls: "azur-wg-cardmore", text: "and " + (this.graph.adj.get(id).length - lines.length) + " more" });
+      if (adjAll.length > lines.length) rel.createDiv({ cls: "azur-wg-cardmore", text: "and " + (adjAll.length - lines.length) + " more" });
       c.classList.add("is-open");
       this.placeCard(ev);
       const set = (t) => { if (this.cardId === id) { sum.setText(t); this.placeCard(ev); } };
@@ -12508,6 +12676,8 @@ function defineView(plugin) {
     applyTransform() {
       this.worldEl.setAttribute("transform", "translate(" + this.view.x + " " + this.view.y + ") scale(" + this.view.k + ")");
       this.svgEl.classList.toggle("is-far", this.view.k < 0.55);
+      this.svgEl.classList.toggle("show-labels", this.labelMode === "on" || (this.labelMode === "auto" && this.view.k >= 0.85));
+      this.svgEl.classList.toggle("labels-hot", this.labelMode === "hover" || this.labelMode === "auto");
     }
     zoomAt(f, cx, cy) {
       const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
@@ -12523,6 +12693,7 @@ function defineView(plugin) {
       const k = Math.max(MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
       this.view = { k, x: (r.width - w * k) / 2 - b.minX * k, y: (r.height - h * k) / 2 - b.minY * k };
       this.applyTransform();
+      this.stageAt = this.stageOffset();
     }
     onDown(ev) {
       if (ev.button !== 0 || (ev.pointerType === "touch" && ev.isPrimary === false)) return;
@@ -12642,7 +12813,7 @@ function azurWorldGraphSetup(plugin) {
     },
   });
 }
-azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf, presence, tieActive, yearSpan, ageText, yearOf };
+azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf, presence, tieActive, yearSpan, ageText, yearOf, roleWord, threadWords, tieSentence, sortedTies };
 return azurWorldGraphSetup;
 })();
 
@@ -13670,12 +13841,104 @@ function azurPrivacySetup(plugin) {
   };
   load();
 
+  // ---- Bases: rows, cards and list items of private notes are hidden ----
+  // Display only: the marked item gets a class and the stylesheet hides it; no note or .base file is touched.
+  const BASES_ITEM = ".bases-tbody .bases-tr, .bases-cards-item, .bases-list-item, .bases-kanban-card";
+  const BASES_MARK = "azur-bases-hidden";
+  const basesHref = (item) => {
+    const cands = [];
+    for (const a of Array.from(item.querySelectorAll(".internal-link[data-href], a.internal-link[href]"))) {
+      const href = a.getAttribute("data-href") || a.getAttribute("href");
+      if (!href) continue;
+      const cell = a.closest("[data-property]");
+      cands.push({ prop: cell && item.contains(cell) ? cell.getAttribute("data-property") : "", href, isPath: !!app.vault.getAbstractFileByPath(href) });
+    }
+    // the file.name cell as plain text, for views that do not make it a link
+    const nameCell = item.querySelector('[data-property="file.name"]');
+    if (nameCell) {
+      const v = nameCell.querySelector(".bases-rendered-value, .bases-cards-line");
+      const text = String((v || nameCell).textContent || "").trim().replace(/\.md$/i, "");
+      if (text) cands.push({ prop: "file.name", href: "", name: text });
+    }
+    return azurBasesPick(cands);
+  };
+  // notes by file name, built once for each pass over the items
+  let basesNames = null;
+  const basesNamed = (name) => {
+    if (!basesNames) {
+      basesNames = new Map();
+      for (const f of app.vault.getMarkdownFiles()) {
+        const k = f.basename.toLowerCase();
+        if (!basesNames.has(k)) basesNames.set(k, []);
+        basesNames.get(k).push(f.path);
+      }
+    }
+    return basesNames.get(String(name).toLowerCase()) || [];
+  };
+  const basesPathOf = (href) => {
+    if (href.charAt(0) === "\u0000") {
+      // a name only: two notes may share it, so it is hidden only when every note of that name is hidden
+      const paths = basesNamed(href.slice(1));
+      if (!paths.length) return null;
+      return paths.find((q) => azurPathVisible(q)) || paths[0];
+    }
+    const exact = app.vault.getAbstractFileByPath(href);
+    if (exact) return exact.extension === "md" ? exact.path : null;
+    const dest = app.metadataCache.getFirstLinkpathDest(String(href).split("#")[0].split("|")[0].trim(), "");
+    return dest && dest.extension === "md" ? dest.path : null;
+  };
+  const basesApply = (items) => {
+    basesNames = null;
+    const list = items.filter((el) => !el.querySelector(".is-measuring"));
+    const verdicts = azurBasesVerdicts(list.map((el) => (P.viewer ? basesHref(el) : null)), P.viewer, basesPathOf, azurPathVisible);
+    list.forEach((el, i) => { if (verdicts[i] !== "keep") el.classList.toggle(BASES_MARK, verdicts[i] === "hide"); });
+  };
+  const basesScanAll = () => {
+    try {
+      if (!P.viewer) { for (const el of Array.from(document.querySelectorAll("." + BASES_MARK))) el.classList.remove(BASES_MARK); return; }
+      basesApply(Array.from(document.querySelectorAll(BASES_ITEM)));
+    } catch (e) { console.error("Lorebook: Bases scan failed", e); }
+  };
+  const basesTodo = new Set();
+  let basesFrame = 0;
+  const basesFlush = () => {
+    basesFrame = 0;
+    const items = Array.from(basesTodo).filter((el) => el.isConnected);
+    basesTodo.clear();
+    try { if (P.viewer && items.length) basesApply(items); } catch (e) { console.error("Lorebook: Bases scan failed", e); }
+  };
+  const basesLater = (el) => {
+    basesTodo.add(el);
+    if (!basesFrame) basesFrame = (typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f) => setTimeout(f, 16))(basesFlush);
+  };
+  if (typeof MutationObserver === "function") {
+    const basesWatcher = new MutationObserver((records) => {
+      if (!P.viewer) return;
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          const el = n.nodeType === 1 ? n : n.parentElement;
+          if (!el || !el.closest) continue;
+          if (el.closest(".bases-view")) {
+            const own = el.closest(BASES_ITEM);
+            if (own) basesLater(own);
+            else if (el.querySelectorAll) for (const it of Array.from(el.querySelectorAll(BASES_ITEM))) basesLater(it);
+          } else if (el.querySelector && el.querySelector(".bases-view")) {
+            for (const it of Array.from(el.querySelectorAll(BASES_ITEM))) basesLater(it);
+          }
+        }
+      }
+    });
+    basesWatcher.observe(document.body, { childList: true, subtree: true });
+    plugin.register(() => basesWatcher.disconnect());
+  }
+
   // ---- the file explorer: other people's private notes are hidden ----
   const styleEl = document.createElement("style");
   styleEl.id = "azur-privacy-explorer";
   document.head.appendChild(styleEl);
   const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
   const updateExplorer = () => {
+    basesScanAll();
     if (!P.viewer) { styleEl.textContent = ""; return; }
     const hidden = [];
     try { for (const f of app.vault.getMarkdownFiles()) if (!azurPathVisible(f.path)) hidden.push(esc(f.path)); } catch (e) { /* none */ }
@@ -13760,6 +14023,8 @@ function azurPrivacySetup(plugin) {
   };
   plugin.register(() => {
     clearTimeout(explorerTimer);
+    if (basesFrame) { try { cancelAnimationFrame(basesFrame); } catch (e) { /* none */ } }
+    for (const el of Array.from(document.querySelectorAll("." + BASES_MARK))) el.classList.remove(BASES_MARK);
     styleEl.remove();
     document.body.classList.remove("azur-privacy-on");
     P.viewer = "";
@@ -14303,6 +14568,7 @@ module.exports.privacyHelpers = {
   stripSecrets: azurStripSecrets, rewriteLinks: azurRewriteLinks, rewriteFrontmatter: azurRewriteFrontmatter, cleanNote: azurCleanNote,
   exportAudience: azurExportAudience, exportCanSee: azurExportCanSee, exportPlan: azurExportPlan, usedTargets: azurUsedTargets,
   filterCanvas: azurFilterCanvas, parseGroups: azurParseGroups, groupsText: azurGroupsText, state: AZUR_PRIVACY, pathVisible: azurPathVisible,
+  basesPick: azurBasesPick, basesVerdicts: azurBasesVerdicts,
 };
 
 // Pure radio helpers, exposed for test/smoke.js.

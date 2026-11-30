@@ -739,6 +739,42 @@ function makeApp(files) {
     assert.strictEqual(W.targetOf("[[Name|alias]] m. 0176"), "Name");
     assert.strictEqual(W.catColourVar("Character", []), "--az-rubric");
   });
+  check("world graph: every tie is kept with who listed it, so a thread can say what it is", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const q = (n, cat, fm) => ({ path: n + ".md", name: n, category: cat, type: "Encyclopedia", fm: fm || {} });
+    const g = W.buildWorldGraph([
+      q("Shah", "Character", { mentors: ["[[Many-Faced]]"], friends: ["[[Many-Faced]]"], spouses: ["[[Alice]] m. 0201, div. 0209"], members: ["[[Chancellery]]"], parents: ["[[Dov]]"] }),
+      q("Many-Faced", "Character", { subordinates: ["[[Shah]]"], friends: ["[[Shah]]"] }),
+      q("Alice", "Character", { spouses: ["[[Shah]]"] }),
+      q("Chancellery", "Faction", {}),
+      q("Dov", "Character", { children: ["[[Shah]]"] }),
+    ], (t2) => (t2.endsWith(".md") ? t2 : t2 + ".md"));
+    const edge = (x, y) => g.edges.find((e) => e.a === (x < y ? x : y) + ".md" && e.b === (x < y ? y : x) + ".md");
+    const mf = edge("Shah", "Many-Faced");
+    assert.deepStrictEqual(mf.kinds.slice().sort(), ["friends", "respect"], "two kinds of tie on one pair");
+    assert.strictEqual(mf.ties.filter((x) => x.key === "friends").length, 1, "a friendship listed from both sides is one tie");
+    assert.strictEqual(mf.ties.filter((x) => x.key === "mentors").length, 1, "subordinates written from the other side is the same mentor tie");
+    assert.deepStrictEqual(W.threadWords(mf), ["friend", "mentor–mentee"]);
+    const dov = edge("Shah", "Dov");
+    assert.strictEqual(dov.ties.length, 1, "parents and children from the two sides are one tie");
+    assert.deepStrictEqual(dov.ties[0], { from: "Shah.md", to: "Dov.md", key: "parents", kind: "family", text: "" });
+    // what each end is to the other
+    assert.strictEqual(W.roleWord("mentors", true), "mentor");
+    assert.strictEqual(W.roleWord("mentors", false), "mentee");
+    assert.strictEqual(W.roleWord("parents", true), "parent");
+    assert.strictEqual(W.roleWord("parents", false), "child");
+    assert.strictEqual(W.roleWord("members", true), "member of");
+    assert.strictEqual(W.roleWord("members", false), "has member");
+    assert.strictEqual(W.roleWord("some_new_key", true), "some new key");
+    // the marriage keeps its years for the card
+    const m = edge("Shah", "Alice");
+    assert.strictEqual(m.ties.length, 1, "a marriage listed from both sides is one tie");
+    const nameOf = (p2) => p2.replace(".md", "");
+    assert.strictEqual(W.tieSentence(m.ties[0], nameOf), "Shah is married to Alice (m. 0201, div. 0209)");
+    assert.strictEqual(W.tieSentence(edge("Shah", "Chancellery").ties[0], nameOf), "Shah is a member of Chancellery");
+    assert.strictEqual(W.tieSentence(mf.ties.find((x) => x.key === "mentors"), nameOf), "Shah is mentored by Many-Faced");
+    assert.deepStrictEqual(W.sortedTies(mf).map((x) => x.kind), ["friends", "respect"], "the stronger kind first");
+  });
   check("world graph: a chain becomes a board with labelled threads in the relation colours", () => {
     const W = Lorebook.worldGraphHelpers;
     const g = W.buildWorldGraph(wgEntries(), wgResolve);
@@ -991,6 +1027,14 @@ function makeApp(files) {
     assert.ok(!/Hidden One|azur-auto|Record/.test(r.text), r.text);
     assert.ok(/# Shah\nText\./.test(r.text), r.text);
   });
+  check("bases: a card that shows the name as plain text is tied to its note by name", () => {
+    const pick = PR.basesPick;
+    assert.strictEqual(pick([{ prop: "file.name", href: "", name: "Blue Blossom" }]), "\u0000Blue Blossom");
+    assert.strictEqual(pick([{ prop: "file.name", href: "A.md", isPath: true }, { prop: "file.name", href: "", name: "Other" }]), "A.md", "a link still wins");
+    assert.strictEqual(pick([{ prop: "role", href: "", name: "Ghost" }]), null, "only the file.name cell counts");
+    const verdicts = PR.basesVerdicts(["\u0000Shah", "\u0000Zed", null], "Mira", (h) => (h === "\u0000Shah" ? "Shah.md" : null), (p) => p !== "Shah.md");
+    assert.deepStrictEqual(verdicts, ["hide", "keep", "keep"]);
+  });
   check("export plan: judged as the audience, not as the exporting author", () => {
     const notes = [
       { path: "a.md", fm: { author: "Nikita" } },
@@ -1036,6 +1080,29 @@ function makeApp(files) {
     assert.strictEqual(PR.parseGroups("{\"A\": 5}"), null);
     assert.strictEqual(PR.parseGroups("{broken"), null);
     assert.strictEqual(PR.groupsText({ Players: ["Alex", "Mira"] }), "Players: Alex, Mira");
+  });
+
+  // Bases: which rendered items are hidden for a viewer.
+  check("bases: an item is tied to a note by its file.name link, else by the first exact file path", () => {
+    const PR = Lorebook.privacyHelpers;
+    const C = (prop, href, isPath) => ({ prop, href, isPath: !!isPath });
+    assert.strictEqual(PR.basesPick([C("note.region", "Elsewhere", false), C("file.name", "04/Shah.md", true)]), "04/Shah.md", "file.name wins over an earlier link property");
+    assert.strictEqual(PR.basesPick([C("note.region", "Elsewhere", false), C("file.links", "04/Daiyta.md", true)]), "04/Daiyta.md", "no file.name: the first exact path");
+    assert.strictEqual(PR.basesPick([C("note.region", "Elsewhere", false)]), null, "link text alone is not a note");
+    assert.strictEqual(PR.basesPick([]), null);
+    assert.strictEqual(PR.basesPick(null), null);
+  });
+  check("bases: hide the notes the viewer may not see, keep what cannot be tied, nothing without a name", () => {
+    const PR = Lorebook.privacyHelpers;
+    const paths = { "E/Shah.md": "E/Shah.md", "E/Daiyta.md": "E/Daiyta.md", Daiyta: "E/Daiyta.md", Map: null };
+    const pathOf = (h) => paths[h] || null;
+    const hrefs = ["E/Shah.md", "E/Daiyta.md", "Daiyta", null, "", "Map", "Unknown"];
+    const may = (p) => p !== "E/Daiyta.md";
+    assert.deepStrictEqual(PR.basesVerdicts(hrefs, "Mira", pathOf, may), ["show", "hide", "hide", "keep", "keep", "keep", "keep"]);
+    assert.deepStrictEqual(PR.basesVerdicts(hrefs, "", pathOf, may), hrefs.map(() => "show"), "no name on this device: nothing hidden");
+    assert.deepStrictEqual(PR.basesVerdicts(hrefs, "  ", pathOf, may), hrefs.map(() => "show"));
+    assert.deepStrictEqual(PR.basesVerdicts([], "Mira", pathOf, may), []);
+    assert.deepStrictEqual(PR.basesVerdicts(undefined, "Mira", pathOf, may), []);
   });
 
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
