@@ -1995,7 +1995,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", worldGraph: true, worldGraphPos: {}, hindsight: { enabled: false, syncAfterEdit: false, syncDelay: 30, startupNotice: false, leaveOutDrafts: false, budget: "low" }, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", worldGraph: true, worldGraphPos: {}, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2249,8 +2249,6 @@ function azurMakeSettingTab(plugin) {
           })
         );
       }
-
-      if (plugin.hindsightUI) plugin.hindsightUI(containerEl, () => this.display());
 
       new obsidian.Setting(containerEl)
         .setName("Show every command in the command palette")
@@ -3254,7 +3252,6 @@ function azurNewEntry(plugin) {
 
   // Build the YAML lines for one field, following the rule for its kind.
   const fieldLines = (field, raw) => {
-    if (field.omitEmpty && !String(raw ?? "").trim()) return [];   // an optional property is not written while empty
     const key = /^[A-Za-z_][\w-]*$/.test(field.key) ? field.key : JSON.stringify(field.key);
     if (field.kind === "list") {
       const items = parseList(raw);
@@ -3613,10 +3610,7 @@ function azurNewEntry(plugin) {
       const t = this.schema.types[this.type];
       const own = t.categories[this.category]?.fields || [];
       const ownKeys = new Set(own.map((field) => field.key));
-      const common = (t.common || []).filter((field) => !ownKeys.has(field.key));
-      const memory = plugin.hindsightMemoryField && plugin.hindsightMemoryField();
-      if (memory && !ownKeys.has(memory.key) && !common.some((field) => field.key === memory.key)) common.push(memory);
-      return { common, own };
+      return { common: (t.common || []).filter((field) => !ownKeys.has(field.key)), own };
     }
 
     onOpen() {
@@ -8595,7 +8589,7 @@ function azurHubSetup(plugin) {
 //   alt    a second command shown as a small button on the same card (the side panel variant)
 //   strip  shown as a small icon button in the radio strip instead of a card
 //   when   only listed while Spotify is connected or disconnected
-const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "Radio", "Tools", "Memory", "Set up"];
+const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "Radio", "Tools", "Set up"];
 const LOREBOOK_HUB_COLLAPSED = { "Radio": true, "Set up": true }; // folded until the reader opens them
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
@@ -8623,10 +8617,6 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "refresh-record", ctx: true, icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
-  { sec: "Memory", id: "hindsight-ask", ctx: true, when: "hindsight", icon: "message-circle-question", label: "Ask Hindsight", desc: "A question about this entry, answered from your memory bank" },
-  { sec: "Memory", id: "hindsight-sync-entry", ctx: true, when: "hindsight", icon: "refresh-cw", label: "Sync this entry", desc: "Send this entry to Hindsight now" },
-  { sec: "Memory", id: "hindsight-sync-changed", when: "hindsight", icon: "refresh-ccw", label: "Sync changed entries", desc: "Entries edited since their last sync" },
-  { sec: "Memory", id: "hindsight-check-setup", when: "hindsight", icon: "list-checks", label: "Check my Hindsight setup", desc: "What a fictional world needs, with one-click fixes" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
   { sec: "Set up", id: "toggle-look", icon: "palette", label: "Switch the look on or off", desc: "The parchment look is recommended" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
@@ -8699,7 +8689,6 @@ function azurHub(plugin) {
 
       const listed = LOREBOOK_HUB_ITEMS.filter((it) => {
         if (!plugin.hubCommands.has(it.id)) return false;
-        if (it.when === "hindsight") return !!(plugin.hindsightActive && plugin.hindsightActive());
         if (it.when === "connected") return connected();
         if (it.when === "disconnected") return !connected();
         return true;
@@ -11439,395 +11428,6 @@ azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, sho
 return azurWorldGraphSetup;
 })();
 
-// ---------- Hindsight memory: an optional bridge to the Hindsight plugin ----------
-// Off by default. When switched on in the settings, Lorebook can show whether the Hindsight plugin is set up
-// the way a fictional world needs, list the entries edited since they were last synced, sync one entry or all
-// the changed ones, sync an entry some time after you stop editing it, and ask Hindsight a question about an
-// entry. Lorebook makes no network request of its own: every call goes through the Hindsight plugin, to the
-// server you configured there. A `memory` property on an entry (canon, draft, rumour, skip) lets you say what
-// should reach the bank. Changes to the Hindsight plugin's own settings are made only by an Apply button.
-const azurHindsight = (function () {
-"use strict";
-
-const DEFAULTS = { enabled: false, syncAfterEdit: false, syncDelay: 30, startupNotice: false, leaveOutDrafts: false, budget: "low" };
-const MEMORY_VALUES = ["canon", "draft", "rumour", "skip"];
-const MEMORY_FIELD = { key: "memory", label: "Memory", kind: "select", options: ["", "canon", "draft", "rumour", "skip"], omitEmpty: true, hint: "What should reach Hindsight. Empty means canon. Skip keeps the entry out of Lorebook's syncs." };
-const SUGGESTED_MISSION = "Answer questions about this fictional world from its stored lore notes. Everything is fiction: facts describe in-world entities, never the real world or the author. In-world dates follow the world's own calendar; real-world timestamps are sync times, not lore. Prefer what the notes state. When notes disagree, are silent, or an entity has no note yet, say so instead of inventing.";
-
-const GUIDELINES = [
-  ["One bank per world", "Name the bank after the world, so two worlds never mix their facts."],
-  ["Say the notes are fiction", "Give the bank a reflect mission like the one below. It keeps answers in the world and stops sync times being read as lore."],
-  ["Keep scratch work out", "Exclude the demo folder and any drafts folder. Lorebook's excluded folders should also be excluded in Hindsight."],
-  ["Sync on purpose", "Prefer syncing changed entries, or syncing after you stop editing, to syncing on every keystroke."],
-  ["Mark what is not canon", "Set `memory` on an entry: canon (the default), draft, rumour or skip. Skip and, if you choose, drafts stay out of Lorebook's syncs."],
-  ["Write relations as properties", "The Record turns properties into plain sentences, which is what the bank keeps best. Avoid \"currently\" and \"soon\"; use in-world dates."],
-  ["Do not store the chat", "Keep Hindsight's \"Remember conversations\" off, so questions do not become lore."],
-  ["Let the server consolidate", "After a big sync, run consolidation on the server so facts merge into observations."],
-];
-
-// ---------- pure helpers ----------
-
-// "01 - Azur/04 - Encyclopedia/Shah.md" -> "04 - Encyclopedia/Shah.md" when the document id carries the vault name.
-function docToPath(docId, vaultName) {
-  const id = String(docId || "");
-  const prefix = vaultName ? vaultName + "/" : "";
-  return prefix && id.startsWith(prefix) ? id.slice(prefix.length) : id;
-}
-
-function memoryOf(fm) {
-  const raw = fm && fm.memory;
-  const v = String(Array.isArray(raw) ? raw[0] : raw === null || raw === undefined ? "" : raw).trim().toLowerCase();
-  return MEMORY_VALUES.includes(v) ? v : "canon";
-}
-
-const folderOf = (p) => String(p).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-function inFolder(path, folder) {
-  const f = folderOf(folder);
-  return !!f && (path === f || path.startsWith(f + "/"));
-}
-// the Hindsight plugin's own rule: only notes, not in an excluded folder, inside the included ones when there are any
-function hindsightIncludes(path, hs) {
-  if (!String(path).endsWith(".md")) return false;
-  if ((hs.excludeFolders || []).some((f) => inFolder(path, f))) return false;
-  const inc = hs.includeFolders || [];
-  return inc.length === 0 || inc.some((f) => inFolder(path, f));
-}
-// Does this memory status keep an entry out of Lorebook's syncs?
-function memoryLeavesOut(memory, cfg) {
-  return memory === "skip" || (!!cfg.leaveOutDrafts && (memory === "draft" || memory === "rumour"));
-}
-
-// entries: [{ path, mtime, memory }]; index: the Hindsight plugin's syncIndex { path: { syncedAt, mtime } }.
-function outOfSync(entries, index, hs, cfg) {
-  const out = [];
-  for (const e of entries) {
-    if (!hindsightIncludes(e.path, hs) || memoryLeavesOut(e.memory, cfg || {})) continue;
-    const rec = index && index[e.path];
-    if (!rec) { out.push({ path: e.path, reason: "never" }); continue; }
-    const at = Date.parse(rec.syncedAt);
-    if (Number.isFinite(at) && e.mtime > at + 2000) out.push({ path: e.path, reason: "edited" });
-  }
-  return out;
-}
-
-// The rows of the setup check. state: ok, consider (advice), warn (something is missing). fix: what Apply would write.
-function checkSetup(hs, lb) {
-  const rows = [];
-  const lbEx = (lb.excludedFolders || []).map(folderOf).filter(Boolean);
-  const hsEx = (hs.excludeFolders || []).map(folderOf);
-  const missing = lbEx.filter((f) => !hsEx.includes(f));
-  rows.push({
-    id: "excludeFolders", label: "Excluded folders", current: hsEx.join(", ") || "none", recommended: "includes " + (lbEx.join(", ") || "Lorebook's excluded folders"),
-    state: missing.length ? "consider" : "ok", why: "Folders Lorebook leaves out of the world (the theme demo by default) should not become memories.",
-    fix: missing.length ? { key: "excludeFolders", value: hsEx.concat(missing) } : null,
-  });
-  rows.push({
-    id: "observationScopes", label: "Observation consolidation", current: hs.observationScopes || "server default", recommended: "shared",
-    state: hs.observationScopes === "shared" ? "ok" : "consider", why: "Shared lets facts about one entity from different notes merge into one observation.",
-    fix: hs.observationScopes === "shared" ? null : { key: "observationScopes", value: "shared" },
-  });
-  rows.push({
-    id: "prefixDocId", label: "Prefix document ids with the vault name", current: hs.prefixDocId === false ? "off" : "on", recommended: "on",
-    state: hs.prefixDocId === false ? "warn" : "ok", why: "Needed so two vaults sharing a bank do not collide, and so answers can be traced back to notes.",
-    fix: hs.prefixDocId === false ? { key: "prefixDocId", value: true } : null,
-  });
-  rows.push({
-    id: "rememberConversations", label: "Remember conversations", current: hs.rememberConversations ? "on" : "off", recommended: "off",
-    state: hs.rememberConversations ? "warn" : "ok", why: "Chat turns would be stored as memory that does not live in your vault, and questions would become lore.",
-    fix: hs.rememberConversations ? { key: "rememberConversations", value: false } : null,
-  });
-  rows.push({
-    id: "syncOnEdit", label: "Sync on edit", current: hs.syncOnEdit ? "on" : "off", recommended: "off",
-    state: hs.syncOnEdit ? "consider" : "ok", why: "It sends half-written notes. Sync changed entries yourself, or let Lorebook sync an entry some time after you stop editing.",
-    fix: hs.syncOnEdit ? { key: "syncOnEdit", value: false } : null,
-  });
-  rows.push({
-    id: "timestampFrom", label: "Date facts by", current: hs.timestampFrom === "updated" ? "last edit" : "creation time", recommended: "last edit",
-    state: hs.timestampFrom === "updated" ? "ok" : "consider", why: "Lore notes keep being edited; dating by creation time stamps new text with the day the note was made.",
-    fix: hs.timestampFrom === "updated" ? null : { key: "timestampFrom", value: "updated" },
-  });
-  rows.push({
-    id: "defaultBudget", label: "Default chat depth", current: hs.defaultBudget || "low", recommended: "low or medium",
-    state: hs.defaultBudget === "high" ? "consider" : "ok", why: "High is slow and rarely needed for a lore question.",
-    fix: hs.defaultBudget === "high" ? { key: "defaultBudget", value: "mid" } : null,
-  });
-  rows.push({
-    id: "bankId", label: "Bank", current: hs.bankId || "not set", recommended: "one bank for this world",
-    state: hs.bankId ? "ok" : "warn", why: "Without a bank nothing can be synced. Use one bank per world.", fix: null,
-  });
-  return rows;
-}
-
-// The notes a Hindsight answer was based on: based_on.memories carry document ids.
-function sourcesOf(res, vaultName) {
-  const seen = new Map();
-  for (const m of (res && res.based_on && res.based_on.memories) || []) {
-    if (!m || !m.document_id) continue;
-    const path = docToPath(m.document_id, vaultName);
-    if (!seen.has(path)) seen.set(path, []);
-    if (m.text) seen.get(path).push(String(m.text).split(" | ")[0]);
-  }
-  return Array.from(seen, ([path, snippets]) => ({ path, snippets }));
-}
-
-// ---------- the integration ----------
-
-function azurHindsightSetup(plugin) {
-  const obsidian = require("obsidian");
-  const { Modal, Notice, Setting, TFile } = obsidian;
-  const app = plugin.app;
-
-  const cfg = () => Object.assign({}, DEFAULTS, plugin.settings.hindsight || {});
-  const setCfg = async (patch) => { plugin.settings.hindsight = Object.assign({}, cfg(), patch); await plugin.saveSettings(); };
-  const hp = () => (app.plugins && app.plugins.plugins && app.plugins.plugins.hindsight) || null;
-  const ready = () => { const h = hp(); return h && h.engine && h.settings && h.settings.bankId ? h : null; };
-  const active = () => cfg().enabled && !!hp();
-  plugin.hindsightActive = active;
-
-  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
-  const entries = () => {
-    const out = [];
-    for (const f of app.vault.getMarkdownFiles()) {
-      const fm = fmOf(f);
-      if (azurIsEntryFm(fm) && azurScope(plugin.settings, f.path)(f.path)) out.push({ path: f.path, mtime: f.stat.mtime, memory: memoryOf(fm), file: f });
-    }
-    return out;
-  };
-  const pending = () => { const h = hp(); return h ? outOfSync(entries(), h.syncIndex || {}, h.settings || {}, cfg()) : []; };
-  const host = () => { try { return new URL(hp().settings.apiUrl).host; } catch (e) { return "the configured server"; } };
-
-  // Sync one file, quietly when the Hindsight plugin allows it.
-  async function syncFile(file, quiet) {
-    const h = ready();
-    if (!h) throw new Error("The Hindsight plugin is not set up.");
-    if (quiet && typeof h.withSync === "function" && h.engine && typeof h.engine.ingestFile === "function") {
-      await h.withSync(() => h.engine.ingestFile(file, { force: true }));
-      if (typeof h.savePluginData === "function") await h.savePluginData();
-      return;
-    }
-    await h.ingestOne(file);
-  }
-
-  const activeEntry = () => {
-    const f = app.workspace.getActiveFile();
-    if (!(f instanceof TFile) || f.extension !== "md" || !azurIsEntryFm(fmOf(f))) { new Notice("Open a Lorebook entry first."); return null; }
-    return f;
-  };
-  const gate = () => {
-    if (!cfg().enabled) { new Notice("Turn on Hindsight memory in the Lorebook settings first."); return false; }
-    if (!hp()) { new Notice("The Hindsight plugin is not installed or not enabled."); return false; }
-    if (!ready()) { new Notice("Set up the Hindsight plugin first: an API URL and a bank."); return false; }
-    return true;
-  };
-
-  // ----- commands -----
-  plugin.addCommand({
-    id: "hindsight-sync-entry", name: "Sync this entry to Hindsight",
-    callback: async () => {
-      if (!gate()) return;
-      const f = activeEntry(); if (!f) return;
-      const memory = memoryOf(fmOf(f));
-      if (memoryLeavesOut(memory, cfg())) { new Notice(f.basename + " is marked " + memory + " and is left out. Change its memory property to sync it."); return; }
-      try { await syncFile(f, false); } catch (e) { console.error("Lorebook: Hindsight sync failed", e); new Notice("Could not sync: " + e.message); }
-    },
-  });
-  plugin.addCommand({
-    id: "hindsight-sync-changed", name: "Sync entries changed since the last sync",
-    callback: async () => {
-      if (!gate()) return;
-      const list = pending();
-      if (!list.length) { new Notice("Every entry is in sync with Hindsight."); return; }
-      new Notice("Syncing " + list.length + (list.length === 1 ? " entry" : " entries") + " to Hindsight.");
-      let done = 0, failed = 0;
-      for (const item of list) {
-        const f = app.vault.getAbstractFileByPath(item.path);
-        if (!(f instanceof TFile)) continue;
-        try { await syncFile(f, true); done++; } catch (e) { failed++; console.error("Lorebook: Hindsight sync failed for " + item.path, e); }
-      }
-      new Notice("Hindsight: " + done + " synced" + (failed ? ", " + failed + " failed" : "") + ".");
-    },
-  });
-  plugin.addCommand({ id: "hindsight-check-setup", name: "Check my Hindsight setup", callback: () => new SetupModal(app).open() });
-  plugin.addCommand({
-    id: "hindsight-ask", name: "Ask Hindsight about this entry",
-    callback: () => {
-      if (!gate()) return;
-      const f = app.workspace.getActiveFile();
-      new AskModal(app, f instanceof TFile && azurIsEntryFm(fmOf(f)) ? f.basename : "").open();
-    },
-  });
-
-  // ----- sync a while after you stop editing an entry -----
-  const timers = new Map();
-  async function flush(file) {
-    timers.delete(file.path);
-    if (!active() || !cfg().syncAfterEdit || !ready()) return;
-    const fm = fmOf(file);
-    if (!azurIsEntryFm(fm) || memoryLeavesOut(memoryOf(fm), cfg()) || !azurScope(plugin.settings, file.path)(file.path)) return;
-    if (!hindsightIncludes(file.path, hp().settings || {})) return;
-    try { await syncFile(file, true); } catch (e) { console.error("Lorebook: Hindsight sync failed", e); }
-  }
-  plugin.hindsightFlush = flush;
-  plugin.registerEvent(app.vault.on("modify", (file) => {
-    if (!(file instanceof TFile) || file.extension !== "md" || !active() || !cfg().syncAfterEdit) return;
-    clearTimeout(timers.get(file.path));
-    timers.set(file.path, setTimeout(() => flush(file), Math.max(10, Number(cfg().syncDelay) || 30) * 1000));
-  }));
-  plugin.register(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); });
-
-  // ----- a quiet word at startup -----
-  app.workspace.onLayoutReady(() => {
-    setTimeout(() => {
-      try {
-        if (!active() || !cfg().startupNotice || !ready()) return;
-        const n = pending().length;
-        if (n) new Notice(n + (n === 1 ? " entry has" : " entries have") + " changed since the last Hindsight sync. Open the Lorebook menu, Memory.");
-      } catch (e) { console.error("Lorebook: Hindsight startup check failed", e); }
-    }, 4000);
-  });
-
-  // ----- the ask window -----
-  class AskModal extends Modal {
-    constructor(a, name) { super(a); this.name = name; }
-    onOpen() {
-      const el = this.contentEl;
-      el.addClass("azur-hs");
-      el.createEl("h2", { text: "Ask Hindsight" });
-      el.createDiv({ cls: "azur-hs-note", text: "Your question goes to " + host() + " through the Hindsight plugin. The answer comes from the notes in the bank." });
-      const input = el.createEl("textarea", { cls: "azur-hs-input", attr: { rows: "3", placeholder: "What do you want to know?" } });
-      input.value = this.name ? "What is known about " + this.name + "?" : "";
-      const go = el.createEl("button", { cls: "mod-cta", text: "Ask", attr: { type: "button" } });
-      const out = el.createDiv({ cls: "azur-hs-answer" });
-      const run = async () => {
-        const q = input.value.trim();
-        if (!q) return;
-        out.empty();
-        out.createDiv({ cls: "azur-hs-wait", text: "Asking…" });
-        go.disabled = true;
-        try {
-          const h = ready();
-          const res = await h.client.reflect(h.settings.bankId, q, { budget: cfg().budget, includeCitations: true });
-          out.empty();
-          out.createDiv({ cls: "azur-hs-text", text: String((res && res.text) || "No answer.") });
-          const vault = app.vault.getName();
-          const src = sourcesOf(res, vault);
-          if (src.length) {
-            out.createDiv({ cls: "azur-hs-heading", text: "From these notes" });
-            const ul = out.createEl("ul", { cls: "azur-hs-sources" });
-            for (const s of src) {
-              const file = app.vault.getAbstractFileByPath(s.path);
-              const li = ul.createEl("li");
-              if (file instanceof TFile) {
-                const a = li.createEl("a", { text: file.basename, href: "#" });
-                a.addEventListener("click", (ev) => { ev.preventDefault(); this.close(); app.workspace.getLeaf(false).openFile(file); });
-              } else li.createSpan({ text: s.path });
-              if (s.snippets.length) li.createDiv({ cls: "azur-hs-snippet", text: s.snippets[0] });
-            }
-          }
-        } catch (e) {
-          console.error("Lorebook: Hindsight question failed", e);
-          out.empty();
-          out.createDiv({ cls: "azur-hs-error", text: "Could not ask: " + (e && e.message ? e.message : e) });
-        }
-        go.disabled = false;
-      };
-      go.addEventListener("click", run);
-      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); run(); } });
-      setTimeout(() => input.focus(), 0);
-    }
-    onClose() { this.contentEl.empty(); }
-  }
-
-  // ----- the setup check -----
-  class SetupModal extends Modal {
-    onOpen() { this.render(); }
-    render() {
-      const el = this.contentEl;
-      el.empty();
-      el.addClass("azur-hs");
-      el.createEl("h2", { text: "Hindsight setup" });
-      const h = hp();
-      if (!h) { el.createDiv({ cls: "azur-hs-note", text: "The Hindsight plugin is not installed or not enabled. Install it from Community plugins, set an API URL and a bank, then check again." }); return; }
-      el.createDiv({ cls: "azur-hs-note", text: "What a fictional world needs from the Hindsight plugin. Nothing changes until you press Apply." });
-      const rows = checkSetup(h.settings || {}, plugin.settings);
-      for (const r of rows) {
-        const row = el.createDiv({ cls: "azur-hs-row is-" + r.state });
-        row.createSpan({ cls: "azur-hs-mark", text: r.state === "ok" ? "✓" : r.state === "warn" ? "!" : "•" });
-        const body = row.createDiv({ cls: "azur-hs-rowbody" });
-        body.createDiv({ cls: "azur-hs-rowlabel", text: r.label });
-        body.createDiv({ cls: "azur-hs-rowvalue", text: "Now: " + r.current + (r.state === "ok" ? "" : ". Suggested: " + r.recommended) });
-        body.createDiv({ cls: "azur-hs-rowwhy", text: r.why });
-        if (r.fix) {
-          const b = row.createEl("button", { text: "Apply", attr: { type: "button" } });
-          b.addEventListener("click", async () => {
-            h.settings[r.fix.key] = r.fix.value;
-            if (typeof h.saveSettings === "function") await h.saveSettings();
-            new Notice("Hindsight: " + r.label + " changed.");
-            this.render();
-          });
-        }
-      }
-      el.createEl("h3", { text: "Bank mission" });
-      el.createDiv({ cls: "azur-hs-note", text: "Set this as the bank's reflect mission, on the Hindsight server or in your Hindsight client. Lorebook cannot read or change it." });
-      el.createEl("pre", { cls: "azur-hs-mission", text: SUGGESTED_MISSION });
-      const copy = el.createEl("button", { text: "Copy the mission", attr: { type: "button" } });
-      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(SUGGESTED_MISSION); new Notice("Copied."); } catch (e) { new Notice("Could not copy; select the text and copy it."); } });
-      el.createEl("h3", { text: "Good practice" });
-      const ul = el.createEl("ul", { cls: "azur-hs-guide" });
-      for (const [t, d] of GUIDELINES) { const li = ul.createEl("li"); li.createEl("strong", { text: t + ". " }); li.createSpan({ text: d }); }
-    }
-    onClose() { this.contentEl.empty(); }
-  }
-
-  // ----- the settings section -----
-  plugin.hindsightUI = (containerEl, redisplay) => {
-    new Setting(containerEl).setName("Hindsight memory (optional)").setHeading();
-    const intro = containerEl.createDiv({ cls: "azur-hs-intro" });
-    intro.createDiv({ text: "Connects Lorebook to the Hindsight plugin, which keeps your notes in a memory bank. It is off by default. Lorebook never contacts a server itself: every request goes through the Hindsight plugin, to the server set there. You decide each part below." });
-    new Setting(containerEl).setName("Use Hindsight memory").setDesc(hp() ? "The Hindsight plugin is installed." : "The Hindsight plugin is not installed or not enabled yet.")
-      .addToggle((t) => t.setValue(cfg().enabled).onChange(async (v) => { await setCfg({ enabled: v }); redisplay(); }));
-    if (!cfg().enabled) return;
-    const h = hp();
-    if (h) {
-      const st = typeof h.getSyncStatus === "function" ? h.getSyncStatus() : null;
-      const list = pending();
-      const lines = [
-        "Bank: " + ((h.settings && h.settings.bankId) || "not set") + (h.settings && h.settings.apiUrl ? " on " + host() : ""),
-        st ? "Synced notes: " + st.synced + (st.pending ? ", waiting: " + st.pending : "") + (st.lastSyncAt ? ", last sync: " + new Date(st.lastSyncAt).toLocaleString() : "") : "",
-        "Entries changed since their last sync: " + list.length,
-      ].filter(Boolean);
-      const box = containerEl.createDiv({ cls: "azur-hs-status" });
-      for (const l of lines) box.createDiv({ text: l });
-    }
-    new Setting(containerEl).setName("Check my Hindsight setup").setDesc("What the Hindsight plugin should be set to for a fictional world, and why, with one-click fixes. Nothing changes until you press Apply.")
-      .addButton((b) => b.setButtonText("Check").onClick(() => new SetupModal(app).open()));
-    new Setting(containerEl).setName("Sync entries after you stop editing").setDesc("Syncs an entry to Hindsight a while after its last change. If you use this, turn off Sync on edit in the Hindsight plugin.")
-      .addToggle((t) => t.setValue(cfg().syncAfterEdit).onChange(async (v) => { await setCfg({ syncAfterEdit: v }); }));
-    new Setting(containerEl).setName("Wait before syncing").setDesc("How long an entry must stay unchanged first.")
-      .addDropdown((d) => {
-        for (const s of [15, 30, 60, 120, 300]) d.addOption(String(s), s < 60 ? s + " seconds" : s / 60 + (s === 60 ? " minute" : " minutes"));
-        d.setValue(String(cfg().syncDelay)).onChange(async (v) => { await setCfg({ syncDelay: Number(v) }); });
-      });
-    new Setting(containerEl).setName("Leave drafts and rumours out of syncs").setDesc("Entries with memory: draft or memory: rumour are not synced by Lorebook. Entries marked skip never are.")
-      .addToggle((t) => t.setValue(cfg().leaveOutDrafts).onChange(async (v) => { await setCfg({ leaveOutDrafts: v }); }));
-    new Setting(containerEl).setName("Tell me at startup when entries are out of sync").setDesc("One short notice, a few seconds after Obsidian opens.")
-      .addToggle((t) => t.setValue(cfg().startupNotice).onChange(async (v) => { await setCfg({ startupNotice: v }); }));
-    new Setting(containerEl).setName("Question depth").setDesc("How hard Ask Hindsight works. Low is fast and usually enough.")
-      .addDropdown((d) => { d.addOption("low", "Low (fast)"); d.addOption("mid", "Medium"); d.addOption("high", "High (thorough)"); d.setValue(cfg().budget).onChange(async (v) => { await setCfg({ budget: v }); }); });
-    new Setting(containerEl).setName("Sync changed entries now")
-      .addButton((b) => b.setButtonText("Sync").onClick(() => { const c = plugin.hubCommands && plugin.hubCommands.get("hindsight-sync-changed"); if (c) c.callback(); }));
-    const guide = containerEl.createEl("details", { cls: "azur-hs-guidebox" });
-    guide.createEl("summary", { text: "Good practice" });
-    const ul = guide.createEl("ul", { cls: "azur-hs-guide" });
-    for (const [t, d] of GUIDELINES) { const li = ul.createEl("li"); li.createEl("strong", { text: t + ". " }); li.createSpan({ text: d }); }
-  };
-
-  plugin.hindsightMemoryField = () => (active() ? MEMORY_FIELD : null);
-}
-azurHindsightSetup.helpers = { docToPath, memoryOf, outOfSync, checkSetup, sourcesOf, hindsightIncludes, memoryLeavesOut, SUGGESTED_MISSION, GUIDELINES, DEFAULTS, MEMORY_FIELD };
-return azurHindsightSetup;
-})();
-
 
 // ---------- Portrait focus: where the face is in a picture ----------
 // A square crop of a portrait (family tree cards, relations medallions, covers)
@@ -12111,7 +11711,6 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
-    try { azurHindsight(this); } catch (e) { console.error("Lorebook: azurHindsight failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurWorldGraph(this); } catch (e) { console.error("Lorebook: azurWorldGraph failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
@@ -12226,7 +11825,6 @@ module.exports.viewHelpers = {
 module.exports.familyHelpers = azurFamily.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
 module.exports.worldGraphHelpers = azurWorldGraph.helpers;
-module.exports.hindsightHelpers = azurHindsight.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 
 module.exports.worldHelpers = {

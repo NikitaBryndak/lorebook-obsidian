@@ -620,62 +620,6 @@ function makeApp(files) {
     JSON.stringify(board);
   });
 
-  // Hindsight memory: optional, and decided by the reader. The pure parts.
-  check("hindsight: memory status, document ids and what is out of sync", () => {
-    const H = Lorebook.hindsightHelpers;
-    assert.strictEqual(H.memoryOf({ memory: "Draft" }), "draft");
-    assert.strictEqual(H.memoryOf({ memory: ["skip"] }), "skip");
-    assert.strictEqual(H.memoryOf({ memory: "nonsense" }), "canon");
-    assert.strictEqual(H.memoryOf({}), "canon");
-    assert.strictEqual(H.docToPath("01 - Azur/04 - Encyclopedia/Shah.md", "01 - Azur"), "04 - Encyclopedia/Shah.md");
-    assert.strictEqual(H.docToPath("04 - Encyclopedia/Shah.md", "01 - Azur"), "04 - Encyclopedia/Shah.md");
-    const hs = { excludeFolders: ["00 - Theme demo"], includeFolders: [] };
-    const index = { "A.md": { syncedAt: "2026-11-29T10:00:00Z" }, "B.md": { syncedAt: "2026-11-29T10:00:00Z" } };
-    const t = Date.parse("2026-11-29T10:00:00Z");
-    const entries = [
-      { path: "A.md", mtime: t - 5000, memory: "canon" },          // synced after its last edit
-      { path: "B.md", mtime: t + 60000, memory: "canon" },         // edited since
-      { path: "C.md", mtime: t, memory: "canon" },                 // never synced
-      { path: "D.md", mtime: t + 60000, memory: "skip" },          // left out
-      { path: "E.md", mtime: t + 60000, memory: "draft" },
-      { path: "00 - Theme demo/F.md", mtime: t, memory: "canon" }, // excluded folder
-    ];
-    const got = H.outOfSync(entries, index, hs, {}).map((x) => x.path + ":" + x.reason).sort();
-    assert.deepStrictEqual(got, ["B.md:edited", "C.md:never", "E.md:never"].sort());
-    const noDrafts = H.outOfSync(entries, index, hs, { leaveOutDrafts: true }).map((x) => x.path).sort();
-    assert.deepStrictEqual(noDrafts, ["B.md", "C.md"]);
-    assert.deepStrictEqual(H.outOfSync(entries, index, { excludeFolders: [], includeFolders: ["Lore"] }, {}), [], "include folders limit it");
-  });
-  check("hindsight: the setup check says what to change and Apply values are right", () => {
-    const H = Lorebook.hindsightHelpers;
-    const bad = H.checkSetup({ bankId: "", syncOnEdit: true, rememberConversations: true, prefixDocId: false, observationScopes: undefined, timestampFrom: "created", defaultBudget: "high", excludeFolders: [] }, { excludedFolders: ["00 - Theme demo/"] });
-    const by = Object.fromEntries(bad.map((r) => [r.id, r]));
-    assert.strictEqual(by.bankId.state, "warn");
-    assert.strictEqual(by.prefixDocId.state, "warn");
-    assert.strictEqual(by.rememberConversations.state, "warn");
-    assert.strictEqual(by.syncOnEdit.state, "consider");
-    assert.deepStrictEqual(by.excludeFolders.fix, { key: "excludeFolders", value: ["00 - Theme demo"] });
-    assert.deepStrictEqual(by.observationScopes.fix, { key: "observationScopes", value: "shared" });
-    assert.deepStrictEqual(by.timestampFrom.fix, { key: "timestampFrom", value: "updated" });
-    assert.deepStrictEqual(by.defaultBudget.fix, { key: "defaultBudget", value: "mid" });
-    const good = H.checkSetup({ bankId: "Azur", syncOnEdit: false, rememberConversations: false, prefixDocId: true, observationScopes: "shared", timestampFrom: "updated", defaultBudget: "low", excludeFolders: ["00 - Theme demo"] }, { excludedFolders: ["00 - Theme demo/"] });
-    assert.ok(good.every((r) => r.state === "ok" && !r.fix), good.filter((r) => r.state !== "ok").map((r) => r.id).join(","));
-    assert.ok(H.SUGGESTED_MISSION.length < 600 && /fiction/.test(H.SUGGESTED_MISSION));
-  });
-  check("hindsight: sources of an answer come from the memories' document ids", () => {
-    const H = Lorebook.hindsightHelpers;
-    const res = { text: "x", based_on: { memories: [
-      { id: "1", document_id: "01 - Azur/04 - Encyclopedia/Shah.md", text: "Shah carries the Tiger Tooth. | Involving: Shah" },
-      { id: "2", document_id: "01 - Azur/04 - Encyclopedia/Shah.md", text: "Another fact." },
-      { id: "3", document_id: "01 - Azur/03 - Atlas/NIS.md", text: "NIS is a kingdom." }, { id: "4" },
-    ] } };
-    const src = H.sourcesOf(res, "01 - Azur");
-    assert.deepStrictEqual(src.map((x) => x.path), ["04 - Encyclopedia/Shah.md", "03 - Atlas/NIS.md"]);
-    assert.strictEqual(src[0].snippets[0], "Shah carries the Tiger Tooth.");
-    assert.deepStrictEqual(H.sourcesOf({}, "v"), []);
-    assert.strictEqual(H.DEFAULTS.enabled, false, "off by default");
-  });
-
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");
