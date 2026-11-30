@@ -6393,7 +6393,7 @@ body.azur-theme-ember.theme-dark {
 .azur-timeline-body { touch-action: pan-x pan-y; }
 
 .azur-family-zoom { min-width: 2.2em; padding-inline: .5em; }
-.azur-timeline-filterbtn { display: none; }
+.azur-timeline-filterbtn { display: inline-flex; align-items: center; gap: 6px; }
 
 /* a phone has no hover and no wheel: keep the toolbars on screen and in reach */
 body.is-phone .azur-family-toolbar,
@@ -6401,8 +6401,6 @@ body.is-phone .azur-timeline-head,
 body.is-phone .azur-relations-toolbar { flex-wrap: wrap; row-gap: 6px; }
 body.is-phone .azur-family-hint,
 body.is-phone .azur-relations-hint { flex-basis: 100%; }
-body.is-phone .azur-timeline-filterbtn { display: inline-flex; }
-body.is-phone .azur-timeline-filters:not(.is-open) { display: none; }
 body.is-phone .azur-family-legend { right: 8px; top: 6px; max-width: calc(100% - 16px); }
 body.is-phone .azur-family-foot { max-height: 34vh; overflow-y: auto; }
 body.is-phone .azur-timeline-card { max-width: calc(100% - 16px); }
@@ -6781,3 +6779,142 @@ body.is-phone .azur-wg-search { max-width: none; flex-basis: 100%; }
 body.is-phone .azur-wg-card { display: none !important; }  /* no hover on a phone; tap opens the note */
 @media (pointer: coarse) { .azur-wg-btn, .azur-wg-chip { min-block-size: 2.5rem; } }
 @media (prefers-reduced-motion: reduce) { .azur-wg-thread { transition: none; } }
+
+
+/* ==========================================================================
+   42  WORLD GRAPH, THE WORLD IN A YEAR
+   A strip under the chips: a range, the year, step and play. Entries that have ended step back.
+   ========================================================================== */
+.azur-wg-year {
+  flex: 0 0 auto;
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--az-hair);
+  background: var(--az-gold-soft);
+  font-family: var(--az-label);
+}
+.azur-wg-year.is-on { display: flex; }
+.azur-wg-range { flex: 1 1 14rem; min-width: 8rem; max-width: 34rem; accent-color: var(--az-rubric); }
+.azur-wg-yearnum {
+  width: 5.5em;
+  border-radius: 0;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  font-family: var(--az-display);
+  text-align: center;
+  box-shadow: none;
+}
+.azur-wg-yearnote { color: var(--az-muted); font-size: .85em; }
+.azur-wg-node.is-gone { opacity: .42; filter: grayscale(1); }
+.azur-wg-edge.is-gone .azur-wg-thread { stroke-dasharray: 3 6; stroke-opacity: .45; }
+.azur-wg-edge.is-gone .azur-wg-arrow { opacity: .45; }
+
+/* ==========================================================================
+   43  WRITE THE MISSING NAMES
+   Uses the audit's modal; this adds the type picker and the bar above the list.
+   ========================================================================== */
+.azur-wanted .azur-wanted-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 0 12px; border-bottom: 1px solid var(--az-hair); }
+.azur-wanted .azur-wanted-bar .azur-audit-button { margin-left: 0; }
+.azur-wanted .azur-audit-row-head { flex-wrap: wrap; gap: 6px 10px; }
+.azur-wanted .azur-audit-row-head .azur-audit-button { margin-left: 0; }
+.azur-wanted .azur-wanted-kind {
+  margin-left: auto;
+  border-radius: 0;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  font-family: var(--az-label);
+  box-shadow: none;
+  max-width: 14rem;
+}
+.azur-wanted .azur-wanted-row.is-done { opacity: .72; }
+.azur-wanted .azur-wanted-row.is-done .azur-audit-count { margin-left: auto; }
+
+/* ==========================================================================
+   44  ENTRY HOVER CARD
+   A small dossier beside a link to an entry. It stands in for Obsidian's page preview while it is open.
+   ========================================================================== */
+body.azur-hc-open .popover.hover-popover { display: none !important; }
+.azur-hc {
+  position: fixed;
+  z-index: var(--layer-popover, 50);
+  width: 21rem;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 12px 14px 12px;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-hair);
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 35%, transparent);
+  outline-offset: -4px;
+  box-shadow: var(--az-shadow-l, 0 6px 18px rgba(40, 25, 5, .35));
+  font-family: var(--az-body);
+  pointer-events: none;
+}
+.azur-hc-top { display: flex; gap: 12px; align-items: flex-start; }
+.azur-hc-frame { flex: 0 0 auto; width: 84px; height: 84px; border: 2px solid var(--az-gold); outline: 1px solid var(--az-rubric); outline-offset: -4px; background: var(--az-card); }
+.azur-hc-frame svg { display: block; }
+.azur-hc-plain { fill: var(--az-paper); }
+.azur-hc-initial { font-family: var(--az-display); fill: var(--az-gold); }
+.azur-hc-text { min-width: 0; }
+.azur-hc-name { font-family: var(--az-display); font-size: 1.15em; color: var(--az-rubric); line-height: 1.15; overflow-wrap: anywhere; }
+.azur-hc-cat { font-family: var(--az-label); font-size: .82em; color: var(--az-muted); margin-top: 3px; }
+.azur-hc-sum { margin-top: 9px; font-size: .9em; line-height: 1.35; }
+.azur-hc-sum:empty { display: none; }
+.azur-hc-rel { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--az-hair); font-size: .83em; }
+.azur-hc-row { display: flex; align-items: center; gap: 7px; line-height: 1.5; }
+.azur-hc-row .azur-hc-line { flex: 0 0 auto; width: 14px; border-top: 3px solid var(--azr-c); }
+.azur-hc-more { color: var(--az-faint); margin-top: 2px; }
+body.is-phone .azur-hc { display: none; }
+
+/* ==========================================================================
+   45  FILTERS STAY OUT OF THE WAY
+   One "Filters" button with a count; the panel behind it stays folded until it is pressed.
+   ========================================================================== */
+.azur-fold:not(.is-open) { display: none !important; }
+.azur-wg-filterbtn, .azur-locations-btn.azur-locations-filterbtn { display: inline-flex; align-items: center; gap: 6px; }
+.azur-filter-count {
+  min-width: 1.35em;
+  padding: 0 .35em;
+  box-sizing: border-box;
+  background: var(--az-rubric);
+  color: var(--az-card);
+  font-family: var(--az-label);
+  font-size: .8em;
+  line-height: 1.5;
+  text-align: center;
+}
+.azur-filter-count:empty { display: none; }
+.is-on > .azur-filter-count { background: var(--az-card); color: var(--az-rubric); }
+.azur-wg-zoomgroup { display: flex; gap: 4px; margin-left: auto; }
+.azur-wg-chipsbody { display: contents; }
+.azur-locations-filters { margin-top: 8px; }
+
+/* ==========================================================================
+   46  WORLD GRAPH, FROM AND TO YEAR
+   Two thumbs on one track, and a number box for each end.
+   ========================================================================== */
+.azur-wg-yearfield { display: inline-flex; align-items: center; gap: 5px; }
+.azur-wg-dual { position: relative; flex: 1 1 16rem; min-width: 9rem; max-width: 36rem; height: 26px; }
+.azur-wg-dualtrack { position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; background: var(--az-line); }
+.azur-wg-dualfill { position: absolute; top: 50%; height: 6px; margin-top: -3px; background: var(--az-rubric); }
+.azur-wg-dual .azur-wg-range {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0;
+  background: none; pointer-events: none; -webkit-appearance: none; appearance: none; max-width: none;
+}
+.azur-wg-dual .azur-wg-range::-webkit-slider-runnable-track { background: none; height: 100%; }
+.azur-wg-dual .azur-wg-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; pointer-events: auto; cursor: ew-resize;
+  width: 14px; height: 22px; border-radius: 0; border: 2px solid var(--az-card); background: var(--az-rubric); box-shadow: 0 0 0 1px var(--az-rubric);
+}
+.azur-wg-dual .azur-wg-range::-moz-range-thumb {
+  pointer-events: auto; cursor: ew-resize; width: 10px; height: 18px; border-radius: 0; border: 2px solid var(--az-card); background: var(--az-rubric);
+}
+.azur-wg-dual .azur-wg-range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--az-gold); outline-offset: 2px; }
+/* while a card is dragged, nothing heavy is repainted under it */
+.azur-wg-stage.is-dragging .azur-wg-frame { filter: none; }
+.azur-wg-stage.is-dragging .azur-wg-thread { transition: none; }

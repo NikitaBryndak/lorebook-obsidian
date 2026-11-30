@@ -109,7 +109,7 @@ The picture under the title follows `cover_image`. When you set or change the pr
 
 Each built-in type has a folder, set under **New entries**. The defaults are `04 - Encyclopedia`, `03 - Atlas` and `05 - Chronicle`. The folder is created when it does not exist. A custom template can override its type's folder.
 
-Cover pictures and map images added from your device are copied to **Folder for new pictures** (`06 - FILES` by default). If the file name is taken, Lorebook adds a number rather than overwriting it.
+Cover pictures and map images added from your device are copied to an `Images` folder under the **Files folder** setting (`06 - FILES/Images` by default). Boards go in `Boards` and folios in `Folios` under the same folder. If the file name is taken, Lorebook adds a number rather than overwriting it.
 
 If a note with the same name already exists in that folder, the command opens it and shows "already exists" instead of creating a second one.
 

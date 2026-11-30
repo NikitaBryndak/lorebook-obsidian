@@ -25,6 +25,22 @@
  */
 const { Plugin, TFile, Notice, parseYaml } = require("obsidian");
 
+// ---------- filters stay out of the way ----------
+// A "Filters" button that carries a count of what is switched on, and a panel that stays folded until it is
+// pressed. Every view keeps its search and its main actions in view; the rest of the controls sit behind this.
+function azurFilterToggle(parent, panel, cls) {
+  const b = parent.createEl("button", { cls: cls || "", attr: { type: "button", "aria-expanded": "false", "aria-label": "Filters" } });
+  b.createSpan({ text: "Filters" });
+  const badge = b.createSpan({ cls: "azur-filter-count" });
+  panel.classList.add("azur-fold");
+  const open = (on) => { panel.classList.toggle("is-open", on); b.classList.toggle("is-on", on); b.setAttribute("aria-expanded", String(on)); };
+  b.addEventListener("click", () => open(!panel.classList.contains("is-open")));
+  return {
+    button: b, open,
+    setCount: (n) => { badge.textContent = n ? String(n) : ""; b.setAttribute("aria-label", n ? "Filters, " + n + " on" : "Filters"); },
+  };
+}
+
 // ---------- touch helpers ----------
 // A phone has no hover and no wheel: pictures and charts are zoomed by pinching.
 function azurIsTouch() {
@@ -166,6 +182,13 @@ function azurScope(settings, focusPath) {
     .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
   const home = focusPath ? ex.find((p) => String(focusPath).startsWith(p)) : "";
   return (path) => (home ? String(path).startsWith(home) : !ex.some((p) => String(path).startsWith(p)));
+}
+// Boards and folios are saved under the pictures folder (06 - FILES by default), in a folder of their own. A
+// value saved by an earlier version ("Boards", "Folios" on their own) counts as not chosen.
+function azurOutputFolder(settings, key, sub) {
+  const set = settings && typeof settings[key] === "string" ? settings[key].trim() : "";
+  if (set && set !== sub) return set;
+  return ((settings && settings.imageFolder) || LOREBOOK_FILES_FOLDER) + "/" + sub;
 }
 const isWorldFile = (file) => isWorldPath(String(file?.path));
 function isWorldPath(path) {
@@ -1995,7 +2018,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "Boards", worldGraph: true, worldGraphPos: {}, relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -2113,6 +2136,7 @@ function azurMakeSettingTab(plugin) {
     { key: "storyThreads", name: "Story Threads", desc: "Causes, consequences, participants and places behind an event." },
     { key: "livingAtlas", name: "Living Atlas", desc: "Offline maps with location pins and linked lore." },
     { key: "worldGraph", name: "World graph", desc: "The whole world as a network of portraits, with filters, hover dossiers and chains between two entries." },
+    { key: "hoverCard", name: "Entry hover card", desc: "Hover a link to an entry for a small card with its portrait, summary and ties. Hold Ctrl (Cmd) for Obsidian's full page preview." },
     { key: "familyTree", name: "Family tree", desc: "Parents, children and partners of an entry, drawn as a tree." },
     { key: "locationTree", name: "Location tree", desc: "Places nested by what they belong to, with the people in each." },
     { key: "factionChart", name: "Faction chart", desc: "A chain-of-command pyramid built from a faction's Ranks table." },
@@ -2286,8 +2310,8 @@ function azurMakeSettingTab(plugin) {
       }
 
       new obsidian.Setting(containerEl)
-        .setName("Folder for new pictures")
-        .setDesc("New cover pictures and map images imported from your device are copied here.")
+        .setName("Files folder")
+        .setDesc("Pictures imported from your device go in an Images folder under this one, boards in Boards and folios in Folios.")
         .addText((text) =>
           text
             .setPlaceholder(LOREBOOK_DEFAULT_SETTINGS.imageFolder)
@@ -3539,7 +3563,8 @@ function azurNewEntry(plugin) {
 
   // Modal that collects type, category, name, fields and the optional summary.
   class NewEntryModal extends obsidian.Modal {
-    constructor(app, init) {
+    // `seed` ({ name, type, category }) starts a new entry on a given type, category and name.
+    constructor(app, init, seed) {
       super(app);
       this.file = (init && init.file) || null;      // set when editing an existing note
       this.schema = init?.schema || azurEntrySchema(plugin.settings);
@@ -3575,6 +3600,15 @@ function azurNewEntry(plugin) {
         this.complete = !!init.complete;
         this.initial = { frontmatter: init.frontmatter, argument: this.argument,
           cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
+      }
+      if (seed && !init) {
+        if (seed.type && this.typeNames.includes(seed.type)) {
+          this.type = seed.type;
+          const cats = this.categoriesFor(seed.type);
+          this.category = cats.includes(seed.category) ? seed.category : cats[0];
+        }
+        this.name = cleanName(seed.name);
+        this.body = this.template()?.body || "";
       }
     }
 
@@ -3635,7 +3669,9 @@ function azurNewEntry(plugin) {
         .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
         .addText((t) => {
           if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
-          t.setPlaceholder("Entry name").onChange((v) => { this.name = v; this.updatePath(); });
+          t.setPlaceholder("Entry name");
+          if (this.name) t.setValue(this.name);
+          t.onChange((v) => { this.name = v; this.updatePath(); });
           t.inputEl.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
               e.preventDefault();
@@ -3887,10 +3923,8 @@ function azurNewEntry(plugin) {
         if (!f) return;
         try {
           const { vault } = this.app;
-          const folder = ((plugin.settings && plugin.settings.imageFolder) || "").replace(/[/]+$/, "");
-          if (folder && !vault.getAbstractFileByPath(folder)) {
-            try { await vault.createFolder(folder); } catch (e) { /* already there */ }
-          }
+          const folder = azurOutputFolder(plugin.settings, "picturesFolder", "Images").replace(/[/]+$/, "");
+          await azurEnsureFolder(vault, folder, { foldersCreated: [] }, []);
           const dot = f.name.lastIndexOf(".");
           const base = dot > 0 ? f.name.slice(0, dot) : f.name;
           const ext = dot > 0 ? f.name.slice(dot) : "";
@@ -4129,13 +4163,10 @@ function azurNewEntry(plugin) {
       new obsidian.Notice(changed ? `Saved ${this.file.basename}` : "Nothing to change");
     }
 
-    // Create the folder and file, or open the note if it already exists.
-    async createNote(name, own, common, another) {
-      const { vault, workspace } = this.app;
+    // Create the target folder when it is missing, ignoring "already exists".
+    async ensureFolder() {
+      const { vault } = this.app;
       const folder = this.folder();
-      const path = this.targetPath(name);
-
-      // Create the folder when it is missing, ignoring "already exists".
       const destination = folder && folder !== "/" ? vault.getAbstractFileByPath(folder) : null;
       if (destination instanceof obsidian.TFile) throw new Error(`The target folder “${folder}” is a file`);
       if (folder && folder !== "/" && !destination) {
@@ -4145,6 +4176,13 @@ function azurNewEntry(plugin) {
           if (!String(e && e.message).includes("already exists")) throw e;
         }
       }
+    }
+
+    // Create the folder and file, or open the note if it already exists.
+    async createNote(name, own, common, another) {
+      const { vault, workspace } = this.app;
+      const path = this.targetPath(name);
+      await this.ensureFolder();
 
       // Never overwrite an existing note; open it instead.
       const existing = vault.getAbstractFileByPath(path);
@@ -4241,6 +4279,33 @@ function azurNewEntry(plugin) {
     menu.addItem((item) => item.setTitle("Edit entry").setIcon("pencil").onClick(() => editEntry(file)));
   }));
   plugin.addRibbonIcon("feather", "New entry", openModal);
+
+  // For the other views: the same form started on a given name, type and category, and a quick stub
+  // that writes the note without asking (properties empty, not marked finished). Never overwrites.
+  const entryChoices = () => {
+    const schema = azurEntrySchema(plugin.settings), out = [];
+    for (const type of Object.keys(schema.types)) for (const category of Object.keys(schema.types[type].categories)) {
+      if (type === "Encyclopedia" && category === "Event") continue; // events are written as History
+      out.push({ type, category });
+    }
+    return out;
+  };
+  const writeStub = async (seed) => {
+    const modal = new NewEntryModal(plugin.app, null, seed);
+    const name = cleanName(seed && seed.name);
+    if (!name) throw new Error("A stub needs a name");
+    const path = modal.targetPath(name);
+    const existing = plugin.app.vault.getAbstractFileByPath(path);
+    if (existing) return existing;
+    await modal.ensureFolder();
+    const { own, common } = modal.fieldsFor();
+    return plugin.app.vault.create(path, buildNote({
+      name, type: modal.type, category: modal.category, own, common, values: modal.values,
+      argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body,
+    }));
+  };
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), stub: writeStub, choices: entryChoices };
+  plugin.register(() => { delete plugin.azurEntryForm; });
 }
 
 
@@ -4373,6 +4438,7 @@ async function azurSetupVault(plugin) {
   const imageFolder = plugin.settings && plugin.settings.imageFolder;
   if (typeof imageFolder === "string" && imageFolder.trim() !== "") {
     folders.push(imageFolder);
+    folders.push(azurOutputFolder(plugin.settings, "picturesFolder", "Images"));
   }
 
   // Ensure the bases folder exists even if it is not in the layout list.
@@ -7631,6 +7697,8 @@ function makeView(obsidian, plugin) {
 
     buildHeader(root) {
       const h = root.createDiv({ cls: "azur-timeline-head" });
+      // Sorting, grouping and every filter sit in one panel that stays folded until the Filters button is pressed.
+      const f = root.createDiv({ cls: "azur-timeline-filters" });
       h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
       const btn = (parent, text, fn, cls) => {
@@ -7639,22 +7707,18 @@ function makeView(obsidian, plugin) {
         b.addEventListener("click", fn);
         return b;
       };
-      btn(z, "Zoom in", () => this.zoom(1.5));
-      btn(z, "Zoom out", () => this.zoom(1 / 1.5));
+      btn(z, "−", () => this.zoom(1 / 1.5)).setAttribute("aria-label", "Zoom out");
+      btn(z, "+", () => this.zoom(1.5)).setAttribute("aria-label", "Zoom in");
       btn(z, "Fit", () => { this.state.ppy = 0; this.safe(() => { this.relayout(); this.body.scrollLeft = 0; this.renderVisible(); }); this.saveSoon(); });
       const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
       s.value = this.state.text || "";
       s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
-      this.chipsEl = h.createDiv({ cls: "azur-timeline-chips" });
+      this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
       this.probBtn = btn(h, "Problems (0)", () => {
         this.showProblems = !this.showProblems;
         this.problemsEl.toggleClass("is-open", this.showProblems);
       }, "azur-timeline-probbtn");
-
-      // Second row: how to sort, group and filter. On a phone it is folded away behind a button.
-      const f = root.createDiv({ cls: "azur-timeline-filters" });
-      const filterBtn = btn(h, "Filters", () => { const on = !f.hasClass("is-open"); f.toggleClass("is-open", on); filterBtn.setAttribute("aria-pressed", String(on)); filterBtn.toggleClass("is-on", on); }, "azur-timeline-filterbtn");
-      filterBtn.setAttribute("aria-pressed", "false");
+      this.chipsEl = f.createDiv({ cls: "azur-timeline-chips" });
       const field = (label) => {
         const w = f.createDiv({ cls: "azur-timeline-field" });
         w.createSpan({ cls: "azur-timeline-fieldlabel", text: label });
@@ -7693,10 +7757,19 @@ function makeView(obsidian, plugin) {
       this.namesList = rw.createEl("datalist", { attr: { id: "azur-timeline-names" } });
       this.statusEl = f.createDiv({ cls: "azur-timeline-chips azur-timeline-statuses" });
       btn(f, "Reset filters", () => this.resetFilters(), "azur-timeline-reset");
+      this.countFilters();
+    }
+
+    // how many filters are switched on, for the badge on the Filters button
+    countFilters() {
+      const s = this.state, set = (v) => v !== "" && v !== null && v !== undefined;
+      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0);
+      if (this.filterUi) this.filterUi.setCount(n);
     }
 
     afterFilter() {
       this.safe(() => this.relayout());
+      this.countFilters();
       this.saveSoon();
     }
 
@@ -7748,6 +7821,7 @@ function makeView(obsidian, plugin) {
           if (i >= 0) this.state.cats.splice(i, 1); else this.state.cats.push(lane.category);
           c.toggleClass("is-on", i < 0);
           this.safe(() => this.relayout());
+          this.countFilters();
           this.saveSoon();
         });
       }
@@ -8594,6 +8668,7 @@ const LOREBOOK_HUB_COLLAPSED = { "Radio": true, "Set up": true }; // folded unti
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
   { sec: "Create", id: "edit-entry", ctx: true, icon: "pencil", label: "Edit this entry", desc: "Properties, summary, picture, songs and face position" },
+  { sec: "Create", id: "make-folio", ctx: true, icon: "scroll-text", label: "Folio of this entry", desc: "One illuminated page as a picture, to share or print" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "Explore", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "Explore", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
@@ -8613,6 +8688,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-open-in-spotify", strip: true, icon: "external-link", label: "Open this song in Spotify", desc: "" },
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "", when: "connected" },
+  { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
   { sec: "Tools", id: "refresh-record", ctx: true, icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
@@ -9198,8 +9274,9 @@ function defineView(plugin) {
       this.search = r1.createEl("input", { cls: "azur-locations-search", attr: { type: "search", placeholder: "Search places, categories, people", spellcheck: "false", "aria-label": "Search places" } });
       this.search.value = st.query;
       this.search.addEventListener("input", () => { st.query = this.search.value; this.persist(); this.refreshSoon(); });
-      r1.createSpan({ cls: "azur-locations-label", text: "Safety" });
-      this.safetySel = r1.createEl("select", { cls: "azur-locations-select dropdown", attr: { "aria-label": "Safety rating" } });
+      const fp = bar.createDiv({ cls: "azur-locations-bar azur-locations-filters" });
+      fp.createSpan({ cls: "azur-locations-label", text: "Safety" });
+      this.safetySel = fp.createEl("select", { cls: "azur-locations-select dropdown", attr: { "aria-label": "Safety rating" } });
       ["Any", "Low", "Medium", "High"].forEach((t) => this.safetySel.createEl("option", { text: t, attr: { value: t === "Any" ? "" : t } }));
       this.safetySel.value = st.safety;
       this.safetySel.addEventListener("change", () => { st.safety = this.safetySel.value; this.persist(); this.refresh(); });
@@ -9210,12 +9287,13 @@ function defineView(plugin) {
       };
       r1.createEl("button", { cls: "azur-locations-btn", text: "Expand all" }).addEventListener("click", () => setAll(true));
       r1.createEl("button", { cls: "azur-locations-btn", text: "Collapse all" }).addEventListener("click", () => setAll(false));
-      const tg = r1.createEl("label", { cls: "azur-locations-toggle" });
+      this.filterUi = azurFilterToggle(r1, fp, "azur-locations-btn azur-locations-filterbtn");
+      const tg = fp.createEl("label", { cls: "azur-locations-toggle" });
       this.peopleBox = tg.createEl("input", { attr: { type: "checkbox" } });
       this.peopleBox.checked = st.people;
       tg.createSpan({ text: "Show people" });
       this.peopleBox.addEventListener("change", () => { st.people = this.peopleBox.checked; this.persist(); this.refresh(); });
-      this.chipsEl = bar.createDiv({ cls: "azur-locations-chips", attr: { role: "group", "aria-label": "Category filter" } });
+      this.chipsEl = fp.createDiv({ cls: "azur-locations-chips", attr: { role: "group", "aria-label": "Category filter" } });
     }
     render() {
       try {
@@ -9237,6 +9315,7 @@ function defineView(plugin) {
         const stack = roots.slice();
         while (stack.length) { const n = stack.pop(); if (n.match !== false) matches++; n.children.forEach((c) => stack.push(c)); }
         this.drawChips();
+        if (this.filterUi) this.filterUi.setCount((st.safety ? 1 : 0) + (st.category ? 1 : 0));
         this.drawHead(active, matches);
         this.drawBody(active);
       } catch (e) { console.error("Lorebook Locations: refresh failed", e); }
@@ -10120,7 +10199,7 @@ function defineView(plugin) {
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       const zoomOut = btn(bar, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
       const zoomIn = btn(bar, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
-      bar.createSpan({ cls: "azur-family-hint", text: azurIsTouch() ? "Pinch to zoom, drag to pan" : "Ctrl + wheel to zoom, drag to pan" });
+      if (azurIsTouch()) bar.createSpan({ cls: "azur-family-hint", text: "Pinch to zoom, drag to pan" });
       this.areaEl = root.createDiv({ cls: "azur-family-area" });
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
       this.legendEl = this.areaEl.createDiv({ cls: "azur-family-legend" });
@@ -10639,7 +10718,7 @@ function describeUnions(tree) {
 async function writeBoard(plugin, anyPath, name, board) {
   const app = plugin.app;
   const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
-  const folder = ex.find((p) => anyPath.startsWith(p + "/")) || (plugin.settings.boardFolder || "Boards");
+  const folder = ex.find((p) => anyPath.startsWith(p + "/")) || azurOutputFolder(plugin.settings, "boardFolder", "Boards");
   if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
   let path = folder + "/" + name + ".canvas";
   for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + name + " " + i + ".canvas";
@@ -10672,7 +10751,7 @@ function azurBoardsSetup(plugin) {
   const folderFor = (path) => {
     const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
     const home = ex.find((p) => path.startsWith(p + "/"));
-    return home || (plugin.settings.boardFolder || "Boards");
+    return home || azurOutputFolder(plugin.settings, "boardFolder", "Boards");
   };
   async function write(file, name, board) {
     const folder = folderFor(file.path);
@@ -10743,11 +10822,26 @@ function targetOf(raw) {
   return (m ? m[1] : String(raw)).trim();
 }
 
+// The year of an in-world date: "0234-01-01", "0234", or a date the YAML reader turned into a Date.
+function yearOf(v) {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (x === null || x === undefined || x === "") return null;
+  if (x instanceof Date) return Number.isFinite(x.getTime()) ? x.getUTCFullYear() : null;
+  const m = /^\s*(\d{3,4})/.exec(String(x));
+  return m ? parseInt(m[1], 10) : null;
+}
+// Ties that carry their own years ("[[Mira]] m. 0201, div. 0209") are only drawn while they last.
+const UNION_KEYS = new Set(["spouses", "partners", "lovers"]);
+
 // entries: [{ path, name, category, type, fm }]; resolve(target, sourcePath) -> a path or undefined.
 function buildWorldGraph(entries, resolve) {
   const km = azurRelations.helpers.KIND_MAP;
   const nodes = new Map();
-  for (const e of entries) nodes.set(e.path, { id: e.path, name: e.name, category: e.category || e.type || "", type: e.type || "", fm: e.fm || {}, degree: 0, x: 0, y: 0 });
+  for (const e of entries) {
+    const category = e.category || e.type || "", fm = e.fm || {};
+    // born / died: the years of `start` and `end`. An event has no life, so it never departs.
+    nodes.set(e.path, { id: e.path, name: e.name, category, type: e.type || "", fm, degree: 0, x: 0, y: 0, born: yearOf(fm.start), died: yearOf(fm.end), isEvent: /event/i.test(category) });
+  }
   const raw = new Map();
   for (const e of entries) {
     for (const key of Object.keys(km)) {
@@ -10756,17 +10850,21 @@ function buildWorldGraph(entries, resolve) {
         if (!to || to === e.path || !nodes.has(to)) continue;
         const a = e.path < to ? e.path : to, b = e.path < to ? to : e.path, k = a + "\u0000" + b;
         let ed = raw.get(k);
-        if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set() }; raw.set(k, ed); }
+        if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false }; raw.set(k, ed); }
         ed.kinds.add(km[key]);
         ed.keys.add(key);
         ed.dirs.add(e.path === a ? "ab" : "ba");
+        if (UNION_KEYS.has(key)) {
+          const info = azurFamily.helpers.parseMarriageText(String(item).replace(/!?\[\[[^\]]*\]\]/, ""));
+          if (info.start !== null || info.end !== null) ed.spans.push({ s: info.start === null ? -Infinity : info.start, e: info.end });
+        } else ed.plain = true;
       }
     }
   }
   const edges = [];
   for (const ed of raw.values()) {
     const kind = KIND_PRIORITY.find((k) => ed.kinds.has(k)) || Array.from(ed.kinds)[0];
-    edges.push({ id: ed.a + "\u0000" + ed.b, a: ed.a, b: ed.b, kind, kinds: Array.from(ed.kinds), keys: Array.from(ed.keys), dir: ed.dirs.size === 2 ? "both" : Array.from(ed.dirs)[0] });
+    edges.push({ id: ed.a + "\u0000" + ed.b, a: ed.a, b: ed.b, kind, kinds: Array.from(ed.kinds), keys: Array.from(ed.keys), dir: ed.dirs.size === 2 ? "both" : Array.from(ed.dirs)[0], spans: ed.spans, open: ed.plain || !ed.spans.length });
     nodes.get(ed.a).degree++;
     nodes.get(ed.b).degree++;
   }
@@ -10879,23 +10977,60 @@ function shortestPath(graph, from, to, kinds) {
   return null;
 }
 
-// What is shown: hidden categories and kinds, a name search, and whether entries without a relation appear.
+// Where an entry stands in a window of years (from, to; one year when `to` is left out): "before" when it starts
+// after the window (not shown), "gone" when its end came before the window (shown faded), otherwise "here".
+// Entries without a start date are always here; an event never departs.
+function presence(node, from, to) {
+  if (from === null || from === undefined) return "here";
+  if (to === null || to === undefined) to = from;
+  if (node.born !== null && node.born !== undefined && node.born > to) return "before";
+  if (!node.isEvent && node.died !== null && node.died !== undefined && node.died < from) return "gone";
+  return "here";
+}
+// A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
+function tieActive(edge, from, to) {
+  if (from === null || from === undefined || edge.open || !edge.spans || !edge.spans.length) return true;
+  if (to === null || to === undefined) to = from;
+  return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
+}
+// The first and last year that anything in the world is dated, or null when nothing is.
+function yearSpan(graph) {
+  let min = Infinity, max = -Infinity;
+  const take = (y) => { if (y !== null && y !== undefined && Number.isFinite(y)) { if (y < min) min = y; if (y > max) max = y; } };
+  for (const n of graph.nodes.values()) { take(n.born); take(n.died); }
+  for (const e of graph.edges) for (const s of e.spans || []) { take(s.s); take(s.e); }
+  return Number.isFinite(min) ? { min, max } : null;
+}
+// "aged 23", "23 years old", "ended 0210" for the dossier in a given year; empty for an event or an undated entry.
+function ageText(node, year) {
+  if (year === null || year === undefined || node.isEvent || node.born === null || node.born === undefined) return "";
+  if (presence(node, year) === "gone") return "ended " + String(node.died).padStart(4, "0");
+  const n = year - node.born;
+  if (n === 0) return "new this year";
+  return /^character$/i.test(node.category) ? "aged " + n : n + (n === 1 ? " year old" : " years old");
+}
+
+// What is shown: hidden categories and kinds, a name search, whether entries without a relation appear, and
+// (with `year`) the world in that year: entries not yet begun and ties not yet made or already ended are left out.
 function filterGraph(graph, f) {
   f = f || {};
   const q = String(f.query || "").trim().toLowerCase();
   const hideCat = f.hiddenCategories || new Set(), hideKind = f.hiddenKinds || new Set();
-  const nodes = new Set(), edges = [];
+  const year = f.year === undefined ? null : f.year, yearTo = f.yearTo === undefined || f.yearTo === null ? year : f.yearTo;
+  const nodes = new Set(), edges = [], gone = new Set();
   for (const e of graph.edges) {
     if (hideKind.has(e.kind)) continue;
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if (hideCat.has(a.category) || hideCat.has(b.category)) continue;
+    if (year !== null && (presence(a, year, yearTo) === "before" || presence(b, year, yearTo) === "before" || !tieActive(e, year, yearTo))) continue;
     edges.push(e);
     nodes.add(e.a); nodes.add(e.b);
   }
-  if (f.everyone) for (const n of graph.nodes.values()) if (!hideCat.has(n.category)) nodes.add(n.id);
+  if (f.everyone) for (const n of graph.nodes.values()) if (!hideCat.has(n.category) && presence(n, year, yearTo) !== "before") nodes.add(n.id);
+  if (year !== null) for (const id of nodes) if (presence(graph.nodes.get(id), year, yearTo) === "gone") gone.add(id);
   const match = new Set();
   if (q) for (const id of nodes) if (graph.nodes.get(id).name.toLowerCase().includes(q)) match.add(id);
-  return { nodes, edges, match };
+  return { nodes, edges, match, gone };
 }
 
 function catColourVar(category, known) {
@@ -10969,6 +11104,8 @@ function defineView(plugin) {
       this.edgeEls = new Map();
       this.fitted = false;
       this.timer = 0;
+      this.range = null;                       // { from, to }: the years being shown, or null for the whole world at once
+      this.playTimer = 0;
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "World graph"; }
@@ -10985,15 +11122,29 @@ function defineView(plugin) {
       bar.createDiv({ cls: "azur-wg-title", text: "World graph" });
       const search = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
       search.addEventListener("input", () => { this.query = search.value; this.applyState(); });
-      const btn = (text, fn, cls, label) => { const b = bar.createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      const btn = (text, fn, cls, label, parent) => { const b = (parent || bar).createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      // The filters (categories, kinds, who is shown) fold behind one button; the toolbar keeps what is used all the time.
+      this.chipsEl = document.createElement("div");
+      this.chipsEl.className = "azur-wg-chips";
+      this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
-      this.everyoneBtn = btn("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); });
-      btn("Tidy", () => this.tidy(), "", "Lay the cards out again; the ones you moved stay where you put them");
-      btn("Fit", () => this.fit());
-      btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out");
-      btn("+", () => this.zoomStep(1.25), "azur-wg-zoom", "Zoom in");
+      this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a given year: entries appear when they start and fade when they end");
+      const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
+      btn("Fit", () => this.fit(), "", "", zg);
+      btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
+      btn("+", () => this.zoomStep(1.25), "azur-wg-zoom", "Zoom in", zg);
 
-      this.chipsEl = root.createDiv({ cls: "azur-wg-chips" });
+      root.appendChild(this.chipsEl);
+      this.chipsBody = this.chipsEl.appendChild(document.createElement("div"));
+      this.chipsBody.className = "azur-wg-chipsbody";
+      const view = this.chipsEl.appendChild(document.createElement("div"));
+      view.className = "azur-wg-chipgroup";
+      const vl = view.appendChild(document.createElement("span"));
+      vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
+      const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      vb("Tidy the layout", () => this.tidy(), "Lay the cards out again; the ones you moved stay where you put them");
+      this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
       this.stageEl = root.createDiv({ cls: "azur-wg-stage" });
       this.svgEl = svg(null, "svg", { class: "azur-wg-svg", width: "100%", height: "100%" });
@@ -11016,7 +11167,7 @@ function defineView(plugin) {
       this.registerEvent(app.vault.on("rename", again));
       this.refresh(true);
     }
-    async onClose() { clearTimeout(this.timer); clearTimeout(this.focusTimer); this.savePins(true); }
+    async onClose() { clearTimeout(this.timer); clearTimeout(this.focusTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
 
     // ----- data -----
     collect() {
@@ -11081,7 +11232,7 @@ function defineView(plugin) {
 
     // ----- toolbar chips: categories and relation kinds, which also act as the legend -----
     buildChips() {
-      const el = this.chipsEl;
+      const el = this.chipsBody;
       el.empty();
       const cg = el.createDiv({ cls: "azur-wg-chipgroup" });
       cg.createSpan({ cls: "azur-wg-chiplabel", text: "Category" });
@@ -11109,25 +11260,28 @@ function defineView(plugin) {
     // ----- drawing -----
     render() {
       const g = this.graph;
-      const shown = filterGraph(g, { hiddenCategories: this.hiddenCats, hiddenKinds: this.hiddenKinds, everyone: this.everyone, query: this.query });
+      const shown = filterGraph(g, { hiddenCategories: this.hiddenCats, hiddenKinds: this.hiddenKinds, everyone: this.everyone, query: this.query, year: this.range ? this.range.from : null, yearTo: this.range ? this.range.to : null });
       this.shown = shown;
       this.edgesEl.replaceChildren();
       this.nodesEl.replaceChildren();
       this.nodeEls.clear();
       this.edgeEls.clear();
       this.emptyEl.toggleClass("is-on", shown.nodes.size === 0);
-      this.emptyEl.setText(g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : "Nothing matches the filters.");
-      this.everyoneBtn.toggleClass("is-on", this.everyone);
+      this.emptyEl.setText(g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
+      this.everyoneBtn.classList.toggle("is-on", this.everyone);
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      this.filterUi.setCount(this.hiddenCats.size + this.hiddenKinds.size + (this.everyone ? 1 : 0));
       for (const e of shown.edges) this.drawEdge(e);
       const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
       for (const n of order) this.drawNode(n);
       this.applyTransform();
       this.applyState();
+      this.renderYear();
     }
     drawEdge(e) {
       const g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
-      const grp = svg(this.edgesEl, "g", { class: "azur-wg-edge azur-relations-k-" + e.kind });
+      const gone = this.shown && this.shown.gone && (this.shown.gone.has(e.a) || this.shown.gone.has(e.b));
+      const grp = svg(this.edgesEl, "g", { class: "azur-wg-edge azur-relations-k-" + e.kind + (gone ? " is-gone" : "") });
       svg(grp, "title", {}, a.name + " and " + b.name + ": " + e.keys.map((k) => k.replace(/_/g, " ")).join(", "));
       svg(grp, "line", { class: "azur-wg-thread azur-relations-line", x1: a.x, y1: a.y, x2: b.x, y2: b.y });
       let head = null;
@@ -11147,7 +11301,7 @@ function defineView(plugin) {
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
-      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node", transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
+      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
       grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
       svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
       const cover = flat(n.fm.cover_image)[0], dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), n.id);
@@ -11179,7 +11333,11 @@ function defineView(plugin) {
     // a picture was measured: draw again after things settle, keeping the view
     focusSoon() {
       clearTimeout(this.focusTimer);
-      this.focusTimer = setTimeout(() => { if (this.containerEl && this.containerEl.isConnected) this.render(); }, 400);
+      this.focusTimer = setTimeout(() => {
+        if (!this.containerEl || !this.containerEl.isConnected) return;
+        if (this.dragging) { this.focusSoon(); return; }      // never redraw under a card that is being dragged
+        this.render();
+      }, 400);
     }
 
     // classes that depend on the search, the hovered entry and the found chain
@@ -11200,6 +11358,7 @@ function defineView(plugin) {
       this.renderStatus();
     }
     hover(id, ev) {
+      if (this.dragging && id) return;
       const hot = new Set(), hotEdges = new Set();
       if (id) {
         hot.add(id);
@@ -11212,6 +11371,87 @@ function defineView(plugin) {
       this.showCard(id, ev);
     }
 
+    // ----- the world between two years -----
+    toggleYear() {
+      if (this.range) { this.setRange(null); return; }
+      const span = yearSpan(this.graph);
+      if (!span) { new obsidian.Notice("No entry has a start date yet, so there is no year to show."); return; }
+      this.setRange(span.min, span.max);
+    }
+    // from and to are kept inside the dated years, and from never passes to
+    setRange(from, to) {
+      if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; this.range = null; this.render(); return; }
+      const span = yearSpan(this.graph) || { min: from, max: to };
+      const clamp = (y) => Math.max(span.min, Math.min(span.max, Math.round(y)));
+      from = clamp(from); to = clamp(to === undefined ? from : to);
+      if (from > to) from = to;
+      this.range = { from, to };
+      this.render();
+    }
+    setYear(y) { this.setRange(y, y); }
+    renderYear() {
+      const el = this.yearEl, on = !!this.range;
+      this.yearBtn.toggleClass("is-on", on);
+      this.yearBtn.setAttribute("aria-pressed", String(on));
+      el.toggleClass("is-on", on);
+      if (!on) { el.empty(); this.yearUi = null; return; }
+      const span = yearSpan(this.graph) || { min: this.range.from, max: this.range.to };
+      if (!this.yearUi || !el.contains(this.yearUi.lo)) {
+        el.empty();
+        const mk = (text, fn, label) => { const b = el.createEl("button", { cls: "azur-wg-btn azur-wg-zoom", text, attr: { type: "button", "aria-label": label } }); b.addEventListener("click", fn); return b; };
+        const num = (label) => { const w = el.createEl("label", { cls: "azur-wg-yearfield" }); w.createSpan({ cls: "azur-wg-chiplabel", text: label }); return w.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } }); };
+        mk("◀", () => this.shift(-1), "Move the window one year earlier");
+        const nFrom = num("From");
+        const dual = el.createDiv({ cls: "azur-wg-dual" });
+        dual.createDiv({ cls: "azur-wg-dualtrack" });
+        const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
+        const lo = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "From year" } });
+        const hi = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "To year" } });
+        const nTo = num("To");
+        mk("▶", () => this.shift(1), "Move the window one year later");
+        const play = mk("Play", () => this.togglePlay(), "Slide the window forward through the years");
+        const note = el.createSpan({ cls: "azur-wg-yearnote" });
+        let raf = 0;
+        const later = (fn) => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fn); };
+        lo.addEventListener("input", () => { const y = Number(lo.value); later(() => this.setRange(Math.min(y, this.range.to), this.range.to)); });
+        hi.addEventListener("input", () => { const y = Number(hi.value); later(() => this.setRange(this.range.from, Math.max(y, this.range.from))); });
+        nFrom.addEventListener("change", () => { if (nFrom.value !== "") this.setRange(Number(nFrom.value), Math.max(Number(nFrom.value), this.range.to)); });
+        nTo.addEventListener("change", () => { if (nTo.value !== "") this.setRange(Math.min(Number(nTo.value), this.range.from), Number(nTo.value)); });
+        this.yearUi = { lo, hi, nFrom, nTo, fill, play, note };
+      }
+      const u = this.yearUi, r = this.range, len = Math.max(1, span.max - span.min);
+      for (const i of [u.lo, u.hi, u.nFrom, u.nTo]) { i.min = String(span.min); i.max = String(span.max); }
+      u.lo.value = String(r.from); u.hi.value = String(r.to); u.nFrom.value = String(r.from); u.nTo.value = String(r.to);
+      u.fill.style.left = ((r.from - span.min) / len) * 100 + "%";
+      u.fill.style.width = ((r.to - r.from) / len) * 100 + "%";
+      // the thumb that sits on top is the one that can still move towards the middle
+      u.lo.style.zIndex = r.from > span.min + len / 2 ? "3" : "2";
+      u.play.setText(this.playTimer ? "Pause" : "Play");
+      const undated = Array.from(this.graph.nodes.values()).filter((n) => n.born === null && this.shown.nodes.has(n.id)).length;
+      u.note.setText(this.shown.nodes.size + " shown" + (undated ? ", " + undated + " without a start date always appear" : ""));
+    }
+    // move the whole window, keeping its width
+    shift(by) {
+      const span = yearSpan(this.graph);
+      if (!span || !this.range) return;
+      const w = this.range.to - this.range.from;
+      const from = Math.max(span.min, Math.min(span.max - w, this.range.from + by));
+      this.setRange(from, from + w);
+    }
+    togglePlay() {
+      if (this.playTimer) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
+      const span = yearSpan(this.graph);
+      if (!span || !this.range) return;
+      const step = Math.max(1, Math.ceil((span.max - span.min) / 120));
+      const w = this.range.to - this.range.from;
+      if (this.range.to >= span.max) this.setRange(span.min, span.min + w);
+      this.playTimer = setInterval(() => {
+        if (!this.containerEl || !this.containerEl.isConnected || !this.range || this.range.to >= span.max) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
+        this.shift(step);
+      }, 450);
+      this.renderYear();
+    }
+
     // ----- the dossier card -----
     showCard(id, ev) {
       const n = this.graph.nodes.get(id), c = this.cardEl;
@@ -11219,7 +11459,7 @@ function defineView(plugin) {
       c.empty();
       c.createDiv({ cls: "azur-wg-cardname", text: n.name });
       const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
-      c.createDiv({ cls: "azur-wg-cardcat", text: [n.category || n.type, when].filter(Boolean).join(" · ") });
+      c.createDiv({ cls: "azur-wg-cardcat", text: [n.category || n.type, when, this.range ? ageText(n, this.range.to) + (ageText(n, this.range.to) && this.range.from !== this.range.to ? " in " + this.range.to : "") : ""].filter(Boolean).join(" · ") });
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       const rel = c.createDiv({ cls: "azur-wg-cardrel" });
       const lines = this.graph.adj.get(id).slice().sort((a, b) => KIND_PRIORITY.indexOf(a.edge.kind) - KIND_PRIORITY.indexOf(b.edge.kind)).slice(0, 5);
@@ -11326,31 +11566,46 @@ function defineView(plugin) {
       const target = ev.target.closest ? ev.target.closest(".azur-wg-node") : null;
       const rec = target ? Array.from(this.nodeEls.values()).find((r) => r.grp === target) : null;
       const start = { x: ev.clientX, y: ev.clientY }, v0 = { x: this.view.x, y: this.view.y };
-      const n = rec ? rec.node : null, p0 = n ? { x: n.x, y: n.y } : null;
-      let moved = false;
-      const move = (e) => {
-        const dx = e.clientX - start.x, dy = e.clientY - start.y;
-        if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-        moved = true;
-        if (n) {
-          this.dragging = true;
-          this.cardEl.classList.remove("is-open");
-          n.x = p0.x + dx / this.view.k; n.y = p0.y + dy / this.view.k;
-          rec.grp.setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
-          for (const { edge } of this.graph.adj.get(n.id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
+      // The card is found again by its id on every step: the graph and its elements are rebuilt when a picture is
+      // measured or a note changes, and a drag must follow the new ones or the card would let go of its threads.
+      const id = rec ? rec.node.id : null, p0 = rec ? { x: rec.node.x, y: rec.node.y } : null;
+      let moved = false, pending = null, raf = 0;
+      const apply = () => {
+        raf = 0;
+        if (!pending) return;
+        const { dx, dy } = pending;
+        pending = null;
+        if (id) {
+          const node = this.graph.nodes.get(id), cur = this.nodeEls.get(id);
+          if (!node) return;
+          node.x = p0.x + dx / this.view.k; node.y = p0.y + dy / this.view.k;
+          if (cur) cur.grp.setAttribute("transform", "translate(" + node.x + " " + node.y + ")");
+          for (const { edge } of this.graph.adj.get(id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
         } else {
           this.view.x = v0.x + dx; this.view.y = v0.y + dy;
           this.applyTransform();
         }
       };
+      const move = (e) => {
+        const dx = e.clientX - start.x, dy = e.clientY - start.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+        moved = true;
+        if (id) { this.dragging = true; this.cardEl.classList.remove("is-open"); }
+        pending = { dx, dy };
+        if (!raf) raf = requestAnimationFrame(apply);   // one update per frame, however fast the pointer goes
+      };
       const up = (e) => {
         document.removeEventListener("pointermove", move);
         document.removeEventListener("pointerup", up);
         document.removeEventListener("pointercancel", up);
+        if (raf) { cancelAnimationFrame(raf); apply(); }
         this.dragging = false;
         this.stageEl.classList.remove("is-dragging");
-        if (!moved && n) this.choose(n.id, e);
-        else if (moved && n) { n.fixed = true; this.pinned.set(n.id, [n.x, n.y]); this.savePins(false); }
+        if (!moved && id) this.choose(id, e);
+        else if (moved && id) {
+          const node = this.graph.nodes.get(id);
+          if (node) { node.fixed = true; this.pinned.set(id, [node.x, node.y]); this.savePins(false); }
+        }
       };
       this.stageEl.classList.add("is-dragging");
       document.addEventListener("pointermove", move);
@@ -11424,8 +11679,675 @@ function azurWorldGraphSetup(plugin) {
     },
   });
 }
-azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf };
+azurWorldGraphSetup.helpers = { buildWorldGraph, forceLayout, seedPositions, shortestPath, filterGraph, pathBoard, catColourVar, targetOf, categoryCentres, KIND_PRIORITY, VIEW_TYPE, radiusOf, presence, tieActive, yearSpan, ageText, yearOf };
 return azurWorldGraphSetup;
+})();
+
+
+// ---------- Wanted entries: names that are linked but have no note yet ----------
+// Reads every link in the entries (properties and text), finds the names that lead nowhere and offers to write
+// them: the guided form started on a guessed type and category, or a quick stub. The property that holds a
+// link says what the name probably is: a `members` link is a faction, a `species` link a species.
+// Nothing is written until you press a button.
+const azurWanted = (function () {
+"use strict";
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined ? [] : [String(v)]);
+const NON_NOTE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|mp4|m4a|wav|ogg|webm|mov|base|canvas|json|css|js)$/i;
+const E = (category) => ({ type: "Encyclopedia", category });
+const PLACE = { type: "Location", category: "Region" };
+const EVENT = { type: "History", category: "Historical Event" };
+const KEY_GUESS = {
+  species: E("Species"), members: E("Faction"), parent_factions: E("Faction"), factions_involved: E("Faction"), governing_faction: E("Faction"),
+  associated_locations: PLACE, part_of: PLACE, caused_by: EVENT, led_to: EVENT,
+  participants: E("Character"), creators: E("Character"), owners: E("Character"), used_by: E("Character"), derived_from: E("Item"),
+};
+const PEOPLE_KEYS = new Set(["parents", "children", "spouses", "partners", "lovers", "family", "allies", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
+const SKIP_KEYS = new Set(["cover_image", "cover_focus", "created", "updated", "aliases", "alias", "tags", "cssclasses"]);
+
+// What a name found under `key` in a note of this type and category probably is. null: no idea.
+function guessFor(key, srcType, srcCategory) {
+  if (!key) return null;
+  const faction = /^faction$/i.test(srcCategory || "");
+  if (key === "members") return faction ? E("Character") : E("Faction");
+  if (KEY_GUESS[key]) return KEY_GUESS[key];
+  if (PEOPLE_KEYS.has(key)) return faction ? E("Faction") : E("Character");
+  if (key === "related_to") return { type: srcType || "Encyclopedia", category: srcCategory || "Concept" };
+  return null;
+}
+
+// entries: [{ path, name, type, category, fm, links }] (links: the targets written in the text);
+// resolve(target, sourcePath) is truthy when a note exists. Returns the names with no note, most wanted first.
+function wantedFromEntries(entries, resolve) {
+  const found = new Map();
+  const add = (target, e, key) => {
+    const raw = String(target).split("|")[0].split("#")[0].trim();
+    const name = raw.split("/").pop().replace(/\.md$/i, "").trim();
+    if (!name || NON_NOTE.test(name) || /^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return;
+    if (resolve(raw, e.path)) return;
+    const id = name.toLowerCase();
+    let r = found.get(id);
+    if (!r) { r = { name, notes: new Map(), keys: new Map(), votes: new Map() }; found.set(id, r); }
+    r.notes.set(e.path, e.name);
+    const label = key || "text";
+    r.keys.set(label, (r.keys.get(label) || 0) + 1);
+    const g = guessFor(key, e.type, e.category);
+    if (g) { const k = g.type + "\u0000" + g.category; r.votes.set(k, (r.votes.get(k) || 0) + 1); }
+  };
+  for (const e of entries) {
+    for (const key of Object.keys(e.fm || {})) {
+      if (SKIP_KEYS.has(key)) continue;
+      for (const item of flat(e.fm[key])) {
+        const re = /\[\[([^\]]+)\]\]/g;
+        let m;
+        while ((m = re.exec(item))) add(m[1], e, key);
+      }
+    }
+    for (const l of e.links || []) add(l, e, null);
+  }
+  return Array.from(found.values()).map((r) => {
+    let best = null, bn = 0;
+    for (const [k, n] of r.votes) if (n > bn || (n === bn && k < best)) { best = k; bn = n; }
+    const [type, category] = best ? best.split("\u0000") : ["Encyclopedia", "Concept"];
+    return {
+      name: r.name,
+      count: r.notes.size,
+      notes: Array.from(r.notes, ([path, name]) => ({ path, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      keys: Array.from(r.keys.entries()).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map((x) => x[0]),
+      guess: { type, category },
+      guessed: !!best,
+    };
+  }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+// The index in `choices` ([{ type, category }]) that best matches a guess.
+function fitChoice(choices, guess) {
+  let i = choices.findIndex((c) => c.type === guess.type && c.category === guess.category);
+  if (i < 0) i = choices.findIndex((c) => c.type === guess.type);
+  if (i < 0) i = choices.findIndex((c) => c.category === guess.category);
+  return Math.max(0, i);
+}
+
+function azurWantedSetup(plugin) {
+  const obsidian = require("obsidian");
+  const { Modal, Notice } = obsidian;
+  const app = plugin.app;
+
+  function collect() {
+    const active = app.workspace.getActiveFile && app.workspace.getActiveFile();
+    const inScope = azurScope(plugin.settings, active ? active.path : "");
+    const entries = [];
+    for (const file of app.vault.getMarkdownFiles()) {
+      if (!inScope(file.path)) continue;
+      const cache = app.metadataCache.getFileCache(file), fm = cache && cache.frontmatter;
+      if (!azurIsEntryFm(fm)) continue;
+      entries.push({ path: file.path, name: file.basename, type: String(fm.type || ""), category: flat(fm.category)[0] || "", fm, links: ((cache && cache.links) || []).map((l) => l.link) });
+    }
+    return wantedFromEntries(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source));
+  }
+  const labelOf = (c) => (c.type === "Encyclopedia" ? c.category : c.category + " (" + c.type + ")");
+
+  class WantedModal extends Modal {
+    onOpen() {
+      this.setTitle("Names without a note");
+      this.modalEl.addClass("azur-audit-modal");
+      this.contentEl.addClass("azur-audit", "azur-wanted");
+      this.choices = plugin.azurEntryForm ? plugin.azurEntryForm.choices() : [];
+      this.render();
+    }
+    onClose() { this.contentEl.empty(); }
+
+    render() {
+      const el = this.contentEl;
+      el.empty();
+      const list = collect();
+      this.rows = [];
+      const summary = el.createDiv({ cls: "azur-audit-summary" });
+      summary.createSpan({ cls: "azur-audit-count", text: list.length ? list.length + (list.length === 1 ? " name is" : " names are") + " linked but " + (list.length === 1 ? "has" : "have") + " no note yet" : "Every linked name has a note" });
+      if (!list.length) return;
+      if (!this.choices.length) { el.createDiv({ cls: "azur-audit-empty", text: "The entry form is not available, so nothing can be written from here." }); return; }
+
+      const bar = el.createDiv({ cls: "azur-wanted-bar" });
+      const all = bar.createEl("button", { cls: "azur-audit-button", text: "Write them all as stubs", attr: { type: "button" } });
+      bar.createSpan({ cls: "azur-audit-message", text: "A stub has the type, the category and empty properties, and is not marked finished. Pick a type for each name first if you like." });
+      let armed = 0;
+      all.addEventListener("click", async () => {
+        if (!armed) {
+          armed = setTimeout(() => { armed = 0; all.setText("Write them all as stubs"); }, 4000);
+          all.setText("Write " + this.rows.filter((r) => !r.done).length + " stubs? Click again");
+          return;
+        }
+        clearTimeout(armed); armed = 0;
+        all.disabled = true;
+        for (const row of this.rows) if (!row.done) await this.stub(row);
+        all.setText("Written");
+      });
+
+      const ul = el.createEl("ul", { cls: "azur-audit-list" });
+      for (const item of list) this.row(ul, item);
+    }
+
+    row(ul, item) {
+      const li = ul.createEl("li", { cls: "azur-audit-row azur-wanted-row" });
+      const head = li.createDiv({ cls: "azur-audit-row-head" });
+      head.createSpan({ cls: "azur-audit-name", text: item.name });
+      head.createSpan({ cls: "azur-audit-count", text: item.count + (item.count === 1 ? " note" : " notes") });
+      const sel = head.createEl("select", { cls: "dropdown azur-wanted-kind", attr: { "aria-label": "What " + item.name + " is" } });
+      this.choices.forEach((c, i) => sel.createEl("option", { value: String(i), text: labelOf(c) }));
+      sel.value = String(fitChoice(this.choices, item.guess));
+      const write = head.createEl("button", { cls: "azur-audit-button", text: "Write…", attr: { type: "button", title: "Open the entry form with the name and type filled in" } });
+      const quick = head.createEl("button", { cls: "azur-audit-button", text: "Quick stub", attr: { type: "button", title: "Write the note now and keep this list open" } });
+      const refs = li.createDiv({ cls: "azur-audit-refs" });
+      refs.createSpan({ cls: "azur-audit-message", text: "Linked from " + item.notes.slice(0, 4).map((n) => n.name).join(", ") + (item.notes.length > 4 ? " and " + (item.notes.length - 4) + " more" : "") + " (" + item.keys.map((k) => (k === "text" ? "in the text" : k.replace(/_/g, " "))).join(", ") + ")" });
+      const row = { item, li, sel, done: false };
+      this.rows.push(row);
+      write.addEventListener("click", () => {
+        const c = this.choices[Number(sel.value)];
+        this.close();
+        plugin.azurEntryForm.open({ name: item.name, type: c.type, category: c.category });
+      });
+      quick.addEventListener("click", () => this.stub(row));
+    }
+
+    async stub(row) {
+      const c = this.choices[Number(row.sel.value)];
+      try {
+        const file = await plugin.azurEntryForm.stub({ name: row.item.name, type: c.type, category: c.category });
+        row.done = true;
+        row.li.empty();
+        row.li.addClass("is-done");
+        const head = row.li.createDiv({ cls: "azur-audit-row-head" });
+        head.createSpan({ cls: "azur-audit-name", text: row.item.name });
+        head.createSpan({ cls: "azur-audit-count", text: "written as " + labelOf(c) });
+        const open = head.createEl("button", { cls: "azur-audit-button", text: "Open", attr: { type: "button" } });
+        open.addEventListener("click", () => { app.workspace.openLinkText(file.path, "", false); this.close(); });
+      } catch (e) {
+        console.error("Lorebook: could not write " + row.item.name, e);
+        new Notice("Could not write " + row.item.name + ": " + (e && e.message ? e.message : e));
+      }
+    }
+  }
+
+  plugin.addCommand({ id: "wanted-entries", name: "Write the missing names", callback: () => new WantedModal(app).open() });
+}
+azurWantedSetup.helpers = { wantedFromEntries, guessFor, fitChoice };
+return azurWantedSetup;
+})();
+
+
+// ---------- Entry hover card ----------
+// Hover a link to an entry for a small dossier in the plugin's style: the portrait cropped on the face, the
+// category, status and dates, the first sentence of the summary, and the strongest ties. It replaces
+// Obsidian's whole-page preview for entries; hold Ctrl (Cmd) while hovering for the full preview. Display
+// only: it reads the entries and never writes.
+const azurHoverCard = (function () {
+"use strict";
+
+const DELAY = 300;
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined ? [] : [String(v)]);
+
+function azurHoverCardSetup(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const NS = "http://www.w3.org/2000/svg";
+  const summaries = new Map();
+  let timer = 0, card = null, anchor = null, leaveFn = null;
+
+  function hide() {
+    clearTimeout(timer);
+    if (anchor && leaveFn) anchor.removeEventListener("mouseleave", leaveFn);
+    anchor = null; leaveFn = null;
+    if (card) { card.remove(); card = null; }
+    document.body.classList.remove("azur-hc-open");
+  }
+
+  // the face-cropped portrait, or an initial on plain paper
+  function drawPortrait(holder, fm, path, name, size) {
+    holder.replaceChildren();
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("width", size); s.setAttribute("height", size); s.setAttribute("viewBox", "0 0 " + size + " " + size);
+    holder.appendChild(s);
+    const mk = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; s.appendChild(e); return e; };
+    const cover = flat(fm.cover_image)[0], dest = cover ? app.metadataCache.getFirstLinkpathDest(azurWorldGraph.helpers.targetOf(cover), path) : null;
+    if (dest) {
+      const src = app.vault.getResourcePath(dest), af = plugin.azurFocus;
+      let placed = false;
+      try {
+        const sz = af && af.size ? af.size(fm, path) : null;
+        if (sz && sz.w > 0 && sz.h > 0) { const c = af.crop(sz.w, sz.h, size, size, af.get(fm, path)); mk("image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" }); placed = true; }
+      } catch (e) { /* fall back below */ }
+      if (!placed) mk("image", { href: src, x: 0, y: 0, width: size, height: size, preserveAspectRatio: "xMidYMin slice" });
+      return true;
+    }
+    mk("rect", { class: "azur-hc-plain", x: 0, y: 0, width: size, height: size });
+    mk("text", { class: "azur-hc-initial", x: size / 2, y: size * 0.66, "text-anchor": "middle", "font-size": Math.round(size * 0.5) }, (name.trim()[0] || "?").toUpperCase());
+    return false;
+  }
+
+  function ties(file) {
+    const inScope = azurScope(plugin.settings, file.path), entries = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (!inScope(f.path)) continue;
+      const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
+      if (azurIsEntryFm(fm)) entries.push({ path: f.path, name: f.basename, category: flat(fm.category)[0] || "", type: String(fm.type || ""), fm });
+    }
+    const W = azurWorldGraph.helpers;
+    const g = W.buildWorldGraph(entries, (t, s) => { const d = app.metadataCache.getFirstLinkpathDest(t, s); return d ? d.path : undefined; });
+    const adj = (g.adj.get(file.path) || []).slice().sort((a, b) => W.KIND_PRIORITY.indexOf(a.edge.kind) - W.KIND_PRIORITY.indexOf(b.edge.kind));
+    return adj.map((x) => ({ kind: x.edge.kind, name: g.nodes.get(x.to).name }));
+  }
+
+  function build(file, fm) {
+    const el = document.createElement("div");
+    el.className = "azur-hc";
+    el.dataset.path = file.path;
+    const top = el.appendChild(document.createElement("div"));
+    top.className = "azur-hc-top";
+    const frame = top.appendChild(document.createElement("div"));
+    frame.className = "azur-hc-frame";
+    const text = top.appendChild(document.createElement("div"));
+    text.className = "azur-hc-text";
+    const line = (cls, t) => { const d = text.appendChild(document.createElement("div")); d.className = cls; d.textContent = t; return d; };
+    line("azur-hc-name", file.basename);
+    const when = [flat(fm.start)[0], flat(fm.end)[0]].filter(Boolean).join(" to ");
+    line("azur-hc-cat", [flat(fm.category)[0] || String(fm.type || ""), flat(fm.status)[0], when].filter(Boolean).join(" · "));
+    const sum = el.appendChild(document.createElement("div"));
+    sum.className = "azur-hc-sum";
+    const rel = el.appendChild(document.createElement("div"));
+    rel.className = "azur-hc-rel";
+    const redraw = () => drawPortrait(frame, fm, file.path, file.basename, 84);
+    redraw();
+    try {
+      const af = plugin.azurFocus;
+      if (af && af.ensure) Promise.resolve(af.ensure(fm, file.path)).then(() => { if (card === el) redraw(); }).catch(() => {});
+    } catch (e) { /* ignore */ }
+    let list = [];
+    try { list = ties(file); } catch (e) { console.error("Lorebook hover card: ties failed", e); }
+    for (const t of list.slice(0, 5)) {
+      const row = rel.appendChild(document.createElement("div"));
+      row.className = "azur-hc-row azur-relations-k-" + t.kind;
+      row.appendChild(document.createElement("span")).className = "azur-hc-line";
+      const label = (azurRelations.helpers.radioKinds.find((k) => k.id === t.kind) || { label: t.kind }).label;
+      row.appendChild(document.createElement("span")).textContent = label + ": " + t.name;
+    }
+    if (list.length > 5) { const more = rel.appendChild(document.createElement("div")); more.className = "azur-hc-more"; more.textContent = "and " + (list.length - 5) + " more"; }
+    if (!list.length) rel.remove();
+    const key = file.path + ":" + (file.stat ? file.stat.mtime : 0);
+    const put = (t) => { if (card === el) { sum.textContent = t; place(); } };
+    if (summaries.has(key)) put(summaries.get(key));
+    else app.vault.cachedRead(file).then((md) => {
+      const s = azurRelations.helpers.firstSentence(azurRelations.helpers.extractSummary(md), 200) || "";
+      summaries.set(key, s);
+      put(s);
+    }).catch(() => {});
+    return el;
+  }
+
+  function place() {
+    if (!card || !anchor || !anchor.isConnected) return;
+    const r = anchor.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    let x = Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8));
+    let y = r.bottom + 6;
+    if (y + h > vh - 8) y = Math.max(8, r.top - h - 6);
+    card.style.left = x + "px";
+    card.style.top = y + "px";
+  }
+
+  function show(file, fm, el) {
+    hide();
+    anchor = el;
+    card = build(file, fm);
+    document.body.appendChild(card);
+    document.body.classList.add("azur-hc-open");
+    leaveFn = () => hide();
+    anchor.addEventListener("mouseleave", leaveFn);
+    place();
+  }
+
+  function onHover(e) {
+    try {
+      const ev = e && e.event, el = e && e.targetEl;
+      if (!ev || !el || ev.ctrlKey || ev.metaKey) return;
+      const target = String(e.linktext || "").split("#")[0].split("|")[0].trim();
+      if (!target) return;
+      const file = app.metadataCache.getFirstLinkpathDest(target, e.sourcePath || "");
+      if (!file || file.extension !== "md" || file.path === e.sourcePath) return;
+      const fm = (app.metadataCache.getFileCache(file) || {}).frontmatter;
+      if (!azurIsEntryFm(fm)) return;
+      if (card && card.dataset.path === file.path && anchor === el) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (el.isConnected) show(file, fm, el); }, DELAY);
+      el.addEventListener("mouseleave", () => clearTimeout(timer), { once: true });
+    } catch (err) { console.error("Lorebook hover card failed", err); }
+  }
+
+  plugin.registerEvent(app.workspace.on("hover-link", onHover));
+  plugin.registerEvent(app.workspace.on("active-leaf-change", hide));
+  plugin.registerDomEvent(document, "keydown", () => hide());
+  plugin.registerDomEvent(document, "pointerdown", () => hide(), true);
+  plugin.registerDomEvent(document, "scroll", () => hide(), true);
+  plugin.register(hide);
+  plugin.azurHoverCard = { hide, show: (file, fm, el) => show(file, fm, el) };
+}
+return azurHoverCardSetup;
+})();
+
+
+// ---------- Folio: one entry as an illuminated page, saved as a picture ----------
+// Draws the open entry on a single page (A-series proportions): the name in a double frame, the portrait cropped
+// on the face, a few facts, the Argumentum with a drop cap, the ties in the relation colours, and a square seal.
+// The page uses the colours and typefaces of the look, so it follows the theme and light or dark mode. The
+// picture is written as a new PNG into a Folios folder under your pictures folder (06 - FILES by default; or the entry's own excluded folder, so demo folios
+// stay in the demo) and copied to the clipboard; no note is changed.
+const azurFolio = (function () {
+"use strict";
+
+const PAGE = { w: 1240, h: 1754, portrait: 430 };
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined ? [] : [String(v)]);
+
+// [folio-pure-start]
+// Link markup and emphasis out of a line of text: "[[Shah|the Ghost]]" -> "the Ghost".
+function plainText(s) {
+  return String(s === null || s === undefined ? "" : s)
+    .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/!?\[\[([^\]]*)\]\]/g, (m, a) => a.split("#")[0].split("/").pop())
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Greedy word wrap. widthOf(lineIndex) is the room for that line; measure(text) its width.
+function wrapLines(text, widthOf, measure) {
+  const lines = [];
+  let cur = "";
+  for (const w of String(text).split(/\s+/).filter(Boolean)) {
+    const next = cur ? cur + " " + w : w;
+    if (cur && measure(next) > widthOf(lines.length)) { lines.push(cur); cur = w; } else cur = next;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+// At most `max` lines; the last one ends in an ellipsis and still fits.
+function clampLines(lines, max, widthOf, measure) {
+  if (lines.length <= max) return lines;
+  const out = lines.slice(0, max);
+  let last = out[max - 1].replace(/[\s.,;:!?-]+$/, "");
+  while (last && measure(last + "…") > widthOf(max - 1)) last = last.slice(0, -1).replace(/[\s.,;:!?-]+$/, "");
+  out[max - 1] = last + "…";
+  return out;
+}
+
+const FACTS = [
+  ["Species", "species"], ["Role", "role"], ["Status", "status"], ["Threat", "threat_level"], ["Faction type", "faction_type"],
+  ["Era", "era"], ["Member of", "members"], ["Part of", "part_of"], ["Governed by", "governing_faction"], ["Population", "population"],
+  ["Places", "associated_locations"], ["Owners", "owners"],
+];
+function folioFacts(fm, max) {
+  const out = [];
+  for (const [label, key] of FACTS) {
+    const v = flat(fm && fm[key]).map(plainText).filter((x) => x && x !== "[]");
+    if (v.length) out.push([label, v.join(", ")]);
+    if (out.length >= (max || 7)) break;
+  }
+  return out;
+}
+
+// "b. 0234, d. 0291" for a person, "0234 to 0291" for anything else
+function folioDates(fm, category) {
+  const y = (v) => { const x = flat(v)[0]; const m = x ? /^\s*(\d{3,4})/.exec(x) : null; return m ? m[1].padStart(4, "0") : ""; };
+  const s = y(fm && fm.start), e = y(fm && fm.end);
+  if (!s && !e) return "";
+  if (/^character$/i.test(category || "")) return [s && "b. " + s, e && "d. " + e].filter(Boolean).join(", ");
+  return s && e ? s + " to " + e : s ? "from " + s : "until " + e;
+}
+
+// The ties grouped by kind, in order of strength: [{ kind, names: [...], more }]
+function folioTies(adj, names, order, maxKinds, maxNames) {
+  const by = new Map();
+  for (const { kind, name } of adj) { if (!by.has(kind)) by.set(kind, []); by.get(kind).push(name); }
+  const kinds = Array.from(by.keys()).sort((a, b) => (order.indexOf(a) < 0 ? 99 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 99 : order.indexOf(b)));
+  return kinds.slice(0, maxKinds || 6).map((kind) => {
+    const list = by.get(kind).slice().sort((a, b) => a.localeCompare(b));
+    return { kind, label: (names && names[kind]) || kind, names: list.slice(0, maxNames || 8), more: Math.max(0, list.length - (maxNames || 8)) };
+  });
+}
+
+// model: { name, category, dates, facts, summary, ties, world }; pal: colours; fonts: { display, label, body, title };
+// portrait: { bitmap, crop: { x, y, w, h } } or null. Draws the whole page on ctx and returns what it left out.
+function drawFolio(ctx, m, pal, fonts, portrait, size) {
+  const W = size.w, H = size.h, M = 76;
+  const measure = (t) => ctx.measureText(t).width;
+  const font = (px, fam) => px + "px " + fam;
+  const spaced = (px) => { if ("letterSpacing" in ctx) ctx.letterSpacing = px + "px"; };
+  const text = (t, x, y, f, colour, align, track) => { ctx.font = f; ctx.fillStyle = colour; ctx.textAlign = align || "left"; ctx.textBaseline = "alphabetic"; spaced(track || 0); ctx.fillText(t, x, y); spaced(0); };
+  const left = { clipped: [] };
+
+  // the page and its two frames, with a square at each corner
+  ctx.fillStyle = pal.paper; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = pal.gold; ctx.lineWidth = 4; ctx.strokeRect(34, 34, W - 68, H - 68);
+  ctx.strokeStyle = pal.rubric; ctx.lineWidth = 1.5; ctx.strokeRect(50, 50, W - 100, H - 100);
+  ctx.fillStyle = pal.rubric;
+  for (const [x, y] of [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]]) ctx.fillRect(x - 9, y - 9, 18, 18);
+
+  // the heading
+  text(String(m.category || "Entry").toUpperCase(), W / 2, 150, font(26, fonts.label), pal.muted, "center", 7);
+  let px = 96;
+  ctx.font = font(px, fonts.display);
+  while (px > 44 && measure(m.name) > W - 2 * M - 40) { px -= 4; ctx.font = font(px, fonts.display); }
+  text(m.name, W / 2, 262, font(px, fonts.display), pal.rubric, "center");
+  if (m.dates) text(m.dates, W / 2, 316, font(32, fonts.label), pal.muted, "center", 2);
+  const ry = 360;
+  ctx.strokeStyle = pal.gold; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(M + 90, ry); ctx.lineTo(W / 2 - 24, ry); ctx.moveTo(W / 2 + 24, ry); ctx.lineTo(W - M - 90, ry); ctx.stroke();
+  ctx.save(); ctx.translate(W / 2, ry); ctx.rotate(Math.PI / 4); ctx.fillStyle = pal.rubric; ctx.fillRect(-9, -9, 18, 18); ctx.restore();
+
+  // the portrait in a gilt frame
+  const bx = M, by = 410, bs = PAGE.portrait;
+  ctx.fillStyle = pal.gold; ctx.fillRect(bx - 12, by - 12, bs + 24, bs + 24);
+  ctx.fillStyle = pal.paper; ctx.fillRect(bx - 5, by - 5, bs + 10, bs + 10);
+  ctx.save(); ctx.beginPath(); ctx.rect(bx, by, bs, bs); ctx.clip();
+  if (portrait && portrait.bitmap) {
+    ctx.drawImage(portrait.bitmap, bx + portrait.crop.x, by + portrait.crop.y, portrait.crop.w, portrait.crop.h);
+  } else {
+    ctx.fillStyle = pal.card; ctx.fillRect(bx, by, bs, bs);
+    text((m.name.trim()[0] || "?").toUpperCase(), bx + bs / 2, by + bs * 0.68, font(300, fonts.title), pal.gold, "center");
+  }
+  ctx.restore();
+  ctx.strokeStyle = pal.rubric; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bs, bs);
+
+  // the facts beside it
+  const fx = bx + bs + 64, fw = W - M - fx;
+  let fy = by + 26;
+  for (const [label, value] of m.facts) {
+    ctx.font = font(32, fonts.body);
+    const lines = clampLines(wrapLines(value, () => fw, measure), 2, () => fw, measure);
+    const need = 26 + lines.length * 38 + 16;
+    if (fy + need - 16 > by + bs) { left.clipped.push(label); continue; }
+    text(label, fx, fy, font(22, fonts.label), pal.muted, "left", 2);
+    lines.forEach((l, i) => text(l, fx, fy + 34 + i * 38, font(32, fonts.body), pal.ink));
+    fy += need;
+    ctx.strokeStyle = pal.hair; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(fx, fy - 20); ctx.lineTo(fx + fw, fy - 20); ctx.stroke();
+  }
+
+  // the Argumentum, with a drop cap
+  let y = by + bs + 96;
+  text("Argumentum", M, y, font(40, fonts.display), pal.rubric);
+  ctx.strokeStyle = pal.hair; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(M, y + 18); ctx.lineTo(W - M, y + 18); ctx.stroke();
+  y += 82;
+  const footer = H - 262;
+  const body = String(m.summary || "").trim();
+  if (body) {
+    const cap = body[0], rest = body.slice(1), capW = 128, lh = 54;
+    ctx.font = font(36, fonts.body);
+    const widthOf = (i) => (i < 3 ? W - 2 * M - capW : W - 2 * M);
+    const tiesNeed = m.ties.length ? 70 + m.ties.length * 50 : 0;
+    const room = Math.max(3, Math.min(9, Math.floor((footer - tiesNeed - 30 - y) / lh)));
+    const lines = clampLines(wrapLines(rest, widthOf, measure), room, widthOf, measure);
+    text(cap, M - 4, y + 2 * lh + 6, font(150, fonts.title), pal.rubric);
+    ctx.font = font(36, fonts.body);
+    lines.forEach((l, i) => text(l, M + (i < 3 ? capW : 0), y + i * lh, font(36, fonts.body), pal.ink));
+    y += Math.max(lines.length, 3) * lh + 36;
+  } else {
+    text("Nothing has been written here yet.", M, y, font(34, fonts.body), pal.muted);
+    y += 80;
+  }
+
+  // the ties, one row per kind
+  if (m.ties.length && y < footer - 140) {
+    text("Ties", M, y, font(40, fonts.display), pal.rubric);
+    ctx.strokeStyle = pal.hair; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(M, y + 18); ctx.lineTo(W - M, y + 18); ctx.stroke();
+    y += 76;
+    const nx = M + 330, nw = W - M - nx;
+    for (const t of m.ties) {
+      ctx.font = font(32, fonts.body);
+      const names = t.names.join(", ") + (t.more ? " and " + t.more + " more" : "");
+      const lines = clampLines(wrapLines(names, () => nw, measure), 2, () => nw, measure);
+      const need = Math.max(1, lines.length) * 44 + 14;
+      if (y + need - 14 > footer) { left.clipped.push(t.label); continue; }
+      ctx.fillStyle = pal.kinds[t.kind] || pal.gold; ctx.fillRect(M, y - 21, 46, 9);
+      text(t.label, M + 66, y, font(30, fonts.label), pal.ink);
+      lines.forEach((l, i) => text(l, nx, y + i * 44, font(32, fonts.body), pal.ink));
+      y += need;
+    }
+  }
+
+  // the foot: a square seal, the plugin's name, the world
+  const sy = H - 214, ss = 110;
+  ctx.strokeStyle = pal.hair; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(M, sy - 22); ctx.lineTo(W - M, sy - 22); ctx.stroke();
+  ctx.fillStyle = pal.rubric; ctx.fillRect(W / 2 - ss / 2, sy, ss, ss);
+  ctx.strokeStyle = pal.paper; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - ss / 2 + 9, sy + 9, ss - 18, ss - 18);
+  text((m.name.trim()[0] || "?").toUpperCase(), W / 2, sy + ss * 0.7, font(66, fonts.title), pal.paper, "center");
+  text("Lorebook folio", M, sy + ss / 2 + 10, font(26, fonts.label), pal.muted, "left", 3);
+  if (m.world) text(m.world, W - M, sy + ss / 2 + 10, font(26, fonts.label), pal.muted, "right", 3);
+  return left;
+}
+// [folio-pure-end]
+
+function azurFolioSetup(plugin) {
+  const obsidian = require("obsidian");
+  const { TFile, Notice } = obsidian;
+  const app = plugin.app;
+  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
+  const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml" };
+
+  // a CSS colour (a variable, or the colour of a relation kind) as the browser computes it
+  function colourOf(css, cls) {
+    const probe = document.createElement("span");
+    if (cls) probe.className = cls;
+    probe.style.color = css;
+    probe.style.position = "absolute"; probe.style.visibility = "hidden";
+    document.body.appendChild(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c || "#000";
+  }
+  function palette() {
+    const v = (name, fallback) => colourOf("var(" + name + ", " + fallback + ")");
+    const kinds = {};
+    for (const k of azurRelations.helpers.radioKinds) kinds[k.id] = colourOf("var(--azr-c)", "azur-relations-k-" + k.id);
+    return { paper: v("--az-paper", "#eedfb4"), card: v("--az-card", "#f6ecd0"), ink: v("--az-ink", "#2a1e14"), muted: v("--az-muted", "#6b5a45"), rubric: v("--az-rubric", "#a02616"), gold: v("--az-gold", "#b8913a"), hair: v("--az-hair", "#cdb88a"), kinds };
+  }
+  function fontStacks() {
+    const cs = getComputedStyle(document.body);
+    const f = (name, fallback) => (cs.getPropertyValue(name) || "").trim() || fallback;
+    return { display: f("--az-display", "serif"), label: f("--az-label", "serif"), body: f("--az-body", "serif"), title: f("--az-ustav", f("--az-display", "serif")) };
+  }
+
+  // the cover, read from the vault (so the canvas stays clean) and cropped round the face
+  async function loadPortrait(fm, path, size) {
+    const cover = flat(fm.cover_image)[0];
+    const dest = cover ? app.metadataCache.getFirstLinkpathDest(azurWorldGraph.helpers.targetOf(cover), path) : null;
+    if (!dest) return null;
+    try {
+      const buf = await app.vault.readBinary(dest);
+      const bitmap = await createImageBitmap(new Blob([buf], { type: MIME[String(dest.extension).toLowerCase()] || "image/png" }));
+      const af = plugin.azurFocus;
+      let crop = null;
+      try { if (af && af.crop) crop = af.crop(bitmap.width, bitmap.height, size, size, af.get(fm, path)); } catch (e) { crop = null; }
+      if (!crop) { const k = Math.max(size / bitmap.width, size / bitmap.height); crop = { w: bitmap.width * k, h: bitmap.height * k, x: (size - bitmap.width * k) / 2, y: 0 }; }
+      return { bitmap, crop };
+    } catch (e) { console.error("Lorebook folio: could not read the picture", e); return null; }
+  }
+
+  function tiesOf(file) {
+    const inScope = azurScope(plugin.settings, file.path), entries = [];
+    for (const f of app.vault.getMarkdownFiles()) {
+      if (!inScope(f.path)) continue;
+      const fm = fmOf(f);
+      if (azurIsEntryFm(fm)) entries.push({ path: f.path, name: f.basename, category: flat(fm.category)[0] || "", type: String(fm.type || ""), fm });
+    }
+    const W = azurWorldGraph.helpers;
+    const g = W.buildWorldGraph(entries, (t, s) => { const d = app.metadataCache.getFirstLinkpathDest(t, s); return d ? d.path : undefined; });
+    return (g.adj.get(file.path) || []).map((x) => ({ kind: x.edge.kind, name: g.nodes.get(x.to).name }));
+  }
+
+  function folderFor(path) {
+    const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
+    return ex.find((p) => path.startsWith(p + "/")) || azurOutputFolder(plugin.settings, "folioFolder", "Folios");
+  }
+
+  async function make(file) {
+    const fm = fmOf(file);
+    if (!azurIsEntryFm(fm)) { new Notice("Open a Lorebook entry first."); return null; }
+    const notice = new Notice("Drawing the folio of " + file.basename + "…", 0);
+    try {
+      const md = await app.vault.cachedRead(file);
+      const category = flat(fm.category)[0] || String(fm.type || "");
+      const kindNames = {};
+      for (const k of azurRelations.helpers.radioKinds) kindNames[k.id] = k.label;
+      const summary = plainText(azurRelations.helpers.extractSummary(md) || "");
+      const model = {
+        name: file.basename, category, dates: folioDates(fm, category), facts: folioFacts(fm, 7), summary,
+        ties: folioTies(tiesOf(file), kindNames, azurWorldGraph.helpers.KIND_PRIORITY, 6, 8),
+        world: (CFG.worldName || "").trim() || app.vault.getName(),
+      };
+      const pal = palette(), fonts = fontStacks();
+      const sample = model.name + model.category + model.summary;
+      if (document.fonts && document.fonts.load) {
+        await Promise.all([["40px", fonts.display], ["26px", fonts.label], ["36px", fonts.body], ["150px", fonts.title]].map(([px, fam]) => document.fonts.load(px + " " + fam, sample).catch(() => null)));
+      }
+      const portrait = await loadPortrait(fm, file.path, PAGE.portrait);
+      const canvas = document.createElement("canvas");
+      canvas.width = PAGE.w; canvas.height = PAGE.h;
+      const ctx = canvas.getContext("2d");
+      drawFolio(ctx, model, pal, fonts, portrait, PAGE);
+      if (portrait && portrait.bitmap && portrait.bitmap.close) portrait.bitmap.close();
+      const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) throw new Error("The browser could not make the picture");
+      const folder = folderFor(file.path);
+      if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
+      let path = folder + "/" + file.basename + " folio.png";
+      for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + file.basename + " folio " + i + ".png";
+      const made = await app.vault.createBinary(path, await blob.arrayBuffer());
+      let copied = false;
+      try { if (navigator.clipboard && window.ClipboardItem) { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); copied = true; } } catch (e) { copied = false; }
+      notice.hide();
+      new Notice("Saved " + made.path + (copied ? " and copied it to the clipboard." : "."));
+      try { await app.workspace.getLeaf("tab").openFile(made); } catch (e) { /* the file is saved either way */ }
+      return made;
+    } catch (e) {
+      notice.hide();
+      console.error("Lorebook folio failed", e);
+      new Notice("Could not make the folio: " + (e && e.message ? e.message : e));
+      return null;
+    }
+  }
+
+  plugin.addCommand({
+    id: "make-folio",
+    name: "Make a folio of this entry",
+    checkCallback: (checking) => {
+      const f = app.workspace.getActiveFile();
+      if (!(f instanceof TFile) || f.extension !== "md") return false;
+      if (!checking) make(f);
+      return true;
+    },
+  });
+}
+azurFolioSetup.helpers = { plainText, wrapLines, clampLines, folioFacts, folioDates, folioTies, drawFolio, PAGE };
+return azurFolioSetup;
 })();
 
 
@@ -11712,9 +12634,12 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurWorldGraph(this); } catch (e) { console.error("Lorebook: azurWorldGraph failed to start", e); }
+    if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
+    try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
+    try { azurWanted(this); } catch (e) { console.error("Lorebook: azurWanted failed to start", e); }
 
     this.addCommand({
       id: "refresh-record",
@@ -11825,6 +12750,8 @@ module.exports.viewHelpers = {
 module.exports.familyHelpers = azurFamily.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
 module.exports.worldGraphHelpers = azurWorldGraph.helpers;
+module.exports.wantedHelpers = azurWanted.helpers;
+module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 
 module.exports.worldHelpers = {
@@ -12116,7 +13043,7 @@ function azurLivingAtlas(plugin) {
     constructor(atlas) {
       super(plugin.app);
       this.atlas = atlas;
-      const imageFolder = normalizePath(plugin.settings.imageFolder || "/");
+      const imageFolder = normalizePath(azurOutputFolder(plugin.settings, "picturesFolder", "Images"));
       this.imageFolder = imageFolder === "/" ? "" : imageFolder;
       this.image = null;
       this.upload = null;

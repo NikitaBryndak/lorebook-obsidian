@@ -620,6 +620,132 @@ function makeApp(files) {
     JSON.stringify(board);
   });
 
+  // Wanted entries: names that are linked but have no note, with a guess at what each one is.
+  check("wanted entries: unresolved links are found, counted and guessed from the property that holds them", () => {
+    const W = Lorebook.wantedHelpers;
+    const have = new Set(["Shah.md", "Daiyta.md"]);
+    const resolve = (target) => (have.has(target) || have.has(target + ".md") ? target : null);
+    const entries = [
+      { path: "Shah.md", name: "Shah", type: "Encyclopedia", category: "Character", fm: { species: ["[[Changelling]]"], members: ["[[Chancellery]]", "[[Blue Blossom]]"], associated_locations: ["[[NIS]]"], allies: ["[[Daiyta]]", "[[Alice]]"], cover_image: "Shah.png", mentors: ["[[Many-Faced|the Many-Faced]] 0210"] }, links: ["Azur", "Chancellery", "Shah.png"] },
+      { path: "Daiyta.md", name: "Daiyta", type: "Encyclopedia", category: "Character", fm: { species: ["[[Changelling]]"], members: ["[[Chancellery]]"], friends: ["[[Alice]]"] }, links: [] },
+      { path: "Chancellery.md", name: "Chancellery", type: "Encyclopedia", category: "Faction", fm: { allies: ["[[Blue Blossom]]"], members: ["[[Shah]]", "[[Devona]]"] }, links: ["Azur#Origins"] },
+    ];
+    const list = W.wantedFromEntries(entries, resolve);
+    const by = Object.fromEntries(list.map((x) => [x.name, x]));
+    assert.ok(!by.Shah && !by.Daiyta, "names that have a note are left out");
+    assert.ok(!by["Shah.png"], "a picture is not a note");
+    assert.strictEqual(by.Changelling.count, 2);
+    assert.deepStrictEqual(by.Changelling.guess, { type: "Encyclopedia", category: "Species" });
+    assert.deepStrictEqual(by.Chancellery.guess, { type: "Encyclopedia", category: "Faction" });
+    assert.strictEqual(by.NIS.guess.type, "Location");
+    assert.strictEqual(by.Alice.count, 2);
+    assert.strictEqual(by.Alice.guess.category, "Character");
+    assert.strictEqual(by["Many-Faced"].guess.category, "Character", "an alias and a year after the link do not matter");
+    assert.deepStrictEqual(by["Blue Blossom"].guess, { type: "Encyclopedia", category: "Faction" }, "a member-of link names a faction, an ally of a faction is a faction");
+    assert.deepStrictEqual(by.Devona.guess, { type: "Encyclopedia", category: "Character" }, "the members of a faction are people");
+    assert.strictEqual(by.Azur.guessed, false);
+    assert.strictEqual(by.Azur.guess.category, "Concept", "a name found only in the text is a concept until you say otherwise");
+    assert.strictEqual(by.Azur.count, 2, "a heading in the link does not make it another name");
+    assert.ok(list[0].count >= list[list.length - 1].count, "most wanted first");
+    assert.strictEqual(W.fitChoice([{ type: "Encyclopedia", category: "Character" }, { type: "Location", category: "Region" }, { type: "Location", category: "City" }], { type: "Location", category: "City" }), 2);
+    assert.strictEqual(W.fitChoice([{ type: "Encyclopedia", category: "Character" }], { type: "History", category: "Historical Event" }), 0);
+  });
+
+  // The world in a year: entries appear when they start and fade when they end; dated ties come and go.
+  check("world graph: the world in a given year", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const q = (n, cat, fm) => ({ path: n + ".md", name: n, category: cat, type: "Encyclopedia", fm: fm || {} });
+    const g = W.buildWorldGraph([
+      q("Mira", "Character", { start: "0100-01-01", end: "0160-06-01", spouses: ["[[Kaz]] m. 0120, div. 0130", "[[Orin]] m. 0131"], allies: ["[[Guild]]"] }),
+      q("Kaz", "Character", { start: "0095-01-01" }),
+      q("Orin", "Character", { start: "0105-03-04", enemies: ["[[Guild]]"] }),
+      q("Guild", "Faction", { start: "0050-01-01" }),
+      q("Siege", "Historical Event", { start: "0140-01-01", end: "0141-01-01", participants: ["[[Mira]]"] }),
+      q("Ageless", "Character", { allies: ["[[Guild]]"] }),
+    ], (t) => (t.endsWith(".md") ? t : t + ".md"));
+    assert.strictEqual(g.nodes.get("Mira.md").born, 100);
+    assert.strictEqual(g.nodes.get("Mira.md").died, 160);
+    assert.strictEqual(g.nodes.get("Ageless.md").born, null);
+    assert.ok(g.nodes.get("Siege.md").isEvent);
+    const span = W.yearSpan(g);
+    assert.deepStrictEqual(span, { min: 50, max: 160 });
+    assert.strictEqual(W.presence(g.nodes.get("Kaz.md"), 90), "before");
+    assert.strictEqual(W.presence(g.nodes.get("Kaz.md"), 400), "here", "no end date: still here");
+    assert.strictEqual(W.presence(g.nodes.get("Mira.md"), 170), "gone");
+    assert.strictEqual(W.presence(g.nodes.get("Siege.md"), 300), "here", "an event never departs");
+    assert.strictEqual(W.presence(g.nodes.get("Ageless.md"), 1), "here", "no start date: always here");
+    const edge = (a, b) => g.edges.find((e) => e.a === (a < b ? a : b) + ".md" && e.b === (a < b ? b : a) + ".md");
+    const mk = edge("Mira", "Kaz"), mo = edge("Mira", "Orin"), mg = edge("Mira", "Guild");
+    assert.ok(W.tieActive(mk, 125) && !W.tieActive(mk, 119) && !W.tieActive(mk, 131), "m. 0120, div. 0130");
+    assert.ok(W.tieActive(mo, 500) && !W.tieActive(mo, 130), "m. 0131 and no end");
+    assert.ok(W.tieActive(mg, 1), "a tie without years always holds");
+    const at = (y, f) => W.filterGraph(g, Object.assign({ year: y }, f || {}));
+    const y60 = at(60, { everyone: true });
+    assert.ok(y60.nodes.has("Guild.md") && y60.nodes.has("Ageless.md"), "the guild and the undated entry are there");
+    assert.ok(!y60.nodes.has("Mira.md") && !y60.nodes.has("Kaz.md") && !y60.nodes.has("Orin.md"), "nobody who has not begun");
+    const y125 = at(125);
+    assert.ok(y125.nodes.has("Mira.md") && y125.nodes.has("Kaz.md") && y125.nodes.has("Orin.md"));
+    assert.ok(y125.edges.some((e) => e === mk) && !y125.edges.some((e) => e === mo), "Kaz is the spouse in 125, Orin not yet");
+    const y150 = at(150);
+    assert.ok(y150.edges.some((e) => e === mo) && !y150.edges.some((e) => e === mk));
+    assert.ok(at(170).gone.has("Mira.md"), "Mira has ended by 170");
+    assert.strictEqual(W.filterGraph(g, {}).gone.size, 0, "without a year nobody is gone");
+    assert.strictEqual(W.ageText(g.nodes.get("Mira.md"), 125), "aged 25");
+    assert.strictEqual(W.ageText(g.nodes.get("Guild.md"), 150), "100 years old");
+    assert.strictEqual(W.ageText(g.nodes.get("Mira.md"), 170), "ended 0160");
+    assert.strictEqual(W.ageText(g.nodes.get("Siege.md"), 150), "");
+    assert.strictEqual(W.ageText(g.nodes.get("Ageless.md"), 150), "");
+    // a window of years: an entry is shown if it overlaps the window, and gone only if it ended before it began
+    assert.strictEqual(W.presence(g.nodes.get("Kaz.md"), 80, 100), "here", "starts inside the window");
+    assert.strictEqual(W.presence(g.nodes.get("Kaz.md"), 80, 90), "before", "starts after the window");
+    assert.strictEqual(W.presence(g.nodes.get("Mira.md"), 150, 200), "here", "ends inside the window");
+    assert.strictEqual(W.presence(g.nodes.get("Mira.md"), 161, 200), "gone", "ended before the window");
+    assert.ok(W.tieActive(mk, 100, 121) && W.tieActive(mk, 129, 300) && !W.tieActive(mk, 131, 300) && !W.tieActive(mk, 1, 119), "a dated tie counts if it lasted at any time in the window");
+    const wide = W.filterGraph(g, { year: 110, yearTo: 140 });
+    assert.ok(wide.edges.some((e) => e === mk) && wide.edges.some((e) => e === mo || e.keys.includes("spouses")), "both marriages fall in 110-140");
+    assert.ok(W.filterGraph(g, { year: 125, yearTo: 125 }).edges.every((e) => e !== mo), "a single year is a window of one");
+    assert.strictEqual(W.filterGraph(g, { year: 161, yearTo: 170 }).gone.has("Mira.md"), true);
+    assert.strictEqual(W.yearOf(new Date("0234-01-01T00:00:00Z")), 234);
+    assert.strictEqual(W.yearOf("0234"), 234);
+    assert.strictEqual(W.yearOf(""), null);
+  });
+
+  // Folio: the pure parts, and the drawing run against a recording context.
+  check("folio: the text helpers and a full page drawn on a recording context", () => {
+    const F = Lorebook.folioHelpers;
+    assert.strictEqual(F.plainText("**Shah** is [[Chancellery|the Chancellery]]'s [[Ghost#Rank]] and *loved*."), "Shah is the Chancellery's Ghost and loved.");
+    const measure = (t) => t.length * 10;
+    const lines = F.wrapLines("one two three four five six seven", () => 100, measure);
+    assert.deepStrictEqual(lines, ["one two", "three four", "five six", "seven"]);
+    const clamped = F.clampLines(lines, 2, () => 100, measure);
+    assert.strictEqual(clamped.length, 2);
+    assert.ok(/…$/.test(clamped[1]) && measure(clamped[1]) <= 100, clamped[1]);
+    assert.deepStrictEqual(F.folioFacts({ species: ["[[Changelling]]"], role: ["Ghost", "Observer"], status: "Alive", threat_level: "", era: [] }), [["Species", "Changelling"], ["Role", "Ghost, Observer"], ["Status", "Alive"]]);
+    assert.strictEqual(F.folioDates({ start: "0234-01-01" }, "Character"), "b. 0234");
+    assert.strictEqual(F.folioDates({ start: "0210-01-01", end: "0290-05-05" }, "Faction"), "0210 to 0290");
+    assert.strictEqual(F.folioDates({}, "Character"), "");
+    const ties = F.folioTies([{ kind: "enemies", name: "Staisy" }, { kind: "romantic", name: "Alice" }, { kind: "enemies", name: "Fulcrum" }], { enemies: "Enemies", romantic: "Romantic" }, ["romantic", "family", "friends", "enemies"], 6, 8);
+    assert.deepStrictEqual(ties.map((t) => t.kind), ["romantic", "enemies"]);
+    assert.deepStrictEqual(ties[1].names, ["Fulcrum", "Staisy"]);
+    const drawn = [];
+    const rects = [];
+    const ctx = new Proxy({ measureText: (t) => ({ width: String(t).length * 16 }), fillText: (t) => drawn.push(t), fillRect: (...a) => rects.push(a) }, {
+      get: (o, k) => (k in o ? o[k] : () => {}),
+      set: (o, k, v) => { o[k] = v; return true; },
+    });
+    const model = { name: "Shah", category: "Character", dates: "b. 0234", facts: [["Species", "Changelling"], ["Role", "Ghost, Observer, Root"]], summary: "Shah is a Ghost of the Chancellery with her own motives. ".repeat(12), ties: ties, world: "Azur" };
+    const pal = { paper: "#eee", card: "#fff", ink: "#222", muted: "#666", rubric: "#a02616", gold: "#b8913a", hair: "#ccc", kinds: { enemies: "#a00", romantic: "#c36" } };
+    const fonts = { display: "serif", label: "serif", body: "serif", title: "serif" };
+    const left = F.drawFolio(ctx, model, pal, fonts, null, F.PAGE);
+    assert.ok(drawn.includes("Shah") && drawn.includes("Argumentum") && drawn.includes("Ties") && drawn.includes("Species") && drawn.includes("Lorebook folio") && drawn.includes("Azur"), drawn.join("|"));
+    assert.ok(drawn.includes("CHARACTER"));
+    assert.ok(Array.isArray(left.clipped));
+    // a very long name still fits the page, and an entry with nothing written still draws
+    const bare = F.drawFolio(ctx, Object.assign({}, model, { name: "The Honourable and Most Ancient Order of the Nine Lanterns of the Brinescript", summary: "", ties: [], facts: [] }), pal, fonts, null, F.PAGE);
+    assert.ok(Array.isArray(bare.clipped));
+    assert.ok(drawn.includes("Nothing has been written here yet."));
+  });
+
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.
   check("styles.css: the look is gated so it can be switched off", () => {
     const G = require("../scripts/gate-look.js");
