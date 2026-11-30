@@ -158,6 +158,19 @@ function makeApp(files) {
   const again = await p1.refresh(app1.tfiles["Town.md"], false);
   check("second refresh reports no change", () => assert.strictEqual(again, false));
 
+  // family ties: the Record sentence carries the details kept in tie_details, or written after a link in an older note
+  const tieNote = ["---", "type: Encyclopedia", "category: Character", "parents:", '  - "[[Corvin]]"', '  - "[[Liora]]"',
+    "spouses:", '  - "[[Dov Fenn]]"', '  - "[[Old Flame]] m. 0100"', "tie_details:", '  - "[[Corvin]]: adopted"', '  - "[[Dov Fenn]]: m. 0875, d. 0890"', "---", "# Tamsin", ""].join("\n");
+  const appTie = makeApp({ "Tamsin.md": tieNote });
+  const pTie = new Lorebook(appTie);
+  await pTie.loadSettings();
+  await pTie.refresh(appTie.tfiles["Tamsin.md"], false);
+  check("Record: family sentences carry the tie details", () => {
+    const text = appTie.files["Tamsin.md"];
+    assert.ok(text.includes("> - Tamsin has as parents [[Corvin]] (adopted) and [[Liora]]."), text);
+    assert.ok(text.includes("> - Tamsin is married to [[Dov Fenn]] (m. 0875, d. 0890) and [[Old Flame]] (m. 0100)."), text);
+  });
+
   // custom settings
   const app2 = makeApp({ "Town.md": note });
   const p2 = new Lorebook(app2);

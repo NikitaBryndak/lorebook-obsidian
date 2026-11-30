@@ -5912,8 +5912,9 @@ button.azur-locations-faction:hover { border-color: var(--az-gold); color: var(-
 }
 .azur-editor-link-row button { flex: none; }
 /* how a family tie is made: a menu (parents, children) or the dates (partners) beside each name */
-.azur-editor-link-row .azur-editor-tie-detail { flex: 0 1 10.5em; min-width: 0; font-size: var(--font-ui-smaller); }
-.azur-editor-link-row > div:first-child { flex: 1 1 auto; min-width: 0; }
+.azur-editor-link-row.has-tie-detail { flex-wrap: wrap; }
+.azur-editor-link-row > div:first-child { flex: 1 1 8em; min-width: 0; }
+.azur-editor-link-row .azur-editor-tie-detail { order: 3; flex: 1 1 100%; min-width: 0; font-size: var(--font-ui-smaller); }
 .azur-editor-note-detail {
   color: var(--text-muted);
   font-size: var(--font-smallest);

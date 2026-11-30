@@ -940,8 +940,16 @@ function generate(fm, title) {
     const phrase = asText(fm.category) === "Faction" ? "has as members" : "is a member of";
     lines.push(`${title} ${phrase} ${joinNames(names("members"))}.`);
   }
+  // family ties carry what the note says about them (dates, adopted, step, foster) in brackets after the name:
+  // from its tie_details list, or from words written after the link in an older note
+  const said = azurTieDetails(fm);
+  const tieNames = (key) => asList(fm[key]).map((raw) => {
+    const sp = azurTieSplit(cleanLink(raw)), text = sp.text || azurTieFor(said, sp.link);
+    return sp.link + (text ? ` (${text})` : "");
+  });
   for (const [key, phrase] of Object.entries(CFG.relations)) {
-    if (names(key).length) lines.push(`${title} ${phrase} ${joinNames(names(key))}.`);
+    const list = AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key);
+    if (list.length) lines.push(`${title} ${phrase} ${joinNames(list)}.`);
   }
   if (names("associated_locations").length) lines.push(`${title} is associated with ${joinNames(names("associated_locations"))}.`);
 
@@ -4686,6 +4694,7 @@ function azurNewEntry(plugin) {
           text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
           // family ties: how the person is tied (a menu for parents and children), or the dates (a text box for unions)
           if (AZUR_TIE_KEYS.includes(field.key) && field.kind === "links") {
+            row.addClass("has-tie-detail");
             const key = azurTieNorm(raw), now = this.details.get(key) || "";
             const save = (v) => { if (String(v).trim()) this.details.set(key, String(v).trim()); else this.details.delete(key); };
             if (field.key === "parents" || field.key === "children") {
