@@ -2569,7 +2569,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -4442,7 +4442,7 @@ function azurNewEntry(plugin) {
       // wheel) centre on it. Left empty, the plugin finds the face by itself.
       const focusSetting = new obsidian.Setting(picBody)
         .setName("Face position (optional)")
-        .setDesc("Click on the face in the picture. Left empty, it is found automatically.");
+        .setDesc("Click on the face in the picture, and slide the zoom to choose how close the crop is. Left empty, the face is found automatically.");
       const picker = picBody.createDiv({ cls: "azur-focus-picker" });
       // the dot is positioned in percent of the picture, so both sit in a frame around the picture only
       const frame = picker.createDiv({ cls: "azur-focus-frame" });
@@ -4450,25 +4450,48 @@ function azurNewEntry(plugin) {
       const pickDot = frame.createDiv({ cls: "azur-focus-dot" });
       const pickCrop = picker.createDiv({ cls: "azur-focus-crop" });
       const cropImg = pickCrop.createEl("img");
+      // the zoom: a vertical slider, close at the top, the whole picture at the bottom
+      const zoomCol = picker.createDiv({ cls: "azur-focus-zoom" });
+      zoomCol.createSpan({ cls: "azur-focus-zlabel", text: "Zoom" });
+      const zIn = zoomCol.createEl("button", { cls: "azur-focus-zbtn", text: "+", attr: { type: "button", "aria-label": "Zoom in" } });
+      const zRange = zoomCol.createDiv({ cls: "azur-focus-zslider" }).createEl("input", { cls: "azur-focus-zrange", type: "range", attr: { min: "100", max: "400", step: "5", value: "100", "aria-label": "Zoom" } });
+      const zOut = zoomCol.createEl("button", { cls: "azur-focus-zbtn", text: "−", attr: { type: "button", "aria-label": "Zoom out" } });
+      const zVal = zoomCol.createSpan({ cls: "azur-focus-zval", text: "100%" });
       const pf = () => plugin.azurFocus;
       const place = () => {
         const f = pf() && pf().parse(this.focus);
         pickDot.style.display = f ? "block" : "none";
         if (f) { pickDot.style.left = f.x + "%"; pickDot.style.top = f.y + "%"; }
-        // a live preview of the 72px crop with the chosen point
+        const pct = Math.round(((f && f.z) || 1) * 100);
+        zRange.value = String(pct);
+        zVal.setText(pct + "%");
+        // a live preview of the crop with the chosen point and zoom
         const nw = pickImg.naturalWidth, nh = pickImg.naturalHeight;
         if (nw && nh && pf()) {
-          const c = pf().crop(nw, nh, 72, 72, f || { x: 50, y: 50 });
+          // the crop is worked out for the box as it really is on the screen, so the point stays in the middle of it
+          const bw = pickCrop.clientWidth || 96, bh = pickCrop.clientHeight || 96;
+          const c = pf().crop(nw, nh, bw, bh, f || { x: 50, y: 50 });
           cropImg.style.cssText = `position:absolute;left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px`;
           cropImg.src = pickImg.src;
         }
       };
+      const curZoom = () => { const f = pf() && pf().parse(this.focus); return (f && f.z) || 1; };
+      // the point to zoom on: the one chosen, else the one the plugin finds for this picture
+      const setZoom = (z) => {
+        if (!pf()) return;
+        const f = pf().parse(this.focus) || pf().get({ cover_image: this.cover }, "");
+        this.focus = pf().format({ x: f.x, y: f.y, z: Math.max(1, Math.min(4, z)) });
+        place();
+      };
+      zRange.addEventListener("input", () => setZoom(Number(zRange.value) / 100));
+      zIn.addEventListener("click", () => setZoom(curZoom() + 0.25));
+      zOut.addEventListener("click", () => setZoom(curZoom() - 0.25));
       pickImg.addEventListener("load", place);
       pickImg.addEventListener("click", (ev) => {
         if (!pf()) return;
         const r = pickImg.getBoundingClientRect();
         if (!r.width || !r.height) return;
-        this.focus = pf().format({ x: ((ev.clientX - r.left) / r.width) * 100, y: ((ev.clientY - r.top) / r.height) * 100 });
+        this.focus = pf().format({ x: ((ev.clientX - r.left) / r.width) * 100, y: ((ev.clientY - r.top) / r.height) * 100, z: curZoom() });
         place();
       });
       this.refreshFocus = () => {
@@ -4485,7 +4508,7 @@ function azurNewEntry(plugin) {
       focusSetting.addButton((b) => b.setButtonText("Find face").onClick(async () => {
         const file = pf() && this.cover ? pf().imageFileFor({ cover_image: this.cover }, "") : null;
         if (!file) { new obsidian.Notice("Choose a picture first."); return; }
-        try { this.focus = pf().format(await pf().detect(file)); place(); } catch (e) { new obsidian.Notice("Could not find a face in that picture."); }
+        try { const found = await pf().detect(file); this.focus = pf().format({ x: found.x, y: found.y, z: curZoom() }); place(); } catch (e) { new obsidian.Notice("Could not find a face in that picture."); }
       }));
       focusSetting.addButton((b) => b.setButtonText("Reset").onClick(() => { this.focus = ""; place(); }));
       this.refreshFocus();
@@ -12144,6 +12167,7 @@ function defineView(plugin) {
       this.timer = 0;
       this.range = null;                       // { from, to }: the years being shown, or null for the whole world at once
       this.labelMode = (plugin.settings && plugin.settings.worldGraphLabels) || "hover";   // words on the threads: hover, auto, on or off
+      this.threadMode = (plugin.settings && plugin.settings.worldGraphThreads) === "each" ? "each" : "one";   // one thread for a pair, or one for each kind of tie
       this.playTimer = 0;
     }
     getViewType() { return VIEW_TYPE; }
@@ -12193,6 +12217,14 @@ function defineView(plugin) {
         this.applyTransform();
       }, "Words on the threads, saying what each tie is: on the ties of the entry you hover, also when zoomed in, always, or never");
       this.labelBtn.classList.add("azur-wg-labelbtn");
+      const THREADS = { one: "Ties: one thread a pair", each: "Ties: a thread a kind" };
+      this.threadBtn = vb(THREADS[this.threadMode], () => {
+        this.threadMode = this.threadMode === "one" ? "each" : "one";
+        this.threadBtn.textContent = THREADS[this.threadMode];
+        if (plugin.settings) { plugin.settings.worldGraphThreads = this.threadMode; if (plugin.saveSettings) plugin.saveSettings(); }
+        this.render();
+      }, "A pair tied in several ways gets one thread in its strongest kind, with a coloured square for each kind, or up to three threads side by side");
+      this.threadBtn.classList.add("azur-wg-labelbtn");
       vb("Tidy the layout", () => this.tidy(), "Lay the cards out again; the ones you moved stay where you put them");
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
@@ -12219,6 +12251,14 @@ function defineView(plugin) {
       this.registerDomEvent(this.svgEl, "pointerdown", (ev) => this.onDown(ev));
       azurPinch(this.svgEl, (f, x, y) => this.zoomAt(f, x, y), (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
       const again = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { if (this.containerEl && this.containerEl.isConnected) this.refresh(false); }, 900); };
+      // a picture that has just been measured: draw again once, not every time one is asked about
+      try {
+        const af = plugin.azurFocus;
+        if (af && typeof af.onChange === "function") {
+          const off = af.onChange(() => { if (this.containerEl && this.containerEl.isConnected) this.focusSoon(); });
+          this.register(off);
+        }
+      } catch (err) { console.error("Lorebook World graph: focus listener failed", err); }
       this.registerEvent(app.metadataCache.on("changed", again));
       this.registerEvent(app.vault.on("delete", again));
       this.registerEvent(app.vault.on("rename", again));
@@ -12359,11 +12399,22 @@ function defineView(plugin) {
       // a pair tied in several ways gets a thread for each kind, side by side, each in its own colour; a marriage is a
       // double rule, a partnership dashes, a lover dots
       const lines = [], inners = [];
-      for (const k of KIND_PRIORITY.filter((x) => e.kinds.includes(x))) {
+      const allKinds = KIND_PRIORITY.filter((x) => e.kinds.includes(x));
+      const drawn = this.threadMode === "each" ? allKinds.slice(0, 3) : allKinds.slice(0, 1);
+      for (const k of drawn) {
         const keys = (e.ties || []).filter((t) => t.kind === k).map((t) => t.key);
         const style = ["spouses", "partners", "lovers"].find((x) => keys.includes(x)) || "";
         lines.push(svg(grp, "line", { class: "azur-wg-thread azur-relations-line azur-relations-k-" + k + (style ? " is-" + style : "") }));
         inners.push(style === "spouses" ? svg(grp, "line", { class: "azur-wg-thread-inner" }) : null);
+      }
+      // a square for each kind the thread does not show on its own, so a pair tied in many ways stays one line
+      const pipKinds = this.threadMode === "each" ? allKinds.slice(3) : (allKinds.length > 1 ? allKinds : []);
+      let pips = null;
+      if (pipKinds.length) {
+        pips = svg(grp, "g", { class: "azur-wg-pips" });
+        const pw = pipKinds.length * 8 + 4;
+        svg(pips, "rect", { class: "azur-wg-pipbg", x: -pw / 2, y: -6, width: pw, height: 12 });
+        pipKinds.forEach((k, i) => svg(pips, "rect", { class: "azur-wg-pip azur-relations-k-" + k, x: -pw / 2 + 3 + i * 8, y: -3, width: 6, height: 6 }));
       }
       const hit = svg(grp, "line", { class: "azur-wg-hit" });
       let head = null;
@@ -12380,7 +12431,7 @@ function defineView(plugin) {
       hit.addEventListener("pointerenter", (ev) => this.hoverEdge(e.id, ev));
       hit.addEventListener("pointermove", (ev) => this.placeCard(ev));
       hit.addEventListener("pointerleave", () => this.hover(null));
-      this.edgeEls.set(e.id, { grp, edge: e, lines, inners, hit, head, label });
+      this.edgeEls.set(e.id, { grp, edge: e, lines, inners, hit, head, label, pips });
       this.placeEdge(this.edgeEls.get(e.id));
     }
     placeEdge(rec) {
@@ -12395,7 +12446,8 @@ function defineView(plugin) {
         const ang = Math.atan2(to.y - from.y, to.x - from.x), r = radiusOf(to) + 9, o0 = -((n - 1) / 2) * GAP;
         rec.head.setAttribute("transform", "translate(" + (to.x - Math.cos(ang) * r + nx * o0 * (e.dir === "ab" ? 1 : -1)) + " " + (to.y - Math.sin(ang) * r + ny * o0 * (e.dir === "ab" ? 1 : -1)) + ") rotate(" + (ang * 180 / Math.PI) + ")");
       }
-      if (rec.label) rec.label.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + (a.y + b.y) / 2 + ")");
+      if (rec.pips) rec.pips.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + (a.y + b.y) / 2 + ")");
+      if (rec.label) rec.label.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + ((a.y + b.y) / 2 + (rec.pips ? 15 : 0)) + ")");
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
@@ -12413,7 +12465,7 @@ function defineView(plugin) {
           if (sz && sz.w > 0 && sz.h > 0) { const c = af.crop(sz.w, sz.h, size, size, af.get(n.fm, n.id)); svg(inner, "image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" }); placed = true; }
         } catch (err) { /* fall back below */ }
         if (!placed) svg(inner, "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMin slice" });
-        try { if (af && af.ensure) Promise.resolve(af.ensure(n.fm, n.id)).then(() => this.focusSoon()).catch(() => {}); } catch (err) { /* ignore */ }
+        try { if (af && af.ensure) Promise.resolve(af.ensure(n.fm, n.id)).catch(() => {}); } catch (err) { /* ignore */ }
       } else {
         svg(grp, "rect", { class: "azur-wg-plain", x: -r, y: -r, width: size, height: size });
         svg(grp, "text", { class: "azur-wg-initial", x: 0, y: r * 0.36, "text-anchor": "middle", "font-size": Math.round(r * 1.1) }, (n.name.trim()[0] || "?").toUpperCase());
@@ -13506,15 +13558,18 @@ return azurFolioSetup;
 function azurParseFocus(value) {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) value = value.join(" ");
-  if (typeof value === "object") value = (value.x !== undefined ? value.x : "") + " " + (value.y !== undefined ? value.y : "");
-  const m = String(value).match(/(-?\d+(?:\.\d+)?)\s*%?\s*[ ,;]\s*(-?\d+(?:\.\d+)?)\s*%?/);
+  if (typeof value === "object") value = [value.x, value.y, value.z === undefined ? "" : value.z * 100].join(" ");
+  // "48% 22%" is the point; an optional third value, "200%", is how close the crop is (100% fits the picture)
+  const m = String(value).match(/(-?\d+(?:\.\d+)?)\s*%?\s*[ ,;]\s*(-?\d+(?:\.\d+)?)%?(?:\s*[ ,;]\s*(\d+(?:\.\d+)?)\s*%?)?/);
   if (!m) return null;
   const clamp = (n) => Math.max(0, Math.min(100, Number(n)));
-  return { x: clamp(m[1]), y: clamp(m[2]) };
+  const z = m[3] === undefined ? 1 : Math.max(1, Math.min(4, Number(m[3]) / 100));
+  return { x: clamp(m[1]), y: clamp(m[2]), z };
 }
 
 function azurFormatFocus(f) {
-  return Math.round(f.x) + "% " + Math.round(f.y) + "%";
+  const z = f && f.z > 1.004 ? " " + Math.round(Math.min(4, f.z) * 100) + "%" : "";
+  return Math.round(f.x) + "% " + Math.round(f.y) + "%" + z;
 }
 
 // A guess from the picture's proportions alone.
@@ -13576,7 +13631,7 @@ function azurSaliencyFocus(data, w, h) {
 // Returns the image rectangle (x, y, w, h) inside the box.
 function azurCropBox(natW, natH, boxW, boxH, focus) {
   const f = focus || { x: 50, y: 50 };
-  const s = Math.max(boxW / natW, boxH / natH);
+  const s = Math.max(boxW / natW, boxH / natH) * Math.max(1, Math.min(4, f.z || 1));   // z: zoom in beyond the fit
   const w = natW * s, h = natH * s;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const x = clamp(boxW / 2 - (f.x / 100) * w, boxW - w, 0);
@@ -14553,6 +14608,7 @@ module.exports.viewHelpers = {
 module.exports.familyHelpers = azurFamily.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
 module.exports.worldGraphHelpers = azurWorldGraph.helpers;
+module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;

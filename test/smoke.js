@@ -1035,6 +1035,26 @@ function makeApp(files) {
     const verdicts = PR.basesVerdicts(["\u0000Shah", "\u0000Zed", null], "Mira", (h) => (h === "\u0000Shah" ? "Shah.md" : null), (p) => p !== "Shah.md");
     assert.deepStrictEqual(verdicts, ["hide", "keep", "keep"]);
   });
+  check("face zoom: the point and the zoom are one value, old notes still read", () => {
+    const F = Lorebook.focusHelpers;
+    assert.deepStrictEqual(F.parse("48% 22%"), { x: 48, y: 22, z: 1 }, "an old value has no zoom");
+    assert.deepStrictEqual(F.parse("48% 22% 200%"), { x: 48, y: 22, z: 2 });
+    assert.deepStrictEqual(F.parse("10 20 150"), { x: 10, y: 20, z: 1.5 });
+    assert.strictEqual(F.parse("48% 22% 900%").z, 4, "no more than four times");
+    assert.strictEqual(F.parse("48% 22% 50%").z, 1, "no less than the whole picture");
+    assert.strictEqual(F.parse("nothing"), null);
+    assert.strictEqual(F.format({ x: 48.4, y: 22.2 }), "48% 22%");
+    assert.strictEqual(F.format({ x: 48, y: 22, z: 1 }), "48% 22%", "100% is not written");
+    assert.strictEqual(F.format({ x: 48, y: 22, z: 2 }), "48% 22% 200%");
+    assert.deepStrictEqual(F.parse(F.format({ x: 30, y: 40, z: 2.5 })), { x: 30, y: 40, z: 2.5 });
+    // zooming in makes the picture bigger in the box, still centred on the point as far as the edges allow
+    const fit = F.crop(400, 600, 100, 100, { x: 50, y: 30 });
+    const close = F.crop(400, 600, 100, 100, { x: 50, y: 30, z: 2 });
+    assert.ok(Math.abs(close.w - fit.w * 2) < 1e-6 && Math.abs(close.h - fit.h * 2) < 1e-6, "twice as big");
+    assert.ok(close.x <= 0 && close.y <= 0 && close.x + close.w >= 100 && close.y + close.h >= 100, "still covers the box");
+    const mid = (r) => ({ x: (50 - r.x) / r.w, y: (50 - r.y) / r.h });
+    assert.ok(Math.abs(mid(close).x - 0.5) < 1e-6 && Math.abs(mid(close).y - 0.3) < 1e-6, "the point stays in the middle");
+  });
   check("export plan: judged as the audience, not as the exporting author", () => {
     const notes = [
       { path: "a.md", fm: { author: "Nikita" } },

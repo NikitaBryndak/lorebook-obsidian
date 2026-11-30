@@ -15,7 +15,7 @@ Only `type` is required. Every other property is optional, and a missing propert
 | `start` | No | In-world start date, written `YYYY-MM-DD`. For a character this is a birth, for a faction a founding, for an event its beginning. |
 | `end` | No | In-world end date, written `YYYY-MM-DD`. |
 | `era` | No | One or more era names, as a list. |
-| `cover_focus` | No | Where the face is in the cover picture, as `"x% y%"`. Small square crops centre on it. When empty, the plugin finds the face itself. |
+| `cover_focus` | No | Where the face is in the cover picture, as `"x% y%"`, with an optional third value for the zoom, `"x% y% 200%"` (100% fits the picture, up to 400%). Small square crops centre on it and zoom in as far as you set. When empty, the plugin finds the face itself. |
 | `cover_image` | No | The entry's picture, as a link such as `"[[cover.png]]"`. The plugin measures it to choose a landscape, portrait or square layout. When empty, the first image embedded in the note is used. |
 | `complete` | No | A checkbox. Tick it when the entry is finished. Unticked entries are listed under "Unfinished entries" in the audit, and their cards fade in Bases views that show the property. |
 | `created` | No | Timestamp written once by the guided command, as `YYYY-MM-DDTHH:mm`. |
