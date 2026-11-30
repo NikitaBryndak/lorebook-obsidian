@@ -20,6 +20,8 @@ Only `type` is required. Every other property is optional, and a missing propert
 | `complete` | No | A checkbox. Tick it when the entry is finished. Unticked entries are listed under "Unfinished entries" in the audit, and their cards fade in Bases views that show the property. |
 | `created` | No | Timestamp written once by the guided command, as `YYYY-MM-DDTHH:mm`. |
 | `updated` | No | Same format. The plugin writes it at creation and does not change it afterwards. |
+| `author` | No | Who wrote the note. Filled in by the guided form and quick stubs when a name is set on the device, and never overwritten. The author always sees the note and its secrets. Kept in exports. |
+| `visible_to` | No | Who may see the note. Missing or `everyone`: everyone. A list of names and group names (groups are set in the Lorebook settings): those people and the author. `[]`: only the author. Left out of exports. |
 | `cssclasses` | No | Standard Obsidian property. If it contains a class that starts with `azur-cover-` (`azur-cover-landscape`, `azur-cover-portrait` or `azur-cover-square`), that class is used and automatic cover detection is skipped for the note. |
 
 ### Values offered by the guided form
@@ -103,7 +105,7 @@ You can add your own relation properties with the "Extra relations" setting, as 
 
 The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
 
-The Family tree reads `parents`, `children`, `spouses` and `partners` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.
+`parents`, `children`, `spouses`, `partners` and `lovers` hold plain `[[links]]`. What is said about a tie is kept in `tie_details`, a list with one line per person: `[[Mira]]: m. 0201, div. 0209` for a union, or `[[Mira]]: adopted` (also `step`, `foster`) for a parent or child who is not tied by birth. Edit this entry manages the list for you; it keeps it in step with the links. Older notes that wrote the words after the link still work, and the Tidy family links command moves them. The Family tree reads `parents`, `children`, `spouses` and `partners` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.
 
 `quote` is an optional property for the Relations wheel. It holds one short line of speech, as text, and is shown in the speech bubbles.
 
@@ -151,6 +153,8 @@ Callouts are blocks written with `> [!type]`. Lorebook and the theme give these 
 **`[!gloss]`** is a margin note, drawn beside the line it follows, like a scribe's note in a manuscript. `[!marginalia]` does the same. On narrow panes and in Live Preview it is drawn inline instead, as an indented italic note with a thin red rule on its left.
 
 **`[!chronicle]`** (also `[!annal]`), **`[!rumour]`** (also `[!rumor]`) and **`[!secret]`** are styled for in-world quotations. A `[!secret]` block is hidden until you point at it and does not print.
+
+With a name set on the device, `[!secret]` is also private. `> [!secret] Players` is for the people and groups named after the type (commas separate several; `> [!secret|Players, Alex]` works too) and the note's author. `> [!secret]` alone is for the author only. Anyone else does not see it in reading view or Live Preview, and an export removes it. See the README, "Privacy and player export".
 
 ## The Record block
 

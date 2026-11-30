@@ -172,6 +172,495 @@ function lorebookApplyConfig(settings) {
   };
 }
 
+// ===== privacy and player export: pure helpers =====
+// Who may see a note, how a secret callout is read, and how a note is cleaned for a group of players.
+// Nothing here touches Obsidian. This layer is trust based: a hidden note is left out of Lorebook's views and the
+// file explorer, but the file itself is still in the vault.
+
+const AZUR_AUTHOR_KEY = "lorebook-author";
+
+/** "[[Alex|x]]", " Alex " -> "alex". */
+function azurPrivNorm(value) {
+  return String(value == null ? "" : value).replace(/^\s*!?\[\[|\]\]\s*$/g, "").split("|")[0].trim().toLowerCase();
+}
+
+/**
+ * Who a visible_to value names. null: everyone (missing, empty text, or "everyone").
+ * A list is the people and groups it names; an empty list is only the author.
+ */
+function azurAudienceList(value) {
+  if (value == null) return null;
+  const out = [];
+  for (const item of Array.isArray(value) ? value : [value]) {
+    if (item == null) continue;
+    for (const part of typeof item === "string" ? item.split(",") : [item]) {
+      const n = azurPrivNorm(part);
+      if (n && n !== "[]") out.push(n);
+    }
+  }
+  if (out.includes("everyone")) return null;
+  if (Array.isArray(value)) return out;
+  return out.length ? out : null;
+}
+
+/** { "Players": ["Alex"] } -> Map("players" -> Set("alex")). A Map passes through. */
+function azurNormGroups(groups) {
+  if (groups instanceof Map) return groups;
+  const map = new Map();
+  if (groups && typeof groups === "object") {
+    for (const [name, members] of Object.entries(groups)) {
+      const key = azurPrivNorm(name);
+      if (!key) continue;
+      const set = map.get(key) || new Set();
+      for (const m of Array.isArray(members) ? members : [members]) {
+        const n = azurPrivNorm(m);
+        if (n) set.add(n);
+      }
+      map.set(key, set);
+    }
+  }
+  return map;
+}
+
+/** True when the person `me` (already normalised) is named in the list, directly or through a group. */
+function azurAudienceHas(list, me, groups) {
+  const gm = azurNormGroups(groups);
+  for (const x of list) {
+    if (x === me) return true;
+    const g = gm.get(x);
+    if (g && g.has(me)) return true;
+  }
+  return false;
+}
+
+function azurAuthorIs(author, me) {
+  for (const a of Array.isArray(author) ? author : [author]) if (a != null && azurPrivNorm(a) === me) return true;
+  return false;
+}
+
+/**
+ * The one rule of who sees a note. note: { author, visibleTo }. No viewer (no name on this device) means
+ * privacy is off and everything is visible.
+ */
+function azurCanSee(note, viewer, groups) {
+  const me = azurPrivNorm(viewer);
+  if (!me) return true;
+  const list = azurAudienceList(note ? note.visibleTo : undefined);
+  if (list === null) return true;
+  if (azurAuthorIs(note ? note.author : undefined, me)) return true;
+  return azurAudienceHas(list, me, groups);
+}
+
+const AZUR_SECRET_HEAD = /^\s*((?:>\s?)+)\[!secret(?:\|([^\]]*))?\][+-]?[ \t]*(.*)$/i;
+
+/** Who a secret callout is for. null: everyone; a list of names and groups; [] is only the author. */
+function azurSecretAudience(meta, title) {
+  const t = String(meta || "").trim() || String(title || "").trim();
+  if (!t || /^secret$/i.test(t)) return [];
+  const list = azurAudienceList(t);
+  if (list === null) return /everyone/i.test(t) ? null : [];
+  return list;
+}
+
+/** Split a note into its frontmatter text and the rest. */
+function azurSplitMd(md) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(md);
+  if (!m) return { fm: null, head: "", body: md };
+  return { fm: m[1], head: m[0], body: md.slice(m[0].length) };
+}
+
+function azurQuoteDepth(line) {
+  const m = /^\s*((?:>\s?)+)/.exec(line);
+  return m ? m[1].replace(/\s/g, "").length : 0;
+}
+
+/**
+ * Take the secret callouts the reader may not see out of a note. canSee(list) gets the audience of one callout
+ * (null for everyone, [] for the author only) and says whether the reader is in it.
+ * Returns { text, removed }.
+ */
+function azurStripSecrets(md, canSee) {
+  const { head, body } = azurSplitMd(String(md));
+  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  const lines = body.split(/\r?\n/);
+  const out = [];
+  let removed = 0, fence = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ""; out.push(line); continue; }
+    const h = fence ? null : AZUR_SECRET_HEAD.exec(line);
+    if (!h) { out.push(line); continue; }
+    const depth = h[1].replace(/\s/g, "").length;
+    let j = i + 1;
+    while (j < lines.length && azurQuoteDepth(lines[j]) >= depth) j++;
+    const aud = azurSecretAudience(h[2], h[3]);
+    if (aud === null || canSee(aud)) { out.push(line); continue; }
+    removed++;
+    if (out.length && out[out.length - 1].trim() === "" && (j >= lines.length || lines[j].trim() === "")) out.pop();
+    i = j - 1;
+  }
+  return { text: head + out.join(eol), removed };
+}
+
+const AZUR_WIKI = /(!?)\[\[([^\]\n]*?)\]\]/g;
+const AZUR_MDLINK = /(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+
+/** The words shown for a link that is taken out: its alias, else the note name. */
+function azurLinkLabel(target, alias, embed) {
+  const a = String(alias || "").trim();
+  if (a && !(embed && /^\d+(?:x\d+)?$/.test(a))) return a;
+  const name = String(target).split("#")[0].trim().split("/").pop().replace(/\.md$/i, "");
+  return name || String(target).trim();
+}
+
+/**
+ * Turn the links to left-out notes into plain text. isKept(target, isEmbed) says whether a link target (the text
+ * between the brackets, without alias) stays a link. The frontmatter is not touched.
+ * Returns { text, changed }.
+ */
+function azurRewriteLinks(md, isKept) {
+  const { head, body } = azurSplitMd(String(md));
+  let changed = 0, fence = "";
+  const plainWiki = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
+    const bar = inner.indexOf("|");
+    const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
+    const alias = bar < 0 ? "" : inner.slice(bar + 1);
+    const path = target.split("#")[0].trim();
+    if (!path || path.startsWith("^") || isKept(path, !!bang)) return all;
+    changed++;
+    return azurLinkLabel(target, alias, !!bang);
+  }).replace(AZUR_MDLINK, (all, bang, label, href) => {
+    let raw = href.trim().replace(/^<|>$/g, "").replace(/\s+"[^"]*"$/, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) return all;
+    try { raw = decodeURIComponent(raw); } catch (e) { /* keep as written */ }
+    const path = raw.split("#")[0].trim();
+    if (!path || isKept(path, !!bang)) return all;
+    changed++;
+    return label.trim() || azurLinkLabel(path, "", false);
+  });
+  const lines = body.split("\n").map((line) => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ""; return line; }
+    if (fence) return line;
+    return line.split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : plainWiki(seg))).join("");
+  });
+  return { text: head + lines.join("\n"), changed };
+}
+
+const AZUR_FM_KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:\-"'[\]{}][^:]*?):(?=\s|$)/;
+
+function azurSplitFlow(s) {
+  const out = [];
+  let cur = "", q = "", depth = 0;
+  for (const ch of s) {
+    if (q) { cur += ch; if (ch === q) q = ""; continue; }
+    if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+    if (ch === "[" || ch === "{") depth++;
+    if (ch === "]" || ch === "}") depth--;
+    if (ch === "," && depth <= 0) { out.push(cur.trim()); cur = ""; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/**
+ * Clean the frontmatter text of a note for players. Properties named in `drop` go. A link to a left-out note
+ * becomes plain text; in a list it is dropped (a list left empty goes too). Other formatting stays as it was.
+ * Returns { text, dropped } (dropped: the keys that were removed).
+ */
+function azurRewriteFrontmatter(fmText, isKept, drop) {
+  const dropSet = new Set((drop || []).map(azurPrivNorm));
+  const blocks = [];
+  let cur = null;
+  for (const line of String(fmText).split(/\r?\n/)) {
+    const m = /^\s/.test(line) ? null : AZUR_FM_KEY.exec(line);
+    if (m) { cur = { key: m[1].replace(/^["']|["']$/g, ""), head: m[0], lines: [line] }; blocks.push(cur); }
+    else if (cur) cur.lines.push(line);
+    else blocks.push({ key: null, lines: [line] });
+  }
+  const bad = (inner) => {
+    const t = inner.split("|")[0].split("#")[0].trim();
+    return !!t && !t.startsWith("^") && !isKept(t, false);
+  };
+  const hasBad = (s) => { AZUR_WIKI.lastIndex = 0; let m; while ((m = AZUR_WIKI.exec(s))) if (bad(m[2])) return true; return false; };
+  const plain = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
+    if (!bad(inner)) return all;
+    const bar = inner.indexOf("|");
+    return azurLinkLabel(bar < 0 ? inner : inner.slice(0, bar), bar < 0 ? "" : inner.slice(bar + 1), false);
+  });
+  const out = [], dropped = [];
+  for (const b of blocks) {
+    if (b.key === null) { out.push(...b.lines); continue; }
+    if (dropSet.has(azurPrivNorm(b.key))) { dropped.push(b.key); continue; }
+    const rest = b.lines[0].slice(b.head.length);
+    if (!hasBad(b.lines.join("\n"))) { out.push(...b.lines); continue; }
+    if (rest.trim() === "" || rest.trim().startsWith("#")) {
+      // a block list
+      let gone = 0, left = 0;
+      const keep = [b.lines[0]];
+      for (const l of b.lines.slice(1)) {
+        const item = /^\s*-\s+(.*)$/.exec(l);
+        if (item && hasBad(item[1])) { gone++; continue; }
+        if (item) left++;
+        keep.push(l);
+      }
+      if (gone && !left) { dropped.push(b.key); continue; }
+      out.push(...keep);
+      continue;
+    }
+    const t = rest.trim();
+    if (t.startsWith("[") && !t.startsWith("[[") && t.endsWith("]")) {
+      // a list written on one line
+      const items = azurSplitFlow(t.slice(1, -1));
+      const keep = items.filter((x) => !hasBad(x));
+      if (!keep.length) { dropped.push(b.key); continue; }
+      out.push(b.head + " [" + keep.join(", ") + "]", ...b.lines.slice(1));
+      continue;
+    }
+    const whole = /^(["']?)\[\[([^\]]*)\]\]\1\s*(#.*)?$/.exec(t);
+    if (whole && bad(whole[2])) {
+      const bar = whole[2].indexOf("|");
+      const label = azurLinkLabel(bar < 0 ? whole[2] : whole[2].slice(0, bar), bar < 0 ? "" : whole[2].slice(bar + 1), false);
+      out.push(b.head + " " + JSON.stringify(label), ...b.lines.slice(1));
+      continue;
+    }
+    out.push(plain(b.lines[0]), ...b.lines.slice(1).map(plain));
+  }
+  return { text: out.join(/\r\n/.test(fmText) ? "\r\n" : "\n"), dropped };
+}
+
+/** Every link target in a note's text (wikilinks, embeds, markdown links): [{ target, embed }]. */
+function azurUsedTargets(text) {
+  const out = [];
+  let m;
+  const wiki = new RegExp(AZUR_WIKI.source, "g");
+  while ((m = wiki.exec(text))) {
+    const target = m[2].split("|")[0].split("#")[0].trim();
+    if (target) out.push({ target, embed: !!m[1] });
+  }
+  const md = new RegExp(AZUR_MDLINK.source, "g");
+  while ((m = md.exec(text))) {
+    let raw = m[3].trim().replace(/^<|>$/g, "").replace(/\s+"[^"]*"$/, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) continue;
+    try { raw = decodeURIComponent(raw); } catch (e) { /* keep as written */ }
+    raw = raw.split("#")[0].trim();
+    if (raw) out.push({ target: raw, embed: !!m[1] });
+  }
+  return out;
+}
+
+/** What a group, or one person, is for an export: { label, name, isGroup, members }. null when it does not exist. */
+function azurExportAudience(choice, groups) {
+  if (!choice || !choice.name) return null;
+  if (choice.type === "group") {
+    const key = Object.keys(groups || {}).find((k) => azurPrivNorm(k) === azurPrivNorm(choice.name));
+    if (key === undefined) return null;
+    const members = (Array.isArray(groups[key]) ? groups[key] : []).map((x) => String(x).trim()).filter(Boolean);
+    return { label: key, name: key, isGroup: true, members };
+  }
+  return { label: String(choice.name).trim(), name: String(choice.name).trim(), isGroup: false, members: [String(choice.name).trim()] };
+}
+
+/**
+ * Whether a whole audience may see something with this visible_to value and author. A group sees it when it
+ * is named, or when every member can see it; the exporting author is not part of the audience.
+ */
+function azurExportCanSee(visibleTo, author, audience, groups) {
+  const list = azurAudienceList(visibleTo);
+  if (list === null) return true;
+  if (audience.isGroup && list.includes(azurPrivNorm(audience.name))) return true;
+  const gm = azurNormGroups(groups);
+  const members = audience.members.map(azurPrivNorm).filter(Boolean);
+  if (!members.length) return false;
+  return members.every((m) => azurAuthorIs(author, m) || azurAudienceHas(list, m, gm));
+}
+
+/**
+ * Which notes go in an export for an audience. notes: [{ path, fm }]; opts.skip(path) leaves a note out whatever
+ * its properties say (excluded folders). Returns { kept, left } (lists of paths).
+ */
+function azurExportPlan(notes, audience, groups, opts) {
+  const kept = [], left = [];
+  for (const n of notes) {
+    const fm = n.fm || {};
+    const skip = opts && opts.skip && opts.skip(n.path);
+    if (!skip && azurExportCanSee(fm.visible_to, fm.author, audience, groups)) kept.push(n.path);
+    else left.push(n.path);
+  }
+  return { kept, left };
+}
+
+/** The auto-generated Record callout out of a note. It is written from the properties of whoever refreshed it, so it can
+ *  name a note the audience may not see; the plugin writes it again from the cleaned properties in the players' vault. */
+function azurStripRecord(md) {
+  const lines = String(md).split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^>\s*\[!azur-auto\]/.test(lines[i])) {
+      while (i + 1 < lines.length && /^>/.test(lines[i + 1])) i++;
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  while (out.length > 1 && out[out.length - 1].trim() === "" && out[out.length - 2].trim() === "") out.pop();
+  return out.join("\n");
+}
+
+/**
+ * Clean the text of one note for an audience: secrets out, properties dropped, links to left-out notes made plain.
+ * isKept(target, isEmbed) as for azurRewriteLinks. Returns { text, secrets, links, dropped }.
+ */
+function azurCleanNote(md, audience, groups, isKept, drop) {
+  const text = String(md);
+  const { fm } = azurSplitMd(text);
+  let author;
+  const a = fm == null ? null : /^author:[ \t]*(.*)$/m.exec(fm);
+  if (a) author = a[1].trim().replace(/^["']|["']$/g, "");
+  const stripped = azurStripSecrets(azurStripRecord(text), (aud) => azurExportCanSee(aud, author, audience, groups));
+  const linked = azurRewriteLinks(stripped.text, isKept);
+  const parts = azurSplitMd(linked.text);
+  let out = linked.text, dropped = [];
+  if (parts.fm != null) {
+    const r = azurRewriteFrontmatter(parts.fm, isKept, ["visible_to"].concat(drop || []));
+    dropped = r.dropped;
+    const eol = /\r\n/.test(parts.head) ? "\r\n" : "\n";
+    const tail = /(\r?\n|)$/.exec(parts.head)[1];
+    out = "---" + eol + r.text + eol + "---" + tail + parts.body;
+  }
+  return { text: out, secrets: stripped.removed, links: linked.changed, dropped };
+}
+
+/** A canvas without the cards for left-out notes (and the lines to them). Returns { text, removed } or null. */
+function azurFilterCanvas(json, isKeptFile, cleanText) {
+  let doc;
+  try { doc = JSON.parse(json); } catch (e) { return null; }
+  if (!doc || typeof doc !== "object") return null;
+  const gone = new Set();
+  if (Array.isArray(doc.nodes)) {
+    doc.nodes = doc.nodes.filter((n) => {
+      if (n && n.type === "file" && typeof n.file === "string" && !isKeptFile(n.file)) { gone.add(n.id); return false; }
+      return true;
+    });
+    if (cleanText) for (const n of doc.nodes) if (n && n.type === "text" && typeof n.text === "string") n.text = cleanText(n.text);
+  }
+  if (Array.isArray(doc.edges)) doc.edges = doc.edges.filter((e) => !(e && (gone.has(e.fromNode) || gone.has(e.toNode))));
+  return { text: JSON.stringify(doc, null, "\t"), removed: gone.size };
+}
+
+/**
+ * The groups field of the settings: one group per line ("Players: Alex, Mira"), or a JSON object.
+ * Returns an object of name -> list of names, or null when the text does not make sense.
+ */
+function azurParseGroups(text) {
+  const raw = String(text == null ? "" : text).trim();
+  if (!raw) return {};
+  let obj;
+  if (raw[0] === "{") {
+    try { obj = JSON.parse(raw); } catch (e) { return null; }
+  } else {
+    obj = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const l = line.trim();
+      if (!l || l.startsWith("#")) continue;
+      const i = l.indexOf(":");
+      if (i < 1) return null;
+      obj[l.slice(0, i).trim()] = l.slice(i + 1).split(",");
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const name = k.trim();
+    const arr = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : null;
+    if (!name || !arr) return null;
+    const members = [];
+    for (const m of arr) {
+      if (typeof m !== "string") return null;
+      if (m.trim()) members.push(m.trim());
+    }
+    out[name] = members;
+  }
+  return out;
+}
+
+function azurGroupsText(groups) {
+  return Object.entries(groups || {}).map(([k, v]) => k + ": " + (Array.isArray(v) ? v : []).join(", ")).join("\n");
+}
+
+// ===== privacy: the viewer of this device =====
+// The name lives in this device's own storage, never in data.json (which syncs with the vault).
+const AZUR_PRIVACY = { viewer: "", groups: new Map(), groupsRaw: {}, app: null };
+
+function azurAuthorFallbackKey(app) {
+  let vault = "";
+  try { vault = app && app.vault && typeof app.vault.getName === "function" ? app.vault.getName() : ""; } catch (e) { /* none */ }
+  return AZUR_AUTHOR_KEY + ":" + vault;
+}
+
+function azurAuthorLoad(app) {
+  try {
+    if (app && typeof app.loadLocalStorage === "function") return String(app.loadLocalStorage(AZUR_AUTHOR_KEY) || "").trim();
+  } catch (e) { /* fall back */ }
+  try { return String(window.localStorage.getItem(azurAuthorFallbackKey(app)) || "").trim(); } catch (e) { return ""; }
+}
+
+function azurAuthorSave(app, name) {
+  const value = String(name || "").trim();
+  try {
+    if (app && typeof app.saveLocalStorage === "function") { app.saveLocalStorage(AZUR_AUTHOR_KEY, value || null); return; }
+  } catch (e) { /* fall back */ }
+  try {
+    if (value) window.localStorage.setItem(azurAuthorFallbackKey(app), value);
+    else window.localStorage.removeItem(azurAuthorFallbackKey(app));
+  } catch (e) { /* storage is blocked */ }
+}
+
+const azurViewer = () => AZUR_PRIVACY.viewer;
+
+function azurFmVisible(fm) {
+  if (!AZUR_PRIVACY.viewer || !fm) return true;
+  return azurCanSee({ author: fm.author, visibleTo: fm.visible_to }, AZUR_PRIVACY.viewer, AZUR_PRIVACY.groups);
+}
+
+/** Whether the viewer of this device may see the note at this path. Anything that is not a note is visible. */
+function azurPathVisible(path) {
+  const app = AZUR_PRIVACY.app;
+  if (!AZUR_PRIVACY.viewer || !app) return true;
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!file || file.extension !== "md") return true;
+  const cache = app.metadataCache.getFileCache(file);
+  return azurFmVisible(cache && cache.frontmatter);
+}
+
+/** The frontmatter lines of a visible_to value (names, or [] for only the author). */
+function azurVisibleLines(list) {
+  return list.length ? ["visible_to:"].concat(list.map((n) => "  - " + JSON.stringify(n))) : ["visible_to: []"];
+}
+
+/** The author may change who sees a note; so may anyone while the note has no author or privacy is off. */
+function azurMayChange(fm) {
+  return !AZUR_PRIVACY.viewer || !fm || fm.author == null || String(fm.author).trim() === "" || azurAuthorIs(fm.author, azurPrivNorm(AZUR_PRIVACY.viewer));
+}
+
+/** True when a link points at a note this viewer may not see. */
+function azurHiddenLink(raw, sourcePath) {
+  const app = AZUR_PRIVACY.app;
+  if (!AZUR_PRIVACY.viewer || !app) return false;
+  const m = /\[\[([^\]|#]+)/.exec(String(raw));
+  const target = (m ? m[1] : String(raw)).trim();
+  if (!target) return false;
+  const dest = app.metadataCache.getFirstLinkpathDest(target, sourcePath || "");
+  return !!dest && dest.extension === "md" && !azurPathVisible(dest.path);
+}
+
+/** A note's text as this viewer may read it: the secret callouts meant for others are taken out. */
+function azurHideSecretsFor(md, fm) {
+  if (!AZUR_PRIVACY.viewer) return md;
+  return azurStripSecrets(md, (aud) => azurCanSee({ author: fm && fm.author, visibleTo: aud }, AZUR_PRIVACY.viewer, AZUR_PRIVACY.groups)).text;
+}
+
 // Files in an excluded folder (by default the theme demo) are not part of the
 // world, so the Ties index and the audit leave them out.
 
@@ -181,7 +670,7 @@ function azurScope(settings, focusPath) {
   const ex = (settings && Array.isArray(settings.excludedFolders) ? settings.excludedFolders : [])
     .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
   const home = focusPath ? ex.find((p) => String(focusPath).startsWith(p)) : "";
-  return (path) => (home ? String(path).startsWith(home) : !ex.some((p) => String(path).startsWith(p)));
+  return (path) => (home ? String(path).startsWith(home) : !ex.some((p) => String(path).startsWith(p))) && azurPathVisible(path);
 }
 // Boards and folios are saved under the pictures folder (06 - FILES by default), in a folder of their own. A
 // value saved by an earlier version ("Boards", "Folios" on their own) counts as not chosen.
@@ -190,7 +679,7 @@ function azurOutputFolder(settings, key, sub) {
   if (set && set !== sub) return set;
   return ((settings && settings.imageFolder) || LOREBOOK_FILES_FOLDER) + "/" + sub;
 }
-const isWorldFile = (file) => isWorldPath(String(file?.path));
+const isWorldFile = (file) => isWorldPath(String(file?.path)) && azurPathVisible(String(file?.path));
 function isWorldPath(path) {
   return !CFG.excludedFolders.some((folder) => path.startsWith(folder));
 }
@@ -209,8 +698,8 @@ function azurIsLoreLocation(record) {
 
 function azurLorePathInScope(_plugin, sourceFile, path) {
   const demo = LOREBOOK_DEMO_FOLDER + "/";
-  if (sourceFile?.path.startsWith(demo)) return path.startsWith(demo);
-  return !path.startsWith(demo) && isWorldPath(path);
+  if (sourceFile?.path.startsWith(demo)) return path.startsWith(demo) && azurPathVisible(path);
+  return !path.startsWith(demo) && isWorldPath(path) && azurPathVisible(path);
 }
 
 // Read the fictional date components without applying Gregorian month lengths.
@@ -643,7 +1132,9 @@ function azurTies(plugin) {
   // Set by the toggle command. Default: shown.
   if (plugin.azurTiesVisible === undefined) plugin.azurTiesVisible = true;
 
-  let reverseIndex = null; // Map<targetPath, Array<{ key, file }>>, rebuilt when the vault changes.
+  // One index per world: the main one (key "") and one for each excluded folder, such as the theme demo, which is
+  // a small world of its own. Each is a Map<targetPath, Array<{ key, file }>>, rebuilt when the vault changes.
+  const reverseIndexes = new Map();
   let timer = null;
 
   function ties_title(key) {
@@ -664,7 +1155,8 @@ function azurTies(plugin) {
   // "[[Shah|alias]]" -> "Shah". Drops quotes, aliases and heading suffixes.
   function ties_linkpath(raw) {
     let s = String(raw).trim().replace(/^"+|"+$/g, "");
-    const m = s.match(/^\[\[([^\]]*)\]\]$/);
+    // words after the link ("[[Dov Fenn]] m. 0875") are notes about the tie, not part of the name
+    const m = s.match(/^\[\[([^\]]*)\]\]/);
     if (m) s = m[1];
     return s.split("|")[0].split("#")[0].trim();
   }
@@ -678,10 +1170,17 @@ function azurTies(plugin) {
     }
   }
 
-  // Scan every note once and record which notes name each target.
-  function ties_buildReverse() {
-    const index = new Map();
-    for (const file of app.vault.getMarkdownFiles().filter(isWorldFile)) {
+  // The excluded folder a note sits in ("" for a note of the main world).
+  function ties_home(path) {
+    const ex = (plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [])
+      .filter(Boolean).map((p) => String(p).split("\\").join("/").replace(/\/+$/, "") + "/");
+    return ex.find((p) => String(path).startsWith(p)) || "";
+  }
+
+  // Scan the notes of one world once and record which notes name each target.
+  function ties_buildReverse(home) {
+    const index = new Map(), inScope = azurScope(plugin.settings, home);
+    for (const file of app.vault.getMarkdownFiles().filter((f) => inScope(f.path))) {
       const fm = app.metadataCache.getFileCache(file)?.frontmatter;
       if (!fm) continue;
       for (const key of forwardKeys()) {
@@ -696,9 +1195,10 @@ function azurTies(plugin) {
     return index;
   }
 
-  function ties_getReverse() {
-    if (!reverseIndex) reverseIndex = ties_buildReverse();
-    return reverseIndex;
+  function ties_getReverse(path) {
+    const home = ties_home(path);
+    if (!reverseIndexes.has(home)) reverseIndexes.set(home, ties_buildReverse(home));
+    return reverseIndexes.get(home);
   }
 
   // Build the groups for one note: label -> entries. Forward ties come first.
@@ -709,18 +1209,22 @@ function azurTies(plugin) {
       for (const raw of ties_list(fm[key])) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;
-        const target = ties_resolve(linkpath, file.path);
+        let target = ties_resolve(linkpath, file.path);
         if (target && target.path === file.path) continue;
+        // a note this viewer may not see shows as plain text
+        const plain = !!target && !azurPathVisible(target.path);
+        if (plain) target = null;
         entries.push({
           label: ties_title(key),
           dedupe: key + "|" + (target ? target.path : "?" + linkpath),
           target,
           linkpath,
+          plain,
         });
       }
     }
 
-    for (const rel of ties_getReverse().get(file.path) || []) {
+    for (const rel of ties_getReverse(file.path).get(file.path) || []) {
       entries.push({
         label: INVERSE_LABELS[rel.key] || ties_title(rel.key),
         dedupe: rel.key + "|" + rel.file.path,
@@ -754,6 +1258,12 @@ function azurTies(plugin) {
   }
 
   function ties_makeLink(e, sourcePath) {
+    if (e.plain) {
+      const t = document.createElement("span");
+      t.className = "azur-ties-plain";
+      t.textContent = e.linkpath.split("/").pop();
+      return t;
+    }
     const a = document.createElement("a");
     a.className = "internal-link";
     if (e.target) {
@@ -868,7 +1378,7 @@ function azurTies(plugin) {
       return;
     }
     const fm = app.metadataCache.getFileCache(file)?.frontmatter;
-    if (!azurIsEntryFm(fm)) {
+    if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) {
       ties_removeAll(el);
       return;
     }
@@ -927,7 +1437,7 @@ function azurTies(plugin) {
 
   // Changes to the vault or to links invalidate the reverse index.
   function ties_invalidate() {
-    reverseIndex = null;
+    reverseIndexes.clear();
     ties_schedule();
   }
 
@@ -985,7 +1495,7 @@ function azurAudit(plugin) {
   // Strip the [[ ]] brackets, alias and heading parts, leaving the note name.
   function audit_cleanLink(raw) {
     let s = String(raw == null ? "" : raw).trim();
-    const m = s.match(/^!?\[\[(.*)\]\]$/);
+    const m = s.match(/^!?\[\[([^\]]*)\]\]/);
     if (m) s = m[1];
     return s.split("|")[0].split("#")[0].trim();
   }
@@ -1065,7 +1575,7 @@ function azurAudit(plugin) {
         const targets = new Set(audit_wikiLinks(fm[key], []));
         for (const ref of targets) {
           const other = audit_resolve(ref, file.path);
-          if (!other || !(other instanceof TFile) || other.path === file.path) continue;
+          if (!other || !(other instanceof TFile) || other.path === file.path || !azurPathVisible(other.path)) continue;
           const otherFm = audit_fm(other) || {};
           const back = audit_wikiLinks(otherFm[key], []).some((r) => {
             const t = audit_resolve(r, other.path);
@@ -2035,7 +2545,12 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // Extra relation properties, as { key: "sentence phrase" }, added to the built-in ones.
   extraRelations: {},
   // Name of the world, used in the Record sentence for locations ("... location in <name>"). Empty = omitted.
-  worldName: ""
+  worldName: "",
+  // Privacy: groups of people (shared, synced), the properties an export strips, and the last export folder.
+  // The name of the person using this device is NOT here: it is kept in this device's own storage.
+  groups: {},
+  privateProperties: [],
+  exportFolder: ""
 };
 
 const AZUR_THEME_COLOURS = {
@@ -2445,6 +2960,62 @@ function azurMakeSettingTab(plugin) {
           });
         });
 
+      // Privacy
+      new obsidian.Setting(containerEl).setName("Privacy").setHeading();
+      const privacyLine = containerEl.createDiv({ cls: "azur-privacy-line" });
+      const showPrivacy = () => {
+        privacyLine.empty();
+        privacyLine.toggleClass("is-off", !azurViewer());
+        privacyLine.setText(azurViewer() ? "Privacy is on. Private notes of other people are hidden from you." : "Privacy is off: no name set on this device");
+      };
+      showPrivacy();
+      new obsidian.Setting(containerEl)
+        .setName("Your name (this device only)")
+        .setDesc("Each person sets their own name on their own device. It is kept on this device, not in the vault, so it never syncs. New notes get it as their author. Leave it empty to turn privacy off on this device: every note and secret is then visible. This is trust based: files can still be opened directly.")
+        .addText((text) => {
+          text.setPlaceholder("For example Nikita").setValue(azurViewer());
+          const apply = () => {
+            const v = text.getValue().trim();
+            if (v === azurViewer()) return;
+            plugin.setViewer(v);
+            showPrivacy();
+          };
+          text.inputEl.addEventListener("change", apply);
+          text.inputEl.addEventListener("blur", apply);
+          text.inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") apply(); });
+        });
+      new obsidian.Setting(containerEl)
+        .setName("Groups")
+        .setDesc("Shared with everyone who uses this vault. One group per line, like Players: Alex, Mira. A note's visible_to property can name groups and people.")
+        .addTextArea((ta) => {
+          ta.inputEl.rows = 4;
+          ta.inputEl.style.width = "100%";
+          ta.setPlaceholder("Players: Alex, Mira\nCo-writers: Nikita, Sam").setValue(azurGroupsText(plugin.settings.groups));
+          const apply = async () => {
+            const parsed = azurParseGroups(ta.getValue());
+            if (!parsed) {
+              new obsidian.Notice("Groups need a name, a colon and a list of names on each line. The previous value was kept.");
+              ta.setValue(azurGroupsText(plugin.settings.groups));
+              return;
+            }
+            if (JSON.stringify(parsed) === JSON.stringify(plugin.settings.groups)) return;
+            await plugin.setGroups(parsed);
+          };
+          ta.inputEl.addEventListener("change", apply);
+          ta.inputEl.addEventListener("blur", apply);
+        });
+      new obsidian.Setting(containerEl)
+        .setName("Private properties")
+        .setDesc("Properties that an export leaves out of every note, such as gm_notes. Separate with commas. Empty for none.")
+        .addText((text) => text.setPlaceholder("gm_notes, plot_hooks").setValue((plugin.settings.privateProperties || []).join(", ")).onChange(async (raw) => {
+          plugin.settings.privateProperties = lbSplitList(raw);
+          await plugin.saveSettings();
+        }));
+      new obsidian.Setting(containerEl)
+        .setName("Export for a group")
+        .setDesc("Makes a vault folder for your players, outside this vault, with only the notes they may see. Last folder: " + (plugin.settings.exportFolder || "none yet") + ".")
+        .addButton((b) => b.setButtonText("Export…").onClick(() => plugin.hubCommands.get("export-for-group")?.callback()));
+
       // Radio
       new obsidian.Setting(containerEl).setName("Radio").setHeading();
       new obsidian.Setting(containerEl)
@@ -2793,9 +3364,9 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "status", label: "Status", kind: "select", options: ["", "Alive", "Dead", "Missing", "Unknown"] },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
           { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
-          { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple." },
-          { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple." },
-          { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Add a date after a name, for example: [[Name]] m. 0192. Used by the family tree. Shown purple." },
+          { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
+          { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
+          { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Write the dates beside each name, for example: m. 0192, d. 0210. Used by the family tree. Shown purple." },
           { key: "partners", label: "Partners", kind: "links", hint: "Unmarried partners, in order. Used by the family tree. Shown purple." },
           { key: "lovers", label: "Lovers", kind: "links", hint: "Lovers who are neither married nor partnered, for example a secret affair. Used by the family tree. Shown pink." },
           { key: "allies", label: "Allies", kind: "links", hint: "Allies. Shown green." },
@@ -3149,6 +3720,86 @@ function removeCover(text) {
   return head + lines.join(eol);
 }
 
+// ---------- Family tie details ----------
+// parents, children, spouses, partners and lovers hold plain [[links]], so Obsidian's Properties panel can open
+// them. What is said about a tie (marriage dates, adopted, step, foster) is kept in one list, tie_details, with a
+// line for each person: "[[Dov Fenn]]: m. 0875, d. 0890". The link inside the line makes Obsidian follow a
+// rename. The Edit entry form manages the list; older notes that wrote the words after the link still work.
+const AZUR_TIE_KEYS = ["parents", "children", "spouses", "partners", "lovers"];
+const AZUR_TIE_DETAILS = "tie_details";
+// "[[Dov Fenn]] m. 0875" or "[[Dov Fenn]]: m. 0875" -> { link: "[[Dov Fenn]]", text: "m. 0875" }
+function azurTieSplit(raw) {
+  const s = String(raw === null || raw === undefined ? "" : raw).trim(), m = /^!?\[\[[^\]]*\]\]/.exec(s);
+  if (!m) return { link: s, text: "" };
+  return { link: m[0], text: s.slice(m[0].length).replace(/^\s*:\s*/, "").trim() };
+}
+// the note a link points at, as a lower case key: "[[People/Dov Fenn#x|Dov]]" -> "people/dov fenn"
+function azurTieNorm(link) {
+  return azurTieSplit(link).link.replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].split("#")[0].trim().replace(/\.md$/i, "").toLowerCase();
+}
+const azurTieList = (v) => (v === null || v === undefined || v === "" ? [] : Array.isArray(v) ? v : [v]).map((x) => String(x).trim()).filter((x) => x && x !== "[]");
+// frontmatter -> Map(note key -> text) from its tie_details; each person is found by full path and by name
+function azurTieDetails(fm) {
+  const map = new Map();
+  for (const raw of azurTieList(fm && fm[AZUR_TIE_DETAILS])) {
+    const sp = azurTieSplit(raw), n = azurTieNorm(sp.link);
+    if (!n || !sp.text) continue;
+    map.set(n, sp.text);
+    const base = n.split("/").pop();
+    if (!map.has(base)) map.set(base, sp.text);
+  }
+  return map;
+}
+const azurTieFor = (map, link) => { const n = azurTieNorm(link); return n ? map.get(n) || map.get(n.split("/").pop()) || "" : ""; };
+// groups: lists of links in order; details: Map(note key -> text). The "[[Link]]: text" lines to store, one per person.
+function azurTieStrings(groups, details) {
+  const out = [], seen = new Set();
+  for (const g of groups) for (const raw of g) {
+    const sp = azurTieSplit(raw), n = azurTieNorm(sp.link);
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    const text = String(details.get(n) || "").trim();
+    if (text) out.push(sp.link + ": " + text);
+  }
+  return out;
+}
+// "adopted", "step" or "foster" when the words say the tie is not by birth, else null
+function azurTieBond(text) {
+  const s = String(text === null || text === undefined ? "" : text).toLowerCase();
+  if (/\badopt/.test(s)) return "adopted";
+  if (/\bstep/.test(s)) return "step";
+  if (/\bfoster/.test(s)) return "foster";
+  return null;
+}
+const azurTieYaml = (strings) => (strings.length ? [AZUR_TIE_DETAILS + ":", ...strings.map((s) => "  - " + JSON.stringify(s))] : null);
+// A note's text with its family links made plain and the words written after them moved into tie_details, or
+// null when no link has words after it. Nothing else in the note changes.
+function azurTieTidyText(text) {
+  const fm = readFrontmatter(text);
+  if (!fm) return null;
+  const legacy = AZUR_TIE_KEYS.filter((k) => azurTieList(fm[k]).some((x) => azurTieSplit(x).text));
+  if (!legacy.length) return null;
+  const said = azurTieDetails(fm), details = new Map(), groups = AZUR_TIE_KEYS.map((key) => {
+    const links = [];
+    for (const raw of azurTieList(fm[key])) {
+      const sp = azurTieSplit(raw), n = azurTieNorm(sp.link);
+      if (!n) continue;
+      links.push(sp.link);
+      const t = sp.text || azurTieFor(said, sp.link);
+      if (t) details.set(n, t);
+    }
+    return links;
+  });
+  const edits = Object.create(null);
+  for (const key of legacy) {
+    const links = groups[AZUR_TIE_KEYS.indexOf(key)];
+    edits[key] = links.length ? [key + ":", ...links.map((v) => "  - " + JSON.stringify(v))] : [key + ": []"];
+  }
+  const lines = azurTieYaml(azurTieStrings(groups, details));
+  if (lines) edits[AZUR_TIE_DETAILS] = lines;
+  return applyFrontmatter(text, edits);
+}
+
 /**
  * Change top level keys in the frontmatter and leave everything else as it was.
  * edits maps a key to its new lines (an array), or to null to remove the key.
@@ -3313,6 +3964,10 @@ function azurNewEntry(plugin) {
     const lines = ["---", `type: ${yamlScalar(type, true)}`, `category: ${yamlScalar(category, true)}`];
     // Category fields come first, then the common fields.
     for (const f of [...own, ...common]) lines.push(...fieldLines(f, values[f.key]));
+    if (entry.tie && entry.tie.length) lines.push(...azurTieYaml(entry.tie));
+    // who wrote it and who may see it (only when a name is set on this device)
+    if (entry.author) lines.push(`author: ${yamlScalar(entry.author, true)}`);
+    if (Array.isArray(entry.visibleTo)) lines.push(...azurVisibleLines(entry.visibleTo));
     const now = timestamp();
     lines.push(cover ? `cover_image: ${yamlScalar(cover)}` : 'cover_image: ""', ...(cover && entry.focus ? [`cover_focus: ${JSON.stringify(entry.focus)}`] : []), `complete: ${complete ? "true" : "false"}`, `created: ${now}`, `updated: ${now}`, "---");
     lines.push("", `# ${name}`);
@@ -3352,7 +4007,7 @@ function azurNewEntry(plugin) {
       this.onChoose = onChoose;
       this.setPlaceholder("Search titles, aliases, or paths");
       this.setInstructions([{ command: "↑ ↓", purpose: "choose" }, { command: "↵", purpose: "select" }, { command: "esc", purpose: "cancel" }]);
-      this.choices = app.vault.getMarkdownFiles().filter((file) => !selected.has(file.path)).map((file) => {
+      this.choices = app.vault.getMarkdownFiles().filter((file) => !selected.has(file.path) && azurPathVisible(file.path)).map((file) => {
         const fm = app.metadataCache.getFileCache(file)?.frontmatter;
         const aliases = [...linkValues(fm?.aliases), ...linkValues(fm?.alias)].filter((alias) => typeof alias === "string");
         const title = typeof fm?.title === "string" && fm.title.trim() ? fm.title.trim() : file.basename;
@@ -3587,6 +4242,10 @@ function azurNewEntry(plugin) {
       this.songs = "";
       this.complete = false;
       this.values = Object.create(null);
+      // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
+      this.details = new Map();
+      this.legacyTieKeys = new Set();   // family fields whose links still carry words after them
+      this.initialTie = [];             // the tie_details lines the note has now
       this.body = this.template()?.body || "";
       this.busy = false;
       if (init) {
@@ -3598,8 +4257,9 @@ function azurNewEntry(plugin) {
         this.focus = init.focus || "";
         this.songs = init.songs || "";
         this.complete = !!init.complete;
-        this.initial = { frontmatter: init.frontmatter, argument: this.argument,
+        this.initial = { frontmatter: init.frontmatter || {}, argument: this.argument,
           cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
+        this.loadTies(init.frontmatter || {});
       }
       if (seed && !init) {
         if (seed.type && this.typeNames.includes(seed.type)) {
@@ -3634,6 +4294,24 @@ function azurNewEntry(plugin) {
     initialValue(field) {
       return readValue(field, this.initial?.frontmatter[field.key]);
     }
+
+    // Read what the note says about its family ties: its tie_details list, or words written after a link in an
+    // older note. Those words are moved into tie_details the next time the entry is saved.
+    loadTies(fm) {
+      const said = azurTieDetails(fm);
+      for (const key of AZUR_TIE_KEYS) for (const raw of linkValues(fm[key])) {
+        const sp = azurTieSplit(raw), n = azurTieNorm(sp.link);
+        if (!n) continue;
+        if (sp.text) this.legacyTieKeys.add(key);
+        const text = azurTieFor(said, sp.link) || sp.text;
+        if (text) this.details.set(n, text);
+      }
+      this.initialTie = azurTieList(fm[AZUR_TIE_DETAILS]);
+    }
+
+    // The family fields of this form, and the tie_details lines for the links they hold now.
+    tieFields(own, common) { return [...own, ...common].filter((f) => f.kind === "links" && AZUR_TIE_KEYS.includes(f.key)); }
+    tieStrings(fields) { return azurTieStrings(fields.map((f) => linkValues(this.valueFor(f))), this.details); }
 
     valueFor(field) {
       return Object.hasOwn(this.values, field.key) ? this.values[field.key] : this.initialValue(field);
@@ -3681,6 +4359,15 @@ function azurNewEntry(plugin) {
           setTimeout(() => t.inputEl.focus(), 0);
         });
 
+      // Who may see the entry: only when a name is set on this device, and for the author
+      this.audience = null;
+      if (AZUR_PRIVACY.viewer && azurMayChange(this.initial?.frontmatter)) {
+        new obsidian.Setting(basics)
+          .setName("Visible to")
+          .setDesc("Everyone, only you, or chosen groups and people. Others do not see the entry in Lorebook.");
+        const fmNow = this.initial?.frontmatter;
+        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : null);
+      }
 
       // 2. The properties of this category
       const props = this.makeSection(scroll, "Properties", true);
@@ -3997,6 +4684,21 @@ function azurNewEntry(plugin) {
           const text = row.createDiv();
           text.createDiv({ text: label });
           text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
+          // family ties: how the person is tied (a menu for parents and children), or the dates (a text box for unions)
+          if (AZUR_TIE_KEYS.includes(field.key) && field.kind === "links") {
+            const key = azurTieNorm(raw), now = this.details.get(key) || "";
+            const save = (v) => { if (String(v).trim()) this.details.set(key, String(v).trim()); else this.details.delete(key); };
+            if (field.key === "parents" || field.key === "children") {
+              const pick = row.createEl("select", { cls: "azur-editor-tie-detail", attr: { "aria-label": `How ${label} is tied` } });
+              [["", "By birth"], ["adopted", "Adopted"], ["step", "Step"], ["foster", "Foster"]].forEach(([v, t]) => pick.createEl("option", { value: v, text: t }));
+              pick.value = azurTieBond(now) || "";
+              pick.addEventListener("change", () => save(pick.value));
+            } else {
+              const when = row.createEl("input", { cls: "azur-editor-tie-detail", attr: { type: "text", placeholder: "m. 0875, d. 0890", "aria-label": `Dates of ${label}` } });
+              when.value = now;
+              when.addEventListener("input", () => save(when.value));
+            }
+          }
           const remove = row.createEl("button", {
             text: "Remove", attr: { type: "button", "aria-label": `Remove ${label} from ${fieldLabel}` },
           });
@@ -4132,12 +4834,29 @@ function azurNewEntry(plugin) {
           edits[f.key] = fieldLines(f, this.values[f.key]);
         }
       }
+      // Family ties: the links stay plain, what is said about them goes to tie_details. Words an older note wrote
+      // after a link are moved out of it here, so saving an entry tidies it.
+      const tieFields = this.tieFields(own, common);
+      if (tieFields.length) {
+        for (const f of tieFields) if (this.legacyTieKeys.has(f.key) && !Object.hasOwn(edits, f.key)) edits[f.key] = fieldLines(f, this.valueFor(f));
+        const now = this.tieStrings(tieFields);
+        if (JSON.stringify(now) !== JSON.stringify(this.initialTie)) edits[AZUR_TIE_DETAILS] = azurTieYaml(now);
+      }
       if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category, true)}`];
       if (this.cover !== init.cover) edits.cover_image = [this.cover ? `cover_image: ${yamlScalar(this.cover)}` : 'cover_image: ""'];
       if (this.focus !== init.focus || (this.cover !== init.cover && init.focus)) {
         edits.cover_focus = this.cover && this.focus ? [`cover_focus: ${JSON.stringify(this.focus)}`] : null;
       }
       if (this.complete !== init.complete) edits.complete = [`complete: ${this.complete ? "true" : "false"}`];
+      if (this.audience) {
+        const was = Object.hasOwn(init.frontmatter, "visible_to") ? azurAudienceRaw(init.frontmatter.visible_to) : null;
+        const now = this.audience.value();
+        if (JSON.stringify(now) !== JSON.stringify(was)) {
+          edits.visible_to = now === null ? null : azurVisibleLines(now);
+          const a = init.frontmatter.author;
+          if (now !== null && (a == null || String(a).trim() === "")) edits.author = [`author: ${yamlScalar(AZUR_PRIVACY.viewer, true)}`];
+        }
+      }
       const bodyChanged = this.argument.trim() !== init.argument.trim() ||
         this.songs.trim() !== init.songs.trim() || this.cover !== init.cover || this.focus !== init.focus;
       if (!Object.keys(edits).length && !bodyChanged) {
@@ -4207,6 +4926,9 @@ function azurNewEntry(plugin) {
         songs: this.songs,
         complete: this.complete,
         body: this.body,
+        tie: this.tieStrings(this.tieFields(own, common)),
+        author: AZUR_PRIVACY.viewer || "",
+        visibleTo: this.audience ? this.audience.value() : null,
       });
       const file = await vault.create(path, content);
       if (plugin.settings) {
@@ -4238,7 +4960,8 @@ function azurNewEntry(plugin) {
   // Open the same form filled with the data of an existing entry.
   const dateText = (v) => v instanceof Date && Number.isFinite(v.getTime()) ? v.toISOString().slice(0, 10) : String(v ?? "");
   const readValue = (f, raw) => {
-    if (isLink(f)) return linkValues(raw);
+    // a family link keeps only the link: words written after it are read into the tie details by the form
+    if (isLink(f)) return AZUR_TIE_KEYS.includes(f.key) ? linkValues(raw).map((x) => azurTieSplit(x).link) : linkValues(raw);
     if (raw === null || raw === undefined) return "";
     const arr = Array.isArray(raw) ? raw : [raw];
     if (f.kind === "list") return arr.map((x) => String(x).trim()).filter((x) => x && x !== "[]").join(", ");
@@ -4274,6 +4997,59 @@ function azurNewEntry(plugin) {
       return true;
     },
   });
+  // Older notes wrote marriage dates and adopted/step/foster after a family link ("[[Mira]] m. 0201"), which
+  // stops Obsidian from showing it as a link. This moves those words into tie_details and leaves plain links.
+  const tieCandidates = () => plugin.app.vault.getMarkdownFiles().filter((f) => {
+    const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter;
+    return !!fm && AZUR_TIE_KEYS.some((k) => azurTieList(fm[k]).some((x) => azurTieSplit(x).text));
+  });
+  const tieTidy = async (files) => {
+    let changed = 0;
+    for (const file of files) {
+      const next = azurTieTidyText(await plugin.app.vault.read(file));
+      if (next === null) continue;
+      await plugin.app.vault.process(file, (t) => azurTieTidyText(t) ?? t);
+      changed++;
+    }
+    return changed;
+  };
+  class TidyTiesModal extends obsidian.Modal {
+    constructor(app, count, done) { super(app); this.count = count; this.done = done; }
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.createEl("h2", { text: "Tidy family links" });
+      el.createDiv({ text: `${this.count} ${this.count === 1 ? "entry has" : "entries have"} dates or adopted, step or foster words written after a family link. They will be moved into the tie_details property and the links left plain, so Obsidian can open them. Nothing else in the notes changes.` });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const yes = bar.createEl("button", { cls: "mod-cta", text: `Tidy ${this.count}`, attr: { type: "button" } });
+      const no = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      yes.addEventListener("click", () => { this.close(); this.done(); });
+      no.addEventListener("click", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  plugin.addCommand({
+    id: "tidy-ties",
+    name: "Tidy family links of this entry",
+    checkCallback: (checking) => {
+      const file = plugin.app.workspace.getActiveFile();
+      if (!file || file.extension !== "md") return false;
+      if (!checking) tieTidy([file]).then((n) => new obsidian.Notice(n ? `Tidied the family links of ${file.basename}` : "Nothing to tidy: the family links are already plain"))
+        .catch((e) => new obsidian.Notice(`Could not tidy: ${e.message}`));
+      return true;
+    },
+  });
+  plugin.addCommand({
+    id: "tidy-ties-all",
+    name: "Tidy family links in every entry",
+    callback: () => {
+      const files = tieCandidates();
+      if (!files.length) { new obsidian.Notice("Nothing to tidy: no family link has words after it"); return; }
+      new TidyTiesModal(plugin.app, files.length, () => tieTidy(files)
+        .then((n) => new obsidian.Notice(`Tidied the family links of ${n} ${n === 1 ? "entry" : "entries"}`))
+        .catch((e) => new obsidian.Notice(`Could not tidy: ${e.message}`))).open();
+    },
+  });
   plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
     if (!(file instanceof obsidian.TFile) || file.extension !== "md") return;
     menu.addItem((item) => item.setTitle("Edit entry").setIcon("pencil").onClick(() => editEntry(file)));
@@ -4301,7 +5077,7 @@ function azurNewEntry(plugin) {
     const { own, common } = modal.fieldsFor();
     return plugin.app.vault.create(path, buildNote({
       name, type: modal.type, category: modal.category, own, common, values: modal.values,
-      argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body,
+      argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body, author: AZUR_PRIVACY.viewer || "",
     }));
   };
   plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), stub: writeStub, choices: entryChoices };
@@ -5108,10 +5884,13 @@ function azurRadio(plugin) {
       fail("could not read " + file.path, e);
       return;
     }
-    const songs = radioParseSongs(text);
+    const songs = radioParseSongs(azurHideSecretsFor(text, app.metadataCache.getFileCache(file)?.frontmatter));
     if (songs.length) state.index.set(file.path, { file: file, songs: songs });
     else state.index.delete(file.path);
   }
+
+  // a new name on this device or new groups: what was indexed may now be seen differently
+  if (plugin.privacyListeners) plugin.privacyListeners.push(() => { state.index.clear(); if (state.indexPromise) { state.indexPromise = null; state.indexed = false; ensureIndexed(); } });
 
   function ensureIndexed() {
     if (state.indexPromise) return state.indexPromise;
@@ -5144,6 +5923,7 @@ function azurRadio(plugin) {
   function indexEntries() {
     const out = [];
     for (const [path, rec] of state.index) {
+      if (!azurPathVisible(path)) continue;
       const category = categoryOfPath(path);
       for (const s of rec.songs) out.push({ kind: s.kind, id: s.id, path: path, category: category });
     }
@@ -5191,7 +5971,8 @@ function azurRadio(plugin) {
   async function songsOf(file) {
     if (!file) return [];
     try {
-      return radioParseSongs(await app.vault.cachedRead(file));
+      if (!azurPathVisible(file.path)) return [];
+      return radioParseSongs(azurHideSecretsFor(await app.vault.cachedRead(file), app.metadataCache.getFileCache(file)?.frontmatter));
     } catch (e) {
       fail("could not read note songs", e);
       return [];
@@ -7366,7 +8147,13 @@ function createIndex(plugin) {
     return entries;
   }
 
-  return { names, map, schedule, cancel };
+  // a new name on this device or new groups: start again from the notes this viewer may see
+  function reset() {
+    entries.clear(); byPath.clear(); pending.clear();
+    keys = null; built = false;
+  }
+
+  return { names, map, schedule, cancel, reset };
 }
 
 function azurMentions(plugin) {
@@ -7386,6 +8173,7 @@ function azurMentions(plugin) {
   plugin.registerEvent(app.vault.on("rename", guard("rename", (f, oldPath) => index.schedule(oldPath, f.path))));
   plugin.registerEvent(app.vault.on("delete", guard("delete", f => index.schedule(f.path))));
   plugin.register(() => index.cancel());
+  if (plugin.privacyListeners) plugin.privacyListeners.push(() => index.reset());
 
   class MentionSuggest extends obsidian.EditorSuggest {
     constructor(appRef, pluginRef) {
@@ -7620,7 +8408,8 @@ function extractSummary(md) {
     else if (cur && /^>/.test(ln)) cur.text.push(ln.replace(/^>\s?/, ""));
     else cur = null;
   }
-  const pick = callouts.find((c) => /^(summary|abstract|tldr)$/.test(c.type)) || callouts[0];
+  const shown = callouts.filter((c) => c.type !== "secret");
+  const pick = shown.find((c) => /^(summary|abstract|tldr)$/.test(c.type)) || shown[0];
   if (!pick) return "";
   const text = pick.text.join(" ").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
   const s = /^.*?[.!?](\s|$)/.exec(text);
@@ -8168,7 +8957,9 @@ function flat(v) {
 // "[[Folder/Note#Head|Alias]]" -> "Folder/Note"
 function linkTarget(raw) {
   let s = String(raw === null || raw === undefined ? "" : raw).trim();
-  s = s.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
+  // words after the link ("[[Dov Fenn]] m. 0875") are notes about the tie, not part of the name
+  const wiki = /^!?\[\[([^\]]*)\]\]/.exec(s);
+  s = wiki ? wiki[1] : s.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
   s = s.split("|")[0].split("#")[0];
   return s.trim();
 }
@@ -8338,7 +9129,7 @@ function defineView(plugin) {
   const app = plugin.app;
   const excluded = () => {
     const ex = plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [];
-    return (p) => ex.some((x) => x && p.startsWith(x));
+    return (p) => ex.some((x) => x && p.startsWith(x)) || !azurPathVisible(p);
   };
   const fmOf = (f) => {
     const c = app.metadataCache.getFileCache(f);
@@ -8477,7 +9268,7 @@ function defineView(plugin) {
         const file = this.file;
         const ents = collectFactions(file && file.path);
         let text = "";
-        if (file) text = await app.vault.cachedRead(file);
+        if (file) text = azurHideSecretsFor(await app.vault.cachedRead(file), fmOf(file));
         if (token !== this.tok) return;
         const scroll = root.scrollTop;
         root.empty();
@@ -8689,9 +9480,14 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "", when: "connected" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
+  { sec: "Tools", id: "tidy-ties-all", icon: "git-merge", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
   { sec: "Tools", id: "refresh-record", ctx: true, icon: "refresh-cw", label: "Refresh this Record", desc: "Rebuild the Record block of the open note" },
   { sec: "Tools", id: "refresh-all-records", icon: "refresh-ccw", label: "Refresh every Record", desc: "Rebuild the Record blocks in all notes" },
+  { sec: "Tools", id: "make-note-private", ctx: true, icon: "lock", label: "Make this note private", desc: "Only you can see it" },
+  { sec: "Tools", id: "make-note-public", ctx: true, icon: "unlock", label: "Make this note public", desc: "Everyone can see it again" },
+  { sec: "Tools", id: "show-note-to", ctx: true, icon: "users", label: "Show this note to…", desc: "Pick groups or people" },
+  { sec: "Tools", id: "export-for-group", icon: "package", label: "Export for a group…", desc: "A vault folder for your players, without what they may not see" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
   { sec: "Set up", id: "toggle-look", icon: "palette", label: "Switch the look on or off", desc: "The parchment look is recommended" },
@@ -8758,6 +9554,7 @@ function azurHub(plugin) {
         const cat = [entry.fm.category, entry.fm.type].filter((x) => typeof x === "string" && x)[0];
         head.createDiv({ cls: "azur-hub-context", text: "Open: " + entry.file.basename + (cat ? " · " + cat : "") });
       }
+      if (!AZUR_PRIVACY.viewer) head.createDiv({ cls: "azur-hub-privacy", text: "Privacy is off: no name set on this device" });
       const search = el.createEl("input", { cls: "azur-hub-search", type: "search", attr: { placeholder: "Find a function" } });
       const recentEl = el.createDiv({ cls: "azur-hub-recent" });
       const body = el.createDiv({ cls: "azur-hub-body" });
@@ -8973,7 +9770,9 @@ function flat(v) {
 // "[[Folder/Note#Head|Alias]]" -> "Folder/Note"
 function linkTarget(raw) {
   let s = String(raw === null || raw === undefined ? "" : raw).trim();
-  s = s.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
+  // words after the link ("[[Dov Fenn]] m. 0875") are notes about the tie, not part of the name
+  const wiki = /^!?\[\[([^\]]*)\]\]/.exec(s);
+  s = wiki ? wiki[1] : s.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
   s = s.split("|")[0].split("#")[0];
   return s.trim();
 }
@@ -9078,6 +9877,7 @@ function buildLocationTree(entries) {
   for (const n of nodes) {
     for (const raw of n._raw) {
       const hit = resolve(raw, locByPath, locByName);
+      if (!hit && azurHiddenLink(raw, n.path)) continue;
       if (!hit) { problems.push({ kind: "unresolved", path: n.path, name: n.name, message: n.name + ": part_of target not found (" + linkName(raw) + ")" }); continue; }
       if (hit.path === n.path) { problems.push({ kind: "self", path: n.path, name: n.name, message: n.name + " is listed as part of itself" }); continue; }
       n.parent = byPath.get(hit.path);
@@ -9180,7 +9980,7 @@ function defineView(plugin) {
   const app = plugin.app;
   const skip = (p) => {
     const ex = plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [];
-    return ex.some((x) => x && p.startsWith(x));
+    return ex.some((x) => x && p.startsWith(x)) || !azurPathVisible(p);
   };
   const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
   const isLocFm = (fm) => !!fm && low(flat(fm.type)[0]) === "location";
@@ -9522,7 +10322,8 @@ function flat(v) {
 }
 // "[[Folder/Note#Head|Alias]]" -> "Folder/Note"
 function linkTarget(raw) {
-  const s = String(raw === null || raw === undefined ? "" : raw).trim().replace(/^!?\[\[/, "").replace(/\]\]$/, "");
+  const t = String(raw === null || raw === undefined ? "" : raw).trim(), wiki = /^!?\[\[([^\]]*)\]\]/.exec(t);
+  const s = wiki ? wiki[1] : t.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
   return s.split("|")[0].split("#")[0].trim();
 }
 const linkName = (raw) => linkTarget(raw).split("/").pop().replace(/\.md$/i, "").trim();
@@ -9592,6 +10393,15 @@ function parseMarriageText(text) {
   }
   return out;
 }
+// A word after a parent or child link says the tie is not by birth: "[[Mira]] adopted", "step" or "foster".
+const parseBond = azurTieBond;
+const BOND_WORDS = {
+  adopted: { parent: "adoptive parent", child: "adopted child" },
+  step: { parent: "stepparent", child: "stepchild" },
+  foster: { parent: "foster parent", child: "foster child" },
+};
+// How a parent is tied to a child: "adopted", "step", "foster", or null for birth.
+const bondOf = (graph, parent, child) => (graph.bonds && graph.bonds.get(parent + "|" + child)) || null;
 const pairKey = (a, b) => (a < b ? a + "|" + b : b + "|" + a);
 const unionOf = (graph, a, b) => (graph.unions && graph.unions.get(pairKey(a, b))) || null;
 function roman(n) {
@@ -9604,8 +10414,9 @@ function roman(n) {
 // `spouses` and `partners` both make a union (stored in node.spouses, so generations and ordering treat them alike);
 // graph.unions tells them apart and keeps the dates from the free text.
 function buildFamilyGraph(entries) {
-  const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map();
-  const mk = (path, name, category, fm, missing) => {
+  const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map(), bonds = new Map();
+  const setBond = (parent, child, text) => { const k = parseBond(text); if (k && !bonds.has(parent + "|" + child)) bonds.set(parent + "|" + child, k); };
+  const mk =(path, name, category, fm, missing) => {
     const n = { path, name, category: category || "", fm: fm || {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set(), listed: new Map() };
     if (missing) n.missing = true;
     return n;
@@ -9629,8 +10440,8 @@ function buildFamilyGraph(entries) {
     if (info.divorced) u.divorced = true;
   };
   const link = {
-    parents: (a, b) => { a.parents.add(b.path); b.children.add(a.path); },
-    children: (a, b) => { a.children.add(b.path); b.parents.add(a.path); },
+    parents: (a, b, t) => { a.parents.add(b.path); b.children.add(a.path); setBond(b.path, a.path, t); },
+    children: (a, b, t) => { a.children.add(b.path); b.parents.add(a.path); setBond(a.path, b.path, t); },
     spouses: (a, b, t) => addUnion(a, b, "marriage", t),
     partners: (a, b, t) => addUnion(a, b, "partner", t),
     lovers: (a, b, t) => addUnion(a, b, "lover", t),
@@ -9645,16 +10456,20 @@ function buildFamilyGraph(entries) {
     return ghosts.get(id);
   };
   for (const n of Array.from(nodes.values())) {
+    // what the note says about each tie: words after the link (older notes) or its tie_details list
+    const said = azurTieDetails(n.fm);
     for (const key of REL_KEYS) for (const raw of flat(n.fm[key])) {
       const it = splitItem(raw), name = linkName(it.link), p = name ? resolve(it.link) : null;
+      const text = it.text || azurTieFor(said, it.link);
+      if (name && !p && azurHiddenLink(it.link, n.path)) continue;
       if (name && !p) {
         unresolved.push({ path: n.path, key, name });
-        link[key](n, ghostFor(name), it.text);
-      } else if (p && p !== n.path) link[key](n, nodes.get(p), it.text);
+        link[key](n, ghostFor(name), text);
+      } else if (p && p !== n.path) link[key](n, nodes.get(p), text);
     }
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
-  return { nodes, unresolved, unions };
+  return { nodes, unresolved, unions, bonds };
 }
 
 // The partners of a person in life order: by marriage start when written, else as listed in the person's own
@@ -9729,7 +10544,7 @@ function describeEdge(graph, e) {
   }
   if (e.kind === "kin") return "Kin: " + nm(e.from) + " and " + nm(e.to);
   const ps = (e.parents || []).map(nm).join(" and ");
-  if (e.kind === "leg") return "Parent: " + ps + " to " + nm(e.to);
+  if (e.kind === "leg") return (e.bond ? BOND_WORDS[e.bond].parent.replace(/^./, (c) => c.toUpperCase()) : "Parent") + ": " + ps + " to " + nm(e.to);
   return "Parent: " + ps + ", to the children below";
 }
 
@@ -9745,6 +10560,12 @@ function walk(graph, seeds, next) {
 function familyComponent(graph, startPath, mode) {
   if (!graph.nodes.has(startPath)) return new Set();
   if (mode === "whole") return walk(graph, [startPath], (n) => [...n.parents, ...n.children, ...n.spouses]);
+  // "ancestors" and "descendants" follow one direction only, and add the partners so every union shows
+  if (mode === "ancestors" || mode === "descendants") {
+    const line = walk(graph, [startPath], mode === "ancestors" ? (n) => n.parents : (n) => n.children);
+    for (const p of Array.from(line)) for (const s of graph.nodes.get(p).spouses) line.add(s);
+    return line;
+  }
   const set = new Set([...walk(graph, [startPath], (n) => n.parents), ...walk(graph, [startPath], (n) => n.children)]);
   for (const p of Array.from(set)) for (const par of graph.nodes.get(p).parents) for (const sib of graph.nodes.get(par).children) set.add(sib);
   for (const p of Array.from(set)) for (const s of graph.nodes.get(p).spouses) set.add(s);
@@ -10061,7 +10882,9 @@ function layoutTree(layers, opts) {
       anchors.forEach((a) => edges.push({ kind: "drop", pts: [a, [a[0], rail]], parents: gr.ps }));
       const xs = anchors.map((a) => a[0]).concat(C.map(mid)), lo = Math.min.apply(null, xs), hi = Math.max.apply(null, xs);
       if (hi > lo) edges.push({ kind: "rail", pts: [[lo, rail], [hi, rail]], parents: gr.ps });
-      gr.cs.forEach((c, i) => edges.push({ kind: "leg", pts: [[mid(C[i]), rail], [mid(C[i]), C[i].y]], to: c, parents: gr.ps }));
+      // a leg is drawn as adopted, step or foster only when every parent of the group is tied to the child that way
+      const legBond = (c) => { const bs = gr.ps.map((p) => bondOf(g, p, c)); return bs.every(Boolean) ? bs[0] : null; };
+      gr.cs.forEach((c, i) => edges.push({ kind: "leg", pts: [[mid(C[i]), rail], [mid(C[i]), C[i].y]], to: c, parents: gr.ps, bond: legBond(c) }));
     }
   }
   const F = kinNames.length && nodes.get(o.kin.focus);
@@ -10083,7 +10906,9 @@ function findProblems(graph, only) {
       const pb = birthOf(graph, p);
       if (cb !== null && pb !== null && pb > cb) found.push({ paths: [n.path, p], msg: nm(p) + " (b. " + yr(pb) + ") is a parent of " + n.name + " (b. " + yr(cb) + ") but was born later" });
     }
-    if (n.parents.size > 2) found.push({ paths: [n.path], msg: n.name + " has " + n.parents.size + " parents listed (" + sortedPaths(graph, n.parents).map(nm).join(", ") + ")" });
+    // adoptive, step and foster parents do not count: a child may have two birth parents and more besides
+    const birth = Array.from(n.parents).filter((p) => !bondOf(graph, p, n.path));
+    if (birth.length > 2) found.push({ paths: [n.path], msg: n.name + " has " + birth.length + " parents listed (" + sortedPaths(graph, birth).map(nm).join(", ") + ")" });
   }
   for (const u of graph.unresolved || []) if (graph.nodes.has(u.path)) found.push({ paths: [u.path], msg: "No note yet for \"" + u.name + "\" (" + u.key + " of " + nm(u.path) + ")" });
   return found.filter((f) => !only || f.paths.some((p) => only.has(p))).map((f) => f.msg);
@@ -10093,6 +10918,8 @@ function relationOf(graph, focusPath, path, ctx) {
   const f = graph.nodes.get(focusPath), n = graph.nodes.get(path);
   if (!f || !n) return "";
   if (focusPath === path) return "focus";
+  if (f.parents.has(path)) { const b = bondOf(graph, path, focusPath); if (b) return BOND_WORDS[b].parent; }
+  if (f.children.has(path)) { const b = bondOf(graph, focusPath, path); if (b) return BOND_WORDS[b].child; }
   for (const [set, label] of [[f.parents, "parent"], [f.children, "child"], [f.spouses, "spouse"]]) if (set.has(path)) return label === "spouse" ? (["partner", "lover"].includes((unionOf(graph, focusPath, path) || {}).kind) ? unionOf(graph, focusPath, path).kind : label) : label;
   if (Array.from(f.parents).some((p) => n.parents.has(p))) return "sibling";
   if (f.kin.has(path)) return "kin";
@@ -10121,7 +10948,7 @@ function defineView(plugin) {
   const NS = "http://www.w3.org/2000/svg";
   const excluded = () => {
     const ex = plugin.settings && Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : [];
-    return (p) => ex.some((x) => x && p.startsWith(x));
+    return (p) => ex.some((x) => x && p.startsWith(x)) || !azurPathVisible(p);
   };
   const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
   const isEntryFm = (fm) => !!fm && ENTRY_TYPES.includes(String(flat(fm.type)[0] || "").trim().toLowerCase());
@@ -10177,7 +11004,7 @@ function defineView(plugin) {
       if (state) {
         const f = state.path ? app.vault.getAbstractFileByPath(state.path) : null;
         if (f instanceof obsidian.TFile) this.file = f;
-        if (state.mode === "whole" || state.mode === "lineage") this.mode = state.mode;
+        if (["lineage", "ancestors", "descendants", "whole"].includes(state.mode)) this.mode = state.mode;
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
       }
@@ -10193,10 +11020,11 @@ function defineView(plugin) {
       this.titleEl = bar.createDiv({ cls: "azur-family-title" });
       const seg = bar.createDiv({ cls: "azur-family-seg" });
       this.modeBtns = {};
-      [["lineage", "Lineage"], ["whole", "Whole family"]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
+      [["lineage", "Lineage"], ["ancestors", "Ancestors"], ["descendants", "Descendants"], ["whole", "Whole family"]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
       this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
+      this.saveBtn = btn(bar, "Save picture", () => this.savePicture());
       const zoomOut = btn(bar, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
       const zoomIn = btn(bar, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
       if (azurIsTouch()) bar.createSpan({ cls: "azur-family-hint", text: "Pinch to zoom, drag to pan" });
@@ -10272,6 +11100,77 @@ function defineView(plugin) {
       if ((ev.ctrlKey || ev.metaKey) && f instanceof obsidian.TFile) this.setFile(f);
       else this.openNote(path, ev);
     }
+    // The drawing as a PNG in the vault, to share or print. A picture made from an svg cannot see the page's
+    // stylesheet, so the svg is cloned with every style written into it, the portraits are inlined as data and
+    // the fonts in use are embedded.
+    async savePicture() {
+      if (!this.svgEl || !this.tree || !this.file) { new obsidian.Notice("Open an entry with a family first."); return; }
+      const notice = new obsidian.Notice("Drawing the family tree of " + this.file.basename + "…", 0);
+      let url = null;
+      try {
+        const L = this.tree.layout, src = this.svgEl, clone = src.cloneNode(true);
+        const PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity", "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-anchor", "visibility", "display"];
+        const live = [src].concat(Array.from(src.querySelectorAll("*"))), copy = [clone].concat(Array.from(clone.querySelectorAll("*")));
+        const families = new Set();
+        live.forEach((el, i) => {
+          const cs = getComputedStyle(el);
+          copy[i].setAttribute("style", PROPS.map((p) => p + ":" + cs.getPropertyValue(p)).join(";"));
+          copy[i].removeAttribute("class"); copy[i].removeAttribute("tabindex");
+          if (el.tagName.toLowerCase() === "text") cs.getPropertyValue("font-family").split(",").forEach((f) => families.add(f.replace(/["']/g, "").trim().toLowerCase()));
+        });
+        clone.querySelectorAll("title").forEach((t) => t.remove());
+        const dataUrl = async (href) => {
+          const blob = await (await fetch(href)).blob();
+          return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+        };
+        for (const img of Array.from(clone.querySelectorAll("image"))) {
+          const href = img.getAttribute("href");
+          if (href && !/^data:/.test(href)) { try { img.setAttribute("href", await dataUrl(href)); } catch (e) { img.remove(); } }
+        }
+        let fonts = "";
+        for (const sheet of Array.from(document.styleSheets)) {
+          let rules; try { rules = Array.from(sheet.cssRules); } catch (e) { continue; }
+          for (const r of rules) {
+            if (r.type !== CSSRule.FONT_FACE_RULE || !families.has(r.style.getPropertyValue("font-family").replace(/["']/g, "").trim().toLowerCase())) continue;
+            let css = r.cssText;
+            const urls = Array.from(new Set(Array.from(css.matchAll(/url\(["']?([^"')]+)["']?\)/g)).map((m) => m[1]))).filter((u) => !/^data:/.test(u));
+            for (const u of urls) { try { css = css.split(u).join(await dataUrl(new URL(u, sheet.href || document.baseURI).href)); } catch (e) { /* the face stays as it was */ } }
+            fonts += css + "\n";
+          }
+        }
+        let bg = getComputedStyle(this.canvasEl).backgroundColor;
+        if (!bg || bg === "transparent" || /rgba\(.*,\s*0\)$/.test(bg)) bg = (getComputedStyle(document.body).getPropertyValue("--az-paper") || "").trim() || "#eedfb4";
+        clone.setAttribute("width", String(L.width)); clone.setAttribute("height", String(L.height));
+        clone.removeAttribute("style"); clone.removeAttribute("role"); clone.removeAttribute("aria-label");
+        const back = document.createElementNS(NS, "rect");
+        [["width", L.width], ["height", L.height], ["fill", bg]].forEach(([k, v]) => back.setAttribute(k, String(v)));
+        clone.insertBefore(back, clone.firstChild);
+        if (fonts) { const st = document.createElementNS(NS, "style"); st.textContent = fonts; clone.insertBefore(st, clone.firstChild); }
+        url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" }));
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("The browser could not draw the tree")); img.src = url; });
+        const k = Math.min(2, 8000 / Math.max(L.width, L.height)), canvas = document.createElement("canvas");
+        canvas.width = Math.round(L.width * k); canvas.height = Math.round(L.height * k);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+        if (!blob) throw new Error("The browser could not make the picture");
+        const ex = (Array.isArray(plugin.settings.excludedFolders) ? plugin.settings.excludedFolders : []).filter(Boolean).map((p) => String(p).replace(/\/+$/, ""));
+        const folder = ex.find((p) => this.file.path.startsWith(p + "/")) || azurOutputFolder(plugin.settings, "folioFolder", "Folios");
+        if (!app.vault.getAbstractFileByPath(folder)) { try { await app.vault.createFolder(folder); } catch (e) { /* already there */ } }
+        const base = this.file.basename + " family tree" + (this.mode === "lineage" ? "" : " (" + this.mode + ")");
+        let path = folder + "/" + base + ".png";
+        for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = folder + "/" + base + " " + i + ".png";
+        const made = await app.vault.createBinary(path, await blob.arrayBuffer());
+        let copied = false;
+        try { if (navigator.clipboard && window.ClipboardItem) { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); copied = true; } } catch (e) { copied = false; }
+        notice.hide();
+        new obsidian.Notice("Saved " + made.path + (copied ? " and copied it to the clipboard." : "."));
+      } catch (e) {
+        notice.hide();
+        console.error("Lorebook Family: save picture failed", e);
+        new obsidian.Notice("Could not save the picture: " + (e && e.message ? e.message : e));
+      } finally { if (url) URL.revokeObjectURL(url); }
+    }
     // zoom and pan: the viewBox stays fixed, only the pixel size of the svg changes
     applySize() {
       if (!this.svgEl || !this.tree) return;
@@ -10341,6 +11240,9 @@ function defineView(plugin) {
         if (!this.legend) return;
         el.createDiv({ cls: "azur-family-legend-title", text: "Lines" });
         const rows = [["marriage", "Marriage"], ["partner", "Partners"], ["lover", "Lovers"], ["death", "Ended by death"], ["parent", "Parent to child"]];
+        // adopted, step and foster lines are listed only when the drawing has one
+        const bonds = new Set(((this.tree && this.tree.layout && this.tree.layout.edges) || []).filter((e) => e.bond).map((e) => e.bond));
+        [["adopted", "Adopted"], ["step", "Stepchild"], ["foster", "Foster child"]].forEach(([k, t]) => { if (bonds.has(k)) rows.push([k, t]); });
         if (this.showKin) rows.push(["kin", "Kin"]);
         rows.forEach(([k, t]) => {
           const row = el.createDiv({ cls: "azur-family-legend-row" });
@@ -10356,8 +11258,8 @@ function defineView(plugin) {
           } else if (k === "lover") {
             svg(s, "path", { class: "azur-family-edge is-couple is-lover", d: "M2 8 H50" });
             glyph(svg(s, "g", { transform: "translate(26 8)" }), "lover");
-          } else if (k === "parent") {
-            svg(s, "path", { class: "azur-family-edge is-leg", d: "M26 1 V10" });
+          } else if (k === "parent" || k === "adopted" || k === "step" || k === "foster") {
+            svg(s, "path", { class: "azur-family-edge is-leg" + (k === "parent" ? "" : " is-bond is-" + k), d: "M26 1 V10" });
             svg(s, "path", { class: "azur-family-arrow", d: "M22.5 9 L29.5 9 L26 15 Z" });
           } else svg(s, "path", { class: "azur-family-edge is-kin", d: "M2 8 H50" });
           row.createSpan({ cls: "azur-family-legend-name", text: t });
@@ -10381,13 +11283,16 @@ function defineView(plugin) {
         if (!this.file) return this.message("No entry selected", ["Open a character entry and its family tree appears here."]);
         const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin);
         this.drawProblems(t.problems);
+        if (t.empty && (this.mode === "ancestors" || this.mode === "descendants")) {
+          return this.message("No " + this.mode + " recorded for " + this.file.basename, ["Try Lineage or Whole family, or add " + (this.mode === "ancestors" ? "parents" : "children") + " to this entry."]);
+        }
         if (t.empty) {
           return this.message("No family recorded for " + this.file.basename, [
             "Add the properties parents, children, spouses, partners or lovers to this entry. Each one is a list of links.",
             "Links work both ways: listing a parent here is enough, the parent need not list this entry back. Use family for other kin, shown with the Show kin button. After a spouse or partner you can write the years, for example \"[[Mira]] m. 0201, div. 0209\".",
           ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]] m. 0170\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
-        this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t);
+        this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t); this.updateLegend();
         if (this.autoFit) { this.fit(); this.centerFocus(); }
         else { this.applySize(); c.scrollLeft = keepL; c.scrollTop = keepT; }
       } catch (e) { console.error("Lorebook Family: render failed", e); }
@@ -10422,7 +11327,7 @@ function defineView(plugin) {
         const k = e.u && (e.u.kind === "partner" || e.u.kind === "lover") ? e.u.kind : "marriage";
         svg(gr, "path", { class: "azur-family-edge is-couple is-" + k + " is-" + (e.style || "line"), d });
         if (k === "marriage") svg(gr, "path", { class: "azur-family-edge-core", d });
-      } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind, d });
+      } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind + (e.bond ? " is-bond is-" + e.bond : ""), d });
       if (e.kind === "leg") {
         const [x, y] = e.pts[1];
         if (y - e.pts[0][1] > 9) svg(gr, "path", { class: "azur-family-arrow", d: "M" + (x - 3.5) + " " + (y - 7) + " L" + (x + 3.5) + " " + (y - 7) + " L" + x + " " + y + " Z" });
@@ -10540,7 +11445,7 @@ function azurFamily(plugin) {
     }));
   } catch (e) { console.error("Lorebook Family: init failed", e); }
 }
-azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, orderPartners, layoutMarriages, halfSiblings };
+azurFamily.helpers = { buildFamilyGraph, computeTree, familyComponent, findCycles, findProblems, layoutTree, relationOf, parseMarriageText, parseBond, bondOf, tieSplit: azurTieSplit, tieNorm: azurTieNorm, tieDetails: azurTieDetails, tieFor: azurTieFor, tieStrings: azurTieStrings, tieYaml: azurTieYaml, tieBond: azurTieBond, orderPartners, layoutMarriages, halfSiblings };
 return azurFamily;
 })();
 
@@ -11663,7 +12568,7 @@ function azurWorldGraphSetup(plugin) {
         const entries = [];
         for (const f of app.vault.getMarkdownFiles()) {
           const c = app.metadataCache.getFileCache(f), fm = c && c.frontmatter;
-          if (azurIsEntryFm(fm)) entries.push(flat(fm.category)[0] || "");
+          if (azurIsEntryFm(fm) && azurFmVisible(fm)) entries.push(flat(fm.category)[0] || "");
         }
         const cats = Array.from(new Set(entries.filter(Boolean))).sort();
         const groups = cats.map((c) => {
@@ -12014,6 +12919,12 @@ function azurHoverCardSetup(plugin) {
       if (!file || file.extension !== "md" || file.path === e.sourcePath) return;
       const fm = (app.metadataCache.getFileCache(file) || {}).frontmatter;
       if (!azurIsEntryFm(fm)) return;
+      if (!azurPathVisible(file.path)) {
+        // no card for a note this viewer may not see, and Obsidian's own preview is kept away too
+        document.body.classList.add("azur-hc-open");
+        el.addEventListener("mouseleave", () => document.body.classList.remove("azur-hc-open"), { once: true });
+        return;
+      }
       if (card && card.dataset.path === file.path && anchor === el) return;
       clearTimeout(timer);
       timer = setTimeout(() => { if (el.isConnected) show(file, fm, el); }, DELAY);
@@ -12557,6 +13468,570 @@ function azurFocusSetup(plugin) {
 }
 
 
+// ===== privacy: setting the viewer, private notes, secret callouts, the file explorer =====
+
+/** The names in a visible_to value as written (not lower-cased): null for everyone, [] for only the author. */
+function azurAudienceRaw(value) {
+  if (azurAudienceList(value) === null) return null;
+  const out = [];
+  for (const item of Array.isArray(value) ? value : [value]) {
+    if (item == null) continue;
+    for (const part of typeof item === "string" ? item.split(",") : [item]) {
+      const t = String(part).replace(/^\s*\[\[|\]\]\s*$/g, "").trim();
+      if (t && t !== "[]") out.push(t);
+    }
+  }
+  return out;
+}
+
+/** The people a note can be shown to: the members of the groups, and the authors seen in the vault. */
+function azurKnownPeople(plugin) {
+  const seen = new Map();
+  const add = (name) => { const n = azurPrivNorm(name); if (n && !seen.has(n)) seen.set(n, String(name).trim()); };
+  for (const members of Object.values(AZUR_PRIVACY.groupsRaw || {})) for (const m of members) add(m);
+  try {
+    for (const f of plugin.app.vault.getMarkdownFiles()) {
+      const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter;
+      if (!fm || fm.author == null) continue;
+      for (const a of Array.isArray(fm.author) ? fm.author : [fm.author]) if (typeof a === "string") add(a.replace(/^\s*\[\[|\]\]\s*$/g, ""));
+    }
+  } catch (e) { /* the list is only a convenience */ }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The "Visible to" control: Everyone, Only me, or chosen groups and people.
+ * Returns { value() } where value() is null (everyone), [] (only the author) or a list of names.
+ */
+function azurAudienceControl(plugin, parent, initial) {
+  const raw = azurAudienceRaw(initial);
+  let mode = raw === null ? "everyone" : raw.length ? "chosen" : "me";
+  const chosen = new Set((raw || []).map(azurPrivNorm));
+  const wrap = parent.createDiv({ cls: "azur-audience" });
+  const select = wrap.createEl("select", { cls: "dropdown azur-audience-mode", attr: { "aria-label": "Visible to" } });
+  for (const [v, t] of [["everyone", "Everyone"], ["me", "Only me"], ["chosen", "Chosen groups and people"]]) select.createEl("option", { value: v, text: t });
+  select.value = mode;
+  const list = wrap.createDiv({ cls: "azur-audience-list" });
+  const groups = Object.keys(AZUR_PRIVACY.groupsRaw || {});
+  const me = azurPrivNorm(AZUR_PRIVACY.viewer);
+  const people = azurKnownPeople(plugin).filter((p) => azurPrivNorm(p) !== me);
+  const known = new Set(groups.concat(people).map(azurPrivNorm));
+  for (const x of raw || []) if (!known.has(azurPrivNorm(x))) people.push(x);
+  const options = groups.map((g) => ({ name: g, group: true })).concat(people.map((p) => ({ name: p, group: false })));
+  const boxes = [];
+  const draw = () => {
+    list.toggleClass("is-hidden", mode !== "chosen");
+    if (list.childNodes.length || mode !== "chosen") return;
+    if (!options.length) list.createDiv({ cls: "azur-audience-empty", text: "No groups or people yet. Add groups in the Lorebook settings." });
+    for (const o of options) {
+      const row = list.createEl("label", { cls: "azur-audience-row" + (o.group ? " is-group" : "") });
+      const box = row.createEl("input", { type: "checkbox" });
+      box.checked = chosen.has(azurPrivNorm(o.name));
+      box.addEventListener("change", () => { if (box.checked) chosen.add(azurPrivNorm(o.name)); else chosen.delete(azurPrivNorm(o.name)); });
+      row.createSpan({ text: o.name + (o.group ? " (group)" : "") });
+      boxes.push(box);
+    }
+  };
+  select.addEventListener("change", () => { mode = select.value; draw(); });
+  draw();
+  return {
+    value() {
+      if (mode === "everyone") return null;
+      if (mode === "me") return [];
+      return options.filter((o) => chosen.has(azurPrivNorm(o.name))).map((o) => o.name);
+    },
+  };
+}
+
+/** Set who may see a note, editing only the frontmatter. visibleTo: null (everyone), [] (only the author) or names. */
+async function azurSetVisibility(plugin, file, visibleTo) {
+  const viewer = AZUR_PRIVACY.viewer;
+  const manager = plugin.app.fileManager;
+  if (manager && typeof manager.processFrontMatter === "function") {
+    await manager.processFrontMatter(file, (fm) => {
+      if (visibleTo === null) delete fm.visible_to; else fm.visible_to = visibleTo.slice();
+      if (viewer && visibleTo !== null && (fm.author == null || String(fm.author).trim() === "")) fm.author = viewer;
+    });
+    return;
+  }
+  await plugin.app.vault.process(file, (text) => {
+    const edits = {};
+    edits.visible_to = visibleTo === null ? null : azurVisibleLines(visibleTo);
+    const fm = readFrontmatter(text);
+    if (viewer && visibleTo !== null && fm && (fm.author == null || String(fm.author).trim() === "")) edits.author = ["author: " + JSON.stringify(viewer)];
+    return applyFrontmatter(text, edits);
+  });
+}
+
+// What a secret callout shows in the plugin's look, and the ones left out for this viewer.
+function azurSecretScan(plugin, root, sourcePath) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  const P = AZUR_PRIVACY, app = plugin.app;
+  const callouts = Array.from(root.querySelectorAll(".callout[data-callout]"));
+  if (root.matches && root.matches(".callout[data-callout]")) callouts.unshift(root);
+  const authorOf = (el) => {
+    let path = sourcePath || "";
+    const embed = el.closest ? el.closest(".markdown-embed[src]") : null;
+    if (embed) {
+      const dest = app.metadataCache.getFirstLinkpathDest(String(embed.getAttribute("src")).split("#")[0], "");
+      path = dest ? dest.path : path;
+    } else if (!path) {
+      try { app.workspace.iterateAllLeaves((leaf) => { const v = leaf.view; if (v && v.file && v.containerEl && v.containerEl.contains(el)) path = v.file.path; }); } catch (e) { /* no leaves */ }
+    }
+    const file = path ? app.vault.getAbstractFileByPath(path) : null;
+    const fm = file ? app.metadataCache.getFileCache(file)?.frontmatter : null;
+    return fm ? fm.author : undefined;
+  };
+  for (const el of callouts) {
+    if (String(el.getAttribute("data-callout")).toLowerCase() !== "secret") continue;
+    const meta = el.getAttribute("data-callout-metadata") || "";
+    const titleEl = el.querySelector(".callout-title-inner");
+    const title = titleEl ? titleEl.textContent : "";
+    const aud = azurSecretAudience(meta, title);
+    const ok = !P.viewer || aud === null || azurCanSee({ author: authorOf(el), visibleTo: aud }, P.viewer, P.groups);
+    const who = (String(meta).trim() || String(title).trim());
+    const label = "Secret: " + (aud === null ? "everyone" : !aud.length || /^secret$/i.test(who) ? "author only" : who);
+    el.setAttribute("data-azur-secret", ok ? "show" : "hide");
+    el.setAttribute("data-azur-secret-label", label);
+  }
+}
+
+function azurPrivacySetup(plugin) {
+  const obsidian = require("obsidian");
+  const { Modal, Notice } = obsidian;
+  const app = plugin.app;
+  const P = AZUR_PRIVACY;
+  P.app = app;
+  plugin.privacyListeners = [];
+
+  const load = () => {
+    P.viewer = azurAuthorLoad(app);
+    P.groupsRaw = plugin.settings.groups && typeof plugin.settings.groups === "object" ? plugin.settings.groups : {};
+    P.groups = azurNormGroups(P.groupsRaw);
+    if (document.body) document.body.classList.toggle("azur-privacy-on", !!P.viewer);
+  };
+  load();
+
+  // ---- the file explorer: other people's private notes are hidden ----
+  const styleEl = document.createElement("style");
+  styleEl.id = "azur-privacy-explorer";
+  document.head.appendChild(styleEl);
+  const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+  const updateExplorer = () => {
+    if (!P.viewer) { styleEl.textContent = ""; return; }
+    const hidden = [];
+    try { for (const f of app.vault.getMarkdownFiles()) if (!azurPathVisible(f.path)) hidden.push(esc(f.path)); } catch (e) { /* none */ }
+    styleEl.textContent = hidden.length
+      ? hidden.map((p) => `.nav-file:has(> .nav-file-title[data-path="${p}"])`).join(",\n") + " { display: none !important; }\n" +
+        hidden.map((p) => `.nav-file-title[data-path="${p}"]`).join(",\n") + " { display: none !important; }\n"
+      : "";
+  };
+  let explorerTimer = 0;
+  const explorerSoon = () => { clearTimeout(explorerTimer); explorerTimer = setTimeout(updateExplorer, 250); };
+  plugin.registerEvent(app.metadataCache.on("changed", explorerSoon));
+  plugin.registerEvent(app.metadataCache.on("resolved", explorerSoon));
+  plugin.registerEvent(app.vault.on("create", explorerSoon));
+  plugin.registerEvent(app.vault.on("rename", explorerSoon));
+  plugin.registerEvent(app.vault.on("delete", explorerSoon));
+  app.workspace.onLayoutReady(updateExplorer);
+  updateExplorer();
+
+  // ---- secret callouts ----
+  const rescan = () => { try { azurSecretScan(plugin, document.body, ""); } catch (e) { console.error("Lorebook: secret scan failed", e); } };
+  plugin.registerMarkdownPostProcessor((el, ctx) => {
+    try {
+      azurSecretScan(plugin, el, ctx && ctx.sourcePath);
+      // a callout that Obsidian has not turned into its own box yet is still a quote
+      if (P.viewer && el.querySelectorAll) {
+        for (const q of Array.from(el.querySelectorAll("blockquote"))) {
+          const first = (q.textContent || "").trim().split(/\r?\n/)[0];
+          const m = /^\[!secret(?:\|([^\]]*))?\][+-]?[ \t]*(.*)$/i.exec(first);
+          if (!m) continue;
+          const file = ctx && ctx.sourcePath ? app.vault.getAbstractFileByPath(ctx.sourcePath) : null;
+          const fm = file ? app.metadataCache.getFileCache(file)?.frontmatter : null;
+          const aud = azurSecretAudience(m[1], m[2]);
+          if (aud !== null && !azurCanSee({ author: fm && fm.author, visibleTo: aud }, P.viewer, P.groups)) q.remove();
+        }
+      }
+    } catch (e) { console.error("Lorebook: secret callout failed", e); }
+  });
+  if (typeof MutationObserver === "function") {
+    const watcher = new MutationObserver((records) => {
+      const todo = new Set();
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          const el = n.nodeType === 1 ? n : n.parentElement;
+          if (!el || !el.closest) continue;
+          const own = el.closest(".callout[data-callout]");
+          if (own) todo.add(own);
+          if (el.querySelector && el.querySelector(".callout[data-callout]")) todo.add(el);
+        }
+      }
+      for (const el of todo) { try { azurSecretScan(plugin, el, ""); } catch (e) { /* next time */ } }
+    });
+    watcher.observe(document.body, { childList: true, subtree: true });
+    plugin.register(() => watcher.disconnect());
+  }
+
+  // ---- changes of the viewer or the groups ----
+  const refreshViews = () => {
+    try {
+      app.workspace.iterateAllLeaves((leaf) => {
+        const v = leaf.view;
+        const type = v && typeof v.getViewType === "function" ? String(v.getViewType()) : "";
+        if (type.indexOf("azur-") !== 0) return;
+        for (const m of ["refreshSoon", "renderSoon", "refresh", "render"]) {
+          if (typeof v[m] === "function") { try { v[m](true); } catch (e) { console.error("Lorebook: could not refresh " + type, e); } break; }
+        }
+      });
+    } catch (e) { /* no views open */ }
+  };
+  plugin.privacyChanged = () => {
+    load();
+    updateExplorer();
+    rescan();
+    for (const fn of plugin.privacyListeners) { try { fn(); } catch (e) { console.error("Lorebook: privacy listener failed", e); } }
+    if (typeof plugin.refreshTies === "function") plugin.refreshTies();
+    refreshViews();
+  };
+  plugin.setViewer = (name) => { azurAuthorSave(app, name); plugin.privacyChanged(); };
+  plugin.setGroups = async (groups) => {
+    plugin.settings.groups = groups;
+    await plugin.saveSettings();
+    plugin.privacyChanged();
+  };
+  plugin.register(() => {
+    clearTimeout(explorerTimer);
+    styleEl.remove();
+    document.body.classList.remove("azur-privacy-on");
+    P.viewer = "";
+    P.groups = new Map();
+    P.groupsRaw = {};
+    P.app = null;
+  });
+
+  // ---- private notes: the three commands ----
+  const activeMd = () => { const f = app.workspace.getActiveFile(); return f && f.extension === "md" ? f : null; };
+  const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
+  // the author, or anyone while the note has no author or privacy is off
+  const mayChange = azurMayChange;
+  const guarded = (id, name, run) => plugin.addCommand({
+    id, name,
+    checkCallback: (checking) => {
+      const f = activeMd();
+      if (!f || !mayChange(fmOf(f))) return false;
+      if (!checking) Promise.resolve(run(f)).catch((e) => { console.error("Lorebook: " + id + " failed", e); new Notice("Could not change this note: " + (e && e.message ? e.message : e)); });
+      return true;
+    },
+  });
+  const noName = () => { if (!P.viewer) new Notice("No name is set on this device, so privacy is off and this note has no author yet. Set your name in the Lorebook settings."); };
+  guarded("make-note-private", "Make this note private", async (f) => {
+    await azurSetVisibility(plugin, f, []);
+    new Notice(P.viewer ? "This note is private: only you can see it." : "Marked private.");
+    noName();
+  });
+  guarded("make-note-public", "Make this note public", async (f) => {
+    await azurSetVisibility(plugin, f, null);
+    new Notice("This note is visible to everyone.");
+  });
+
+  class ShowToModal extends Modal {
+    constructor(a, file) { super(a); this.file = file; }
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.createEl("h2", { text: "Show this note to…" });
+      el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
+      const fm = fmOf(this.file) || {};
+      this.control = azurAudienceControl(plugin, el, Object.hasOwn(fm, "visible_to") ? fm.visible_to : null);
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const save = bar.createEl("button", { cls: "mod-cta", text: "Save", attr: { type: "button" } });
+      const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      cancel.addEventListener("click", () => this.close());
+      save.addEventListener("click", async () => {
+        try {
+          await azurSetVisibility(plugin, this.file, this.control.value());
+          this.close();
+          new Notice("Saved who can see " + this.file.basename + ".");
+          noName();
+        } catch (e) { new Notice("Could not save: " + (e && e.message ? e.message : e)); }
+      });
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  guarded("show-note-to", "Show this note to…", (f) => { new ShowToModal(app, f).open(); });
+  plugin.azurShowToModal = ShowToModal;
+}
+
+// ===== player export =====
+// Writes an Obsidian vault folder, outside this vault, with only what an audience may see.
+
+const AZUR_EXPORT_MARKER = ".lorebook-export.json";
+const AZUR_EXPORT_WORLD_KEYS = ["entryTypes", "entryTemplates", "schema", "entryFolders", "months", "monthsEnabled", "dateKeys", "extraRelations", "worldName",
+  "lookEnabled", "themePreset", "paperLight", "paperDark", "accentLight", "accentDark"];
+
+function azurNodeFs() {
+  try {
+    const fs = require("fs"), path = require("path");
+    if (fs && path && typeof fs.mkdirSync === "function") return { fs, path };
+  } catch (e) { /* mobile */ }
+  return null;
+}
+
+/** What the export needs from the desktop, or null on a phone. */
+function azurExportEnv(plugin) {
+  const node = azurNodeFs();
+  const adapter = plugin.app.vault.adapter;
+  if (!node || !adapter || typeof adapter.getBasePath !== "function") return null;
+  return Object.assign({ base: adapter.getBasePath() }, node);
+}
+
+/** A plain description of an export's target folder problems; "" when it is fine. */
+function azurExportFolderProblem(env, target) {
+  if (!target || !String(target).trim()) return "Choose a folder for the export.";
+  const { path, base } = env;
+  const dir = path.resolve(String(target).trim());
+  const inside = (a, b) => { const r = path.relative(a, b); return r === "" || (!r.startsWith("..") && !path.isAbsolute(r)); };
+  if (inside(base, dir)) return "The export folder must be outside this vault.";
+  if (inside(dir, base)) return "The export folder must not contain this vault.";
+  return "";
+}
+
+async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty) {
+  const { fs, path } = env;
+  const app = plugin.app, vault = app.vault, groups = AZUR_PRIVACY.groupsRaw || {};
+  const problem = azurExportFolderProblem(env, targetText);
+  if (problem) throw new Error(problem);
+  const target = path.resolve(String(targetText).trim());
+  const markerPath = path.join(target, AZUR_EXPORT_MARKER);
+  let previous = null;
+  if (fs.existsSync(target)) {
+    if (!fs.statSync(target).isDirectory()) throw new Error("That path is a file, not a folder.");
+    if (fs.existsSync(markerPath)) {
+      try { previous = JSON.parse(fs.readFileSync(markerPath, "utf8")); } catch (e) { previous = { files: [] }; }
+    } else if (fs.readdirSync(target).length) {
+      if (!(await confirmNotEmpty())) return null;
+    }
+  }
+
+  // which notes go
+  const md = vault.getMarkdownFiles();
+  const notes = md.map((f) => ({ path: f.path, fm: (app.metadataCache.getFileCache(f) || {}).frontmatter || null }));
+  const plan = azurExportPlan(notes, audience, groups, { skip: (p) => !isWorldPath(p) });
+  const kept = new Set(plan.kept);
+  const fmByPath = new Map(notes.map((n) => [n.path, n.fm]));
+  const privateKeys = lbStrings(plugin.settings.privateProperties);
+  const keptFor = (sourcePath) => (target2, embed) => {
+    void embed;
+    const dest = app.metadataCache.getFirstLinkpathDest(String(target2), sourcePath);
+    return !dest || dest.extension !== "md" || kept.has(dest.path);
+  };
+  const out = new Map();           // relative path -> string or Buffer
+  const attachments = new Map();   // path -> TFile
+  let secrets = 0, links = 0;
+  const wantFile = (dest) => { if (dest && dest.extension !== "md") attachments.set(dest.path, dest); };
+
+  for (const file of md) {
+    if (!kept.has(file.path)) continue;
+    const raw = await vault.cachedRead(file);
+    const res = azurCleanNote(raw, audience, groups, keptFor(file.path), privateKeys);
+    secrets += res.secrets;
+    links += res.links;
+    out.set(file.path, res.text);
+    for (const u of azurUsedTargets(res.text)) wantFile(app.metadataCache.getFirstLinkpathDest(u.target, file.path));
+    const fm = fmByPath.get(file.path);
+    const cover = fm && fm.cover_image ? coverName(fm.cover_image) : "";
+    if (cover) wantFile(app.metadataCache.getFirstLinkpathDest(cover, file.path));
+  }
+
+  // canvases lose the cards of left-out notes; bases are copied as they are
+  let canvases = 0, bases = 0;
+  for (const file of vault.getFiles()) {
+    if (file.extension === "canvas") {
+      const isKeptFile = (p) => {
+        const f = vault.getAbstractFileByPath(p);
+        if (!f) return true;
+        if (f.extension === "md") return kept.has(f.path);
+        wantFile(f);
+        return true;
+      };
+      const clean = (t) => {
+        const s = azurStripSecrets(t, (aud) => azurExportCanSee(aud, undefined, audience, groups));
+        secrets += s.removed;
+        return azurRewriteLinks(s.text, keptFor(file.path)).text;
+      };
+      const res = azurFilterCanvas(await vault.read(file), isKeptFile, clean);
+      if (res) { out.set(file.path, res.text); canvases++; }
+    } else if (file.extension === "base") {
+      out.set(file.path, await vault.read(file));
+      bases++;
+    }
+  }
+  let pictures = 0;
+  for (const file of attachments.values()) {
+    if (out.has(file.path)) continue;
+    try { out.set(file.path, Buffer.from(await vault.readBinary(file))); pictures++; } catch (e) { console.error("Lorebook export: could not read " + file.path, e); }
+  }
+
+  // the plugin, so the players get the same look
+  const id = plugin.manifest.id;
+  const pluginDir = (plugin.manifest.dir || (vault.configDir + "/plugins/" + id)).replace(/\\/g, "/");
+  const pluginOut = ".obsidian/plugins/" + id + "/";
+  for (const name of ["main.js", "manifest.json", "styles.css"]) {
+    try { out.set(pluginOut + name, await vault.adapter.read(pluginDir + "/" + name)); } catch (e) { if (name !== "styles.css") throw new Error("Could not read the plugin file " + name + "."); }
+  }
+
+  // write: first remove what the last export wrote, then the new files
+  const resolveOut = (rel) => {
+    const p = path.resolve(target, ...rel.split("/"));
+    if (p !== target && !p.startsWith(target + path.sep)) throw new Error("Unsafe path in the export: " + rel);
+    return p;
+  };
+  const prune = (file) => {
+    let dir = path.dirname(file);
+    while (dir.length > target.length && dir.startsWith(target)) {
+      try { if (fs.readdirSync(dir).length) break; fs.rmdirSync(dir); } catch (e) { break; }
+      dir = path.dirname(dir);
+    }
+  };
+  if (previous && Array.isArray(previous.files)) {
+    for (const rel of previous.files) {
+      if (typeof rel !== "string" || out.has(rel)) continue;
+      try { const p = resolveOut(rel); if (fs.existsSync(p)) { fs.unlinkSync(p); prune(p); } } catch (e) { /* leave it */ }
+    }
+  }
+  fs.mkdirSync(target, { recursive: true });
+  for (const [rel, data] of out) {
+    const p = resolveOut(rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, data);
+  }
+  // settings of the world and the look, never the personal ones (no name, no Spotify login, no groups)
+  const world = {};
+  for (const k of AZUR_EXPORT_WORLD_KEYS) if (plugin.settings[k] !== undefined) world[k] = plugin.settings[k];
+  const dataPath = resolveOut(pluginOut + "data.json");
+  let existing = {};
+  try { existing = JSON.parse(fs.readFileSync(dataPath, "utf8")) || {}; } catch (e) { existing = {}; }
+  fs.writeFileSync(dataPath, JSON.stringify(Object.assign(existing, world), null, 2));
+  const listPath = resolveOut(".obsidian/community-plugins.json");
+  let enabled = [];
+  try { enabled = JSON.parse(fs.readFileSync(listPath, "utf8")); } catch (e) { enabled = []; }
+  if (!Array.isArray(enabled)) enabled = [];
+  if (!enabled.includes(id)) enabled.push(id);
+  fs.writeFileSync(listPath, JSON.stringify(enabled));
+  const files = Array.from(out.keys()).concat([pluginOut + "data.json", ".obsidian/community-plugins.json"]);
+  fs.writeFileSync(markerPath, JSON.stringify({ lorebookExport: 1, audience: audience.label, date: new Date().toISOString(), files: files.filter((f) => f !== ".obsidian/community-plugins.json" && f !== pluginOut + "data.json") }, null, 2));
+  return { target, notes: plan.kept.length, left: plan.left.length, secrets, links, pictures, canvases, bases, audience: audience.label };
+}
+
+function azurExportSetup(plugin) {
+  const obsidian = require("obsidian");
+  const { Modal, Notice } = obsidian;
+  const app = plugin.app;
+
+  class ReportModal extends Modal {
+    constructor(a, report) { super(a); this.report = report; }
+    onOpen() {
+      const r = this.report, el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.createEl("h2", { text: "Export done" });
+      const ul = el.createEl("ul", { cls: "azur-export-report" });
+      ul.createEl("li", { text: r.notes + (r.notes === 1 ? " note" : " notes") + " exported for " + r.audience });
+      ul.createEl("li", { text: r.left + (r.left === 1 ? " note" : " notes") + " left out" });
+      ul.createEl("li", { text: r.secrets + (r.secrets === 1 ? " secret" : " secrets") + " removed" });
+      ul.createEl("li", { text: r.pictures + (r.pictures === 1 ? " picture or file" : " pictures and files") + " copied" });
+      if (r.canvases || r.bases) ul.createEl("li", { text: r.canvases + " canvas and " + r.bases + " base files copied" });
+      el.createDiv({ cls: "azur-privacy-note", text: r.target });
+      el.createDiv({ cls: "azur-privacy-note", text: "Open this folder as a vault in Obsidian. The first time, Obsidian asks to turn on community plugins; the Lorebook plugin is already in the folder." });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const ok = bar.createEl("button", { cls: "mod-cta", text: "Close", attr: { type: "button" } });
+      ok.addEventListener("click", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  class SureModal extends Modal {
+    constructor(a, folder, done) { super(a); this.folder = folder; this.done = done; this.answered = false; }
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.createEl("h2", { text: "This folder is not empty" });
+      el.createDiv({ cls: "azur-privacy-note", text: this.folder });
+      el.createDiv({ text: "It was not made by an earlier Lorebook export. The export adds its files here and replaces files with the same names. Nothing else is deleted." });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const yes = bar.createEl("button", { cls: "mod-warning", text: "Export here", attr: { type: "button" } });
+      const no = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      yes.addEventListener("click", () => { this.answered = true; this.done(true); this.close(); });
+      no.addEventListener("click", () => this.close());
+    }
+    onClose() { if (!this.answered) this.done(false); this.contentEl.empty(); }
+  }
+
+  class ExportModal extends Modal {
+    constructor(a, env) { super(a); this.env = env; }
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.addClass("azur-privacy-modal");
+      el.createEl("h2", { text: "Export for a group" });
+      el.createDiv({ cls: "azur-privacy-note", text: "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
+      const groups = AZUR_PRIVACY.groupsRaw || {};
+      const choices = Object.keys(groups).map((g) => ({ type: "group", name: g, text: g + " (group)" }))
+        .concat(azurKnownPeople(plugin).map((p) => ({ type: "person", name: p, text: p })));
+      if (!choices.length) { el.createDiv({ cls: "azur-audience-empty", text: "There are no groups yet. Add them in the Lorebook settings, under Privacy." }); return; }
+      const row = el.createDiv({ cls: "azur-privacy-row" });
+      row.createSpan({ text: "Export for" });
+      const select = row.createEl("select", { cls: "dropdown azur-export-audience" });
+      choices.forEach((c, i) => select.createEl("option", { value: String(i), text: c.text }));
+      const row2 = el.createDiv({ cls: "azur-privacy-row" });
+      row2.createSpan({ text: "Folder" });
+      const folder = row2.createEl("input", { type: "text", cls: "azur-export-folder", attr: { placeholder: "A folder outside this vault" } });
+      folder.value = plugin.settings.exportFolder || "";
+      const status = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const go = bar.createEl("button", { cls: "mod-cta", text: "Export", attr: { type: "button" } });
+      const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      cancel.addEventListener("click", () => this.close());
+      go.addEventListener("click", async () => {
+        const choice = choices[Number(select.value)];
+        const bad = azurExportFolderProblem(this.env, folder.value);
+        if (bad) { status.setText(bad); return; }
+        go.disabled = true;
+        status.setText("Exporting…");
+        try {
+          plugin.settings.exportFolder = folder.value.trim();
+          await plugin.saveSettings();
+          const report = await azurRunExport(plugin, this.env, azurExportAudience(choice, groups), folder.value,
+            () => new Promise((resolve) => new SureModal(app, folder.value, resolve).open()));
+          if (!report) { go.disabled = false; status.setText("Cancelled."); return; }
+          this.close();
+          new ReportModal(app, report).open();
+        } catch (e) {
+          console.error("Lorebook export failed", e);
+          go.disabled = false;
+          status.setText("Could not export: " + (e && e.message ? e.message : e));
+        }
+      });
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  plugin.addCommand({
+    id: "export-for-group",
+    name: "Export for a group…",
+    callback: () => {
+      const env = azurExportEnv(plugin);
+      if (!env) { new Notice("Export needs Obsidian on a computer."); return; }
+      new ExportModal(app, env).open();
+    },
+  });
+  plugin.azurExport = { run: (audience, folder, confirm) => azurRunExport(plugin, azurExportEnv(plugin), audience, folder, confirm || (async () => true)) };
+  plugin.register(() => { delete plugin.azurExport; });
+}
+
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
     const saved = (await this.loadData()) || {};
@@ -12577,6 +14052,9 @@ module.exports = class LorebookPlugin extends Plugin {
     this.settings.monthsEnabled = this.settings.monthsEnabled !== false;
     this.settings.extraRelations = lbCleanRelations(this.settings.extraRelations) || {};
     if (typeof this.settings.worldName !== "string") this.settings.worldName = "";
+    this.settings.groups = azurParseGroups(JSON.stringify(this.settings.groups && typeof this.settings.groups === "object" ? this.settings.groups : {})) || {};
+    this.settings.privateProperties = lbStrings(this.settings.privateProperties);
+    if (typeof this.settings.exportFolder !== "string") this.settings.exportFolder = "";
     lorebookApplyConfig(this.settings);
   }
 
@@ -12595,6 +14073,7 @@ module.exports = class LorebookPlugin extends Plugin {
     this.timers = new Map();
     await this.loadSettings();
     azurHubSetup(this);
+    try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
 
@@ -12662,6 +14141,7 @@ module.exports = class LorebookPlugin extends Plugin {
         new Notice(`Lorebook: updated ${changed} note${changed === 1 ? "" : "s"}.`);
       },
     });
+    try { azurExportSetup(this); } catch (e) { console.error("Lorebook: export failed to start", e); }
     try { azurHub(this); } catch (e) { console.error("Lorebook: menu failed to start", e); }
   }
 
@@ -12736,7 +14216,7 @@ module.exports = class LorebookPlugin extends Plugin {
 };
 
 // Pure text helpers, exposed for test/smoke.js.
-module.exports.editorHelpers = { applySongs, applySummary, readSongs, readSummary };
+module.exports.editorHelpers = { applySongs, applySummary, readSongs, readSummary, applyFrontmatter, azurTieTidyText, readFrontmatter };
 
 // Pure view helpers (relations wheel, mentions, timeline, faction chart), exposed for test/smoke.js.
 module.exports.viewHelpers = {
@@ -12757,6 +14237,14 @@ module.exports.locationHelpers = azurLocations.helpers;
 module.exports.worldHelpers = {
   graph: azurLoreGraph, graphFor: azurLoreGraphFor, continuityIssues: azurContinuityIssues,
   storyModel: azurStoryModel, atlasPins: azurAtlasPins,
+};
+
+// Pure privacy and export helpers, exposed for test/smoke.js.
+module.exports.privacyHelpers = {
+  canSee: azurCanSee, audienceList: azurAudienceList, audienceHas: azurAudienceHas, normGroups: azurNormGroups, secretAudience: azurSecretAudience,
+  stripSecrets: azurStripSecrets, rewriteLinks: azurRewriteLinks, rewriteFrontmatter: azurRewriteFrontmatter, cleanNote: azurCleanNote,
+  exportAudience: azurExportAudience, exportCanSee: azurExportCanSee, exportPlan: azurExportPlan, usedTargets: azurUsedTargets,
+  filterCanvas: azurFilterCanvas, parseGroups: azurParseGroups, groupsText: azurGroupsText, state: AZUR_PRIVACY, pathVisible: azurPathVisible,
 };
 
 // Pure radio helpers, exposed for test/smoke.js.

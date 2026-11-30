@@ -458,6 +458,125 @@ function makeApp(files) {
     assert.ok(!t.empty && t.layout.nodes.has("A.md"), "the lover of a parent is drawn");
     assert.strictEqual(F.relationOf(t.graph, "C.md", "A.md", {}), "lover");
   });
+  check("family: adopted, step and foster ties are read from the words after a link", () => {
+    const F = Lorebook.familyHelpers;
+    assert.strictEqual(F.parseBond("adopted"), "adopted");
+    assert.strictEqual(F.parseBond("Adoptive"), "adopted");
+    assert.strictEqual(F.parseBond("step"), "step");
+    assert.strictEqual(F.parseBond("foster child"), "foster");
+    assert.strictEqual(F.parseBond("m. 0192"), null);
+    assert.strictEqual(F.parseBond(""), null);
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("Mother", { spouses: ["[[Father]]"], children: ["[[Born]]", "[[Taken]] adopted"] }), q("Father", {}),
+      q("Born", {}), q("Taken", {}), q("Ward", { parents: ["[[Father]] foster"] }), q("Step", { parents: ["[[Mother]] step"] }),
+    ];
+    const g = F.buildFamilyGraph(entries);
+    assert.strictEqual(F.bondOf(g, "Mother.md", "Born.md"), null);
+    assert.strictEqual(F.bondOf(g, "Mother.md", "Taken.md"), "adopted");
+    assert.strictEqual(F.bondOf(g, "Father.md", "Ward.md"), "foster");
+    assert.strictEqual(F.bondOf(g, "Mother.md", "Step.md"), "step");
+    assert.strictEqual(F.relationOf(g, "Taken.md", "Mother.md", {}), "adoptive parent");
+    assert.strictEqual(F.relationOf(g, "Mother.md", "Taken.md", {}), "adopted child");
+    assert.strictEqual(F.relationOf(g, "Mother.md", "Born.md", {}), "child");
+    const t = F.computeTree(entries, "Mother.md", "whole", false);
+    const legs = new Map(t.layout.edges.filter((e) => e.kind === "leg").map((e) => [e.to, e.bond]));
+    assert.strictEqual(legs.get("Taken.md"), "adopted", "Mother is Taken's only parent and the tie is adoption");
+    assert.strictEqual(legs.get("Step.md"), "step", "every parent of that leg is tied by a step bond");
+    assert.strictEqual(legs.get("Born.md"), null);
+  });
+  check("family: a child with extra adoptive parents is not flagged for having too many parents", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const mk = (extra) => {
+      const entries = [q("A", {}), q("B", {}), q("C", { parents: ["[[A]]", "[[B]]", extra] }), q("D", {})];
+      const g = F.buildFamilyGraph(entries);
+      return F.findProblems(g, new Set(g.nodes.keys())).filter((m) => /parents listed/.test(m));
+    };
+    assert.strictEqual(mk("[[D]] adopted").length, 0);
+    assert.strictEqual(mk("[[D]]").length, 1);
+  });
+  check("family: ancestors and descendants follow one direction and keep the partners", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("Gran", { spouses: ["[[Grandad]]"], children: ["[[Mum]]", "[[Uncle]]"] }), q("Grandad", {}), q("Uncle", {}),
+      q("Mum", { spouses: ["[[Dad]]"], children: ["[[Me]]", "[[Sis]]"] }), q("Dad", {}), q("Sis", {}),
+      q("Me", { spouses: ["[[Wife]]"], children: ["[[Kid]]"] }), q("Wife", {}), q("Kid", {}),
+    ];
+    const g = F.buildFamilyGraph(entries), names = (s) => Array.from(s).map((p) => p.replace(".md", "")).sort();
+    assert.deepStrictEqual(names(F.familyComponent(g, "Me.md", "ancestors")), ["Dad", "Grandad", "Gran", "Me", "Mum", "Wife"].sort());
+    assert.deepStrictEqual(names(F.familyComponent(g, "Me.md", "descendants")), ["Kid", "Me", "Wife"]);
+    assert.deepStrictEqual(names(F.familyComponent(g, "Gran.md", "descendants")), ["Dad", "Gran", "Grandad", "Kid", "Me", "Mum", "Sis", "Uncle", "Wife"]);
+    assert.ok(!F.familyComponent(g, "Me.md", "ancestors").has("Sis.md"), "siblings are not ancestors");
+    const t = F.computeTree(entries, "Gran.md", "descendants", false);
+    assert.ok(!t.empty && t.layout.nodes.size === 9);
+    assert.ok(F.computeTree(entries, "Gran.md", "ancestors", false).empty === false, "a couple is still drawn");
+    assert.ok(F.computeTree(entries, "Kid.md", "descendants", false).empty, "no descendants means nothing to draw");
+  });
+  check("tie details: split, normalise and store one line per person", () => {
+    const F = Lorebook.familyHelpers;
+    assert.deepStrictEqual(F.tieSplit("[[Dov Fenn]] m. 0875"), { link: "[[Dov Fenn]]", text: "m. 0875" });
+    assert.deepStrictEqual(F.tieSplit("[[Dov Fenn]]: m. 0875, d. 0890"), { link: "[[Dov Fenn]]", text: "m. 0875, d. 0890" });
+    assert.deepStrictEqual(F.tieSplit("[[People/Dov Fenn|Dov]]"), { link: "[[People/Dov Fenn|Dov]]", text: "" });
+    assert.strictEqual(F.tieNorm("[[People/Dov Fenn#x|Dov]]: m. 1"), "people/dov fenn");
+    assert.strictEqual(F.tieBond("Adopted in 0856"), "adopted");
+    assert.strictEqual(F.tieBond("m. 0875"), null);
+    const fm = { tie_details: ["[[People/Dov Fenn]]: m. 0875, d. 0890", "[[Corvin Veskor]]: adopted"] };
+    const said = F.tieDetails(fm);
+    assert.strictEqual(F.tieFor(said, "[[People/Dov Fenn]]"), "m. 0875, d. 0890");
+    assert.strictEqual(F.tieFor(said, "[[Dov Fenn]]"), "m. 0875, d. 0890", "found by name too");
+    assert.strictEqual(F.tieFor(said, "[[Nobody]]"), "");
+    const details = new Map([["dov fenn", "m. 0875"], ["corvin veskor", " "], ["liora hask", "adopted"]]);
+    const lines = F.tieStrings([["[[Dov Fenn]]", "[[Corvin Veskor]]"], ["[[Dov Fenn]]", "[[Liora Hask]]"]], details);
+    assert.deepStrictEqual(lines, ["[[Dov Fenn]]: m. 0875", "[[Liora Hask]]: adopted"], "empty text is left out, a person once");
+    assert.deepStrictEqual(F.tieYaml(lines), ["tie_details:", '  - "[[Dov Fenn]]: m. 0875"', '  - "[[Liora Hask]]: adopted"']);
+    assert.strictEqual(F.tieYaml([]), null, "nothing to store removes the property");
+  });
+  check("tie details: tidying a note makes the links plain and keeps everything else", () => {
+    const E = Lorebook.editorHelpers;
+    const note = ["---", "type: Encyclopedia", "category: Character", "parents:", '  - "[[Corvin]] adopted"', '  - "[[Liora]]"',
+      "spouses:", '  - "[[Dov Fenn]] m. 0875, d. 0890"', "children: []", "# a comment stays", "cover_image:", "complete: true", "---", "# Tamsin", "", "Body text.", ""].join("\n");
+    const out = E.azurTieTidyText(note);
+    assert.ok(out && out !== note);
+    assert.ok(out.includes('  - "[[Corvin]]"\n  - "[[Liora]]"'), "parents are plain links");
+    assert.ok(out.includes('spouses:\n  - "[[Dov Fenn]]"\n'), "the spouse is a plain link");
+    assert.ok(out.includes('tie_details:\n  - "[[Corvin]]: adopted"\n  - "[[Dov Fenn]]: m. 0875, d. 0890"'), out);
+    assert.ok(out.includes("# a comment stays") && out.includes("children: []") && out.endsWith("# Tamsin\n\nBody text.\n"), "the rest is untouched");
+    assert.ok(out.indexOf("tie_details:") < out.indexOf("cover_image:"), "before the bookkeeping keys");
+    assert.strictEqual(E.azurTieTidyText(out), null, "tidying twice changes nothing");
+    assert.strictEqual(E.azurTieTidyText("---\ntype: Encyclopedia\nspouses:\n  - \"[[A]]\"\n---\nx"), null, "plain notes are left alone");
+    const merged = E.azurTieTidyText(note.replace("---\n# Tamsin", 'tie_details:\n  - "[[Liora]]: step"\n---\n# Tamsin'));
+    assert.ok(merged.includes('"[[Liora]]: step"'), "details already in tie_details are kept");
+    assert.strictEqual((merged.match(/^tie_details:/gm) || []).length, 1);
+  });
+  check("tie details: the family tree reads them, and older inline words still work", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (n, fm) => ({ path: n + ".md", name: n, category: "Character", fm: Object.assign({ type: "Encyclopedia" }, fm) });
+    const entries = [
+      q("Tamsin", { spouses: ["[[Dov]]"], tie_details: ["[[Dov]]: m. 0875, d. 0890"] }), q("Dov", { start: "0850-01-01", end: "0890-05-05" }),
+      q("Corvin", { children: ["[[Tamsin]]", "[[Jorun]]"], tie_details: ["[[Jorun]]: adopted"] }), q("Jorun", {}),
+      q("Old", { spouses: ["[[Mate]] m. 0100"], children: ["[[Kid]] foster"] }), q("Mate", {}), q("Kid", {}),
+    ];
+    const g = F.buildFamilyGraph(entries);
+    const u = Array.from(g.unions.values()).find((x) => /Dov/.test(x.a + x.b));
+    assert.strictEqual(u.start, 875);
+    assert.strictEqual(u.end, 890);
+    assert.strictEqual(F.bondOf(g, "Corvin.md", "Jorun.md"), "adopted");
+    assert.strictEqual(F.bondOf(g, "Corvin.md", "Tamsin.md"), null);
+    assert.strictEqual(Array.from(g.unions.values()).find((x) => /Mate/.test(x.a + x.b)).start, 100, "inline words still count");
+    assert.strictEqual(F.bondOf(g, "Old.md", "Kid.md"), "foster");
+  });
+  check("ties and audit: words after a link do not break it", () => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8").replace(/\r\n/g, "\n");
+    const grab = (from, to) => { const x = text.indexOf(from), y = text.indexOf(to, x); assert.ok(x > 0 && y > x, "cannot find " + from); return text.slice(x, y); };
+    const linkpath = new Function(grab("function ties_linkpath", "function ties_resolve") + "; return ties_linkpath;")();
+    const clean = new Function(grab("function audit_cleanLink", "// ", ) + "; return audit_cleanLink;")();
+    for (const raw of ["[[Dov Fenn]]", "[[Dov Fenn]] m. 0875, d. 0890", "[[Dov Fenn|Dov]] m. 0875", "\"[[Dov Fenn]] adopted\"", "Dov Fenn"]) {
+      assert.strictEqual(linkpath(raw), "Dov Fenn", "ties: " + raw);
+      if (!raw.startsWith('"')) assert.strictEqual(clean(raw), "Dov Fenn", "audit: " + raw);
+    }
+  });
   check("relations: lovers is a romantic tie with its own phrase", () => {
     const text = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
     assert.ok(/lovers: "romantic"/.test(text) && /lovers: "is the lover of"/.test(text) && /lovers: "Lover of"/.test(text));
@@ -744,6 +863,166 @@ function makeApp(files) {
     const bare = F.drawFolio(ctx, Object.assign({}, model, { name: "The Honourable and Most Ancient Order of the Nine Lanterns of the Brinescript", summary: "", ties: [], facts: [] }), pal, fonts, null, F.PAGE);
     assert.ok(Array.isArray(bare.clipped));
     assert.ok(drawn.includes("Nothing has been written here yet."));
+  });
+
+  // ---- privacy and the player export ----
+  const PR = Lorebook.privacyHelpers;
+  const GROUPS = { Players: ["Alex", "Mira"], "Co-writers": ["Nikita", "Sam"] };
+
+  check("privacy: a note without visible_to, or for everyone, is seen by all", () => {
+    assert.ok(PR.canSee({}, "Alex", GROUPS));
+    assert.ok(PR.canSee({ visibleTo: null }, "Alex", GROUPS));
+    assert.ok(PR.canSee({ visibleTo: "everyone" }, "Alex", GROUPS));
+    assert.ok(PR.canSee({ visibleTo: ["Everyone"], author: "Nikita" }, "Alex", GROUPS));
+    assert.ok(PR.canSee({ visibleTo: "" }, "Alex", GROUPS));
+  });
+  check("privacy: an empty list is a private draft, only the author sees it", () => {
+    assert.ok(!PR.canSee({ author: "Nikita", visibleTo: [] }, "Alex", GROUPS));
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: [] }, "Nikita", GROUPS));
+    assert.ok(PR.canSee({ author: "  nikita ", visibleTo: [] }, "NIKITA", GROUPS), "names compare trimmed and without case");
+    assert.ok(!PR.canSee({ visibleTo: [] }, "Alex", GROUPS), "no author means nobody");
+  });
+  check("privacy: a list names people and groups, and the author is always in", () => {
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: ["Players"] }, "Mira", GROUPS), "through a group");
+    assert.ok(!PR.canSee({ author: "Nikita", visibleTo: ["Players"] }, "Sam", GROUPS));
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: ["Sam", "alex"] }, "Alex", GROUPS), "by name");
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: ["Players"] }, "Nikita", GROUPS), "the author");
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: "Players, Sam" }, "Sam", GROUPS), "a text list");
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: ["[[Alex]]"] }, "Alex", GROUPS), "a link names a person");
+    assert.ok(!PR.canSee({ author: "Nikita", visibleTo: ["Players"] }, "Alex", {}), "a group nobody defined has no members");
+  });
+  check("privacy: with no name on this device every rule is off", () => {
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: [] }, "", GROUPS));
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: ["Sam"] }, null, GROUPS));
+    assert.ok(PR.canSee({ author: "Nikita", visibleTo: [] }, "   ", GROUPS));
+  });
+  check("privacy: secret callouts name their audience", () => {
+    assert.strictEqual(PR.secretAudience("", "Players").join(), "players");
+    assert.strictEqual(PR.secretAudience("Players, Alex", "").join(), "players,alex");
+    assert.strictEqual(PR.secretAudience("", "").length, 0, "no names: the author only");
+    assert.strictEqual(PR.secretAudience("", "Secret").length, 0, "the default title is not a name");
+    assert.strictEqual(PR.secretAudience("", "Everyone"), null);
+  });
+
+  const NOTE = [
+    "---", "type: Encyclopedia", "author: Nikita", "---", "# Shah", "",
+    "Open text.", "",
+    "> [!secret] Players", "> The players may read this.", "> Second line.", "",
+    "Between.", "",
+    "> [!secret]", "> Only the author.", "",
+    "> [!secret|Co-writers]", "> Writers only.",
+    "> > nested quote", "",
+    "```", "> [!secret] in code", "```", "",
+    "> [!note] Not secret", "> A normal note.", "",
+  ].join("\n");
+  check("strip secrets: removes the callouts the reader may not see and nothing else", () => {
+    const asPlayer = (aud) => PR.audienceHas(aud, "mira", GROUPS);
+    const r = PR.stripSecrets(NOTE, asPlayer);
+    assert.strictEqual(r.removed, 2);
+    assert.ok(r.text.includes("The players may read this."), "the one for players stays");
+    assert.ok(!r.text.includes("Only the author") && !r.text.includes("Writers only") && !r.text.includes("nested quote"));
+    assert.ok(r.text.includes("in code"), "a fenced example is left alone");
+    assert.ok(r.text.includes("A normal note."));
+    assert.ok(!/\n\n\n/.test(r.text), "no stack of empty lines is left behind");
+    assert.ok(r.text.startsWith("---\ntype: Encyclopedia"), "frontmatter is untouched");
+    assert.strictEqual(PR.stripSecrets(NOTE, () => true).text, NOTE, "everything visible: unchanged");
+    assert.strictEqual(PR.stripSecrets(NOTE, () => false).removed, 3);
+    const crlf = PR.stripSecrets(NOTE.replace(/\n/g, "\r\n"), asPlayer);
+    assert.ok(!/[^\r]\n/.test(crlf.text), "line endings stay CRLF");
+  });
+  check("strip secrets: the viewer rule with an author", () => {
+    const asNikita = (aud) => PR.canSee({ author: "Nikita", visibleTo: aud }, "Nikita", GROUPS);
+    assert.strictEqual(PR.stripSecrets(NOTE, asNikita).removed, 0, "the author sees all");
+    const asSam = (aud) => PR.canSee({ author: "Nikita", visibleTo: aud }, "Sam", GROUPS);
+    const r = PR.stripSecrets(NOTE, asSam);
+    assert.ok(r.text.includes("Writers only") && !r.text.includes("Only the author") && !r.text.includes("The players may read"));
+  });
+
+  const isKept = (t) => !/^(Hidden|Secret Lair)/.test(t.split("/").pop());
+  check("rewrite links: a link to a left-out note becomes plain text", () => {
+    const md = "---\nx: [[Hidden One]]\n---\nSee [[Hidden One]], [[Hidden One|the friend]], [[Shah]] and [[Hidden Two#Part|alias]].\nPic ![[map.png|300]] and ![[Hidden Embed]] and [text](Hidden%20Page.md) and [web](https://x.org).\n```\n[[Hidden Code]]\n```\n`[[Hidden Inline]]`\n";
+    const r = PR.rewriteLinks(md, isKept);
+    assert.ok(r.text.includes("See Hidden One, the friend, [[Shah]] and alias."), r.text);
+    assert.ok(r.text.includes("![[map.png|300]]") && r.text.includes("and Hidden Embed and text and [web](https://x.org)"), r.text);
+    assert.ok(r.text.includes("[[Hidden Code]]") && r.text.includes("`[[Hidden Inline]]`"), "code is left alone");
+    assert.ok(r.text.includes("x: [[Hidden One]]"), "the frontmatter is handled separately");
+    assert.strictEqual(r.changed, 5);
+  });
+  check("rewrite frontmatter: scalars become text, list items go, private keys go", () => {
+    const fm = ["type: Encyclopedia", "author: Nikita", "visible_to:", "  - Players", "patron: \"[[Hidden One]]\"", "friend: \"[[Shah|Shah the Great]]\"",
+      "allies:", "  - \"[[Shah]]\"", "  - \"[[Hidden Two]]\"", "enemies:", "  - \"[[Hidden Three]]\"", "rivals: [\"[[Shah]]\", \"[[Hidden Four]]\"]",
+      "gm_notes: secret plan", "cover_image: map.png", "aliases: [A, B]"].join("\n");
+    const r = PR.rewriteFrontmatter(fm, isKept, ["visible_to", "gm_notes"]);
+    const lines = r.text.split("\n");
+    assert.ok(!lines.some((l) => /visible_to|Players|gm_notes|secret plan/.test(l)), r.text);
+    assert.ok(lines.includes("patron: \"Hidden One\""), r.text);
+    assert.ok(lines.includes("friend: \"[[Shah|Shah the Great]]\""));
+    assert.ok(lines.includes("allies:") && lines.includes("  - \"[[Shah]]\"") && !lines.some((l) => l.includes("Hidden Two")));
+    assert.ok(!lines.some((l) => l.startsWith("enemies")), "a list left empty goes away");
+    assert.ok(lines.includes("rivals: [\"[[Shah]]\"]"), r.text);
+    assert.ok(lines.includes("cover_image: map.png") && lines.includes("aliases: [A, B]") && lines.includes("author: Nikita"));
+    assert.deepStrictEqual(r.dropped.slice().sort(), ["enemies", "gm_notes", "visible_to"]);
+  });
+  check("clean note: secrets, links, visible_to and private properties in one pass", () => {
+    const md = "---\ntype: Encyclopedia\nauthor: Nikita\nvisible_to:\n  - Players\nally: \"[[Hidden One]]\"\ngm_notes: x\n---\n# Shah\nTalks to [[Hidden One]].\n\n> [!secret] Co-writers\n> hidden\n";
+    const aud = PR.exportAudience({ type: "group", name: "players" }, GROUPS);
+    const r = PR.cleanNote(md, aud, GROUPS, isKept, ["gm_notes"]);
+    assert.strictEqual(r.secrets, 1);
+    assert.ok(r.text.startsWith("---\ntype: Encyclopedia\nauthor: Nikita\nally: \"Hidden One\"\n---\n# Shah\nTalks to Hidden One.\n"), r.text);
+    assert.ok(!/visible_to|gm_notes|Co-writers/.test(r.text), r.text);
+  });
+  check("clean note: the auto-generated Record is left out, so it cannot name a hidden note", () => {
+    const md = "---\ntype: Encyclopedia\nauthor: Nikita\n---\n# Shah\nText.\n\n> [!azur-auto]- Record (auto-generated)\n> - Shah is a character.\n> - Shah is allied with Hidden One.\n";
+    const aud = PR.exportAudience({ type: "group", name: "players" }, GROUPS);
+    const r = PR.cleanNote(md, aud, GROUPS, isKept, []);
+    assert.ok(!/Hidden One|azur-auto|Record/.test(r.text), r.text);
+    assert.ok(/# Shah\nText\./.test(r.text), r.text);
+  });
+  check("export plan: judged as the audience, not as the exporting author", () => {
+    const notes = [
+      { path: "a.md", fm: { author: "Nikita" } },
+      { path: "b.md", fm: { author: "Nikita", visible_to: [] } },
+      { path: "c.md", fm: { author: "Nikita", visible_to: ["Players"] } },
+      { path: "d.md", fm: { author: "Nikita", visible_to: ["Alex"] } },
+      { path: "e.md", fm: { author: "Nikita", visible_to: ["Alex", "Mira"] } },
+      { path: "f.md", fm: { author: "Nikita", visible_to: ["Co-writers"] } },
+      { path: "g.md", fm: { author: "Alex", visible_to: [] } },
+      { path: "h.md", fm: null },
+      { path: "Templates/i.md", fm: {} },
+    ];
+    const players = PR.exportAudience({ type: "group", name: "Players" }, GROUPS);
+    const plan = PR.exportPlan(notes, players, GROUPS, { skip: (p) => p.startsWith("Templates/") });
+    assert.deepStrictEqual(plan.kept, ["a.md", "c.md", "e.md", "h.md"], "the group sees what names it, or what all its members may see");
+    assert.deepStrictEqual(plan.left, ["b.md", "d.md", "f.md", "g.md", "Templates/i.md"]);
+    const alex = PR.exportPlan(notes, PR.exportAudience({ type: "person", name: "Alex" }, GROUPS), GROUPS, { skip: (p) => p.startsWith("Templates/") });
+    assert.deepStrictEqual(alex.kept, ["a.md", "c.md", "d.md", "e.md", "g.md", "h.md"], "a person sees their own notes and the ones for them");
+    assert.strictEqual(PR.exportAudience({ type: "group", name: "Nobody" }, GROUPS), null);
+    const empty = PR.exportAudience({ type: "group", name: "Empty" }, { Empty: [] });
+    assert.ok(PR.exportCanSee(["empty"], "Nikita", empty, { Empty: [] }), "a group sees what names it");
+    assert.ok(!PR.exportCanSee(["Alex"], "Nikita", empty, { Empty: [] }), "an empty group sees nothing else");
+    assert.ok(PR.exportCanSee(null, "Nikita", empty, { Empty: [] }), "except what is for everyone");
+  });
+  check("export: used attachments and canvases", () => {
+    const used = PR.usedTargets("![[a.png|200]] [[Note#H|x]] ![pic](img/b.jpg) [web](http://x) ![[c.pdf]]").map((u) => u.target);
+    assert.deepStrictEqual(used, ["a.png", "Note", "c.pdf", "img/b.jpg"]);
+    const canvas = JSON.stringify({ nodes: [{ id: "1", type: "file", file: "Hidden.md" }, { id: "2", type: "file", file: "Shah.md" }, { id: "3", type: "text", text: "see [[Hidden One]]" }, { id: "4", type: "file", file: "pic.png" }],
+      edges: [{ id: "e1", fromNode: "1", toNode: "2" }, { id: "e2", fromNode: "2", toNode: "3" }] });
+    const r = PR.filterCanvas(canvas, (p) => p !== "Hidden.md", (t) => PR.rewriteLinks(t, isKept).text);
+    const doc = JSON.parse(r.text);
+    assert.strictEqual(r.removed, 1);
+    assert.deepStrictEqual(doc.nodes.map((n) => n.id), ["2", "3", "4"]);
+    assert.deepStrictEqual(doc.edges.map((e) => e.id), ["e2"]);
+    assert.strictEqual(doc.nodes[1].text, "see Hidden One");
+    assert.strictEqual(PR.filterCanvas("not json", () => true), null);
+  });
+  check("groups: one per line or JSON, and a bad value is refused", () => {
+    assert.deepStrictEqual(PR.parseGroups("Players: Alex, Mira\n# comment\nCo-writers: Nikita"), { Players: ["Alex", "Mira"], "Co-writers": ["Nikita"] });
+    assert.deepStrictEqual(PR.parseGroups("{\"Players\": [\"Alex\"]}"), { Players: ["Alex"] });
+    assert.deepStrictEqual(PR.parseGroups("  "), {});
+    assert.strictEqual(PR.parseGroups("no colon here"), null);
+    assert.strictEqual(PR.parseGroups("{\"A\": 5}"), null);
+    assert.strictEqual(PR.parseGroups("{broken"), null);
+    assert.strictEqual(PR.groupsText({ Players: ["Alex", "Mira"] }), "Players: Alex, Mira");
   });
 
   // The look is optional: every selector of the look part of styles.css carries the zero-specificity gate.

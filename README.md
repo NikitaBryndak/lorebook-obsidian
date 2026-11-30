@@ -84,7 +84,7 @@ To try the new views, copy [the Lorebook showcase](examples/Lorebook%20showcase)
 
 ## Settings
 
-Open Settings, Lorebook. The options are in four groups.
+Open Settings, Lorebook. The options are in five groups.
 
 **Colours.** Paper and accent colours for light and dark mode. Each has a Reset button that returns it to the default colour.
 
@@ -103,6 +103,8 @@ Open Settings, Lorebook. The options are in four groups.
 - Extra relations: your own relation properties, as a JSON object from property name to phrase. For example `{"patrons": "is supported by"}`.
 
 An invalid entry in a text field is not saved. When you leave the field, you see a message and the previous value returns.
+
+**Privacy.** Your name on this device (not synced), the shared groups, the properties an export strips, and an Export button. See "Privacy and player export".
 
 **Vault setup.** A button that creates the standard folders and default bases. See the next section.
 
@@ -132,7 +134,7 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 **Boards and canvases.** The look dresses Obsidian's Canvas as an investigation board. Write a card as a callout to change its paper: `> [!clue]` is a sticky note held by tape, `> [!evidence]` an exhibit under a double frame, `> [!suspect]` a wanted notice. A tag stamps the card: `#confirmed`, `#unverified`, `#redacted` (the words are blacked out until you hover) or `#rumour`. Coloured cards and groups get a ribbon, a pin and a frame in their colour, and a picture becomes a print with a wide foot. Two commands make a board for you from the open entry: **Board from relations** (the entry in the middle, related entries grouped by kind, threads coloured and labelled) and **Board from family** (generations as rows, marriages and lovers labelled). They write an ordinary `.canvas` file into `06 - FILES/Boards` (under your pictures folder; or the entry's own excluded folder, so demo boards stay in the demo) that you can edit freely. See `Azur canvas demo.canvas` in the theme demo.
 
-**Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children`, `spouses` (married) and `partners` (unmarried) and `lovers` (neither married nor partnered, for example a secret affair), each a list of links to other entries. Lovers are drawn as a dotted rose line with a small heart, and appear on the relations wheel as a romantic tie. Spouses and partners are kept in the order you list them, so a person with several marriages is drawn with each union in turn, numbered I, II, III and joined by its own bar. After a name you can write the years, for example `[[Mira]] m. 0201, div. 0209`; a union that ends with a death is marked as ended. Lines are told apart by kind: a double gold line with rings for marriage, a dashed line with a dot for a partnership, an arrow for parent to child. Press **Legend** in the view for a key. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. Two modes are available: Lineage shows ancestors, descendants, siblings and spouses, and Whole family shows everyone connected to the entry. Open it from the command palette or the file menu.
+**Family tree.** For an entry, a classic chart of its family with the entry in the middle. It reads `parents`, `children`, `spouses` (married) and `partners` (unmarried) and `lovers` (neither married nor partnered, for example a secret affair), each a list of links to other entries. Lovers are drawn as a dotted rose line with a small heart, and appear on the relations wheel as a romantic tie. Spouses and partners are kept in the order you list them, so a person with several marriages is drawn with each union in turn, numbered I, II, III and joined by its own bar. The links stay plain, so Obsidian's Properties panel opens them. What is said about each tie lives in a separate list property, `tie_details`, with one line per person, for example `[[Mira]]: m. 0201, div. 0209`; a union that ends with a death is marked as ended. You never write it by hand: in **Edit this entry**, every parent, child, spouse, partner and lover has a box for the dates (or a menu for adopted, step and foster), and saving fills `tie_details`, keeps it in step with the links, and removes lines for people you took out. Because the line holds a real link, Obsidian keeps it right when a note is renamed. Notes from earlier versions that wrote the words after the link (`[[Mira]] m. 0201`) still work, and saving the entry, or the **Tidy family links** command (for one entry, or every entry at once), moves the words into `tie_details`. Lines are told apart by kind: a double gold line with rings for marriage, a dashed line with a dot for a partnership, an arrow for parent to child. Press **Legend** in the view for a key. A link is symmetric: once one note names another, the edge is drawn from both sides. `family` holds extended kin, such as cousins and in-laws. Kin do not set the generations; turn on "Show kin" to list them beneath the chart. A child is not always tied by birth: choose Adopted, Step or Foster beside the name in **Edit this entry** (stored as `[[Mira]]: adopted` in `tie_details`) and the line to that child is drawn dashed, dotted or dash-dotted, with its own row in the legend; such parents do not count towards the "too many parents" note. Four modes are available: Lineage shows ancestors, descendants, siblings and spouses, Ancestors shows only the line above the entry, Descendants shows only the line below it (a dynasty chart, with every partner), and Whole family shows everyone connected to the entry. **Save picture** draws the tree you see as a PNG, saved beside your folios and copied to the clipboard, to share or print. Open it from the command palette or the file menu.
 
 **Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
 
@@ -205,6 +207,37 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 - Changes to the Record sentences, such as the world name, reach existing notes only when you run "Refresh record blocks in all notes".
 - The excluded folders setting does not stop the Record writer. Notes of an entry type get a Record block wherever they are.
 
+## Privacy and player export
+
+Lorebook can keep notes and secrets away from some of the people who share your vault, and it can make a copy of the vault for your players. This layer is trust based. A hidden note is left out of the Lorebook views and the file explorer, but the file is still in the vault. Anyone who can open the vault files, search, use the quick switcher or read the sync folder can still read it. For real secrecy, give players an export, not the vault.
+
+**Who you are.** In Settings, Lorebook, Privacy, set "Your name (this device only)". The name is kept in this device's own storage, never in `data.json`, so each person sets their own and it never syncs. With a name set, new notes and quick stubs get `author: <name>`. An existing author is never overwritten. **If no name is set on a device, all privacy rules are off there:** every note and secret is visible and editable, and no author is written. The Lorebook menu and the Privacy settings say "Privacy is off: no name set on this device".
+
+**Groups.** The Groups setting is shared with the vault. Write one group per line, like `Players: Alex, Mira`. A JSON object also works.
+
+**Who sees a note.** Two properties on the note:
+
+- `author`: who wrote it. The author always sees the note.
+- `visible_to`: missing or `everyone` means everyone, so old notes stay visible. A list of names and groups means those people, plus the author. An empty list, `visible_to: []`, is a private draft that only the author sees.
+
+Commands (author only, or anyone while privacy is off or the note has no author): **Make this note private**, **Make this note public** and **Show this note to…**. They edit only the properties. The New entry and Edit entry forms have a "Visible to" choice when a name is set.
+
+**Secrets.** `> [!secret] Players` is shown only to the people and groups named after the type, and to the note's author. `> [!secret]` alone is for the author only. You can write several names with commas, or use `> [!secret|Players, Alex]`. For everyone else the callout is not shown in reading view or Live Preview. A secret you may read is drawn square, with a label such as "Secret: Players". Summaries on cards, folios and the radio ignore secret callouts.
+
+**What is left out.** For a viewer who may not see a note, it is missing from the world graph, relations wheel, family tree, timeline, location tree, faction chart, Story Threads, Living Atlas, Ties panel (both directions), hover card, boards, folio, radio, mentions as you type, the audit and the file explorer. A link to such a note shows as plain text in the Ties panel, and gets no hover card. The missing-names list still counts a hidden note as existing, so nobody is offered a duplicate of a private note.
+
+**Export for a group.** Run **Export for a group…** from the Lorebook menu (Tools), on a computer. Pick a group or a person and a folder outside the vault. The folder is remembered. The export is an Obsidian vault folder your players open themselves:
+
+- only notes that the whole audience may see are included, judged as the audience and not as you. A group sees a note when `visible_to` names the group, or when every member may see it. Notes in excluded folders are left out;
+- secret callouts the audience may not read are removed;
+- links to left-out notes become plain text (the alias if there is one); in frontmatter, links in lists are dropped and a single link becomes text;
+- `visible_to` is dropped, `author` stays, and every property named in "Private properties" is removed;
+- only pictures and files that an exported note or canvas still uses are copied. Canvases lose the cards of left-out notes. Bases are copied as they are;
+- the Lorebook plugin is copied to `.obsidian/plugins/` and switched on, so players get the same look. The plugin's `data.json` there holds only the world and look settings (entry types, months, relations, theme), never your name, groups, Spotify login or other personal settings;
+- running it again replaces the files of the earlier export and removes files that are no longer shared. A `.lorebook-export.json` file marks the folder. If the folder has files and was not made by an export, you are asked first.
+
+A short report shows how many notes were exported and left out, how many secrets were removed and how many files were copied. When players first open the folder, Obsidian asks them to turn on community plugins.
+
 ## Network use and writes
 
 Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
@@ -216,11 +249,13 @@ Writes. Lorebook writes to existing entries only in these ways:
 - the guided editor, when you press Create or Save. Save writes only the parts you changed;
 - Missing names, when you press Write, Quick stub or Write them all as stubs: a new note, never over an existing one;
 - Folio, which saves a new PNG picture and never touches a note;
-- Living Atlas, when you explicitly save a location pin, which changes only `atlas_map`, `atlas_x` and `atlas_y`.
+- Living Atlas, when you explicitly save a location pin, which changes only `atlas_map`, `atlas_x` and `atlas_y`;
+- the privacy commands (Make private, Make public, Show this note to) and the "Visible to" choice in the entry form, which change only `visible_to` and, when a note has no author, `author`;
+- Export for a group, which writes a new vault folder you choose, outside your vault, and nothing inside your vault. Your name is stored in this device's local storage, not in a file of the vault.
 
 **New map** creates a map note in `03 - Atlas`, even when started from **00 - Theme demo**. **Choose vault image** links to an existing image without moving it. **Import image** copies it to `06 - FILES/Images` (the Images folder under your files folder). Existing files are not replaced.
 
-Vault setup creates folders and bases that do not yet exist, and never overwrites. The plugin does not read or write anything outside your vault, other than its own settings file.
+Vault setup creates folders and bases that do not yet exist, and never overwrites. The plugin does not read or write anything outside your vault, other than its own settings file and, only when you run Export for a group, the export folder you pick.
 
 ## Tests
 
