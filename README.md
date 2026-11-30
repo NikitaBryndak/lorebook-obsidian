@@ -146,14 +146,14 @@ The views read your notes. Living Atlas writes files only when you confirm map c
 
 ## Lorebook menu
 
-Open **Lorebook menu** from the command palette or the Lorebook ribbon icon. Search for a command by name, including **Story Threads**, **Living Atlas**, **Audit the chronicle** and **Manage entry templates**. Enter runs the first match.
+Open **Lorebook menu** with Ctrl + [ (Cmd + [ on a Mac), from the command palette, or from the Lorebook ribbon icon. The shortcut can be changed under Settings, Hotkeys. Search for a command by name, including **Story Threads**, **Living Atlas**, **Audit the chronicle** and **Manage entry templates**. Enter runs the first match.
 
-The menu is grouped by what you are doing:
+The menu is one line per function, so it fits on a screen. Hover or focus a function and the line under the list says what it does. It is grouped by what you are doing:
 
-- **This note**: while a lore entry is open, its own functions come first (Edit this entry, Relations wheel, Family tree, Refresh this Record). The top right says which note is open.
-- **Create**, **Explore**, **Tools**: new entries and templates; the views and maps; the audit and Record refresh.
-- **Radio** and **Set up**: folded until you open them. Radio has a strip of play, skip and shuffle buttons. Set up has the look switch, the Lorebook settings and the vault setup.
-- The family tree and the faction chart have a small side-panel button on their card.
+- **This note**: while a lore entry is open, its own functions come first (Edit this entry, Folio, Relations wheel, Family tree, boards, Refresh this Record). **Visible to** sits under them: three buttons, Only me, Everyone and Choose…, with the current choice marked and named. The top right says which note is open, and a small mark says whether privacy is on for you ("You: Nikita") or off.
+- **Create** and **Explore**: new entries and templates; the views and maps.
+- **Radio**, **Tools** and **Set up**: folded until you open them. Radio is one row: the radio, play, skip and shuffle, and the Spotify connection. Tools holds the missing names, the audit, Record refresh, Tidy family links and Export for a group. Set up has the look switch, the Lorebook settings and the vault setup.
+- The family tree and the faction chart have a small side-panel button on their line.
 - **Recent** shows the last four functions you used. Searching opens every section. Arrow keys move between buttons, and Enter in the search box runs the first match. The folded or open state of each section is remembered.
 
 The command palette lists the menu, New entry, Edit this entry, Toggle radio and Open Living Atlas by default. To list every command there, turn on "Show every command in the command palette" and reload Obsidian.
