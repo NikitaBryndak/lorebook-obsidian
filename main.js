@@ -10782,7 +10782,9 @@ function hash(s) {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0) / 4294967296;
 }
-const radiusOf = (n) => 15 + Math.min(12, n.degree * 1.5); // half the side of a medallion
+// Half the side of a medallion: more relations make a bigger card, growing slower and slower and capped.
+// 0 ties = 17, 1 = 26, 4 = 34, 9 = 42, and never more than 44.
+const radiusOf = (n) => Math.min(44, 17 + 8.5 * Math.sqrt(Math.max(0, n.degree)));
 
 // Each category gets a place on a ring.
 function categoryCentres(graph) {
@@ -10809,7 +10811,7 @@ function forceLayout(graph, opts) {
   const n = list.length;
   if (!n) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   const centre = opts.centre || categoryCentres(graph);
-  const k = opts.k || 110;
+  const k = opts.k || 125;
   const iterations = opts.iterations || (n > 500 ? 90 : n > 250 ? 160 : 260);
   const idx = new Map(list.map((x, i) => [x.id, i]));
   const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
@@ -10823,7 +10825,7 @@ function forceLayout(graph, opts) {
         const b = list[j];
         let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
         if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }
-        const d = Math.sqrt(d2), need = radiusOf(a) + radiusOf(b) + 22;
+        const d = Math.sqrt(d2), need = radiusOf(a) + radiusOf(b) + 36;   // room for the name under each card
         if (d > k * 5 && d > need) continue;
         let f = (k * k) / d;
         if (d < need) f += (need - d) * 3;

@@ -586,6 +586,14 @@ function makeApp(files) {
     assert.ok(Date.now() - t0 < 4000, "300 entries took " + (Date.now() - t0) + " ms");
     assert.ok(Array.from(big.nodes.values()).every((n) => Number.isFinite(n.x)));
   });
+  check("world graph: more relations make a bigger card, within limits", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const r = (d) => W.radiusOf({ degree: d });
+    assert.ok(r(0) < r(1) && r(1) < r(4) && r(4) < r(9), "grows with the number of ties");
+    assert.ok(r(9) - r(4) < r(4) - r(1) + 4, "grows more slowly as it goes");
+    assert.strictEqual(r(500), 44, "capped");
+    assert.ok(r(0) >= 15 && r(0) <= 20, "the smallest stays readable");
+  });
   check("world graph: the shortest chain between two entries, filters and search", () => {
     const W = Lorebook.worldGraphHelpers;
     const g = W.buildWorldGraph(wgEntries(), wgResolve);
