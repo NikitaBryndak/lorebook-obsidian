@@ -1,5 +1,17 @@
 "use strict";
 const assert = require("assert");
+const { datedImagesForYear } = require("../src/dated-images");
+const { inspirationBlock } = require("../src/inspiration-images");
+const note = "---\ntype: Encyclopedia\ncategory: Character\n---\n# Person\n\n> [!azur-auto]- Record (auto-generated)\n> - Person is a character.\n";
+const gallery = inspirationBlock(note, [".. [[Face.png]]", "0600..0650 [[Clothes.png]]"]);
+assert.ok(gallery.indexOf("## Inspiration") < gallery.indexOf("Record (auto-generated)"));
+assert.match(gallery, /!\[\[Face.png\]\]/);
+assert.match(gallery, /\*Years 600–650\*/);
+assert.strictEqual(inspirationBlock(gallery, [".. [[Face.png]]", "0600..0650 [[Clothes.png]]"]), gallery);
+assert.ok(!inspirationBlock(gallery, []).includes("lorebook:inspiration:start"));
+assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0600..0650 [[Second.png]]", "0651.. [[Older.png]]"], 640).map((row) => row.image), ["[[First.png]]", "[[Second.png]]"]);
+assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0651.. [[Older.png]]"], 651).map((row) => row.image), ["[[Older.png]]"]);
+assert.deepStrictEqual(datedImagesForYear(["0651..0600 [[Invalid.png]]"], 640), []);
 const { diplomacyHistory } = require("../src/diplomacy-history");
 const nodes = new Map([["P", { id: "P", actor: "character" }], ...["A", "B", "C"].map((id) => [id, { id, actor: "organization" }])]);
 const flat = (v) => Array.isArray(v) ? v : v == null || v === "" ? [] : [v];

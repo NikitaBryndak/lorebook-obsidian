@@ -1,6 +1,7 @@
 "use strict";
 
 const { allianceActor, canFormAlliance } = require("./alliances");
+const { parseDatedImages } = require("./dated-images");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
@@ -44,6 +45,16 @@ function generate(fm, title, options = {}) {
   const isLocation = fm.type === "Location";
   const isDiplomacy = String(fm.type || "").toLowerCase() === "history" && ["treaty", "faction membership", "faction transfer"].includes(category);
   const names = (key) => asList(fm[key]).map(cleanLink);
+  for (const image of parseDatedImages(fm.dated_images)) {
+    const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
+      image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "for any year";
+    lines.push(title + " has an image " + cleanLink(image.image) + " depicting " + title + " " + span + ".");
+  }
+  for (const image of parseDatedImages(fm.inspiration_images)) {
+    const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
+      image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "without a specified date";
+    lines.push(title + " has inspiration image " + cleanLink(image.image) + " " + span + ".");
+  }
 
   // what the entry is
   if (isDiplomacy) {

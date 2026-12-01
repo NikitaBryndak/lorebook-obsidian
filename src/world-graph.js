@@ -1,6 +1,7 @@
 "use strict";
 
 const { azurBoards } = require("./boards");
+const { datedImagesForYear } = require("./dated-images");
 const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
   DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera } = require("./diplomacy-clusters");
 const { allianceActor } = require("./alliances");
@@ -67,14 +68,16 @@ function defineView(plugin) {
   const kindLabel = (k) => (azurRelations.helpers.radioKinds.find((x) => x.id === k) || { label: k }).label;
   const summaries = new Map();
 
-  function drawPortrait(parent, node, size, x = 0, y = 0) {
+  function drawPortrait(parent, node, size, x = 0, y = 0, year = null, selections = null) {
     const frame = svg(parent, "svg", { x, y, width: size, height: size, viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" });
     const drawInitial = () => {
       frame.replaceChildren();
       svg(frame, "rect", { class: "azur-wg-plain", width: size, height: size });
       svg(frame, "text", { class: "azur-wg-initial", x: size / 2, y: size * 0.68, "text-anchor": "middle", "font-size": Math.round(size * 0.55) }, (node.name.trim()[0] || "?").toUpperCase());
     };
-    const cover = flat(node.fm.cover_image)[0];
+    const matches = datedImagesForYear(node.fm.dated_images, year);
+    const selected = selections?.get(node.id);
+    const cover = matches.find((entry) => entry.image === selected)?.image || matches[0]?.image || flat(node.fm.cover_image)[0];
     const dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), node.id);
     const src = dest && app.vault.getResourcePath(dest);
     if (!src) {
@@ -84,14 +87,15 @@ function defineView(plugin) {
     const focus = plugin.azurFocus;
     let crop;
     try {
-      const natural = focus?.size(node.fm, node.id);
-      if (natural?.w > 0 && natural.h > 0) crop = focus.crop(natural.w, natural.h, size, size, focus.get(node.fm, node.id));
+      const picture = { ...node.fm, cover_image: cover };
+      const natural = focus?.size(picture, node.id);
+      if (natural?.w > 0 && natural.h > 0) crop = focus.crop(natural.w, natural.h, size, size, focus.get(picture, node.id));
     } catch (err) { /* use a top-aligned crop until dimensions are available */ }
     const image = svg(frame, "image", crop ? { x: crop.x, y: crop.y, width: crop.w, height: crop.h, preserveAspectRatio: "none" }
       : { width: size, height: size, preserveAspectRatio: "xMidYMin slice" });
     image.addEventListener("error", drawInitial, { once: true });
     image.setAttribute("href", src);
-    try { Promise.resolve(focus?.ensure(node.fm, node.id)).catch(() => {}); } catch (err) { /* the default crop still works */ }
+    try { Promise.resolve(focus?.ensure({ ...node.fm, cover_image: cover }, node.id)).catch(() => {}); } catch (err) { /* the default crop still works */ }
     return frame;
   }
 
@@ -117,6 +121,7 @@ function defineView(plugin) {
       this.fitted = false;
       this.timer = 0;
       this.range = null;                       // { from, to }: the years being shown, or null for the whole world at once
+      this.imageSelections = new Map();
       this.labelMode = (plugin.settings && plugin.settings.worldGraphLabels) || "hover";   // words on the threads: hover, auto, on or off
       this.threadMode = (plugin.settings && plugin.settings.worldGraphThreads) === "each" ? "each" : "one";   // one thread for a pair, or one for each kind of tie
       this.playTimer = 0;
@@ -616,7 +621,7 @@ function defineView(plugin) {
         svg(member, "title", {}, node.name + (via?.length ? " · Ally via " + via.map((f) => f.name).join(", ") : ally ? " · Ally" : ""));
         svg(member, "rect", { x: -42, y: -5, width: 84, height: 57, rx: 5 });
         svg(member, "rect", { class: "azur-wg-cluster-portrait-frame", x: -19, y: -2.5, width: 38, height: 38 });
-        drawPortrait(member, node, 33, -16.5, 0);
+        drawPortrait(member, node, 33, -16.5, 0, this.range?.to, this.imageSelections);
         if (ally) {
           const badge = svg(member, "g", { class: "azur-wg-ally-badge", "aria-hidden": "true" });
           svg(badge, "rect", { x: 7, y: 21, width: 29, height: 14, rx: 4 });
@@ -690,7 +695,7 @@ function defineView(plugin) {
       if (cluster) this.drawCluster(grp, n, cluster);
       else {
         svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
-        drawPortrait(grp, n, size, -r, -r);
+        drawPortrait(grp, n, size, -r, -r, this.range?.to, this.imageSelections);
         svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
         svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
       }
@@ -1028,7 +1033,7 @@ function defineView(plugin) {
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
           holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
-          drawPortrait(holder, entry, 40);
+          drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
         openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
@@ -1053,6 +1058,15 @@ function defineView(plugin) {
           target.focus();
         },
       });
+      const photos = datedImagesForYear(node.fm.dated_images, this.range?.to);
+      if (photos.length > 1) {
+        const container = this.dossierEl.createDiv({ cls: "azur-wg-image-picker" });
+        const label = container.createEl("label", { text: "Image for selected year " });
+        const select = label.createEl("select", { attr: { "aria-label": "Image for " + node.name } });
+        for (const [index, photo] of photos.entries()) select.createEl("option", { value: photo.image, text: (index + 1) + ". " + photo.image });
+        select.value = photos.some((photo) => photo.image === this.imageSelections.get(node.id)) ? this.imageSelections.get(node.id) : photos[0].image;
+        select.addEventListener("change", () => { this.imageSelections.set(node.id, select.value); this.render(); });
+      }
       this.recenterAfterDossier(previousStage);
     }
 

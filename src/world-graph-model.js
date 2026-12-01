@@ -5,6 +5,7 @@ const { azurBoards } = require("./boards");
 const { CFG } = require("./config");
 const { diplomacyHistory } = require("./diplomacy-history");
 const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
+const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurRelations } = require("./relations-wheel");
 
@@ -304,6 +305,11 @@ function yearSpan(graph) {
   let min = Infinity, max = -Infinity;
   const take = (y) => { if (y !== null && y !== undefined && Number.isFinite(y)) { if (y < min) min = y; if (y > max) max = y; } };
   for (const n of graph.nodes.values()) { take(n.born); take(n.died); }
+  for (const n of graph.nodes.values()) {
+    const people = [n, ...(n.roster?.members || []).map((entry) => entry.node), ...(n.roster?.allies || []).map((entry) => entry.node),
+      ...(n.roster?.indirect || []).map((entry) => entry.node)];
+    for (const person of people) for (const image of parseDatedImages(person.fm?.dated_images)) { take(image.from); take(image.to); }
+  }
   for (const e of graph.edges) for (const s of e.spans || []) { take(s.s); take(s.e); }
   for (const records of (graph.diplomacyHistory || new Map()).values()) for (const record of records) { take(record.startYear); take(record.endYear); }
   return Number.isFinite(min) ? { min, max } : null;

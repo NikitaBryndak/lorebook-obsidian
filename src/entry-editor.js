@@ -4,6 +4,8 @@ const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./al
 const { azurLoreDate } = require("./calendar");
 const { LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
+const { parseDatedImages } = require("./dated-images");
+const { inspirationBlock } = require("./inspiration-images");
 const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
@@ -416,6 +418,10 @@ function azurNewEntry(plugin) {
       this.focus = "";
       this.songs = "";
       this.complete = false;
+      this.datedImages = parseDatedImages(init?.frontmatter?.dated_images).map((entry) => ({ ...entry }));
+      this.initialDatedImages = JSON.stringify(this.datedImages);
+      this.inspirationImages = parseDatedImages(init?.frontmatter?.inspiration_images).map((entry) => ({ ...entry }));
+      this.initialInspirationImages = JSON.stringify(this.inspirationImages);
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
       this.details = new Map();
@@ -598,7 +604,7 @@ function azurNewEntry(plugin) {
       this.renderFields();
 
       // 3. Optional extras, folded until needed (open when they already hold something)
-      const picSec = this.makeSection(scroll, "Picture", !!this.cover);
+      const picSec = this.makeSection(scroll, "Images", !!this.cover || this.datedImages.length > 0 || this.inspirationImages.length > 0);
       const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
       const pic = new obsidian.Setting(picBody)
@@ -696,6 +702,10 @@ function azurNewEntry(plugin) {
       focusSetting.addButton((b) => b.setButtonText("Reset").onClick(() => { this.focus = ""; place(); }));
       this.refreshFocus();
 
+      const gallery = picBody.createDiv({ cls: "azur-entry-gallery" });
+      gallery.createEl("h3", { text: "Additional images" });
+      gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and, optionally, the years it represents." });
+      this.renderImageCollection(gallery);
 
       const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
       const textBody = textSec.body;
@@ -847,8 +857,74 @@ function azurNewEntry(plugin) {
       this.contentEl.empty();
     }
 
+    renderImageCollection(parent) {
+      const list = parent.createDiv({ cls: "azur-entry-gallery-list" });
+      const render = () => {
+        list.empty();
+        const entries = [
+          ...this.datedImages.map((entry) => ({ entry, kind: "dated", images: this.datedImages })),
+          ...this.inspirationImages.map((entry) => ({ entry, kind: "inspiration", images: this.inspirationImages })),
+        ];
+        if (!entries.length) list.createEl("p", { cls: "azur-entry-gallery-empty", text: "No additional images yet." });
+        entries.forEach(({ entry, kind, images }) => {
+          const index = images.indexOf(entry);
+          const row = list.createDiv({ cls: "azur-entry-image-row" });
+          const imageBox = row.createDiv({ cls: "azur-entry-image-preview" });
+          const info = row.createDiv({ cls: "azur-entry-image-details" });
+          const label = info.createDiv({ cls: "azur-entry-image-name", text: "No image chosen" });
+          const status = info.createDiv({ cls: "azur-entry-image-status" });
+          const updateImage = () => {
+            imageBox.empty();
+            const target = entry.image && this.app.metadataCache.getFirstLinkpathDest(linkParts(entry.image).path, this.file?.path || this.targetPath("New entry"));
+            if (target) {
+              imageBox.createEl("img", { attr: { src: this.app.vault.getResourcePath(target), alt: "" } });
+            } else {
+              imageBox.createSpan({ text: entry.image ? "?" : "+" });
+            }
+            label.setText(entry.image ? linkParts(entry.image).path.split("/").pop() : "No image chosen");
+            status.setText(entry.image && !target ? "Image not found" : "");
+          };
+          updateImage();
+          const controls = info.createDiv({ cls: "azur-entry-image-controls" });
+          const purposeLabel = controls.createEl("label", { text: "Use as" });
+          const purpose = purposeLabel.createEl("select", { attr: { "aria-label": "Image purpose" } });
+          purpose.createEl("option", { value: "inspiration", text: "Inspiration" });
+          purpose.createEl("option", { value: "dated", text: "Year-specific portrait" });
+          purpose.value = kind;
+          purpose.addEventListener("change", () => {
+            images.splice(images.indexOf(entry), 1);
+            (purpose.value === "dated" ? this.datedImages : this.inspirationImages).push(entry);
+            render();
+          });
+          for (const [key, caption] of [["from", "From year"], ["to", "To year"]]) {
+            const field = controls.createEl("label", { text: caption });
+            const input = field.createEl("input", { type: "number", attr: { placeholder: "Any", "aria-label": caption, min: "0", max: "9999" } });
+            input.value = entry[key] ?? "";
+            input.addEventListener("input", () => { entry[key] = input.value === "" ? null : Number(input.value); });
+          }
+          const actions = info.createDiv({ cls: "azur-entry-image-actions" });
+          actions.createEl("button", { text: entry.image ? "Change image" : "Choose from vault", attr: { type: "button" } }).addEventListener("click", () =>
+            new AzurImagePicker(this.app, (file) => {
+              entry.image = this.app.metadataCache.fileToLinktext(file, "");
+              entry.imported = null;
+              updateImage();
+            }).open());
+          actions.createEl("button", { text: "Add from computer", attr: { type: "button" } }).addEventListener("click", () =>
+            this.addFromComputer(updateImage, entry));
+          const up = actions.createEl("button", { text: "Move up", attr: { type: "button", "aria-label": "Move image " + (index + 1) + " up" } });
+          up.disabled = index === 0;
+          up.addEventListener("click", () => { [images[index - 1], images[index]] = [images[index], images[index - 1]]; render(); });
+          actions.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": "Remove image " + (index + 1) } })
+            .addEventListener("click", () => { images.splice(index, 1); render(); });
+        });
+      };
+      parent.createEl("button", { text: "+ Add image", cls: "azur-entry-gallery-add", attr: { type: "button" } })
+        .addEventListener("click", () => { this.inspirationImages.push({ from: null, to: null, image: "" }); render(); });
+      render();
+    }
+
     // Copy a picture from the computer into the vault's image folder and choose it.
-    addFromComputer(done) {
+    addFromComputer(done, datedEntry = null) {
       const input = document.createElement("input");
       input.type = "file";
       input.accept = "image/*";
@@ -867,8 +943,9 @@ function azurNewEntry(plugin) {
             path = (folder ? folder + "/" : "") + base + " " + i + ext;
           }
           const file = await vault.createBinary(path, await f.arrayBuffer());
-          this.cover = this.app.metadataCache.fileToLinktext(file, "");
-          this.importedCover = { file, link: this.cover };
+          const link = this.app.metadataCache.fileToLinktext(file, "");
+          if (datedEntry) { datedEntry.image = link; datedEntry.imported = { file, link }; }
+          else { this.cover = link; this.importedCover = { file, link }; }
           done();
         } catch (e) {
           new obsidian.Notice("Could not add the picture: " + e.message);
@@ -893,6 +970,35 @@ function azurNewEntry(plugin) {
       if (path !== file.path) await this.app.fileManager.renameFile(file, path);
       this.cover = this.app.metadataCache.fileToLinktext(file, "");
       this.importedCover = { file, link: this.cover };
+    }
+
+    async nameDatedImages(name) {
+      for (const entry of [...this.datedImages, ...this.inspirationImages]) {
+        if (!entry.imported || entry.image !== entry.imported.link) continue;
+        const { cover, importedCover } = this;
+        try {
+          this.cover = entry.image;
+          this.importedCover = entry.imported;
+          await this.nameImportedCover(name);
+          entry.image = this.cover;
+          entry.imported = this.importedCover;
+        } finally {
+          this.cover = cover;
+          this.importedCover = importedCover;
+        }
+      }
+    }
+
+    datedImageLines(images = this.datedImages, key = "dated_images") {
+      return images.length ? [key + ":", ...images.map(({ from, to, image }) =>
+          "  - " + JSON.stringify((from === null ? "" : String(from).padStart(4, "0")) + ".." +
+          (to === null ? "" : String(to).padStart(4, "0")) + " " + (image.startsWith("[[") ? image : "[[" + image + "]]")))] : null;
+    }
+
+    inspirationValues() {
+      return this.inspirationImages.map(({ from, to, image }) =>
+        (from === null ? "" : String(from).padStart(4, "0")) + ".." +
+        (to === null ? "" : String(to).padStart(4, "0")) + " " + image);
     }
 
     // Rebuild the category choices for the current type.
@@ -1121,6 +1227,12 @@ function azurNewEntry(plugin) {
         return;
       }
       const { common, own } = this.fieldsFor();
+      if ([...this.datedImages, ...this.inspirationImages].some(({ from, to, image }) => !image ||
+        [from, to].some((year) => year !== null && (!Number.isInteger(year) || year < 0 || year > 9999)) ||
+        (from !== null && to !== null && from > to))) {
+        new obsidian.Notice("Choose an image and a valid year range for each dated image.");
+        return;
+      }
       for (const f of [...own, ...common]) {
         if (f.kind !== "date" || (this.file && !Object.hasOwn(this.values, f.key))) continue;
         const v = String(this.valueFor(f) ?? "").trim();
@@ -1208,8 +1320,15 @@ function azurNewEntry(plugin) {
     // summary, the cover picture and the song section. Everything else stays.
     async saveNote(own, common) {
       await this.nameImportedCover(this.file.basename);
+      await this.nameDatedImages(this.file.basename);
       const init = this.initial;
       const edits = Object.create(null);
+      if (JSON.stringify(this.datedImages.map(({ from, to, image }) => ({ from, to, image }))) !== this.initialDatedImages) {
+        edits.dated_images = this.datedImageLines();
+      }
+      if (JSON.stringify(this.inspirationImages.map(({ from, to, image }) => ({ from, to, image }))) !== this.initialInspirationImages) {
+        edits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
+      }
       for (const f of [...own, ...common]) {
         if (Object.hasOwn(this.values, f.key) && valueChanged(f, this.initialValue(f), this.values[f.key])) {
           edits[f.key] = fieldLines(f, this.values[f.key]);
@@ -1251,12 +1370,13 @@ function azurNewEntry(plugin) {
       await this.app.vault.process(this.file, (text) => {
         let next = text;
         if (Object.keys(edits).length) next = applyFrontmatter(next, edits);
+        if (Object.hasOwn(edits, "inspiration_images")) next = inspirationBlock(next, this.inspirationValues());
         if (this.cover !== init.cover) {
           next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next);
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members")) {
+        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;
@@ -1298,6 +1418,7 @@ function azurNewEntry(plugin) {
       }
       await this.ensureFolder();
       await this.nameImportedCover(name);
+      await this.nameDatedImages(name);
 
       const content = buildNote({
         name,
@@ -1316,8 +1437,13 @@ function azurNewEntry(plugin) {
         author: AZUR_PRIVACY.viewer || "",
         visibleTo: this.audience ? this.audience.value() : null,
       });
-      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length;
-      const text = hasDiplomacy ? rebuildRecord(content, name, diplomacyRecordOptions(this.app, path)) : content;
+      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length || this.datedImages.length || this.inspirationImages.length;
+      const imageEdits = {};
+      if (this.datedImages.length) imageEdits.dated_images = this.datedImageLines();
+      if (this.inspirationImages.length) imageEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
+      let withImages = Object.keys(imageEdits).length ? applyFrontmatter(content, imageEdits) : content;
+      if (this.inspirationImages.length) withImages = inspirationBlock(withImages, this.inspirationValues());
+      const text = hasDiplomacy ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
