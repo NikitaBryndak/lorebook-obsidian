@@ -904,12 +904,104 @@ function makeApp(files) {
     assert.ok(Date.now() - t0 < 4000, "300 entries took " + (Date.now() - t0) + " ms");
     assert.ok(Array.from(big.nodes.values()).every((n) => Number.isFinite(n.x)));
   });
+  check("world graph: tidy untangles an entirely dragged layout and saves only visible cards", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const g = W.buildWorldGraph([
+      { path: "A.md", name: "A", fm: { friends: ["[[B]]", "[[D]]"] } },
+      { path: "B.md", name: "B", fm: { friends: ["[[C]]"] } },
+      { path: "C.md", name: "C", fm: { friends: ["[[D]]"], enemies: ["[[A]]"] } },
+      { path: "D.md", name: "D" },
+      { path: "Elsewhere.md", name: "An unrelated entry" },
+      { path: "Hidden.md", name: "Hidden", category: "Hidden", fm: { friends: ["[[B]]"] } },
+    ], wgResolve);
+    const node = (name) => g.nodes.get(name + ".md");
+    const position = (name) => [node(name).x, node(name).y];
+    Object.assign(node("A"), { x: -80, y: -80 });
+    Object.assign(node("B"), { x: 80, y: 80 });
+    Object.assign(node("C"), { x: 80, y: -80 });
+    Object.assign(node("D"), { x: -80, y: 80 });
+    Object.assign(node("Elsewhere"), { x: -80, y: -80 });
+    Object.assign(node("Hidden"), { x: -80, y: -80 });
+    const shown = W.filterGraph(g, { everyone: true, hiddenCategories: new Set(["Hidden"]), hiddenKinds: new Set(["enemies"]) });
+    const side = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    const crossingCount = () => {
+      const lines = shown.edges.map((e) => [g.nodes.get(e.a), g.nodes.get(e.b)]);
+      return lines.reduce((count, [a, b], i) => count + lines.slice(0, i).filter(([c, d]) =>
+        side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0).length, 0);
+    };
+    stub.ItemView = class {};
+    let view;
+    let saves = 0;
+    const plugin = {
+      app: {},
+      settings: { worldGraphPos: {} },
+      registerView(type, create) { view = create(); },
+      addCommand() {},
+      saveSettings() { saves++; },
+    };
+    require("../src/world-graph").azurWorldGraph(plugin);
+    view.graph = g;
+    view.shown = shown;
+    view.render = view.fit = () => {};
+    for (const card of g.nodes.values()) {
+      card.fixed = true;
+      view.pinned.set(card.id, [card.x, card.y]);
+    }
+    assert.strictEqual(crossingCount(), 1);
+    view.tidy();
+    assert.strictEqual(crossingCount(), 0);
+    assert.deepStrictEqual(position("Hidden"), [-80, -80]);
+    assert.deepStrictEqual(plugin.settings.worldGraphPos["Hidden.md"], [-80, -80]);
+    assert.strictEqual(saves, 1);
+    const cards = Array.from(shown.nodes, (id) => g.nodes.get(id));
+    for (const { id, x, y } of cards) assert.deepStrictEqual(plugin.settings.worldGraphPos[id], [Math.round(x), Math.round(y)]);
+    for (const [i, a] of cards.entries()) for (const b of cards.slice(0, i)) {
+      const width = W.radiusOf(a) + W.radiusOf(b) + 6;
+      assert.ok(Math.abs(a.x - b.x) >= width || Math.abs(a.y - b.y) >= width, a.name + " overlaps " + b.name);
+    }
+  });
+  check("world graph: alliances run through organizations and roster members use their shared note", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const entry = (name, category, fm) => ({ path: name + ".md", name, category, type: "Encyclopedia", fm });
+    const notes = [
+      entry("Ada", "Character", { allies: ["[[Ben]]", "[[Guild]]"], members: ["[[Pact]]"] }),
+      entry("Ben", "Character", {}),
+      entry("Cora", "Character", { members: ["[[League]]"] }),
+      entry("Dee", "Character", { start: "0230-01-01", end: "0250-01-01" }),
+      entry("Pact", "Faction", { faction_type: "Temporary alliance", members: ["[[Ada]]", "[[Ben]]", "[[Missing]]"] }),
+      entry("Guild", "Faction", { allies: ["[[Ada]]", "[[League]]"], members: ["[[Ben]]"] }),
+      entry("League", "Organization", { members: ["[[Dee]]", "[[Ben]]"] }),
+      entry("Cartographers", "Society", { faction_type: "Guild", parent_factions: ["[[League]]"] }),
+    ];
+    const world = W.buildWorldGraph(notes, wgResolve);
+    assert.ok(!world.adj.get("Ada.md").some(({ to }) => to === "Ben.md"));
+    assert.ok(world.adj.get("Ada.md").find(({ to }) => to === "Guild.md").edge.ties.some(({ key }) => key === "allies"));
+    assert.ok(world.nodes.get("Pact.md").temporary);
+    const withoutFactions = W.filterGraph(world, { hideFactions: true, everyone: true });
+    assert.deepStrictEqual([...withoutFactions.nodes].sort(), ["Ada.md", "Ben.md", "Cora.md", "Dee.md"]);
+    assert.strictEqual(withoutFactions.edges.length, 0);
+    assert.ok(W.shortestPath(world, "Ada.md", "Ben.md"));
+    assert.strictEqual(W.shortestPath(world, "Ada.md", "Ben.md", undefined, true), null);
+    const diplomacy = W.diplomacyFilter(world);
+    const roster = (group, from) => W.rosterInRange(diplomacy.nodes.get(group + ".md").roster, from)
+      .map((column) => column.entries.map(({ node, via }) => [node.name, via?.map((faction) => faction.name) ?? []]));
+    assert.deepStrictEqual(roster("Pact"), [[["Ada", []], ["Ben", []]], []]);
+    assert.deepStrictEqual(roster("Guild"), [
+      [["Ben", []]],
+      [["Ada", []], ["Cora", ["League"]], ["Dee", ["League"]], ["League", []]],
+    ]);
+    assert.deepStrictEqual(roster("League")[0], [["Ben", []], ["Cartographers", []], ["Cora", []], ["Dee", []]]);
+    assert.ok(!roster("Guild", 229)[1].some(([person]) => person === "Dee"));
+    assert.ok(!roster("Guild", 251)[1].some(([person]) => person === "Dee"));
+    assert.ok(W.filterGraph(diplomacy, {}).nodes.has("Pact.md"), "a temporary group with members is visible before it has diplomatic edges");
+    assert.strictEqual(diplomacy.edges.find(({ a, b }) => a === "Guild.md" && b === "League.md").dir, "both");
+  });
   check("world graph: the shortest chain between two entries, filters and search", () => {
     const W = Lorebook.worldGraphHelpers;
     const g = W.buildWorldGraph(wgEntries(), wgResolve);
     const path = W.shortestPath(g, "Daiyta.md", "Many-Faced.md");
-    assert.deepStrictEqual(path.nodes, ["Daiyta.md", "Shah.md", "Fulcrum.md", "Many-Faced.md"]);
-    assert.strictEqual(path.edges.length, 3);
+    assert.deepStrictEqual(path.nodes, ["Daiyta.md", "Itako.md", "Shah.md", "Fulcrum.md", "Many-Faced.md"]);
+    assert.strictEqual(path.edges.length, 4);
     assert.strictEqual(W.shortestPath(g, "Daiyta.md", "Lonely.md"), null, "no chain to an unconnected entry");
     // without enemies and family, Daiyta cannot reach Many-Faced
     assert.strictEqual(W.shortestPath(g, "Daiyta.md", "Many-Faced.md", new Set(["friends"])), null);
@@ -1029,13 +1121,81 @@ function makeApp(files) {
     const g = W.buildWorldGraph(wgEntries(), wgResolve);
     const path = W.shortestPath(g, "Daiyta.md", "Fulcrum.md");
     const board = W.pathBoard(g, path);
-    assert.strictEqual(board.nodes.filter((n) => n.type === "file").length, 3);
-    assert.strictEqual(board.edges.length, 2);
+    assert.strictEqual(board.nodes.filter((n) => n.type === "file").length, 4);
+    assert.strictEqual(board.edges.length, 3);
     assert.ok(board.edges.every((e) => e.color && e.label));
     const ids = new Set(board.nodes.map((n) => n.id));
     assert.ok(board.edges.every((e) => ids.has(e.fromNode) && ids.has(e.toNode)));
     JSON.stringify(board);
   });
+
+  {
+    const note = (title, category, properties = []) => ["---", "type: Encyclopedia", "category: " + category,
+      ...properties, "---", "# " + title, ""].join("\n");
+    const app = makeApp({
+      "Ada.md": note("Ada", "Character", ["allies:", '  - "[[Ben]]"']),
+      "Ben.md": note("Ben", "Character"),
+      "Guild.md": note("Guild", "Faction", ["faction_type: Guild"]),
+    });
+    app.vault.getAbstractFileByPath = (p) => app.tfiles[p] || null;
+    app.vault.create = async (p, text) => { app.files[p] = text; return app.tfiles[p] = new TFile(p); };
+    app.metadataCache.getFileCache = (f) => ({ frontmatter: Lorebook.editorHelpers.readFrontmatter(app.files[f.path]) });
+    app.metadataCache.getFirstLinkpathDest = (p) => app.tfiles[p.endsWith(".md") ? p : p + ".md"] || null;
+    app.workspace = { on() {}, getActiveFile: () => app.tfiles["Ada.md"], getLeaf: () => ({ async openFile() {} }) };
+    const plugin = new Lorebook(app);
+    await plugin.loadSettings();
+    plugin.settings.entryFolders.Encyclopedia = "/";
+    stub.normalizePath = (p) => p;
+    require("../src/entry-editor").azurNewEntry(plugin);
+    const open = Modal.prototype.open;
+    let modal;
+    Modal.prototype.open = function () { modal = this; };
+    try {
+      const editCommand = plugin.commands.find(({ id }) => id === "edit-entry");
+      editCommand.checkCallback(false);
+      await new Promise(setImmediate);
+      check("guided editor enforces organization alliances and keeps old values editable", () => {
+        assert.ok(modal.canPickAlly(app.tfiles["Guild.md"], "Ada.md"));
+        assert.ok(!modal.canPickAlly(app.tfiles["Ben.md"], "Ada.md"));
+        assert.ok(!modal.canPickAlly(null, "Ada.md"));
+        modal.values.allies = ["[[Ben]]", "[[Ada]]"];
+        modal.submit();
+        assert.match(Notice.log.at(-1), /alliance needs/);
+        assert.ok(!modal.busy);
+        assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]).allies, ["[[Ben]]"]);
+      });
+      modal.openTemporaryFaction();
+      check("temporary faction starts with the current character and requires a shared roster", () => {
+        assert.strictEqual(modal.category, "Faction");
+        assert.deepStrictEqual(modal.values.members, ["[[Ada]]"]);
+        modal.name = "River Pact";
+        modal.submit();
+        assert.match(Notice.log.at(-1), /at least two characters/);
+        assert.ok(!app.files["River Pact.md"]);
+      });
+      modal.values.members.push("[[Ben]]");
+      modal.submit();
+      await new Promise(setImmediate);
+      check("temporary faction creation writes one named note with all members", () => {
+        const fm = Lorebook.editorHelpers.readFrontmatter(app.files["River Pact.md"]);
+        assert.strictEqual(fm.faction_type, "Temporary alliance");
+        assert.deepStrictEqual(fm.members, ["[[Ada]]", "[[Ben]]"]);
+        assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]).allies, ["[[Ben]]"]);
+        assert.strictEqual(Object.keys(app.files).length, 4);
+      });
+      editCommand.checkCallback(false);
+      await new Promise(setImmediate);
+      modal.values.allies = ["[[Ben]]", "[[Missing organization]]"];
+      modal.submit();
+      await new Promise(setImmediate);
+      check("guided editor saves unresolved allies without creating a note", () => {
+        assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]).allies, ["[[Ben]]", "[[Missing organization]]"]);
+        assert.strictEqual(Object.keys(app.files).length, 4);
+      });
+    } finally {
+      Modal.prototype.open = open;
+    }
+  }
 
   // Wanted entries: names that are linked but have no note, with a guess at what each one is.
   check("wanted entries: unresolved links are found, counted and guessed from the property that holds them", () => {
@@ -1803,14 +1963,14 @@ function makeApp(files) {
 
   // ---- Dictionary for invented languages ----
   const DICT = Lorebook.dictionaryHelpers;
-  check("dictionary: the schema gains Language and Word at the end and the old categories are unchanged", () => {
+  check("dictionary: the schema keeps existing category order and adds Language and Word at the end", () => {
     const types = DICT.defaultSchema.types;
     assert.deepStrictEqual(Object.keys(types), ["Encyclopedia", "History", "Location"]);
     assert.deepStrictEqual(Object.keys(types.Encyclopedia.categories), ["Character", "Faction", "Species", "Item", "Event", "Concept", "Language", "Word"]);
     assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;
-    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [22, 13, 2, 3, 4, 1]);
+    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [22, 14, 2, 3, 4, 1]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Concept.fields.map((f) => f.key), ["related_to"]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Species.fields.map((f) => f.key), ["status", "related_to"]);
     const lang = types.Encyclopedia.categories.Language.fields, word = types.Encyclopedia.categories.Word.fields;

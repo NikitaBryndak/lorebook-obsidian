@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: 20
 
+      - name: Check main.js bundle
+        run: node scripts/build.js --check
+
       - name: Smoke test
         run: node test/smoke.js
 

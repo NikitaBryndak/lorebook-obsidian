@@ -1,0 +1,1372 @@
+"use strict";
+
+const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
+const { azurLoreDate } = require("./calendar");
+const { LOREBOOK_HISTORY_FOLDER } = require("./config");
+const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
+const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
+const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { AZUR_TIE_DETAILS, AZUR_TIE_KEYS, applySongs, applySummary, azurTieBond, azurTieDetails, azurTieFor, azurTieList, azurTieNorm, azurTieSplit, azurTieStrings, azurTieTidyText, azurTieYaml, readSongs, readSummary, removeCover, songIframe, songParse } = require("./note-text");
+const { azurAudienceControl, azurAudienceRaw } = require("./privacy-controls");
+const { AZUR_PRIVACY, azurMayChange, azurPathVisible, azurVisibleLines } = require("./privacy-model");
+const { azurEnsureFolder } = require("./vault-setup");
+const { azurOutputFolder, azurScope } = require("./world-scope");
+
+function azurNewEntry(plugin) {
+  // Load the Obsidian API inside the function, not at file top.
+  const obsidian = require("obsidian");
+
+  // Remove characters that are illegal in file names and in [[links]].
+  const cleanName = (s) => String(s || "").replace(/[\\\/:*?"<>|#^[\]]/g, "").trim();
+
+  // Split a comma separated string into trimmed, non-empty parts.
+  const parseList = (raw) =>
+    String(raw || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const isLink = (field) => field.kind === "link" || field.kind === "links";
+  const linkValues = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
+  const valueChanged = (field, before, after) => {
+    if (!isLink(field)) return String(before ?? "").trim() !== String(after ?? "").trim();
+    if (before === after) return false;
+    const a = linkValues(before), b = linkValues(after);
+    return a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]));
+  };
+
+  const linkParts = (raw) => {
+    const text = String(raw ?? "").trim();
+    const wiki = /^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(text);
+    if (wiki) return { path: wiki[1].split("#")[0].trim(), alias: wiki[2] };
+    const markdown = /^!?\[([^\]]+)\]\((?:<([^>]+)>|(.+))\)$/.exec(text);
+    if (markdown) {
+      let path = (markdown[2] || markdown[3]).split("#")[0];
+      try { path = decodeURIComponent(path); } catch (e) { /* keep the original path */ }
+      return { path, alias: markdown[1] };
+    }
+    return { path: text.split("#")[0].trim() };
+  };
+  const linkFile = (raw, sourcePath) => {
+    const { path } = linkParts(raw);
+    return path && !/^(?:[a-z]+:|\/\/)/i.test(path)
+      ? plugin.app.metadataCache.getFirstLinkpathDest(path, sourcePath) : null;
+  };
+  const unresolvedTarget = (text) => {
+    text = String(text ?? "").trim();
+    const target = (/^\[\[([^\]|]+)\]\]$/.exec(text)?.[1] || text).trim();
+    return target && !/[\[\]|\\\x00-\x1f\x7f]/.test(target) && !/^(?:[a-z]+:|\/\/|#)/i.test(target) ? target : "";
+  };
+  const noteLink = (file, sourcePath) => {
+    const target = file.path.replace(/\.md$/i, "");
+    const canonical = `[[${target}]]`;
+    const resolvesToFile = (link) => linkFile(link, sourcePath)?.path === file.path;
+    const isRootDuplicate = !target.includes("/") && plugin.app.vault.getMarkdownFiles().some(
+      (other) => other.path !== file.path && other.basename.toLowerCase() === file.basename.toLowerCase(),
+    );
+    if (!isRootDuplicate && resolvesToFile(canonical)) return canonical;
+    const from = sourcePath.split("/").slice(0, -1);
+    const to = target.split("/");
+    let shared = 0;
+    while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++;
+    const relative = "../".repeat(from.length - shared) + to.slice(shared).join("/");
+    const generated = plugin.app.fileManager.generateMarkdownLink(file, sourcePath);
+    const candidates = [`[[/${target}]]`, `[[${from.length === shared ? "./" : ""}${relative}]]`,
+      /^\[\[/.test(generated) ? generated : null, `[[${file.path}]]`, canonical];
+    return candidates.find((candidate) => candidate && resolvesToFile(candidate)) || null;
+  };
+
+  const textLabel = (component, label) => {
+    (component.inputEl || component.selectEl).setAttribute("aria-label", label);
+    return component;
+  };
+
+  // Quote a plain YAML value only when YAML would misread it.
+  const yamlScalar = (value, asString = false) => {
+    const s = String(value);
+    const risky =
+      (asString && /^[-+]?(?:\d|\.\d)/.test(s)) ||
+      /[\x00-\x1f\x7f]/.test(s) ||
+      /[:#"'\\]/.test(s) ||
+      s !== s.trim() ||
+      /^[\[\]{}&*!|>%@`,?-]/.test(s) ||
+      /^(true|false|null|yes|no|on|off|~)$/i.test(s);
+    return risky ? JSON.stringify(s) : s;
+  };
+
+  // Build the YAML lines for one field, following the rule for its kind.
+  const fieldLines = (field, raw) => {
+    const key = /^[A-Za-z_][\w-]*$/.test(field.key) ? field.key : JSON.stringify(field.key);
+    if (field.kind === "list") {
+      const items = parseList(raw);
+      return items.length
+        ? [`${key}:`, ...items.map((i) => `  - ${yamlScalar(i, true)}`)]
+        : [`${key}: []`];
+    }
+    if (field.kind === "links") {
+      const items = linkValues(raw);
+      return items.length
+        ? [`${key}:`, ...items.map((value) => "  - " + JSON.stringify(value))]
+        : [`${key}: []`];
+    }
+    if (field.kind === "link") {
+      const [value] = linkValues(raw);
+      return [value != null ? `${key}: ${JSON.stringify(value)}` : `${key}:`];
+    }
+    // Quoted dates keep the in-world calendar independent of YAML date coercion.
+    const v = String(raw ?? "").trim();
+    const value = field.kind === "date" ? JSON.stringify(v) : yamlScalar(v, field.kind !== "number");
+    return [v ? `${key}: ${value}` : `${key}:`];
+  };
+
+  // Local time formatted as YYYY-MM-DDTHH:mm.
+  const timestamp = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+      `T${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
+  // Assemble the note text: frontmatter, heading and optional summary callout.
+  const buildNote = (entry) => {
+    const { name, type, category, own, common, values, argument, cover, songs, complete, body } = entry;
+    const lines = ["---", `type: ${yamlScalar(type, true)}`, `category: ${yamlScalar(category, true)}`];
+    // Category fields come first, then the common fields.
+    for (const f of [...own, ...common]) lines.push(...fieldLines(f, values[f.key]));
+    if (entry.tie && entry.tie.length) lines.push(...azurTieYaml(entry.tie));
+    // who wrote it and who may see it (only when a name is set on this device)
+    if (entry.author) lines.push(`author: ${yamlScalar(entry.author, true)}`);
+    if (Array.isArray(entry.visibleTo)) lines.push(...azurVisibleLines(entry.visibleTo));
+    const now = timestamp();
+    lines.push(cover ? `cover_image: ${yamlScalar(cover)}` : 'cover_image: ""', ...(cover && entry.focus ? [`cover_focus: ${JSON.stringify(entry.focus)}`] : []), `complete: ${complete ? "true" : "false"}`, `created: ${now}`, `updated: ${now}`, "---");
+    lines.push("", `# ${name}`);
+    if (cover) lines.push(`![[${cover}|${COVER_WIDTH}]]`);
+    const arg = String(argument || "").trim();
+    if (arg) {
+      lines.push("", "> [!summary]", ...arg.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()));
+    }
+    const iframes = [];
+    for (const u of String(songs || "").split(/\r?\n/)) {
+      const song = songParse(u);
+      if (song) iframes.push(songIframe(song));
+    }
+    if (iframes.length) lines.push("", "## Theme song", "", ...iframes);
+    if (body.trim()) return lines.join("\n") + "\n\n" + body + (body.endsWith("\n") ? "" : "\n");
+    return lines.join("\n") + "\n";
+  };
+
+  // Lists the pictures in the vault, searchable by name.
+  class AzurImagePicker extends obsidian.FuzzySuggestModal {
+    constructor(app, onChoose) {
+      super(app);
+      this.onChoose = onChoose;
+      this.setPlaceholder("Search pictures");
+    }
+    getItems() {
+      return this.app.vault.getFiles().filter((f) => COVER_IMAGE_RE.test(f.name));
+    }
+    getItemText(file) { return file.path; }
+    onChooseItem(file) { this.onChoose(file); }
+  }
+
+  class AzurNotePicker extends obsidian.FuzzySuggestModal {
+    constructor(app, sourcePath, selected, onChoose, accept, allowUnresolved = !accept) {
+      super(app);
+      this.sourcePath = sourcePath;
+      this.onChoose = onChoose;
+      this.allowUnresolved = allowUnresolved;
+      this.setPlaceholder("Search titles, aliases, or paths");
+      this.setInstructions([{ command: "↑ ↓", purpose: "choose" }, { command: "↵", purpose: "select" }, { command: "esc", purpose: "cancel" }]);
+      this.choices = app.vault.getMarkdownFiles().filter((file) => !selected.has(file.path) && azurPathVisible(file.path) && (!accept || accept(file))).map((file) => {
+        const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+        const aliases = [...linkValues(fm?.aliases), ...linkValues(fm?.alias)].filter((alias) => typeof alias === "string");
+        const title = typeof fm?.title === "string" && fm.title.trim() ? fm.title.trim() : file.basename;
+        return { file, title, aliases, search: [title, ...aliases, file.path].join(" ") };
+      });
+    }
+    getItems() { return this.choices; }
+    getItemText(choice) { return choice.search; }
+    getSuggestions(query) {
+      const text = query.trim();
+      const matches = super.getSuggestions(text);
+      const target = unresolvedTarget(text);
+      if (this.allowUnresolved && target && !linkFile(target, this.sourcePath)) {
+        return [...matches.slice(0, Math.max(0, this.limit - 1)), {
+          item: { target }, match: { score: 0, matches: [] },
+        }];
+      }
+      return matches;
+    }
+    renderSuggestion({ item }, el) {
+      if (!item.file) {
+        el.createDiv({ text: `Add unresolved link: ${item.target}` });
+        return;
+      }
+      el.createDiv({ text: item.title });
+      el.createDiv({ cls: "azur-editor-note-detail", text: item.file.path });
+      if (item.aliases.length) el.createDiv({ cls: "azur-editor-note-detail", text: `Aliases: ${item.aliases.join(" · ")}` });
+    }
+    onChooseItem(item) { this.onChoose(item); }
+  }
+
+  class EntryTemplatesModal extends obsidian.Modal {
+    onOpen() { this.renderList(); }
+    onClose() { this.contentEl.empty(); }
+
+    heading(title) {
+      this.contentEl.empty();
+      this.contentEl.createEl("h2", { text: title });
+    }
+
+    renderList() {
+      this.heading("Entry templates");
+      this.contentEl.createEl("p", { cls: "setting-item-description", text: "Custom templates add categories to the guided entry form. Built-in and legacy schema categories are unchanged." });
+      const templates = azurConfiguredTemplates(plugin.settings);
+      if (!templates.length) this.contentEl.createEl("p", { text: "No custom templates yet." });
+      for (const template of templates) {
+        new obsidian.Setting(this.contentEl)
+          .setName(`${template.type} / ${template.category}`)
+          .setDesc(template.folder || "Uses the entry type’s default folder")
+          .addButton((b) => b.setButtonText("Edit").setTooltip(`Edit ${template.category}`).onClick(() => this.renderEditor(template)))
+          .addButton((b) => b.setButtonText("Delete").setTooltip(`Delete ${template.category}`).onClick(() => this.confirmDelete(template)));
+      }
+      new obsidian.Setting(this.contentEl).addButton((b) => b.setButtonText("New template").setCta()
+        .onClick(() => this.renderEditor(null)));
+    }
+
+    confirmDelete(template) {
+      this.heading("Delete entry template?");
+      this.contentEl.createEl("p", { text: `“${template.type} / ${template.category}” will no longer be available for new entries. Existing notes will not be changed or deleted.` });
+      const error = this.contentEl.createDiv({ cls: "azur-editor-template-error", attr: { role: "status" } });
+      new obsidian.Setting(this.contentEl)
+        .addButton((b) => { b.setButtonText("Cancel").onClick(() => this.renderList()); b.buttonEl.focus(); })
+        .addButton((b) => b.setButtonText("Delete template").setWarning().onClick(() => this.persist(template, null, error)));
+    }
+
+    renderEditor(original) {
+      this.heading(original ? "Edit entry template" : "New entry template");
+      const { contentEl } = this;
+      const base = azurBaseEntrySchema(plugin.settings);
+      const knownTypes = new Set([
+        ...Object.keys(base.types), ...azurConfiguredTemplates(plugin.settings, base).map((entry) => entry.type),
+      ]);
+      const draft = original ? { ...original } : { type: knownTypes.values().next().value, category: "", folder: "", body: "" };
+      draft.fields = original ? original.fields.map((field) => ({
+        ...field, choices: (field.options || []).filter(Boolean).join("\n"),
+      })) : [];
+      const newTypeChoice = "new";
+      const typeSetting = new obsidian.Setting(contentEl).setName("Entry type");
+      const newType = contentEl.createDiv();
+      let customTypeInput;
+      new obsidian.Setting(newType).setName("New type name").addText((input) => {
+        customTypeInput = textLabel(input, "New type name");
+        input.setPlaceholder("Type name").onChange((value) => { draft.type = value; });
+      });
+      newType.hidden = true;
+      typeSetting.addDropdown((input) => {
+        for (const type of knownTypes) input.addOption(`type:${type}`, type);
+        textLabel(input, "Entry type").addOption(newTypeChoice, "New type…")
+          .setValue(`type:${draft.type}`).onChange((value) => {
+            newType.hidden = value !== newTypeChoice;
+            draft.type = newType.hidden ? value.slice(5) : customTypeInput.getValue();
+            if (!newType.hidden) customTypeInput.inputEl.focus();
+          });
+      });
+      new obsidian.Setting(contentEl).setName("Category")
+        .setDesc(original ? "Renaming or changing the type does not migrate existing notes." : "Required. Appears in the guided entry form.")
+        .addText((input) => {
+          textLabel(input, "Category").setValue(draft.category).onChange((value) => { draft.category = value; });
+          input.inputEl.focus();
+        });
+      new obsidian.Setting(contentEl).setName("Target folder (optional)")
+        .setDesc("Vault-relative path. Use / for the vault root, or leave blank for the entry type’s default folder.")
+        .addText((input) => textLabel(input, "Target folder").setValue(draft.folder).onChange((value) => { draft.folder = value; }));
+      const starter = new obsidian.Setting(contentEl).setName("Starter Markdown (optional)");
+      starter.settingEl.addClass("azur-editor-starter");
+      starter
+        .setDesc("Included only in new notes. Editable before a note is created.")
+        .addTextArea((input) => {
+          textLabel(input, "Starter Markdown").setValue(draft.body).onChange((value) => { draft.body = value; });
+          input.inputEl.rows = 5;
+        });
+      new obsidian.Setting(contentEl).setName("Fields").setHeading();
+      const fieldsEl = contentEl.createDiv();
+      let addFieldButton;
+      const renderFields = () => {
+        fieldsEl.empty();
+        const inputs = [];
+        for (const [index, field] of draft.fields.entries()) {
+          const number = index + 1;
+          const row = fieldsEl.createDiv({ cls: "azur-editor-template-field" });
+          new obsidian.Setting(row).setName(`Field ${number}`).setHeading()
+            .addButton((b) => b.setButtonText("Remove").setTooltip(`Remove field ${number}`).onClick(() => {
+              draft.fields.splice(index, 1);
+              const remaining = renderFields();
+              (remaining[index] || remaining.at(-1) || addFieldButton).focus();
+            }));
+          new obsidian.Setting(row).setName("Property key").addText((input) => {
+            textLabel(input, `Property key for field ${number}`).setPlaceholder("e.g. related_to")
+              .setValue(field.key).onChange((value) => { field.key = value; });
+            inputs.push(input.inputEl);
+          });
+          new obsidian.Setting(row).setName("Label").addText((input) =>
+            textLabel(input, `Label for field ${number}`).setValue(field.label).onChange((value) => { field.label = value; }));
+          const kind = new obsidian.Setting(row).setName("Kind");
+          const options = row.createDiv();
+          kind.addDropdown((input) =>
+            textLabel(input, `Kind for field ${number}`).addOptions(AZUR_TEMPLATE_KINDS).setValue(field.kind).onChange((value) => {
+              field.kind = value;
+              options.hidden = value !== "select";
+            }));
+          new obsidian.Setting(options).setName("Options").setDesc("One option per line.")
+            .addTextArea((input) => textLabel(input, `Options for field ${number}`).setValue(field.choices)
+              .onChange((value) => { field.choices = value; }));
+          options.hidden = field.kind !== "select";
+        }
+        return inputs;
+      };
+      new obsidian.Setting(contentEl).addButton((b) => {
+        addFieldButton = b.buttonEl;
+        b.setButtonText("Add field").onClick(() => {
+          draft.fields.push({ key: "", label: "", kind: "text", choices: "" });
+          renderFields().at(-1).focus();
+        });
+      });
+      renderFields();
+      const error = contentEl.createDiv({ cls: "azur-editor-template-error", attr: { role: "status" } });
+      new obsidian.Setting(contentEl)
+        .addButton((b) => b.setButtonText("Cancel").onClick(() => this.renderList()))
+        .addButton((b) => b.setButtonText("Save template").setCta().onClick(() => {
+          const template = {
+            type: draft.type.trim(),
+            category: draft.category.trim(),
+            folder: draft.folder.trim(),
+            body: draft.body,
+            fields: draft.fields.map(({ key, label, kind, choices }) => ({
+              key: key.trim(), label: label.trim(), kind,
+              ...(kind === "select" ? { options: ["", ...choices.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)] } : {}),
+            })),
+          };
+          this.persist(original, template, error);
+        }));
+    }
+
+    async persist(original, template, error) {
+      if (this.saving) return;
+      const base = azurBaseEntrySchema(plugin.settings);
+      const templates = azurConfiguredTemplates(plugin.settings, base);
+      const index = original ? templates.findIndex(({ type, category }) => type === original.type && category === original.category) : -1;
+      if (original && index < 0) { error.setText("This template no longer exists. Reopen the template list."); return; }
+      if (template) {
+        const problem = azurTemplateProblem(template, base, templates.filter((_, at) => index !== at));
+        if (problem) { error.setText(problem); return; }
+        if (template.folder && this.app.vault.getAbstractFileByPath(template.folder) instanceof obsidian.TFile) {
+          error.setText("The target folder points to a file. Enter a folder path.");
+          return;
+        }
+      }
+      templates.splice(index < 0 ? templates.length : index, index < 0 ? 0 : 1, ...(template ? [template] : []));
+      const old = plugin.settings.entryTemplates;
+      this.saving = true;
+      plugin.settings.entryTemplates = templates;
+      error.setText("");
+      try {
+        await plugin.saveSettings();
+      } catch (e) {
+        plugin.settings.entryTemplates = old;
+        error.setText(`Could not save templates: ${e.message}`);
+        return;
+      } finally {
+        this.saving = false;
+      }
+      plugin.applyConfig();
+      this.renderList();
+      new obsidian.Notice(template ? "Entry template saved" : "Entry template deleted");
+    }
+  }
+
+  // Modal that collects type, category, name, fields and the optional summary.
+  class NewEntryModal extends obsidian.Modal {
+    // `seed` ({ name, type, category, values }) starts a new entry on a given type, category and name, with some properties filled in.
+    constructor(app, init, seed) {
+      super(app);
+      this.file = (init && init.file) || null;      // set when editing an existing note
+      this.temporaryFactionSource = seed?.temporaryFactionSource || null;
+      this.schema = init?.schema || azurEntrySchema(plugin.settings);
+      this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
+      this.type = this.typeNames[0];
+      this.category = this.categoriesFor(this.type)[0];
+      if (!init) {
+        // start where the last new entry was made
+        const lt = plugin.settings && plugin.settings.lastEntryType, lc = plugin.settings && plugin.settings.lastEntryCategory;
+        if (lt && this.typeNames.includes(lt)) {
+          this.type = lt;
+          const cats = this.categoriesFor(lt);
+          this.category = cats.includes(lc) ? lc : cats[0];
+        }
+      }
+      this.name = "";
+      this.argument = "";
+      this.cover = "";
+      this.focus = "";
+      this.songs = "";
+      this.complete = false;
+      this.values = Object.create(null);
+      // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
+      this.details = new Map();
+      this.legacyTieKeys = new Set();   // family fields whose links still carry words after them
+      this.initialTie = [];             // the tie_details lines the note has now
+      this.body = this.template()?.body || "";
+      this.busy = false;
+      if (init) {
+        this.type = init.type;
+        this.category = init.category;
+        this.name = init.name || "";
+        this.argument = init.argument || "";
+        this.cover = init.cover || "";
+        this.focus = init.focus || "";
+        this.songs = init.songs || "";
+        this.complete = !!init.complete;
+        this.initial = { frontmatter: init.frontmatter || {}, argument: this.argument,
+          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
+        this.loadTies(init.frontmatter || {});
+      }
+      if (seed && !init) {
+        if (seed.type && this.typeNames.includes(seed.type)) {
+          this.type = seed.type;
+          const cats = this.categoriesFor(seed.type);
+          this.category = cats.includes(seed.category) ? seed.category : cats[0];
+        }
+        this.name = cleanName(seed.name);
+        // properties to start with, by key: { language: ["[[Kelvic]]"] }
+        if (seed.values && typeof seed.values === "object") Object.assign(this.values, seed.values);
+        this.body = this.template()?.body || "";
+      }
+    }
+
+    categoriesFor(type) {
+      return Object.keys(this.schema.types[type].categories).filter((category) =>
+        this.file || type !== "Encyclopedia" || category !== "Event");
+    }
+
+    template() { return this.schema.types[this.type].categories[this.category]?.template; }
+
+    folder() {
+      const folders = plugin.settings?.entryFolders || {};
+      const folder = obsidian.normalizePath(this.template()?.folder ||
+        (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
+        (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type));
+      const source = this.temporaryFactionSource?.path;
+      if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "Temporary faction.md"].filter(Boolean).join("/"))) {
+        return source.split("/").slice(0, -1).join("/");
+      }
+      return folder;
+    }
+
+    targetPath(name) {
+      const folder = this.folder();
+      return folder === "/" || !folder ? `${name}.md` : `${folder}/${name}.md`;
+    }
+
+    initialValue(field) {
+      return readValue(field, this.initial?.frontmatter[field.key]);
+    }
+
+    // Read what the note says about its family ties: its tie_details list, or words written after a link in an
+    // older note. Those words are moved into tie_details the next time the entry is saved.
+    loadTies(fm) {
+      const said = azurTieDetails(fm);
+      for (const key of AZUR_TIE_KEYS) for (const raw of linkValues(fm[key])) {
+        const sp = azurTieSplit(raw), n = azurTieNorm(sp.link);
+        if (!n) continue;
+        if (sp.text) this.legacyTieKeys.add(key);
+        const text = azurTieFor(said, sp.link) || sp.text;
+        if (text) this.details.set(n, text);
+      }
+      this.initialTie = azurTieList(fm[AZUR_TIE_DETAILS]);
+    }
+
+    // The family fields of this form, and the tie_details lines for the links they hold now.
+    tieFields(own, common) { return [...own, ...common].filter((f) => f.kind === "links" && AZUR_TIE_KEYS.includes(f.key)); }
+    tieStrings(fields) { return azurTieStrings(fields.map((f) => linkValues(this.valueFor(f))), this.details); }
+
+    valueFor(field) {
+      return Object.hasOwn(this.values, field.key) ? this.values[field.key] : this.initialValue(field);
+    }
+
+    // Category fields take precedence when a legacy schema repeats a common key.
+    fieldsFor() {
+      const t = this.schema.types[this.type];
+      let own = t.categories[this.category]?.fields || [];
+      if (this.sourceAllianceActor() === "organization") {
+        const factionFields = AZUR_DEFAULT_SCHEMA.types.Encyclopedia.categories.Faction.fields;
+        const has = new Set([...own, ...(t.common || [])].map((field) => field.key));
+        own = [...own, ...factionFields.filter((field) => ["allies", "members"].includes(field.key) && !has.has(field.key))];
+      }
+      if (this.temporaryFactionSource) own = own.filter((field) => ["faction_type", "allies", "members"].includes(field.key));
+      const ownKeys = new Set(own.map((field) => field.key));
+      return { common: (t.common || []).filter((field) => !ownKeys.has(field.key)), own };
+    }
+
+    onOpen() {
+      const { contentEl } = this;
+      contentEl.empty();
+      contentEl.addClass("azur-entry-form");
+      contentEl.createEl("h2", { text: this.temporaryFactionSource ? "New temporary faction" : this.file ? "Edit entry" : "New entry" });
+      // where the note will be saved, kept up to date as the name and category change
+      this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
+      const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
+
+      // 1. What is it: type and category as choices, then the name
+      const basics = scroll.createDiv({ cls: "azur-entry-basics" });
+      this.typeEl = basics.createDiv();
+      this.categoryEl = basics.createDiv();
+      if (this.temporaryFactionSource) {
+        this.typeEl.setText("Temporary alliance · Faction");
+        this.categoryEl.hidden = true;
+      } else {
+        this.renderType();
+        this.renderCategory();
+      }
+
+      // Name: required, and Enter submits.
+      new obsidian.Setting(basics)
+        .setName("Name")
+        .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
+        .addText((t) => {
+          if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
+          t.setPlaceholder("Entry name");
+          if (this.name) t.setValue(this.name);
+          t.onChange((v) => { this.name = v; this.updatePath(); });
+          t.inputEl.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              this.submit();
+            }
+          });
+          setTimeout(() => t.inputEl.focus(), 0);
+        });
+
+      // Who may see the entry: only when a name is set on this device, and for the author
+      this.audience = null;
+      if (AZUR_PRIVACY.viewer && azurMayChange(this.initial?.frontmatter)) {
+        new obsidian.Setting(basics)
+          .setName("Visible to")
+          .setDesc("Everyone, only you, or chosen groups and people. Others do not see the entry in Lorebook.");
+        const fmNow = this.initial?.frontmatter || this.noteMetadata(this.temporaryFactionSource);
+        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : null);
+      }
+
+      // 2. The properties of this category
+      const props = this.makeSection(scroll, "Properties", true);
+      this.fieldsEl = props.body;
+      this.renderFields();
+
+      // 3. Optional extras, folded until needed (open when they already hold something)
+      const picSec = this.makeSection(scroll, "Picture", !!this.cover);
+      const picBody = picSec.body;
+      // Optional cover picture: one already in the vault, or a file from the computer.
+      const pic = new obsidian.Setting(picBody)
+        .setName("Cover picture (optional)")
+        .setDesc("Shown under the title. Leave it empty for a note without a picture.");
+      const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
+      const showCover = () => {
+        chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
+        if (typeof this.refreshFocus === "function") this.refreshFocus();
+        if (typeof this.badges === "function") this.badges();
+      };
+      showCover();
+      pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
+        new AzurImagePicker(this.app, (file) => {
+          this.cover = this.app.metadataCache.fileToLinktext(file, "");
+          showCover();
+        }).open();
+      }));
+      pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
+      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.cover = ""; showCover(); }));
+
+      // Face position: click on the face so small square crops (family tree, relations
+      // wheel) centre on it. Left empty, the plugin finds the face by itself.
+      const focusSetting = new obsidian.Setting(picBody)
+        .setName("Face position (optional)")
+        .setDesc("Click on the face in the picture, and slide the zoom to choose how close the crop is. Left empty, the face is found automatically.");
+      const picker = picBody.createDiv({ cls: "azur-focus-picker" });
+      // the dot is positioned in percent of the picture, so both sit in a frame around the picture only
+      const frame = picker.createDiv({ cls: "azur-focus-frame" });
+      const pickImg = frame.createEl("img", { cls: "azur-focus-img" });
+      const pickDot = frame.createDiv({ cls: "azur-focus-dot" });
+      const pickCrop = picker.createDiv({ cls: "azur-focus-crop" });
+      const cropImg = pickCrop.createEl("img");
+      // the zoom: a vertical slider, close at the top, the whole picture at the bottom
+      const zoomCol = picker.createDiv({ cls: "azur-focus-zoom" });
+      zoomCol.createSpan({ cls: "azur-focus-zlabel", text: "Zoom" });
+      const zIn = zoomCol.createEl("button", { cls: "azur-focus-zbtn", text: "+", attr: { type: "button", "aria-label": "Zoom in" } });
+      const zRange = zoomCol.createDiv({ cls: "azur-focus-zslider" }).createEl("input", { cls: "azur-focus-zrange", type: "range", attr: { min: "100", max: "400", step: "5", value: "100", "aria-label": "Zoom" } });
+      const zOut = zoomCol.createEl("button", { cls: "azur-focus-zbtn", text: "−", attr: { type: "button", "aria-label": "Zoom out" } });
+      const zVal = zoomCol.createSpan({ cls: "azur-focus-zval", text: "100%" });
+      const pf = () => plugin.azurFocus;
+      const place = () => {
+        const f = pf() && pf().parse(this.focus);
+        pickDot.style.display = f ? "block" : "none";
+        if (f) { pickDot.style.left = f.x + "%"; pickDot.style.top = f.y + "%"; }
+        const pct = Math.round(((f && f.z) || 1) * 100);
+        zRange.value = String(pct);
+        zVal.setText(pct + "%");
+        // a live preview of the crop with the chosen point and zoom
+        const nw = pickImg.naturalWidth, nh = pickImg.naturalHeight;
+        if (nw && nh && pf()) {
+          // the crop is worked out for the box as it really is on the screen, so the point stays in the middle of it
+          const bw = pickCrop.clientWidth || 96, bh = pickCrop.clientHeight || 96;
+          const c = pf().crop(nw, nh, bw, bh, f || { x: 50, y: 50 });
+          cropImg.style.cssText = `position:absolute;left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px`;
+          cropImg.src = pickImg.src;
+        }
+      };
+      const curZoom = () => { const f = pf() && pf().parse(this.focus); return (f && f.z) || 1; };
+      // the point to zoom on: the one chosen, else the one the plugin finds for this picture
+      const setZoom = (z) => {
+        if (!pf()) return;
+        const f = pf().parse(this.focus) || pf().get({ cover_image: this.cover }, "");
+        this.focus = pf().format({ x: f.x, y: f.y, z: Math.max(1, Math.min(4, z)) });
+        place();
+      };
+      zRange.addEventListener("input", () => setZoom(Number(zRange.value) / 100));
+      zIn.addEventListener("click", () => setZoom(curZoom() + 0.25));
+      zOut.addEventListener("click", () => setZoom(curZoom() - 0.25));
+      pickImg.addEventListener("load", place);
+      pickImg.addEventListener("click", (ev) => {
+        if (!pf()) return;
+        const r = pickImg.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        this.focus = pf().format({ x: ((ev.clientX - r.left) / r.width) * 100, y: ((ev.clientY - r.top) / r.height) * 100, z: curZoom() });
+        place();
+      });
+      this.refreshFocus = () => {
+        const file = pf() && this.cover ? pf().imageFileFor({ cover_image: this.cover }, "") : null;
+        if (this._focusFor !== undefined && this._focusFor !== this.cover) this.focus = "";
+        this._focusFor = this.cover;
+        picker.style.display = file ? "flex" : "none";
+        if (file) {
+          const src = this.app.vault.getResourcePath(file);
+          if (pickImg.getAttribute("src") !== src) pickImg.setAttribute("src", src);
+          place();
+        }
+      };
+      focusSetting.addButton((b) => b.setButtonText("Find face").onClick(async () => {
+        const file = pf() && this.cover ? pf().imageFileFor({ cover_image: this.cover }, "") : null;
+        if (!file) { new obsidian.Notice("Choose a picture first."); return; }
+        try { const found = await pf().detect(file); this.focus = pf().format({ x: found.x, y: found.y, z: curZoom() }); place(); } catch (e) { new obsidian.Notice("Could not find a face in that picture."); }
+      }));
+      focusSetting.addButton((b) => b.setButtonText("Reset").onClick(() => { this.focus = ""; place(); }));
+      this.refreshFocus();
+
+
+      const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
+      const textBody = textSec.body;
+      // Optional one or two sentence summary, written as a callout.
+      const argSetting = new obsidian.Setting(textBody)
+        .setName("Argumentum (one or two sentences, optional)")
+        .addTextArea((ta) => {
+          ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
+          ta.onChange((v) => { this.argument = v; if (this.badges) this.badges(); });
+          ta.inputEl.rows = 6;
+        });
+      argSetting.settingEl.addClass("azur-entry-wide");
+
+      // Theme songs: one Spotify link per row. They become a Theme song section.
+      const songSetting = new obsidian.Setting(textBody)
+        .setName("Theme songs (optional)")
+        .setDesc("Spotify links, one per line. Each shows as a song card under a Theme song heading.");
+      songSetting.settingEl.addClass("azur-entry-wide");
+      const songList = songSetting.controlEl.createDiv({ cls: "azur-entry-songs" });
+      // this.songs keeps the non-empty links, one per line
+      const syncSongs = () => {
+        this.songs = [...songList.querySelectorAll(".azur-entry-song-input")]
+          .map((input) => input.value.trim()).filter(Boolean).join("\n");
+        if (this.badges) this.badges();
+      };
+      const addSongRow = (value) => {
+        const row = songList.createDiv({ cls: "azur-entry-song-row" });
+        const input = row.createEl("input", {
+          cls: "azur-entry-song-input", type: "text",
+          attr: { placeholder: "https://open.spotify.com/track/...", "aria-label": "Spotify link" },
+        });
+        input.value = value;
+        input.addEventListener("input", syncSongs);
+        const remove = row.createEl("button", { cls: "azur-entry-song-remove", text: "Remove", attr: { type: "button" } });
+        remove.addEventListener("click", () => {
+          row.remove();
+          if (!songList.querySelector(".azur-entry-song-row")) addSongRow("");
+          syncSongs();
+        });
+        return input;
+      };
+      const firstSongs = String(this.songs || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (firstSongs.length) firstSongs.forEach((s) => addSongRow(s));
+      else addSongRow("");
+      const addSong = songSetting.controlEl.createEl("button", { cls: "azur-entry-song-add", text: "+ Add song", attr: { type: "button" } });
+      addSong.addEventListener("click", () => { addSongRow("").focus(); });
+
+
+      this.starterSec = this.makeSection(scroll, "Starter Markdown", false);
+      this.starterEl = this.starterSec.body;
+      this.renderStarter();
+
+      this.badges = () => {
+        picSec.setBadge(this.cover ? "added" : "");
+        textSec.setBadge([this.argument.trim() && "summary", this.songs.trim() && "songs"].filter(Boolean).join(", "));
+      };
+      this.badges();
+
+      // The footer stays in view however long the form is.
+      const foot = contentEl.createDiv({ cls: "azur-entry-foot" });
+      const fin = foot.createEl("label", { cls: "azur-entry-finished", attr: { title: "Tick when the entry is complete. Unfinished entries show faded in the bases." } });
+      const finBox = fin.createEl("input", { type: "checkbox" });
+      finBox.checked = !!this.complete;
+      finBox.addEventListener("change", () => { this.complete = finBox.checked; });
+      fin.createSpan({ text: "Finished" });
+      const actions = foot.createDiv({ cls: "azur-entry-actions" });
+      actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
+      if (!this.file && !this.temporaryFactionSource) {
+        const more = actions.createEl("button", { text: "Create and add another", attr: { type: "button" } });
+        more.addEventListener("click", () => this.submit(true));
+      }
+      const main = actions.createEl("button", { cls: "mod-cta", text: this.file ? "Save" : "Create", attr: { type: "button" } });
+      main.addEventListener("click", () => this.submit());
+      contentEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target && e.target.tagName !== "BUTTON") { e.preventDefault(); this.submit(); }
+      });
+      this.updatePath();
+    }
+
+    // A folded section with a header button and a small badge.
+    makeSection(parent, title, open) {
+      const wrap = parent.createDiv({ cls: "azur-entry-section" });
+      const head = wrap.createEl("button", { cls: "azur-entry-section-head", attr: { type: "button" } });
+      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
+      head.createSpan({ cls: "azur-entry-section-title", text: title });
+      const badge = head.createSpan({ cls: "azur-entry-badge" });
+      const body = wrap.createDiv({ cls: "azur-entry-section-body" });
+      const set = (on) => { wrap.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
+      set(!!open);
+      head.addEventListener("click", () => set(wrap.hasClass("is-collapsed")));
+      return { wrap, body, setBadge: (t) => badge.setText(t || ""), open: () => set(true) };
+    }
+
+    // A row of choices (type, category) instead of a dropdown.
+    chipRow(parent, label, names, current, onPick, disabled) {
+      const row = parent.createDiv({ cls: "azur-entry-row" });
+      row.createSpan({ cls: "azur-entry-rowlabel", text: label });
+      const chips = row.createDiv({ cls: "azur-entry-chips", attr: { role: "radiogroup", "aria-label": label } });
+      for (const n of names) {
+        const on = n === current;
+        const b = chips.createEl("button", { cls: "azur-entry-chip" + (on ? " is-on" : ""), text: n, attr: { type: "button", role: "radio", "aria-checked": String(on) } });
+        b.disabled = !!disabled;
+        b.addEventListener("click", () => onPick(n));
+      }
+    }
+
+    renderType() {
+      this.typeEl.empty();
+      this.chipRow(this.typeEl, "Type", this.typeNames, this.type, (v) => {
+        this.type = v;
+        this.category = this.categoriesFor(v)[0];
+        this.values = Object.create(null);
+        this.body = this.template()?.body || "";
+        this.renderType();
+        this.renderCategory();
+        this.renderFields();
+        this.updatePath();
+      }, !!this.file);   // moving a note to another type is done by hand
+    }
+
+    // Where the new note will be saved, and a warning when a note of that name exists.
+    updatePath() {
+      if (!this.pathEl) return;
+      if (this.file) { this.pathEl.setText(this.file.path); this.pathEl.removeClass("is-warn"); return; }
+      const name = cleanName(this.name);
+      const path = this.targetPath(name || "Name");
+      const exists = !!name && !!this.app.vault.getAbstractFileByPath(path);
+      this.pathEl.setText(exists ? "Already exists, it will be opened: " + path : "Saves to " + path);
+      this.pathEl.toggleClass("is-warn", exists);
+    }
+
+    renderStarter() {
+      if (!this.starterEl) return;
+      this.starterEl.empty();
+      const show = !this.file && !!this.template();
+      this.starterSec.wrap.toggleClass("is-hidden", !show);
+      if (!show) return;
+      const starter = new obsidian.Setting(this.starterEl).setName("Starter Markdown (optional)");
+      starter.settingEl.addClass("azur-editor-starter");
+      starter
+        .setDesc("Included after the entry’s heading and optional summary and theme songs.")
+        .addTextArea((input) => {
+          textLabel(input, "Starter Markdown").setValue(this.body).onChange((value) => { this.body = value; });
+          input.inputEl.rows = 6;
+        });
+    }
+
+    onClose() {
+      this.contentEl.empty();
+    }
+
+    // Copy a picture from the computer into the vault's image folder and choose it.
+    addFromComputer(done) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.addEventListener("change", async () => {
+        const f = input.files && input.files[0];
+        if (!f) return;
+        try {
+          const { vault } = this.app;
+          const folder = azurOutputFolder(plugin.settings, "picturesFolder", "Images").replace(/[/]+$/, "");
+          await azurEnsureFolder(vault, folder, { foldersCreated: [] }, []);
+          const dot = f.name.lastIndexOf(".");
+          const base = dot > 0 ? f.name.slice(0, dot) : f.name;
+          const ext = dot > 0 ? f.name.slice(dot) : "";
+          let path = (folder ? folder + "/" : "") + f.name;
+          for (let i = 1; vault.getAbstractFileByPath(path); i++) {
+            path = (folder ? folder + "/" : "") + base + " " + i + ext;
+          }
+          const file = await vault.createBinary(path, await f.arrayBuffer());
+          this.cover = this.app.metadataCache.fileToLinktext(file, "");
+          done();
+        } catch (e) {
+          new obsidian.Notice("Could not add the picture: " + e.message);
+        }
+      });
+      input.click();
+    }
+
+    // Rebuild the category choices for the current type.
+    renderCategory() {
+      this.categoryEl.empty();
+      const cats = this.categoriesFor(this.type);
+      if (this.category && !cats.includes(this.category)) cats.push(this.category);
+      const pick = (v) => {
+        this.category = v;
+        if (!this.file) {
+          this.values = Object.create(null);
+          this.body = this.template()?.body || "";
+        }
+        this.renderCategory();
+        this.renderFields();
+        this.updatePath();
+      };
+      if (cats.length <= 8) { this.chipRow(this.categoryEl, "Category", cats, this.category, pick); return; }
+      new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
+        for (const c of cats) dd.addOption(c, c);
+        dd.setValue(this.category).onChange(pick);
+      });
+    }
+
+    // Short help text shown under a field.
+    hintFor(f) {
+      if (f.hint) return f.hint;
+      switch (f.kind) {
+        case "date": return "In-world date, YYYY-MM-DD.";
+        case "list": return "Comma separated words.";
+        case "links": return "Choose notes or add unresolved links.";
+        case "link": return "Choose one note or add an unresolved link.";
+        case "number": return "Stored as written.";
+        default: return "";
+      }
+    }
+
+    noteMetadata(file) {
+      return file ? this.app.metadataCache.getFileCache(file)?.frontmatter : null;
+    }
+
+    actorOf(file) {
+      const fm = this.noteMetadata(file);
+      return allianceActor(fm?.category, fm?.faction_type);
+    }
+
+    sourceAllianceActor() {
+      return allianceActor(this.category, this.values.faction_type ?? this.initial?.frontmatter.faction_type);
+    }
+
+    canPickAlly(file, sourcePath) {
+      return !!file && file.path !== sourcePath && azurScope(plugin.settings, sourcePath)(file.path) &&
+        canFormAlliance(this.sourceAllianceActor(), this.actorOf(file));
+    }
+
+    openTemporaryFaction() {
+      const modal = new NewEntryModal(this.app, null, {
+        type: "Encyclopedia",
+        category: "Faction",
+        values: { faction_type: AZUR_TEMPORARY_FACTION },
+        temporaryFactionSource: this.file,
+      });
+      const link = noteLink(this.file, modal.targetPath("Temporary faction"));
+      if (!link) {
+        new obsidian.Notice("Could not link the current character to the temporary faction.");
+        return;
+      }
+      modal.values.members = [link];
+      modal.open();
+    }
+
+    renderLinks(setting, field) {
+      setting.settingEl.addClass("azur-editor-links");
+      const body = setting.controlEl.createDiv({ cls: "azur-editor-link-body" });
+      const fieldLabel = field.label || field.key;
+      const list = body.createEl("ul", { cls: "azur-editor-link-list", attr: { "aria-label": fieldLabel } });
+      const add = body.createEl("button", { attr: { type: "button" } });
+      const isAllies = field.key === "allies";
+      const isTemporaryRoster = field.key === "members" && !!this.temporaryFactionSource;
+      if (isAllies && this.sourceAllianceActor() === "character" && this.actorOf(this.file) === "character") {
+        const create = body.createEl("button", { text: "Create temporary faction", attr: { type: "button" } });
+        create.addEventListener("click", () => this.openTemporaryFaction());
+      }
+      const render = () => {
+        const values = linkValues(this.valueFor(field));
+        const sourcePath = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+        const excluded = new Set();
+        list.empty();
+        const removeButtons = values.map((raw, index) => {
+          const file = linkFile(raw, sourcePath);
+          if (file) excluded.add(file.path);
+          const { path, alias } = linkParts(raw);
+          const label = alias || file?.basename || path || String(raw ?? "");
+          const row = list.createEl("li", { cls: "azur-editor-link-row" });
+          const text = row.createDiv();
+          text.createDiv({ text: label });
+          text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
+          if (isAllies && file && !canFormAlliance(this.sourceAllianceActor(), this.actorOf(file))) {
+            text.createDiv({ cls: "azur-editor-note-detail", text: "Legacy alliance · choose an organization or create a temporary faction" });
+          }
+          // family ties: how the person is tied (a menu for parents and children), or the dates (a text box for unions)
+          if (AZUR_TIE_KEYS.includes(field.key) && field.kind === "links") {
+            row.addClass("has-tie-detail");
+            const key = azurTieNorm(raw), now = this.details.get(key) || "";
+            const save = (v) => { if (String(v).trim()) this.details.set(key, String(v).trim()); else this.details.delete(key); };
+            if (field.key === "parents" || field.key === "children") {
+              const pick = row.createEl("select", { cls: "azur-editor-tie-detail", attr: { "aria-label": `How ${label} is tied` } });
+              [["", "By birth"], ["adopted", "Adopted"], ["step", "Step"], ["foster", "Foster"]].forEach(([v, t]) => pick.createEl("option", { value: v, text: t }));
+              pick.value = azurTieBond(now) || "";
+              pick.addEventListener("change", () => save(pick.value));
+            } else {
+              const when = row.createEl("input", { cls: "azur-editor-tie-detail", attr: { type: "text", placeholder: "m. 0875, d. 0890", "aria-label": `Dates of ${label}` } });
+              when.value = now;
+              when.addEventListener("input", () => save(when.value));
+            }
+          }
+          const remove = row.createEl("button", {
+            text: "Remove", attr: { type: "button", "aria-label": `Remove ${label} from ${fieldLabel}` },
+          });
+          remove.disabled = isTemporaryRoster && file?.path === this.temporaryFactionSource.path;
+          remove.addEventListener("click", () => {
+            this.values[field.key] = values.filter((_, at) => at !== index);
+            const remaining = render();
+            (remaining[index] || remaining.at(-1) || add).focus();
+          });
+          return remove;
+        });
+        list.hidden = !values.length;
+        const action = isAllies ? "Choose ally" : isTemporaryRoster ? "Add member" :
+          field.kind === "link" && values.length ? "Replace link" : "Add link";
+        add.setText(action);
+        add.setAttribute("aria-label", `${action}: ${fieldLabel}`);
+        add.onclick = () => {
+          const currentSource = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+          const accept = isAllies ? (file) => this.canPickAlly(file, currentSource) :
+            isTemporaryRoster ? (file) => azurScope(plugin.settings, currentSource)(file.path) && this.actorOf(file) === "character" : null;
+          new AzurNotePicker(this.app, currentSource, excluded, ({ file, target }) => {
+            const value = file ? noteLink(file, currentSource) : `[[${target}]]`;
+            if (!value) { new obsidian.Notice(`Could not make an unambiguous link to ${file.path}`); return; }
+            if (values.includes(value)) { new obsidian.Notice("This link is already added"); return; }
+            this.values[field.key] = field.kind === "link" ? [value] : [...values, value];
+            render();
+            add.focus();
+          }, accept, !isTemporaryRoster).open();
+        };
+        return removeButtons;
+      };
+      render();
+    }
+
+    // A collapsible group of property fields. Open when one of its fields holds a value.
+    makeFieldGroup(parent, title, members) {
+      const group = parent.createDiv({ cls: "azur-entry-group" });
+      const head = group.createEl("button", { cls: "azur-entry-group-head", attr: { type: "button" } });
+      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
+      head.createSpan({ cls: "azur-entry-group-title", text: title });
+      const filled = members.filter((f) => {
+        const v = this.valueFor(f);
+        return Array.isArray(v) ? v.length > 0 : String(v ?? "").trim() !== "";
+      }).length;
+      head.createSpan({ cls: "azur-entry-badge", text: filled ? `${filled} filled` : "" });
+      const body = group.createDiv({ cls: "azur-entry-group-body" });
+      const set = (on) => { group.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
+      set(filled > 0);
+      head.addEventListener("click", () => set(group.hasClass("is-collapsed")));
+      return body;
+    }
+
+    // Rebuild the input list for the current category.
+    renderFields() {
+      this.fieldsEl.empty();
+      const { common, own } = this.fieldsFor();
+      // Era, start, end and associated locations come before the first section (Relations)
+      const firstSection = own.findIndex((field) => field.section);
+      const ordered = firstSection < 0 ? [...own, ...common]
+        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)];
+      let lastSection = "";
+      let body = this.fieldsEl;
+      for (let i = 0; i < ordered.length; i++) {
+        const f = ordered[i];
+        if (f.section && f.section !== lastSection) {
+          // the group runs up to the next section heading
+          const members = [];
+          for (const m of ordered.slice(i)) {
+            if (m.section && m.section !== f.section) break;
+            members.push(m);
+          }
+          body = this.makeFieldGroup(this.fieldsEl, f.section, members);
+          lastSection = f.section;
+        }
+        const current = this.valueFor(f);
+        const setting = new obsidian.Setting(body).setName(f.label || f.key);
+        const hint = this.hintFor(f);
+        if (hint) setting.setDesc(hint);
+        if (this.temporaryFactionSource && f.key === "members") setting.setDesc("Choose the characters who share this temporary alliance.");
+        if (isLink(f)) {
+          this.renderLinks(setting, f);
+        } else if (this.temporaryFactionSource && f.key === "faction_type") {
+          setting.controlEl.setText(AZUR_TEMPORARY_FACTION);
+        } else if (f.kind === "select") {
+          setting.addDropdown((dd) => {
+            for (const o of f.options || []) dd.addOption(o, o);
+            if (current && !(f.options || []).includes(current)) dd.addOption(current, current);
+            textLabel(dd, f.label || f.key).setValue(current).onChange((v) => (this.values[f.key] = v));
+          });
+        } else {
+          setting.addText((t) => {
+            textLabel(t, f.label || f.key).setPlaceholder(f.kind === "date" ? "YYYY-MM-DD" : "")
+              .setValue(current)
+              .onChange((v) => (this.values[f.key] = v));
+          });
+        }
+      }
+      if (this.starterEl) this.renderStarter();
+    }
+
+    // Validate the form, then create the note.
+    submit(another) {
+      if (this.busy) return;
+      const name = this.file ? this.file.basename : cleanName(this.name);
+      if (!name) {
+        new obsidian.Notice("Name is required");
+        return;
+      }
+      const { common, own } = this.fieldsFor();
+      for (const f of [...own, ...common]) {
+        if (f.kind !== "date" || (this.file && !Object.hasOwn(this.values, f.key))) continue;
+        const v = String(this.valueFor(f) ?? "").trim();
+        if (this.file && !valueChanged(f, this.initialValue(f), v)) continue;
+        if (v && !azurLoreDate(v)) {
+          new obsidian.Notice(`${f.label} must be YYYY-MM-DD or empty`);
+          return;
+        }
+      }
+      const sourcePath = this.file?.path || this.targetPath(name);
+      const allies = [...own, ...common].find((field) => field.key === "allies");
+      if (allies) {
+        const initialRole = allianceActor(this.initial?.category, this.initial?.frontmatter.faction_type);
+        const existing = new Set(initialRole === this.sourceAllianceActor() ? linkValues(this.initialValue(allies)) : []);
+        const added = linkValues(this.valueFor(allies)).filter((raw) => !existing.has(raw));
+        if (added.some((raw) => {
+          const file = linkFile(raw, sourcePath);
+          return file ? !this.canPickAlly(file, sourcePath) : !unresolvedTarget(raw);
+        })) {
+          new obsidian.Notice("An alliance needs a character and an organization, or two organizations.");
+          return;
+        }
+      }
+      if (this.temporaryFactionSource) {
+        const inScope = azurScope(plugin.settings, sourcePath);
+        const files = linkValues(this.values.members).map((raw) => linkFile(raw, sourcePath));
+        const members = new Set(files.map((file) => file?.path));
+        if (!members.has(this.temporaryFactionSource.path) || members.size < 2 ||
+            files.some((file) => !file || !inScope(file.path) || this.actorOf(file) !== "character")) {
+          new obsidian.Notice("Choose at least two characters for the temporary faction.");
+          return;
+        }
+      }
+      this.busy = true;
+      if (this.file) {
+        this.saveNote(own, common).catch((e) => {
+          this.busy = false;
+          new obsidian.Notice(`Could not save: ${e.message}`);
+        });
+        return;
+      }
+      this.createNote(name, own, common, another === true).catch((e) => {
+        this.busy = false;
+        new obsidian.Notice(`Could not create note: ${e.message}`);
+      });
+    }
+
+    // Write only what changed to the existing note: touched properties, the
+    // summary, the cover picture and the song section. Everything else stays.
+    async saveNote(own, common) {
+      const init = this.initial;
+      const edits = Object.create(null);
+      for (const f of [...own, ...common]) {
+        if (Object.hasOwn(this.values, f.key) && valueChanged(f, this.initialValue(f), this.values[f.key])) {
+          edits[f.key] = fieldLines(f, this.values[f.key]);
+        }
+      }
+      // Family ties: the links stay plain, what is said about them goes to tie_details. Words an older note wrote
+      // after a link are moved out of it here, so saving an entry tidies it.
+      const tieFields = this.tieFields(own, common);
+      if (tieFields.length) {
+        for (const f of tieFields) if (this.legacyTieKeys.has(f.key) && !Object.hasOwn(edits, f.key)) edits[f.key] = fieldLines(f, this.valueFor(f));
+        const now = this.tieStrings(tieFields);
+        if (JSON.stringify(now) !== JSON.stringify(this.initialTie)) edits[AZUR_TIE_DETAILS] = azurTieYaml(now);
+      }
+      if (this.category !== init.category) edits.category = [`category: ${yamlScalar(this.category, true)}`];
+      if (this.cover !== init.cover) edits.cover_image = [this.cover ? `cover_image: ${yamlScalar(this.cover)}` : 'cover_image: ""'];
+      if (this.focus !== init.focus || (this.cover !== init.cover && init.focus)) {
+        edits.cover_focus = this.cover && this.focus ? [`cover_focus: ${JSON.stringify(this.focus)}`] : null;
+      }
+      if (this.complete !== init.complete) edits.complete = [`complete: ${this.complete ? "true" : "false"}`];
+      if (this.audience) {
+        const was = Object.hasOwn(init.frontmatter, "visible_to") ? azurAudienceRaw(init.frontmatter.visible_to) : null;
+        const now = this.audience.value();
+        if (JSON.stringify(now) !== JSON.stringify(was)) {
+          edits.visible_to = now === null ? null : azurVisibleLines(now);
+          const a = init.frontmatter.author;
+          if (now !== null && (a == null || String(a).trim() === "")) edits.author = [`author: ${yamlScalar(AZUR_PRIVACY.viewer, true)}`];
+        }
+      }
+      const bodyChanged = this.argument.trim() !== init.argument.trim() ||
+        this.songs.trim() !== init.songs.trim() || this.cover !== init.cover || this.focus !== init.focus;
+      if (!Object.keys(edits).length && !bodyChanged) {
+        this.close();
+        new obsidian.Notice("Nothing to change");
+        return;
+      }
+      edits.updated = [`updated: ${timestamp()}`];
+
+      let changed = false;
+      await this.app.vault.process(this.file, (text) => {
+        let next = text;
+        if (Object.keys(edits).length) next = applyFrontmatter(next, edits);
+        if (this.cover !== init.cover) {
+          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next);
+        }
+        if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
+        if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
+        changed = next !== text;
+        return next;
+      });
+      this.close();
+      new obsidian.Notice(changed ? `Saved ${this.file.basename}` : "Nothing to change");
+    }
+
+    // Create the target folder when it is missing, ignoring "already exists".
+    async ensureFolder() {
+      const { vault } = this.app;
+      const folder = this.folder();
+      const destination = folder && folder !== "/" ? vault.getAbstractFileByPath(folder) : null;
+      if (destination instanceof obsidian.TFile) throw new Error(`The target folder “${folder}” is a file`);
+      if (folder && folder !== "/" && !destination) {
+        try {
+          await vault.createFolder(folder);
+        } catch (e) {
+          if (!String(e && e.message).includes("already exists")) throw e;
+        }
+      }
+    }
+
+    // Create the folder and file, or open the note if it already exists.
+    async createNote(name, own, common, another) {
+      const { vault, workspace } = this.app;
+      const path = this.targetPath(name);
+      await this.ensureFolder();
+
+      // Never overwrite an existing note; open it instead.
+      const existing = vault.getAbstractFileByPath(path);
+      if (existing) {
+        if (this.temporaryFactionSource) throw new Error("Choose a different name for the temporary faction.");
+        if (!(existing instanceof obsidian.TFile)) throw new Error(`A folder already exists at “${path}”`);
+        new obsidian.Notice(`${name} already exists`);
+        this.close();
+        await workspace.getLeaf(false).openFile(existing);
+        return;
+      }
+
+      const content = buildNote({
+        name,
+        type: this.type,
+        category: this.category,
+        own,
+        common,
+        values: this.values,
+        argument: this.argument,
+        cover: this.cover,
+        focus: this.focus,
+        songs: this.songs,
+        complete: this.complete,
+        body: this.body,
+        tie: this.tieStrings(this.tieFields(own, common)),
+        author: AZUR_PRIVACY.viewer || "",
+        visibleTo: this.audience ? this.audience.value() : null,
+      });
+      const file = await vault.create(path, content);
+      if (plugin.settings) {
+        plugin.settings.lastEntryType = this.type;
+        plugin.settings.lastEntryCategory = this.category;
+        if (plugin.saveSettings) plugin.saveSettings();
+      }
+      this.close();
+      if (another && !this.temporaryFactionSource) {
+        // stay in the form, on the same type and category, for the next entry
+        new obsidian.Notice(`Created ${name}`);
+        const next = new NewEntryModal(this.app);
+        next.type = this.type;
+        next.category = this.category;
+        next.body = next.template()?.body || "";
+        next.open();
+        return;
+      }
+      await workspace.getLeaf(false).openFile(file);
+      new obsidian.Notice(`Created ${name}`);
+    }
+  }
+
+  // Open the modal from the command palette or the ribbon icon.
+  const openModal = () => new NewEntryModal(plugin.app).open();
+  plugin.addCommand({ id: "new-entry", name: "New entry (guided)", callback: openModal });
+  plugin.addCommand({ id: "manage-entry-templates", name: "Manage entry templates", callback: () => new EntryTemplatesModal(plugin.app).open() });
+
+  // Open the same form filled with the data of an existing entry.
+  const dateText = (v) => v instanceof Date && Number.isFinite(v.getTime()) ? v.toISOString().slice(0, 10) : String(v ?? "");
+  const readValue = (f, raw) => {
+    // a family link keeps only the link: words written after it are read into the tie details by the form
+    if (isLink(f)) return AZUR_TIE_KEYS.includes(f.key) ? linkValues(raw).map((x) => azurTieSplit(x).link) : linkValues(raw);
+    if (raw === null || raw === undefined) return "";
+    const arr = Array.isArray(raw) ? raw : [raw];
+    if (f.kind === "list") return arr.map((x) => String(x).trim()).filter((x) => x && x !== "[]").join(", ");
+    if (f.kind === "date") return dateText(raw);
+    return String(raw);
+  };
+  const editEntry = async (file) => {
+    const text = await plugin.app.vault.read(file);
+    const fm = readFrontmatter(text);
+    const schema = azurEntrySchema(plugin.settings);
+    if (!fm || !schema.types[fm.type]) {
+      new obsidian.Notice("This note is not an entry (no known type in its properties).");
+      return;
+    }
+    const t = schema.types[fm.type];
+    const category = fm.category ? String(fm.category) : Object.keys(t.categories)[0];
+    new NewEntryModal(plugin.app, {
+      file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
+      argument: readSummary(text),
+      cover: coverName(fm.cover_image),
+      focus: fm.cover_focus ? String(fm.cover_focus) : "",
+      songs: readSongs(text).join("\n"),
+      complete: fm.complete === true || String(fm.complete).toLowerCase() === "true",
+    }).open();
+  };
+  plugin.addCommand({
+    id: "edit-entry",
+    name: "Edit this entry (guided)",
+    checkCallback: (checking) => {
+      const file = plugin.app.workspace.getActiveFile();
+      if (!file || file.extension !== "md") return false;
+      if (!checking) editEntry(file);
+      return true;
+    },
+  });
+  // Older notes wrote marriage dates and adopted/step/foster after a family link ("[[Mira]] m. 0201"), which
+  // stops Obsidian from showing it as a link. This moves those words into tie_details and leaves plain links.
+  const tieCandidates = () => plugin.app.vault.getMarkdownFiles().filter((f) => {
+    const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter;
+    return !!fm && AZUR_TIE_KEYS.some((k) => azurTieList(fm[k]).some((x) => azurTieSplit(x).text));
+  });
+  const tieTidy = async (files) => {
+    let changed = 0;
+    for (const file of files) {
+      const next = azurTieTidyText(await plugin.app.vault.read(file));
+      if (next === null) continue;
+      await plugin.app.vault.process(file, (t) => azurTieTidyText(t) ?? t);
+      changed++;
+    }
+    return changed;
+  };
+  class TidyTiesModal extends obsidian.Modal {
+    constructor(app, count, done) { super(app); this.count = count; this.done = done; }
+    onOpen() {
+      const el = this.contentEl;
+      el.empty();
+      el.createEl("h2", { text: "Tidy family links" });
+      el.createDiv({ text: `${this.count} ${this.count === 1 ? "entry has" : "entries have"} dates or adopted, step or foster words written after a family link. They will be moved into the tie_details property and the links left plain, so Obsidian can open them. Nothing else in the notes changes.` });
+      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      const yes = bar.createEl("button", { cls: "mod-cta", text: `Tidy ${this.count}`, attr: { type: "button" } });
+      const no = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
+      yes.addEventListener("click", () => { this.close(); this.done(); });
+      no.addEventListener("click", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  plugin.addCommand({
+    id: "tidy-ties",
+    name: "Tidy family links of this entry",
+    checkCallback: (checking) => {
+      const file = plugin.app.workspace.getActiveFile();
+      if (!file || file.extension !== "md") return false;
+      if (!checking) tieTidy([file]).then((n) => new obsidian.Notice(n ? `Tidied the family links of ${file.basename}` : "Nothing to tidy: the family links are already plain"))
+        .catch((e) => new obsidian.Notice(`Could not tidy: ${e.message}`));
+      return true;
+    },
+  });
+  plugin.addCommand({
+    id: "tidy-ties-all",
+    name: "Tidy family links in every entry",
+    callback: () => {
+      const files = tieCandidates();
+      if (!files.length) { new obsidian.Notice("Nothing to tidy: no family link has words after it"); return; }
+      new TidyTiesModal(plugin.app, files.length, () => tieTidy(files)
+        .then((n) => new obsidian.Notice(`Tidied the family links of ${n} ${n === 1 ? "entry" : "entries"}`))
+        .catch((e) => new obsidian.Notice(`Could not tidy: ${e.message}`))).open();
+    },
+  });
+  plugin.registerEvent(plugin.app.workspace.on("file-menu", (menu, file) => {
+    if (!(file instanceof obsidian.TFile) || file.extension !== "md") return;
+    menu.addItem((item) => item.setTitle("Edit entry").setIcon("pencil").onClick(() => editEntry(file)));
+  }));
+  plugin.addRibbonIcon("feather", "New entry", openModal);
+
+  // For the other views: the same form started on a given name, type and category, and a quick stub
+  // that writes the note without asking (properties empty, not marked finished). Never overwrites.
+  const entryChoices = () => {
+    const schema = azurEntrySchema(plugin.settings), out = [];
+    for (const type of Object.keys(schema.types)) for (const category of Object.keys(schema.types[type].categories)) {
+      if (type === "Encyclopedia" && category === "Event") continue; // events are written as History
+      out.push({ type, category });
+    }
+    return out;
+  };
+  const writeStub = async (seed) => {
+    const modal = new NewEntryModal(plugin.app, null, seed);
+    const name = cleanName(seed && seed.name);
+    if (!name) throw new Error("A stub needs a name");
+    const path = modal.targetPath(name);
+    const existing = plugin.app.vault.getAbstractFileByPath(path);
+    if (existing) return existing;
+    await modal.ensureFolder();
+    const { own, common } = modal.fieldsFor();
+    return plugin.app.vault.create(path, buildNote({
+      name, type: modal.type, category: modal.category, own, common, values: modal.values,
+      argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body, author: AZUR_PRIVACY.viewer || "",
+    }));
+  };
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), stub: writeStub, choices: entryChoices };
+  plugin.register(() => { delete plugin.azurEntryForm; });
+}
+
+module.exports = {
+  azurNewEntry,
+};

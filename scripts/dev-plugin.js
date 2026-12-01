@@ -3,7 +3,7 @@
  * A development copy of Lorebook for testing in a vault that installs the released one through BRAT.
  *
  *   node scripts/dev-plugin.js on        install "Lorebook (dev)" from this repo, turn it on and the released one off
- *   node scripts/dev-plugin.js sync      copy the current main.js and styles.css into the dev copy
+ *   node scripts/dev-plugin.js sync      build the source and copy the plugin files into the dev copy
  *   node scripts/dev-plugin.js off       turn the dev copy off and the released one back on; the settings made while
  *                                        testing are copied back (the released ones are kept as data.json.before-dev)
  *   node scripts/dev-plugin.js status    say which one is on
@@ -15,6 +15,7 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { build } = require("./build");
 
 const NATIVE = "lorebook";
 const DEV = "lorebook-dev";
@@ -33,6 +34,7 @@ const writeList = (l) => fs.writeFileSync(listFile, JSON.stringify(l, null, 2) +
 const copy = (name) => fs.copyFileSync(path.join(repo, name), path.join(devDir, name));
 
 function install() {
+  build();
   fs.mkdirSync(devDir, { recursive: true });
   const m = JSON.parse(fs.readFileSync(path.join(repo, "manifest.json"), "utf8"));
   m.id = DEV;
@@ -62,6 +64,7 @@ if (cmd === "on") {
   console.log("Dev copy installed and on; the released one is off. Reload Obsidian.");
 } else if (cmd === "sync") {
   if (!fs.existsSync(devDir)) { console.error("The dev copy is not installed; run: node scripts/dev-plugin.js on"); process.exit(1); }
+  build();
   copy("main.js");
   copy("styles.css");
   console.log("Synced main.js and styles.css. Reload Obsidian.");

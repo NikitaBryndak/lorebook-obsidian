@@ -1,0 +1,790 @@
+"use strict";
+
+const { azurCalendar, azurLoreDate } = require("./calendar");
+const { CFG } = require("./config");
+const { azurFilterToggle, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurLoreLinkTarget } = require("./world-history");
+const { azurIsEntryFm, azurLorePathInScope } = require("./world-scope");
+
+const azurTimeline = (function () {
+"use strict";
+// Lorebook Timeline module. Pure helpers are exported for tests; obsidian is required inside functions only.
+
+const VIEW_TYPE = "azur-timeline";
+const DEFAULT_MONTHS = ["Prosinets", "Sechen", "Berezozol", "Kveten", "Traven", "Cherven", "Lipets", "Serpen", "Veresen", "Listopad", "Gruden", "Studen"];
+const ROW_H = 26, BAR_H = 22, LABEL_W = 120, AXIS_H = 30, POINT = 10, MARGIN = 400, LANE_PAD = 6;
+
+// ---------- pure helpers ----------
+
+function parseWorldDate(str) {
+  const date = azurLoreDate(str);
+  if (!date) return null;
+  const { year, month, day } = date;
+  return { year, month, day, t: year + (month - 1) / 12 + (day - 1) / 365 };
+}
+
+// With a calendar (the third argument) the year is shown as its era label, such as "853 AS"; without one it is the plain year.
+function formatWorldDate(d, months, calendar) {
+  if (!d) return "";
+  const names = Array.isArray(months) && months.length === 12 ? months : DEFAULT_MONTHS;
+  const year = calendar ? azurCalendar.eraLabel(calendar, d.year) : d.year;
+  return `${d.day} ${names[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${year}`;
+}
+
+function flatList(v) {
+  if (v == null) return [];
+  return (Array.isArray(v) ? v.flat(Infinity) : [v]).filter((x) => x != null);
+}
+
+
+// Resolve note links by canonical path and retain unmatched names for filtering.
+function linkSet(fm, sourcePath, resolvePath) {
+  const out = new Set();
+  for (const v of Object.values(fm || {})) {
+    for (const x of flatList(v)) {
+      const re = /\[\[([^\]|#]+)/g;
+      let m;
+      const str = String(x);
+      while ((m = re.exec(str)) !== null) {
+        const target = m[1].trim();
+        out.add(resolvePath(target, sourcePath) || target.toLowerCase());
+      }
+    }
+  }
+  return out;
+}
+
+// The names that some properties point at, as labels for lanes: the note's name when a link resolves, otherwise the
+// text of the link, once each however often it is written.
+function linkLabels(fm, keys, sourcePath, resolvePath) {
+  const out = [], seen = new Set();
+  const add = (target) => {
+    const path = resolvePath ? resolvePath(target, sourcePath) : undefined;
+    const label = (path ? String(path).split("/").pop().replace(/\.md$/i, "") : target).trim();
+    if (label && !seen.has(label.toLowerCase())) { seen.add(label.toLowerCase()); out.push(label); }
+  };
+  for (const key of keys) {
+    for (const x of flatList((fm || {})[key])) {
+      const str = String(x), re = /\[\[([^\]|#]+)/g;
+      let m, found = false;
+      while ((m = re.exec(str)) !== null) { found = true; add(m[1].trim()); }
+      if (!found && str.trim()) add(str.trim());
+    }
+  }
+  return out;
+}
+const PLACE_KEYS = ["associated_locations", "part_of"];
+// Which factions an entry belongs to or acts for. `members` names the factions of anyone but a faction, whose
+// members are its people; a faction is placed by its parent factions.
+const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(category === "Faction" ? [] : ["members"]);
+
+// ---------- lanes: the chart split into bands ----------
+// assignLanes(items, mode) -> [{ label, items }]. mode is "none" (one lane, "All entries"), "category", "place" (an
+// item's `places`) or "faction" (its `factions`). An item with several values is in each of those lanes, once per
+// lane. Lanes come in order of how many items they hold, most first, then by name (case blind, then letter by letter, so
+// the order never depends on the order of the notes); the last lane is "Other" for the items with no value, whatever its
+// size. Inside a lane the items keep the order they came in. Nothing in, nothing out: no items give no lanes.
+const LANE_MODES = ["none", "category", "place", "faction"];
+const OTHER_LANE = "Other";
+function laneValues(it, mode) {
+  if (mode === "category") return [String(it.category == null ? "" : it.category).trim()];
+  const list = mode === "place" ? it.places : it.factions;
+  return Array.isArray(list) ? list.map((v) => String(v == null ? "" : v).trim()) : [];
+}
+function assignLanes(entries, mode) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return [];
+  if (mode !== "category" && mode !== "place" && mode !== "faction") return [{ label: "All entries", items: list.slice() }];
+  const lanes = new Map(), other = [];
+  for (const it of list) {
+    const seen = new Set();
+    for (const v of laneValues(it, mode)) {
+      const key = v.toLowerCase();
+      if (!v) continue;
+      if (key === OTHER_LANE.toLowerCase()) { seen.add("\u0000other"); continue; }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!lanes.has(key)) lanes.set(key, { label: v, items: [] });
+      lanes.get(key).items.push(it);
+    }
+    if (!seen.size || seen.has("\u0000other")) other.push(it);
+  }
+  const out = Array.from(lanes.values()).sort((a, b) => b.items.length - a.items.length || a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  if (other.length) out.push({ label: OTHER_LANE, items: other });
+  return out;
+}
+
+function categoryRank(c) {
+  return c === "Faction" ? 0 : c === "Character" ? 1 : 2;
+}
+
+function buildTimeline(entries, resolvePath) {
+  const problems = [], recs = [], byPath = new Map();
+  for (const e of entries || []) {
+    const fm = e.fm || {};
+    if (fm.start == null || fm.start === "") continue;
+    const start = parseWorldDate(fm.start);
+    if (!start) {
+      problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed start date "${fm.start}"` });
+      continue;
+    }
+    const hasEnd = fm.end != null && fm.end !== "";
+    let end = null;
+    if (hasEnd) {
+      end = parseWorldDate(fm.end);
+      if (!end) problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed end date "${fm.end}"` });
+      else if (end.t < start.t) {
+        problems.push({ kind: "end-before-start", path: e.path, message: `${e.name}: end is before start` });
+        end = null;
+      }
+    }
+    const status = fm.status == null ? "" : String(fm.status);
+    const item = {
+      path: e.path, name: e.name, category: e.category || "Other",
+      start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
+      type: e.type || "", links: linkSet(fm, e.path, resolvePath),
+      places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
+    };
+    recs.push({ item, fm });
+    byPath.set(item.path, item);
+  }
+  const items = recs.map((r) => r.item).sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name));
+  for (const r of recs) {
+    const it = r.item;
+    for (const l of flatList(r.fm.mentors)) {
+      const target = azurLoreLinkTarget(l);
+      const mentor = target && byPath.get(resolvePath(target, it.path));
+      // For a character the start date is the birth date, so this only says the
+      // mentor is younger than the student. Entries of other kinds are not compared.
+      if (mentor && mentor.category === "Character" && it.category === "Character" && mentor.start.t > it.start.t) {
+        problems.push({ kind: "mentor-younger-than-student", severity: "warning", path: it.path, message: `${mentor.name} is younger than ${it.name}, who lists them as a mentor` });
+      }
+    }
+  }
+  const groups = new Map();
+  for (const it of items) {
+    if (!groups.has(it.category)) groups.set(it.category, []);
+    groups.get(it.category).push(it);
+  }
+  const lanes = [...groups.keys()]
+    .sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b))
+    .map((category) => ({ category, items: groups.get(category) }));
+  let min = 0, max = 0;
+  if (items.length) {
+    min = Math.min(...items.map((i) => i.start.t));
+    max = Math.max(...items.map((i) => (i.end ? i.end.t : i.start.t)));
+  }
+  return { items, lanes, min, max, problems };
+}
+
+
+function scale(min, max, width) {
+  const span = max - min || 1;
+  return (t) => ((t - min) / span) * width;
+}
+
+function niceTicks(min, max, maxTicks) {
+  if (!(max > min) || !(maxTicks >= 1)) return [Math.ceil(min)];
+  for (let k = 0; k < 15; k++) {
+    for (const m of [1, 2, 5]) {
+      const step = m * Math.pow(10, k);
+      const first = Math.ceil(min / step);
+      const last = Math.floor(max / step);
+      if (last - first + 1 <= maxTicks) {
+        const out = [];
+        for (let i = first; i <= last; i++) out.push(i * step);
+        return out;
+      }
+    }
+  }
+  return [];
+}
+
+function packLane(items, rangeOf, gap) {
+  const rg = rangeOf || ((it) => [it.start.t, it.end ? it.end.t : it.open ? Infinity : it.start.t]);
+  const g = gap || 0;
+  const order = items.map((_, i) => i).sort((a, b) => rg(items[a])[0] - rg(items[b])[0]);
+  const ends = [], rows = new Array(items.length);
+  for (const i of order) {
+    const [lo, hi] = rg(items[i]);
+    let r = ends.findIndex((e) => e + g <= lo);
+    if (r < 0) { r = ends.length; ends.push(hi); } else ends[r] = hi;
+    rows[i] = r;
+  }
+  return rows;
+}
+
+function extractSummary(md) {
+  const body = String(md || "").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const callouts = [];
+  let cur = null;
+  for (const ln of body.split(/\r?\n/)) {
+    const h = /^>\s*\[!([\w-]+)\][+-]?\s*(.*)$/.exec(ln);
+    if (h) { cur = { type: h[1].toLowerCase(), text: [] }; callouts.push(cur); if (h[2]) cur.text.push(h[2]); }
+    else if (cur && /^>/.test(ln)) cur.text.push(ln.replace(/^>\s?/, ""));
+    else cur = null;
+  }
+  const shown = callouts.filter((c) => c.type !== "secret");
+  const pick = shown.find((c) => /^(summary|abstract|tldr)$/.test(c.type)) || shown[0];
+  if (!pick) return "";
+  const text = pick.text.join(" ").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+  const s = /^.*?[.!?](\s|$)/.exec(text);
+  const out = (s ? s[0] : text).trim();
+  return out.length > 240 ? out.slice(0, 237) + "..." : out;
+}
+
+// ---------- obsidian layer ----------
+
+// What the start and end dates mean depends on the kind of entry.
+function dateWords(category) {
+  if (category === "Character") return ["Born", "Died"];
+  if (category === "Faction") return ["Founded", "Ended"];
+  return ["Start", "End"];
+}
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function ckey(c) { return c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
+
+function makeView(obsidian, plugin) {
+  const { ItemView, TFile, debounce } = obsidian;
+  return class TimelineView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
+      this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
+      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      if (!LANE_MODES.includes(this.state.lanes)) this.state.lanes = "none";
+      this.saveSoon = debounce(() => {
+        try { plugin.settings.timelineState = this.state; plugin.saveSettings(); } catch (e) { console.error("Lorebook Timeline: save failed", e); }
+      }, 1000, true);
+      this.refreshSoon = debounce(() => this.refresh(), 600, true);
+      this.relayoutSoon = debounce(() => this.safe(() => this.relayout()), 150, true);
+      this.afterFilterSoon = debounce(() => this.afterFilter(), 250, true);
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Timeline"; }
+    getIcon() { return "gantt-chart"; }
+    // The lane mode is part of the view's state, so it comes back with the workspace and survives a redraw.
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes }); }
+    async setState(state, result) {
+      if (state && LANE_MODES.includes(state.lanes) && state.lanes !== this.state.lanes) {
+        this.state.lanes = state.lanes;
+        if (this.controls && this.controls.lanes) { this.syncLanes(); this.afterFilter(); }
+      }
+      if (super.setState) await super.setState(state, result);
+    }
+    // the Lanes control and the Group control are two ways to split the chart: while lanes are on, Group rests
+    syncLanes() {
+      const c = this.controls;
+      if (!c || !c.lanes) return;
+      c.lanes.value = this.state.lanes;
+      c.group.disabled = this.state.lanes !== "none";
+      c.group.title = this.state.lanes !== "none" ? "Lanes are on: set Lanes to None to group by this" : "";
+    }
+    safe(fn) { try { fn(); } catch (e) { console.error("Lorebook Timeline: render failed", e); } }
+    months() {
+      const m = plugin.settings && plugin.settings.months;
+      return Array.isArray(m) && m.length === 12 && m.every((x) => typeof x === "string") ? m : DEFAULT_MONTHS;
+    }
+
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-timeline");
+      this.buildHeader(root);
+      this.problemsEl = root.createDiv({ cls: "azur-timeline-problems" });
+      this.body = root.createDiv({ cls: "azur-timeline-body" });
+      this.inner = this.body.createDiv({ cls: "azur-timeline-inner" });
+      this.card = root.createDiv({ cls: "azur-timeline-card" });
+      this.registerDomEvent(this.body, "scroll", () => this.schedule());
+      this.registerDomEvent(this.body, "wheel", (ev) => {
+        if (!ev.ctrlKey) return;
+        ev.preventDefault();
+        this.zf *= Math.exp(-ev.deltaY * 0.0015);
+        this.za = ev.clientX - this.body.getBoundingClientRect().left;
+        this.schedule();
+      }, { passive: false });
+      this.registerDomEvent(this.body, "mousedown", (ev) => this.startDrag(ev));
+      azurPinch(this.body, (f, x) => {
+        this.zf *= f;
+        this.za = x - this.body.getBoundingClientRect().left;
+        this.schedule();
+      }, (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
+      const app = plugin.app;
+      this.registerEvent(app.metadataCache.on("changed", () => this.refreshSoon()));
+      this.registerEvent(app.vault.on("delete", () => this.refreshSoon()));
+      this.registerEvent(app.vault.on("rename", () => this.refreshSoon()));
+      this.refresh();
+    }
+    async onClose() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+    onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
+
+    buildHeader(root) {
+      const h = root.createDiv({ cls: "azur-timeline-head" });
+      // Sorting, grouping and every filter sit in one panel that stays folded until the Filters button is pressed.
+      const f = root.createDiv({ cls: "azur-timeline-filters" });
+      h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
+      const z = h.createDiv({ cls: "azur-timeline-zoom" });
+      const btn = (parent, text, fn, cls) => {
+        const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
+        b.setAttribute("aria-label", text);
+        b.addEventListener("click", fn);
+        return b;
+      };
+      btn(z, "−", () => this.zoom(1 / 1.5)).setAttribute("aria-label", "Zoom out");
+      btn(z, "+", () => this.zoom(1.5)).setAttribute("aria-label", "Zoom in");
+      btn(z, "Fit", () => { this.state.ppy = 0; this.safe(() => { this.relayout(); this.body.scrollLeft = 0; this.renderVisible(); }); this.saveSoon(); });
+      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
+      s.value = this.state.text || "";
+      s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
+      this.probBtn = btn(h, "Problems (0)", () => {
+        this.showProblems = !this.showProblems;
+        this.problemsEl.toggleClass("is-open", this.showProblems);
+      }, "azur-timeline-probbtn");
+      this.chipsEl = f.createDiv({ cls: "azur-timeline-chips" });
+      const field = (label) => {
+        const w = f.createDiv({ cls: "azur-timeline-field" });
+        w.createSpan({ cls: "azur-timeline-fieldlabel", text: label });
+        return w;
+      };
+      const select = (label, key, options) => {
+        const w = field(label);
+        const el = w.createEl("select", { cls: "azur-timeline-select" });
+        for (const [v, text] of options) el.createEl("option", { value: v, text });
+        el.value = this.state[key] || options[0][0];
+        el.addEventListener("change", () => { this.state[key] = el.value; this.afterFilter(); });
+        return el;
+      };
+      this.controls = {};
+      this.controls.sort = select("Sort", "sort", [
+        ["packed", "Packed by date"], ["start", "Start, oldest first"], ["start-desc", "Start, newest first"],
+        ["end", "End, earliest first"], ["name", "Name A to Z"], ["name-desc", "Name Z to A"],
+        ["span", "Longest span first"], ["links", "Most linked first"],
+      ]);
+      this.controls.group = select("Group", "group", [["category", "Category"], ["status", "Status"], ["type", "Type"], ["none", "No grouping"]]);
+      this.controls.lanes = select("Lanes", "lanes", [["none", "None"], ["category", "Category"], ["place", "Place"], ["faction", "Faction"]]);
+      this.controls.lanes.addEventListener("change", () => { this.syncLanes(); try { this.app.workspace.requestSaveLayout(); } catch (e) { /* the layout is saved at the next change */ } });
+      this.syncLanes();
+      this.controls.type = select("Type", "type", [["", "All types"]]);
+      this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
+      const year = (label, key) => {
+        const w = field(label);
+        const el = w.createEl("input", { cls: "azur-timeline-year", type: "number", attr: { placeholder: "year" } });
+        el.value = this.state[key] === "" || this.state[key] == null ? "" : String(this.state[key]);
+        el.addEventListener("input", () => { this.state[key] = el.value === "" ? "" : Number(el.value); this.afterFilterSoon(); });
+        return el;
+      };
+      this.controls.from = year("From year", "from");
+      this.controls.to = year("To year", "to");
+      const rw = field("Linked to");
+      this.relatedInput = rw.createEl("input", { cls: "azur-timeline-related", type: "text", attr: { placeholder: "entry name", list: "azur-timeline-names" } });
+      this.relatedInput.value = this.state.related || "";
+      this.relatedInput.addEventListener("input", () => { this.state.related = this.relatedInput.value; this.afterFilterSoon(); });
+      this.namesList = rw.createEl("datalist", { attr: { id: "azur-timeline-names" } });
+      this.statusEl = f.createDiv({ cls: "azur-timeline-chips azur-timeline-statuses" });
+      btn(f, "Reset filters", () => this.resetFilters(), "azur-timeline-reset");
+      this.countFilters();
+    }
+
+    // how many filters are switched on, for the badge on the Filters button
+    countFilters() {
+      const s = this.state, set = (v) => v !== "" && v !== null && v !== undefined;
+      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
+      if (this.filterUi) this.filterUi.setCount(n);
+    }
+
+    afterFilter() {
+      this.safe(() => this.relayout());
+      this.countFilters();
+      this.saveSoon();
+    }
+
+    resetFilters() {
+      Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" });
+      for (const k of ["sort", "group", "lanes", "type", "show"]) this.controls[k].value = this.state[k];
+      this.syncLanes();
+      this.controls.from.value = ""; this.controls.to.value = ""; this.relatedInput.value = "";
+      const search = this.contentEl.querySelector(".azur-timeline-search");
+      if (search) search.value = "";
+      this.updateChips();
+      this.updateExtra();
+      this.afterFilter();
+    }
+
+    collect() {
+      const app = plugin.app, out = [];
+      for (const f of app.vault.getMarkdownFiles()) {
+        if (!azurLorePathInScope(plugin, null, f.path)) continue;
+        const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
+        if (!fm) continue;
+        if (!azurIsEntryFm(fm)) continue;
+        const type = String(fm.type).trim().toLowerCase();
+        if (fm.start == null || fm.start === "") continue;
+        const cat = flatList(fm.category)[0];
+        out.push({ path: f.path, name: f.basename, category: cat ? String(cat) : (type === "location" ? "Location" : "Other"), type, fm });
+      }
+      return out;
+    }
+
+    refresh() {
+      this.safe(() => {
+        this.model = buildTimeline(this.collect(), (target, sourcePath) =>
+          this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
+        this.updateChips();
+        this.updateExtra();
+        this.updateProblems();
+        this.relayout();
+      });
+    }
+
+    updateChips() {
+      this.chipsEl.empty();
+      for (const lane of this.model.lanes) {
+        const c = this.chipsEl.createEl("button", { cls: "azur-timeline-chip", text: lane.category });
+        c.dataset.ck = ckey(lane.category);
+        c.toggleClass("is-on", this.state.cats.includes(lane.category));
+        c.addEventListener("click", () => {
+          const i = this.state.cats.indexOf(lane.category);
+          if (i >= 0) this.state.cats.splice(i, 1); else this.state.cats.push(lane.category);
+          c.toggleClass("is-on", i < 0);
+          this.safe(() => this.relayout());
+          this.countFilters();
+          this.saveSoon();
+        });
+      }
+    }
+
+    // Status chips and the list of entry names, rebuilt when the data changes.
+    updateExtra() {
+      const items = this.model.items;
+      const types = [...CFG.entryTypes].sort((a, b) => a.localeCompare(b));
+      const typeSelect = this.controls.type;
+      typeSelect.empty();
+      typeSelect.createEl("option", { value: "", text: "All types" });
+      for (const type of types) typeSelect.createEl("option", { value: type.toLowerCase(), text: type });
+      typeSelect.value = this.state.type || "";
+      if (typeSelect.selectedIndex === -1) typeSelect.selectedIndex = 0;
+      this.state.type = typeSelect.value;
+      this.statusEl.empty();
+      const statuses = [...new Set(items.map((it) => it.status || "(none)"))].sort((a, b) => a.localeCompare(b));
+      for (const name of statuses) {
+        const c = this.statusEl.createEl("button", { cls: "azur-timeline-chip azur-timeline-statuschip", text: name });
+        c.toggleClass("is-on", this.state.statuses.includes(name));
+        c.addEventListener("click", () => {
+          const i = this.state.statuses.indexOf(name);
+          if (i >= 0) this.state.statuses.splice(i, 1); else this.state.statuses.push(name);
+          c.toggleClass("is-on", i < 0);
+          this.afterFilter();
+        });
+      }
+      this.namesList.empty();
+      const counts = new Map();
+      for (const { name } of items) {
+        const key = name.toLowerCase();
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      for (const it of items) {
+        this.namesList.createEl("option", { value: counts.get(it.name.toLowerCase()) > 1 ? it.path : it.name });
+      }
+    }
+
+    updateProblems() {
+      const ps = this.model.problems;
+      this.probBtn.setText(`Problems (${ps.length})`);
+      this.problemsEl.empty();
+      if (!ps.length) this.problemsEl.createDiv({ cls: "azur-timeline-empty", text: "No problems found." });
+      for (const p of ps) {
+        const row = this.problemsEl.createDiv({ cls: "azur-timeline-problem" });
+        row.createSpan({ cls: "azur-timeline-kind", text: p.kind });
+        row.createSpan({ text: p.message });
+        const a = row.createEl("a", { text: "open", cls: "azur-timeline-link" });
+        a.addEventListener("click", (ev) => { ev.preventDefault(); this.openNote(p.path, ev.ctrlKey || ev.metaKey); });
+      }
+    }
+
+    // The entries that pass every filter.
+    filtered() {
+      const st = this.state, m = this.model;
+      const text = (st.text || "").trim().toLowerCase();
+      const cats = st.cats || [], sts = st.statuses || [];
+      const from = st.from === "" || st.from == null ? null : Number(st.from);
+      const to = st.to === "" || st.to == null ? null : Number(st.to);
+      const rel = (st.related || "").trim();
+      const relatedPath = rel && this.app.metadataCache.getFirstLinkpathDest(rel, this.app.workspace.getActiveFile()?.path || "")?.path;
+      const relItem = relatedPath && m.items.find((x) => x.path === relatedPath);
+      return m.items.filter((it) => {
+        if (text && !it.name.toLowerCase().includes(text)) return false;
+        if (cats.length && !cats.includes(it.category)) return false;
+        if (sts.length && !sts.includes(it.status || "(none)")) return false;
+        if (st.type && it.type !== st.type) return false;
+        if (st.show === "ongoing" && it.end) return false;
+        if (st.show === "ended" && !it.end) return false;
+        const last = it.end ? it.end.t : it.open ? Infinity : it.start.t;
+        if (from !== null && last < from) return false;
+        if (to !== null && it.start.t > to + 1) return false;
+        if (rel) {
+          const self = it.path === relatedPath;
+          const linked = it.links.has(relatedPath || rel.toLowerCase()) || relItem?.links.has(it.path);
+          if (!self && !linked) return false;
+        }
+        return true;
+      });
+    }
+
+    groupKey(it) {
+      const g = this.state.group;
+      if (g === "status") return it.status || "(none)";
+      if (g === "type") return it.type ? it.type.charAt(0).toUpperCase() + it.type.slice(1) : "Other";
+      if (g === "none") return "All entries";
+      return it.category;
+    }
+
+    sortItems(list) {
+      const span = (it) => (it.end ? it.end.t - it.start.t : it.open ? 1e6 : 0);
+      const by = {
+        packed: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
+        start: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
+        "start-desc": (a, b) => b.start.t - a.start.t || a.name.localeCompare(b.name),
+        end: (a, b) => (a.end ? a.end.t : Infinity) - (b.end ? b.end.t : Infinity) || a.name.localeCompare(b.name),
+        name: (a, b) => a.name.localeCompare(b.name),
+        "name-desc": (a, b) => b.name.localeCompare(a.name),
+        span: (a, b) => span(b) - span(a) || a.name.localeCompare(b.name),
+        links: (a, b) => b.links.size - a.links.size || a.name.localeCompare(b.name),
+      };
+      return list.slice().sort(by[this.state.sort] || by.packed);
+    }
+
+    // Build the lane skeleton and per-item pixel geometry; items themselves are created lazily.
+    relayout() {
+      const m = this.model, st = this.state;
+      if (!m || !this.body) return;
+      const shown = this.filtered();
+      let lo = m.min, hi = m.max;
+      if (shown.length) {
+        lo = Math.min(...shown.map((i) => i.start.t));
+        hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
+      }
+      if (st.from !== "" && st.from != null) lo = Number(st.from);
+      if (st.to !== "" && st.to != null) hi = Number(st.to) + 1;
+      if (!(hi > lo)) hi = lo + 1;
+      const pad = Math.max((hi - lo) * 0.03, 1);
+      this.dMin = lo - pad; this.dMax = hi + pad;
+      const span = this.dMax - this.dMin;
+      this.fitPpy = Math.max((this.body.clientWidth || 900) - LABEL_W - 30, 200) / span;
+      this.ppy = clamp(st.ppy || this.fitPpy, this.fitPpy, Math.max(this.fitPpy, 4000));
+      const ppy = this.ppy, contentW = Math.ceil(span * ppy);
+      this.sx = (t) => (t - this.dMin) * ppy;
+      this.inner.empty();
+      this.inner.style.width = LABEL_W + contentW + "px";
+      const axis = this.inner.createDiv({ cls: "azur-timeline-axis" });
+      axis.style.height = AXIS_H + "px";
+      axis.createDiv({ cls: "azur-timeline-corner", text: "Year" }).style.width = LABEL_W + "px";
+      this.axisTrack = axis.createDiv({ cls: "azur-timeline-axistrack" });
+      this.axisTrack.style.width = contentW + "px";
+      this.grid = this.inner.createDiv({ cls: "azur-timeline-grid" });
+      this.grid.style.left = LABEL_W + "px";
+      this.grid.style.width = contentW + "px";
+      this.ticks = niceTicks(this.dMin, this.dMax, Math.max(2, Math.floor(contentW / 90)));
+      this.lanes = [];
+      // The bands: lanes (by category, place or faction; an entry in several is drawn in each) or the plain Group.
+      const laneMode = LANE_MODES.includes(st.lanes) ? st.lanes : "none";
+      let bands;
+      if (laneMode !== "none") bands = assignLanes(shown, laneMode).map((l) => ({ key: l.label, items: l.items }));
+      else {
+        const groups = new Map();
+        for (const it of shown) {
+          const key = this.groupKey(it);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(it);
+        }
+        const keys = [...groups.keys()].sort((a, b) =>
+          st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
+        bands = keys.map((key) => ({ key, items: groups.get(key) }));
+      }
+      const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
+      for (const { key, items: band } of bands) {
+        const list = this.sortItems(band);
+        const entries = list.map((it) => {
+          const x = this.sx(it.start.t);
+          const bar = !!it.end || it.open;
+          let w = POINT;
+          if (it.end) w = Math.max(this.sx(it.end.t) - x, 6);
+          else if (it.open) w = Math.max(contentW - x, POINT);
+          const lab = Math.ceil(it.name.length * 6.8) + 4;
+          const inside = bar && w >= lab + 12;
+          return { it, x, w, bar, inside, hi: inside ? x + w : x + w + 8 + lab };
+        });
+        // Packed: share rows when entries do not overlap. Any other sort puts each
+        // entry on its own row, in the chosen order.
+        const rows = st.sort === "packed" ? packLane(entries, (e) => [e.x, e.hi], 4) : entries.map((_, i) => i);
+        entries.forEach((e, i) => { e.row = rows[i]; });
+        const nrows = Math.max(1, ...rows.map((r) => r + 1));
+        const el = this.inner.createDiv({ cls: "azur-timeline-lane" });
+        el.dataset.ck = byCategory ? ckey(key) : "other";
+        el.style.height = nrows * ROW_H + LANE_PAD * 2 + "px";
+        const label = el.createDiv({ cls: "azur-timeline-label" });
+        label.style.width = LABEL_W + "px";
+        label.createDiv({ cls: "azur-timeline-labelname", text: key });
+        label.createDiv({ cls: "azur-timeline-labelcount", text: String(list.length) });
+        const track = el.createDiv({ cls: "azur-timeline-track" });
+        track.style.width = contentW + "px";
+        this.lanes.push({ el, track, entries, els: new Map(), ck: ckey(key) });
+      }
+      if (!this.lanes.length) this.inner.createDiv({ cls: "azur-timeline-empty", text: "No entries match these filters." });
+      this.renderVisible();
+    }
+
+    schedule() {
+      if (this.raf) return;
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0;
+        this.safe(() => {
+          if (this.zf !== 1) { const f = this.zf; this.zf = 1; this.zoom(f, this.za); } else this.renderVisible();
+        });
+      });
+    }
+
+    renderVisible() {
+      if (!this.lanes) return;
+      const b = this.body;
+      const lo = b.scrollLeft - LABEL_W - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
+      this.axisTrack.empty(); this.grid.empty();
+      for (const y of this.ticks) {
+        const x = this.sx(y);
+        if (x < lo || x > hi) continue;
+        this.axisTrack.createDiv({ cls: "azur-timeline-tick" }).style.left = x + "px";
+        this.axisTrack.lastChild.createSpan({ text: String(y) });
+        this.grid.createDiv({ cls: "azur-timeline-gridline" }).style.left = x + "px";
+      }
+      for (const L of this.lanes) {
+        const want = new Set();
+        for (const e of L.entries) {
+          if (e.hi < lo || e.x > hi) continue;
+          want.add(e);
+          if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
+        }
+        for (const [e, el] of L.els) if (!want.has(e)) { el.remove(); L.els.delete(e); }
+      }
+    }
+
+    makeItem(L, e) {
+      const it = e.it;
+      const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") });
+      el.dataset.ck = ckey(it.category);
+      el.style.left = e.x + "px"; el.style.width = e.w + "px";
+      el.style.top = LANE_PAD + e.row * ROW_H + "px";
+      el.createDiv({ cls: "azur-timeline-mark" });
+      el.createSpan({ cls: "azur-timeline-name", text: it.name });
+      el.addEventListener("mouseenter", (ev) => this.showCard(it, ev));
+      el.addEventListener("mousemove", (ev) => this.placeCard(ev));
+      el.addEventListener("mouseleave", () => { this.cardPath = null; this.cardTapped = null; this.card.removeClass("is-open"); });
+      el.addEventListener("click", (ev) => {
+        if (this.dragged) return;
+        // on a touch screen the first tap shows the card, the second tap opens the note
+        if (azurIsTouch() && this.cardTapped !== it.path) { this.cardTapped = it.path; this.showCard(it, ev); return; }
+        this.openNote(it.path, ev.ctrlKey || ev.metaKey);
+      });
+      return el;
+    }
+
+    zoom(factor, anchorX) {
+      const b = this.body;
+      if (!this.ppy) return;
+      const ax = anchorX == null ? b.clientWidth / 2 : anchorX;
+      const t = this.dMin + (b.scrollLeft + ax - LABEL_W) / this.ppy;
+      this.state.ppy = clamp(this.ppy * factor, this.fitPpy, Math.max(this.fitPpy, 4000));
+      this.relayout();
+      b.scrollLeft = (t - this.dMin) * this.ppy + LABEL_W - ax;
+      this.renderVisible();
+      this.saveSoon();
+    }
+
+    startDrag(ev) {
+      if (ev.button !== 0 || ev.target === this.body) return;
+      const x0 = ev.clientX, l0 = this.body.scrollLeft;
+      this.dragged = false;
+      const mv = (e) => {
+        if (Math.abs(e.clientX - x0) > 4) { this.dragged = true; this.body.addClass("is-dragging"); }
+        if (this.dragged) this.body.scrollLeft = l0 - (e.clientX - x0);
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", mv);
+        document.removeEventListener("mouseup", up);
+        this.body.removeClass("is-dragging");
+        setTimeout(() => { this.dragged = false; }, 0);
+      };
+      document.addEventListener("mousemove", mv);
+      document.addEventListener("mouseup", up);
+    }
+
+    showCard(it, ev) {
+      if (this.dragged) return;
+      const c = this.card, mo = this.months();
+      c.empty();
+      c.createDiv({ cls: "azur-timeline-cardname", text: it.name });
+      c.createDiv({ cls: "azur-timeline-cardcat", text: it.category + (it.status ? " / " + it.status : "") });
+      const words = dateWords(it.category);
+      c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo, CFG.calendar) });
+      if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo, CFG.calendar) });
+      const sum = c.createDiv({ cls: "azur-timeline-cardsum" });
+      this.cardPath = it.path;
+      c.addClass("is-open");
+      this.placeCard(ev);
+      if (this.summaries.has(it.path)) { sum.setText(this.summaries.get(it.path)); return; }
+      const file = plugin.app.vault.getAbstractFileByPath(it.path);
+      if (!(file instanceof TFile)) return;
+      plugin.app.vault.cachedRead(file).then((md) => {
+        const s = extractSummary(md);
+        this.summaries.set(it.path, s);
+        if (this.cardPath === it.path) { sum.setText(s); this.placeCard(ev); }
+      }).catch((e) => console.error("Lorebook Timeline: summary read failed", e));
+    }
+
+    placeCard(ev) {
+      const r = this.contentEl.getBoundingClientRect(), c = this.card;
+      let x = ev.clientX - r.left + 14;
+      const y = ev.clientY - r.top + 16;
+      if (x + c.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - c.offsetWidth - 14);
+      c.style.left = x + "px";
+      c.style.top = Math.min(y, Math.max(0, r.height - c.offsetHeight - 4)) + "px";
+    }
+
+    openNote(path, newTab) {
+      const ws = plugin.app.workspace;
+      const file = plugin.app.vault.getAbstractFileByPath(path);
+      if (!(file instanceof TFile)) return;
+      const leaf = newTab ? ws.getLeaf("tab") : (ws.getLeavesOfType("markdown")[0] || ws.getLeaf("tab"));
+      leaf.openFile(file).catch((e) => console.error("Lorebook Timeline: open failed", e));
+    }
+  };
+}
+
+async function openTimeline(plugin) {
+  const ws = plugin.app.workspace;
+  let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+  if (!leaf) {
+    leaf = ws.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+  }
+  ws.revealLeaf(leaf);
+}
+
+function azurTimeline(plugin) {
+  try {
+    const obsidian = require("obsidian");
+    if (plugin.settings && plugin.settings.timeline === false) return;
+    const View = makeView(obsidian, plugin);
+    plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)) });
+    plugin.addRibbonIcon("gantt-chart", "Open timeline", () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)));
+  } catch (e) {
+    console.error("Lorebook Timeline: setup failed", e);
+  }
+}
+azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES };
+return azurTimeline;
+})();
+
+module.exports = {
+  azurTimeline,
+};

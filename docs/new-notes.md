@@ -58,7 +58,7 @@ Encyclopedia entries always have these common fields, written after the category
 | Category | Fields |
 | --- | --- |
 | Character | `species` (link), `role` (list), `status`, `mentors`, `members`, `subordinates`, `threat_level` |
-| Faction | `faction_type`, `status`, `allies`, `rivals`, `creators`, `parent_factions`, `threat_level` |
+| Faction | `faction_type`, `status`, `allies`, `members`, `rivals`, `creators`, `parent_factions`, `threat_level` |
 | Species | `status`, `related_to` |
 | Item | `owners`, `derived_from`, `used_by` |
 | Historical Event (and legacy Event) | `participants`, `factions_involved`, `caused_by`, `led_to`; also `era`, `start`, `end` and `associated_locations` |
@@ -124,3 +124,5 @@ Existing schema overrides in `data.json` are still read. The guided editor does 
 ## Relations in the form
 
 Characters and factions have a **Relations** section in the guided editor. Pick linked notes there; each field explains what the relation means and which colour it uses on the relations wheel. On creation, unused relation fields are omitted.
+
+On a character, **Allies** accepts organizations. **Create temporary faction** opens a new faction with the current character in **Members**. Give it a name and add at least one other character. The faction note stores the roster. On a faction, **Allies** can list outside characters and organizations, and **Members** lists those who belong to it.

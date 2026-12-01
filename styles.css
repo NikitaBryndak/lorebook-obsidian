@@ -7056,6 +7056,27 @@ body.azur-privacy-on .callout[data-callout="secret"][data-azur-secret="show"] .c
 .azur-wg-labelbtn { min-width: 13.5em; text-align: center; justify-content: center; }
 .azur-wg-count { margin-left: .35em; color: var(--az-faint); font-size: .85em; }
 .azur-wg-chip.is-off .azur-wg-count { text-decoration: none; }
+/* Faction alliances, temporary groups and diplomacy rosters. */
+.azur-wg-thread.is-allies { stroke-width: 2.5; stroke-dasharray: 9 3 2 3; }
+.azur-wg-pip.is-alliance { stroke: var(--az-card); stroke-width: 1; stroke-dasharray: 2 1; }
+.azur-wg-node.is-temporary-faction .azur-wg-frame { stroke-dasharray: 4 2; }
+.azur-wg-card.is-roster {
+  width: 28rem;
+  max-height: calc(100% - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  cursor: auto;
+}
+.azur-wg-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--az-hair); }
+.azur-wg-roster-column { min-width: 0; overflow-wrap: anywhere; font-size: .85em; }
+.azur-wg-roster-column + .azur-wg-roster-column { padding-inline-start: 11px; border-inline-start: 1px solid var(--az-hair); }
+.azur-wg-roster-column h4 { margin: 0 0 4px; font-family: var(--az-label); font-size: 1em; color: var(--az-rubric); }
+.azur-wg-roster-column ul { margin: 0; padding: 0; list-style: none; }
+.azur-wg-roster-column li + li { margin-top: 3px; }
+.azur-wg-roster-via, .azur-wg-roster-empty { color: var(--az-muted); }
+.azur-wg-roster-via { display: block; font-size: .87em; }
+
 .azur-wg-cardcount { font-family: var(--az-label); font-size: .78em; color: var(--az-muted); margin: 0 0 6px; }
 
 /* ==========================================================================
