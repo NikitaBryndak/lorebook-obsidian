@@ -16,6 +16,14 @@ assert.ok(text.includes("[[Person]] transferring from [[A]] to [[B]]"));
 assert.ok(text.includes("effective date 0101-01-01"));
 const app = { metadataCache: { getFirstLinkpathDest: (name) => name === "Groups/Known" ? { path: name } : null, getFileCache: () => ({ frontmatter: { category: "Faction" } }) } };
 const opts = diplomacyRecordOptions(app, "person.md");
+const houseText = generate({
+  type: "Encyclopedia", category: "House", house_type: "noble", house_words: "Stand together",
+  heraldry: "A silver star", house_seat: "[[Citadel]]", house_head: "[[Ruler]]",
+  house_heirs: ["[[Heir]]"], house_founders: ["[[Founder]]"],
+}, "Craiz").join(" ");
+for (const fact of ["noble house", "Stand together", "A silver star", "[[Citadel]]", "[[Ruler]]", "[[Heir]]", "[[Founder]]"]) {
+  assert.ok(houseText.includes(fact), fact);
+}
 const logText = generate({ type: "Encyclopedia", category: "Faction", membership_log: [
   "joined 0100-01-01 [[Person]]", "left 0110-05-01 [[Person]]",
 ] }, "Guild", opts).join(" ");

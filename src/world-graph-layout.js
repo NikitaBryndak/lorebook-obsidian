@@ -108,6 +108,12 @@ function arrange(nodes, edges) {
     nodes: new Map(nodes.map((node) => [node.id, node])),
     edges: edges.map(({ a, b }) => ({ a: a.id, b: b.id })),
   };
+  // Exact crossing and obstruction counts are quadratic in the number of lines.
+  // On large components, use the bounded force layout directly.
+  if (nodes.length + edges.length > 2000) {
+    forceLayout(graph, { centre: new Map(), iterations: 30 });
+    return;
+  }
   const snapshot = () => nodes.map(({ x, y }) => [x, y]);
   const original = snapshot();
   const initial = score(nodes, edges);

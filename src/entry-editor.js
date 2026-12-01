@@ -1193,7 +1193,10 @@ function azurNewEntry(plugin) {
           lastSection = f.section;
         }
         const current = this.valueFor(f);
-        const setting = new obsidian.Setting(body).setName(f.label || f.key);
+        const label = this.type === "Encyclopedia" && this.category === "House"
+          ? ({ start: "Founded", end: "Ended", parent_factions: "Affiliations or parent houses" }[f.key] || f.label || f.key)
+          : f.label || f.key;
+        const setting = new obsidian.Setting(body).setName(label);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
         if (this.temporaryFactionSource && f.key === "members") setting.setDesc("Choose the characters who share this temporary alliance.");
@@ -1376,7 +1379,7 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
+        if (this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;
@@ -1437,7 +1440,7 @@ function azurNewEntry(plugin) {
         author: AZUR_PRIVACY.viewer || "",
         visibleTo: this.audience ? this.audience.value() : null,
       });
-      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length || this.datedImages.length || this.inspirationImages.length;
+      const hasDiplomacy = this.isDiplomacyEntry() || this.category === "House" || linkValues(this.values.allies).length || linkValues(this.values.members).length || this.datedImages.length || this.inspirationImages.length;
       const imageEdits = {};
       if (this.datedImages.length) imageEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) imageEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");

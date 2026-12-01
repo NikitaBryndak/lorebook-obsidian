@@ -3,7 +3,7 @@
 // A persistent, read-only account of a faction. Editing happens in the typed editors.
 function renderDiplomacyDossier(element, options) {
   const { node, columns = {}, history = [], range, renderPortrait, openNote, openRanks, openThreads,
-    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, close } = options;
+    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, editHouse, close } = options;
   element.replaceChildren();
   if (!node) return;
   const make = (parent, tag, cls, text) => {
@@ -21,19 +21,36 @@ function renderDiplomacyDossier(element, options) {
     return el;
   };
   const isCharacter = node.actor === "character";
+  const isHouse = String(node.category || "").toLowerCase() === "house";
   const header = make(element, "header", "azur-dossier-header");
   const heading = make(header, "div", "azur-dossier-heading");
-  make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : "Faction dossier");
-  make(heading, "h2", "azur-dossier-title", node.name || "Untitled faction");
+  make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : isHouse ? "House dossier" : "Faction dossier");
+  make(heading, "h2", "azur-dossier-title", node.name || (isHouse ? "Untitled house" : "Untitled faction"));
   if (range && !isCharacter) make(heading, "p", "azur-dossier-range", range);
   const closeButton = button(header, "×", close, node, "azur-dossier-close");
-  if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : "Close faction dossier");
+  if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : isHouse ? "Close house dossier" : "Close faction dossier");
 
   const links = make(element, "nav", "azur-dossier-links");
-  links.setAttribute("aria-label", isCharacter ? "Character resources" : "Faction resources");
-  button(links, isCharacter ? "Open note" : "Faction note", openNote, node);
+  links.setAttribute("aria-label", isCharacter ? "Character resources" : isHouse ? "House resources" : "Faction resources");
+  button(links, isCharacter ? "Open note" : isHouse ? "House note" : "Faction note", openNote, node);
+  if (isHouse) button(links, "Edit house", editHouse, node);
   if (!isCharacter) button(links, "Rank chart", openRanks, node);
   if (!isCharacter) button(links, "Story Threads", openThreads, node);
+
+  if (isHouse && houseDetails?.length) {
+    make(element, "h3", "azur-dossier-section-title azur-house-heading", "Recorded house details");
+    const details = make(element, "dl", "azur-house-details");
+    for (const detail of houseDetails) {
+      make(details, "dt", "", detail.label);
+      const value = make(details, "dd");
+      if (detail.text) value.textContent = detail.text;
+      else detail.links.forEach((entry, index) => {
+        if (index) value.appendChild(document.createTextNode(", "));
+        if (entry.unresolved) make(value, "span", "", entry.name + " (unresolved)");
+        else button(value, entry.name, openNote, entry, "azur-dossier-person-link");
+      });
+    }
+  }
 
   const roster = !isCharacter && make(element, "div", "azur-dossier-roster");
   const groups = Array.isArray(columns) ? columns : [

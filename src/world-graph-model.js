@@ -189,9 +189,13 @@ function categoryCentres(graph) {
 // Starting places: the entries of a category sit scattered around its place.
 function seedPositions(graph) {
   const centre = categoryCentres(graph);
+  const counts = new Map();
+  for (const n of graph.nodes.values()) counts.set(n.category, (counts.get(n.category) || 0) + 1);
   for (const n of graph.nodes.values()) {
     if (n.fixed) continue;
-    const c = centre.get(n.category), a = hash(n.id) * 2 * Math.PI, r = 30 + hash(n.id + "r") * 110;
+    const c = centre.get(n.category), a = hash(n.id) * 2 * Math.PI;
+    const spread = Math.max(110, Math.sqrt(counts.get(n.category)) * 30);
+    const r = 30 + Math.sqrt(hash(n.id + "r")) * spread;
     n.x = c.x + r * Math.cos(a);
     n.y = c.y + r * Math.sin(a);
   }
@@ -207,16 +211,35 @@ function forceLayout(graph, opts) {
   const centre = opts.centre || categoryCentres(graph);
   const origin = opts.origin || { x: 0, y: 0 };
   const k = opts.k || 110;
-  const iterations = opts.iterations || (n > 500 ? 90 : n > 250 ? 160 : 260);
+  const iterations = opts.iterations || (n > 2000 ? 45 : n > 500 ? 90 : n > 250 ? 160 : 260);
   const idx = new Map(list.map((x, i) => [x.id, i]));
   const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
   const dx = new Float64Array(n), dy = new Float64Array(n);
   for (let it = 0; it < iterations; it++) {
     const t = (opts.temp || k * 0.6) * (1 - it / iterations) + 0.5;
     dx.fill(0); dy.fill(0);
+    // Repulsion has a finite range, so only nodes in neighboring grid cells can interact.
+    const cellSize = Math.max(k * 5, 76);
+    const cells = n > 500 ? new Map() : null;
+    if (cells) for (let i = 0; i < n; i++) {
+      const node = list[i], key = Math.floor(node.x / cellSize) + "," + Math.floor(node.y / cellSize);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(i);
+    }
     for (let i = 0; i < n; i++) {
       const a = list[i];
-      for (let j = i + 1; j < n; j++) {
+      let candidates;
+      if (cells) {
+        candidates = [];
+        const x = Math.floor(a.x / cellSize), y = Math.floor(a.y / cellSize);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const cell = cells.get((x + ox) + "," + (y + oy));
+          if (cell) for (const j of cell) if (j > i) candidates.push(j);
+        }
+      }
+      const count = candidates ? candidates.length : n - i - 1;
+      for (let p = 0; p < count; p++) {
+        const j = candidates ? candidates[p] : i + 1 + p;
         const b = list[j];
         let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
         if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }

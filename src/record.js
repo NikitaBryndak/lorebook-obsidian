@@ -123,6 +123,15 @@ function generate(fm, title, options = {}) {
   }
 
   // location structure
+  if (category === "house") {
+    if (asText(fm.house_type)) lines.push(`${title} is a ${asText(fm.house_type)} house.`);
+    if (asText(fm.house_words)) lines.push(`${title} has the words “${asText(fm.house_words)}”.`);
+    if (asText(fm.heraldry)) lines.push(`${title} has this heraldry: ${asText(fm.heraldry)}.`);
+    if (names("house_seat").length) lines.push(`${title} has its seat at ${joinNames(names("house_seat"))}.`);
+    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head.`);
+    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs.`);
+    if (names("house_founders").length) lines.push(`${title} lists ${joinNames(names("house_founders"))} as its founders.`);
+  }
   if (names("part_of").length) lines.push(`${title} is part of ${joinNames(names("part_of"))}.`);
   if (names("governing_faction").length) lines.push(`${title} is governed by ${joinNames(names("governing_faction"))}.`);
   if (asText(fm.start_point) && asText(fm.end_point)) {

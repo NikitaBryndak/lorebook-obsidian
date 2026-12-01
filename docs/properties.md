@@ -52,6 +52,12 @@ You can change the month names, switch the month text off, or apply it to other 
 
 ## Relation properties
 
+### Houses
+
+Create a **House** under Encyclopedia for a family, noble house, clan, or another lineage. Its optional type, words, heraldry, seat, head, heirs, and founders describe the house. These named roles do not automatically add characters to the roster or create family relationships. Use **Members** on the house or **Member of** on a character to record membership, and use the character's family fields for relationships.
+
+The Diplomacy house dossier shows the recorded details and its roster. **Joined** and **Left** add dated membership changes. The house details describe what is written in the note, while the year filter applies to the roster. Related events can be linked through Story Threads and treaties can be created from the dossier.
+
 A relation property holds links to other entries. Write each value as a quoted wiki link, in a list:
 
 ```yaml

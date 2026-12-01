@@ -7985,3 +7985,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-entry-image-actions button, .azur-entry-gallery-add { min-height: 2rem; }
 .azur-entry-gallery button:focus-visible, .azur-entry-gallery input:focus-visible, .azur-entry-gallery select:focus-visible { outline: 2px solid var(--az-rubric, var(--interactive-accent)); outline-offset: 2px; }
 @media (max-width: 480px) { .azur-entry-image-preview { width: 54px; height: 54px; flex-basis: 54px; } }
+
+.azur-house-heading { margin-top: .5rem; }
+.azur-house-details { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr); column-gap: .75rem; row-gap: .4rem; margin: 0 0 .8rem; padding: .65rem 0; border-block: 1px solid var(--az-hair, var(--background-modifier-border)); }
+.azur-house-details dt { color: var(--az-muted, var(--text-muted)); font-family: var(--az-label, var(--font-interface)); }
+.azur-house-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

@@ -2165,7 +2165,7 @@ module.exports = { layoutDiplomacyClusters, clusterRim, updateClusterContour, te
 // A persistent, read-only account of a faction. Editing happens in the typed editors.
 function renderDiplomacyDossier(element, options) {
   const { node, columns = {}, history = [], range, renderPortrait, openNote, openRanks, openThreads,
-    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, close } = options;
+    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, editHouse, close } = options;
   element.replaceChildren();
   if (!node) return;
   const make = (parent, tag, cls, text) => {
@@ -2183,19 +2183,36 @@ function renderDiplomacyDossier(element, options) {
     return el;
   };
   const isCharacter = node.actor === "character";
+  const isHouse = String(node.category || "").toLowerCase() === "house";
   const header = make(element, "header", "azur-dossier-header");
   const heading = make(header, "div", "azur-dossier-heading");
-  make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : "Faction dossier");
-  make(heading, "h2", "azur-dossier-title", node.name || "Untitled faction");
+  make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : isHouse ? "House dossier" : "Faction dossier");
+  make(heading, "h2", "azur-dossier-title", node.name || (isHouse ? "Untitled house" : "Untitled faction"));
   if (range && !isCharacter) make(heading, "p", "azur-dossier-range", range);
   const closeButton = button(header, "×", close, node, "azur-dossier-close");
-  if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : "Close faction dossier");
+  if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : isHouse ? "Close house dossier" : "Close faction dossier");
 
   const links = make(element, "nav", "azur-dossier-links");
-  links.setAttribute("aria-label", isCharacter ? "Character resources" : "Faction resources");
-  button(links, isCharacter ? "Open note" : "Faction note", openNote, node);
+  links.setAttribute("aria-label", isCharacter ? "Character resources" : isHouse ? "House resources" : "Faction resources");
+  button(links, isCharacter ? "Open note" : isHouse ? "House note" : "Faction note", openNote, node);
+  if (isHouse) button(links, "Edit house", editHouse, node);
   if (!isCharacter) button(links, "Rank chart", openRanks, node);
   if (!isCharacter) button(links, "Story Threads", openThreads, node);
+
+  if (isHouse && houseDetails?.length) {
+    make(element, "h3", "azur-dossier-section-title azur-house-heading", "Recorded house details");
+    const details = make(element, "dl", "azur-house-details");
+    for (const detail of houseDetails) {
+      make(details, "dt", "", detail.label);
+      const value = make(details, "dd");
+      if (detail.text) value.textContent = detail.text;
+      else detail.links.forEach((entry, index) => {
+        if (index) value.appendChild(document.createTextNode(", "));
+        if (entry.unresolved) make(value, "span", "", entry.name + " (unresolved)");
+        else button(value, entry.name, openNote, entry, "azur-dossier-person-link");
+      });
+    }
+  }
 
   const roster = !isCharacter && make(element, "div", "azur-dossier-roster");
   const groups = Array.isArray(columns) ? columns : [
@@ -3844,7 +3861,10 @@ function azurNewEntry(plugin) {
           lastSection = f.section;
         }
         const current = this.valueFor(f);
-        const setting = new obsidian.Setting(body).setName(f.label || f.key);
+        const label = this.type === "Encyclopedia" && this.category === "House"
+          ? ({ start: "Founded", end: "Ended", parent_factions: "Affiliations or parent houses" }[f.key] || f.label || f.key)
+          : f.label || f.key;
+        const setting = new obsidian.Setting(body).setName(label);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
         if (this.temporaryFactionSource && f.key === "members") setting.setDesc("Choose the characters who share this temporary alliance.");
@@ -4027,7 +4047,7 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
+        if (this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;
@@ -4088,7 +4108,7 @@ function azurNewEntry(plugin) {
         author: AZUR_PRIVACY.viewer || "",
         visibleTo: this.audience ? this.audience.value() : null,
       });
-      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length || this.datedImages.length || this.inspirationImages.length;
+      const hasDiplomacy = this.isDiplomacyEntry() || this.category === "House" || linkValues(this.values.allies).length || linkValues(this.values.members).length || this.datedImages.length || this.inspirationImages.length;
       const imageEdits = {};
       if (this.datedImages.length) imageEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) imageEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
@@ -4325,7 +4345,14 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "complicated", label: "Complicated", kind: "links", hint: "A bond that is none of the above. Shown blue." },
         ] },
         House: { fields: [
-          { key: "status", label: "Status", kind: "select", options: ["", "Active", "Disbanded", "Hidden", "Unknown"] },
+          { key: "house_type", label: "House type", kind: "text", hint: "Optional, for example noble, royal, merchant or clan." },
+          { key: "status", label: "Status", kind: "select", options: ["", "Active", "Extinct", "Disbanded", "Hidden", "Unknown"] },
+          { key: "house_words", label: "Words or motto", kind: "text" },
+          { key: "heraldry", label: "Heraldry", kind: "text", hint: "Describe the house's arms, colors or emblem." },
+          { key: "house_seat", label: "Seat", kind: "link", hint: "The place associated with the house." },
+          { key: "house_head", label: "Head of house", kind: "link", hint: "The person who leads the house. Add them under Members as well if they belong to it." },
+          { key: "house_heirs", label: "Heirs", kind: "links", hint: "Characters named as heirs. Their family ties are recorded on their character notes." },
+          { key: "house_founders", label: "Founders", kind: "links", hint: "People who founded the house." },
           { key: "members", label: "Members", kind: "links", hint: "Characters and groups that belong to this house.", section: "Relations" },
           { key: "allies", label: "Allies", kind: "links", hint: "People and organizations allied with this house." },
           { key: "parent_factions", label: "Parent factions", kind: "links", hint: "Larger bodies this house belongs to." },
@@ -15403,6 +15430,15 @@ function generate(fm, title, options = {}) {
   }
 
   // location structure
+  if (category === "house") {
+    if (asText(fm.house_type)) lines.push(`${title} is a ${asText(fm.house_type)} house.`);
+    if (asText(fm.house_words)) lines.push(`${title} has the words “${asText(fm.house_words)}”.`);
+    if (asText(fm.heraldry)) lines.push(`${title} has this heraldry: ${asText(fm.heraldry)}.`);
+    if (names("house_seat").length) lines.push(`${title} has its seat at ${joinNames(names("house_seat"))}.`);
+    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head.`);
+    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs.`);
+    if (names("house_founders").length) lines.push(`${title} lists ${joinNames(names("house_founders"))} as its founders.`);
+  }
   if (names("part_of").length) lines.push(`${title} is part of ${joinNames(names("part_of"))}.`);
   if (names("governing_faction").length) lines.push(`${title} is governed by ${joinNames(names("governing_faction"))}.`);
   if (asText(fm.start_point) && asText(fm.end_point)) {
@@ -18896,6 +18932,12 @@ function arrange(nodes, edges) {
     nodes: new Map(nodes.map((node) => [node.id, node])),
     edges: edges.map(({ a, b }) => ({ a: a.id, b: b.id })),
   };
+  // Exact crossing and obstruction counts are quadratic in the number of lines.
+  // On large components, use the bounded force layout directly.
+  if (nodes.length + edges.length > 2000) {
+    forceLayout(graph, { centre: new Map(), iterations: 30 });
+    return;
+  }
   const snapshot = () => nodes.map(({ x, y }) => [x, y]);
   const original = snapshot();
   const initial = score(nodes, edges);
@@ -19193,9 +19235,13 @@ function categoryCentres(graph) {
 // Starting places: the entries of a category sit scattered around its place.
 function seedPositions(graph) {
   const centre = categoryCentres(graph);
+  const counts = new Map();
+  for (const n of graph.nodes.values()) counts.set(n.category, (counts.get(n.category) || 0) + 1);
   for (const n of graph.nodes.values()) {
     if (n.fixed) continue;
-    const c = centre.get(n.category), a = hash(n.id) * 2 * Math.PI, r = 30 + hash(n.id + "r") * 110;
+    const c = centre.get(n.category), a = hash(n.id) * 2 * Math.PI;
+    const spread = Math.max(110, Math.sqrt(counts.get(n.category)) * 30);
+    const r = 30 + Math.sqrt(hash(n.id + "r")) * spread;
     n.x = c.x + r * Math.cos(a);
     n.y = c.y + r * Math.sin(a);
   }
@@ -19211,16 +19257,35 @@ function forceLayout(graph, opts) {
   const centre = opts.centre || categoryCentres(graph);
   const origin = opts.origin || { x: 0, y: 0 };
   const k = opts.k || 110;
-  const iterations = opts.iterations || (n > 500 ? 90 : n > 250 ? 160 : 260);
+  const iterations = opts.iterations || (n > 2000 ? 45 : n > 500 ? 90 : n > 250 ? 160 : 260);
   const idx = new Map(list.map((x, i) => [x.id, i]));
   const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
   const dx = new Float64Array(n), dy = new Float64Array(n);
   for (let it = 0; it < iterations; it++) {
     const t = (opts.temp || k * 0.6) * (1 - it / iterations) + 0.5;
     dx.fill(0); dy.fill(0);
+    // Repulsion has a finite range, so only nodes in neighboring grid cells can interact.
+    const cellSize = Math.max(k * 5, 76);
+    const cells = n > 500 ? new Map() : null;
+    if (cells) for (let i = 0; i < n; i++) {
+      const node = list[i], key = Math.floor(node.x / cellSize) + "," + Math.floor(node.y / cellSize);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(i);
+    }
     for (let i = 0; i < n; i++) {
       const a = list[i];
-      for (let j = i + 1; j < n; j++) {
+      let candidates;
+      if (cells) {
+        candidates = [];
+        const x = Math.floor(a.x / cellSize), y = Math.floor(a.y / cellSize);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const cell = cells.get((x + ox) + "," + (y + oy));
+          if (cell) for (const j of cell) if (j > i) candidates.push(j);
+        }
+      }
+      const count = candidates ? candidates.length : n - i - 1;
+      for (let p = 0; p < count; p++) {
+        const j = candidates ? candidates[p] : i + 1 + p;
         const b = list[j];
         let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
         if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }
@@ -20630,14 +20695,34 @@ function defineView(plugin) {
         const file = this.fileAt(entry.id);
         if (file) callback(file);
       };
+      const isHouse = /^house$/i.test(node.category);
+      const houseDetails = [];
+      if (isHouse) {
+        for (const [key, label] of [["house_type", "Type"], ["house_words", "Words"], ["heraldry", "Heraldry"]]) {
+          const value = String(node.fm[key] || "").trim();
+          if (value) houseDetails.push({ label, text: value });
+        }
+        for (const [key, label] of [["house_seat", "Seat"], ["house_head", "Head"], ["house_heirs", "Heirs"], ["house_founders", "Founders"]]) {
+          const links = flat(node.fm[key]).flatMap((raw) => {
+            const target = targetOf(raw);
+            const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
+            if (!file) return this.showUnresolved && target ? [{ name: target.split("/").pop(), unresolved: target }] : [];
+            if (!azurScope(plugin.settings, node.id)(file.path)) return [];
+            return [{ id: file.path, name: file.basename }];
+          });
+          if (links.length) houseDetails.push({ label, links });
+        }
+      }
       renderDiplomacyDossier(this.dossierEl, {
-        node, history, range,
+        node, history, range, houseDetails,
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
           holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
+        editHouse: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter) && plugin.azurEntryForm
+          ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the house editor: " + error.message)), entry) : null,
         openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
