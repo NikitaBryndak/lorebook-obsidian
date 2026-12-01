@@ -3,6 +3,7 @@
 const { allianceActor, canFormAlliance } = require("./alliances");
 const { parseDatedImages } = require("./dated-images");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
+const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -128,8 +129,11 @@ function generate(fm, title, options = {}) {
     if (asText(fm.house_words)) lines.push(`${title} has the words “${asText(fm.house_words)}”.`);
     if (asText(fm.heraldry)) lines.push(`${title} has this heraldry: ${asText(fm.heraldry)}.`);
     if (names("house_seat").length) lines.push(`${title} has its seat at ${joinNames(names("house_seat"))}.`);
-    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head.`);
-    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs.`);
+    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head without a specified date.`);
+    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs without a specified date.`);
+    for (const entry of houseLeadership(fm[HOUSE_LEADERSHIP])) {
+      lines.push(`${entry.link} was ${entry.role === "head" ? "head" : "an heir"} of ${title} from ${entry.from}${entry.to ? " through " + entry.to : ", with no end date recorded"} in the world's calendar.`);
+    }
     if (names("house_founders").length) lines.push(`${title} lists ${joinNames(names("house_founders"))} as its founders.`);
   }
   if (names("part_of").length) lines.push(`${title} is part of ${joinNames(names("part_of"))}.`);

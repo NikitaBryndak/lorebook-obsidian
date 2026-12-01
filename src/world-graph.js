@@ -8,6 +8,8 @@ const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
 const { openFactionMembershipForm } = require("./faction-membership-form");
+const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
+const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch } = require("./view-controls");
@@ -1030,12 +1032,13 @@ function defineView(plugin) {
       };
       const isHouse = /^house$/i.test(node.category);
       const houseDetails = [];
+      let leadershipHistory = [];
       if (isHouse) {
         for (const [key, label] of [["house_type", "Type"], ["house_words", "Words"], ["heraldry", "Heraldry"]]) {
           const value = String(node.fm[key] || "").trim();
           if (value) houseDetails.push({ label, text: value });
         }
-        for (const [key, label] of [["house_seat", "Seat"], ["house_head", "Head"], ["house_heirs", "Heirs"], ["house_founders", "Founders"]]) {
+        for (const [key, label] of [["house_seat", "Seat"], ["house_head", "Head (undated)"], ["house_heirs", "Heirs (undated)"], ["house_founders", "Founders"]]) {
           const links = flat(node.fm[key]).flatMap((raw) => {
             const target = targetOf(raw);
             const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
@@ -1045,17 +1048,30 @@ function defineView(plugin) {
           });
           if (links.length) houseDetails.push({ label, links });
         }
+        leadershipHistory = houseLeadership(node.fm[HOUSE_LEADERSHIP]).flatMap((entry) => {
+          const target = targetOf(entry.link);
+          const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
+          if (!file) return this.showUnresolved && target ? [{ ...entry, person: { name: target.split("/").pop(), unresolved: target } }] : [];
+          if (!azurScope(plugin.settings, node.id)(file.path) || !azurFmVisible(app.metadataCache.getFileCache(file)?.frontmatter)) return [];
+          return [{ ...entry, person: { id: file.path, name: file.basename } }];
+        }).sort((a, b) => b.start.ordinal - a.start.ordinal);
+        for (const [role, label] of [["head", "Head for selected years"], ["heir", "Heirs for selected years"]]) {
+          const links = leadershipHistory.filter((entry) => entry.role === role && leadershipInRange(entry, this.range)).map((entry) => entry.person);
+          if (links.length) houseDetails.push({ label: this.range ? label : role === "head" ? "Open-ended head" : "Open-ended heirs", links });
+        }
       }
       renderDiplomacyDossier(this.dossierEl, {
-        node, history, range, houseDetails,
+        node, history, range, houseDetails, leadershipHistory,
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
           holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
-        editHouse: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter) && plugin.azurEntryForm
-          ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the house editor: " + error.message)), entry) : null,
+        editOrganization: node.actor === "organization" && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter) && plugin.azurEntryForm
+          ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the entry editor: " + error.message)), entry) : null,
+        editLeadership: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter)
+          ? (entry) => openRelated((file) => openHouseLeadership(plugin, file), entry) : null,
         openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),

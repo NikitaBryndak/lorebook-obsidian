@@ -3,7 +3,7 @@
 // A persistent, read-only account of a faction. Editing happens in the typed editors.
 function renderDiplomacyDossier(element, options) {
   const { node, columns = {}, history = [], range, renderPortrait, openNote, openRanks, openThreads,
-    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, editHouse, close } = options;
+    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, leadershipHistory, editLeadership, editOrganization, close } = options;
   element.replaceChildren();
   if (!node) return;
   const make = (parent, tag, cls, text) => {
@@ -33,7 +33,7 @@ function renderDiplomacyDossier(element, options) {
   const links = make(element, "nav", "azur-dossier-links");
   links.setAttribute("aria-label", isCharacter ? "Character resources" : isHouse ? "House resources" : "Faction resources");
   button(links, isCharacter ? "Open note" : isHouse ? "House note" : "Faction note", openNote, node);
-  if (isHouse) button(links, "Edit house", editHouse, node);
+  if (!isCharacter) button(links, isHouse ? "Edit house" : "Edit faction", editOrganization, node);
   if (!isCharacter) button(links, "Rank chart", openRanks, node);
   if (!isCharacter) button(links, "Story Threads", openThreads, node);
 
@@ -49,6 +49,20 @@ function renderDiplomacyDossier(element, options) {
         if (entry.unresolved) make(value, "span", "", entry.name + " (unresolved)");
         else button(value, entry.name, openNote, entry, "azur-dossier-person-link");
       });
+    }
+  }
+
+  if (isHouse) {
+    const section = make(element, "section", "azur-dossier-history");
+    make(section, "h3", "azur-dossier-section-title", "Heads and heirs through history");
+    button(section, "Edit leadership history", editLeadership, node);
+    if (!leadershipHistory?.length) make(section, "p", "azur-dossier-empty", "No dated leadership recorded in this view.");
+    for (const entry of leadershipHistory || []) {
+      const row = make(section, "p");
+      make(row, "span", "azur-dossier-date", entry.from + " – " + (entry.to || "open"));
+      row.appendChild(document.createTextNode(" " + (entry.role === "head" ? "Head: " : "Heir: ")));
+      if (entry.person.unresolved) make(row, "span", "", entry.person.name + " (unresolved)");
+      else button(row, entry.person.name, openNote, entry.person, "azur-dossier-person-link");
     }
   }
 

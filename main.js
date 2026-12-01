@@ -2165,7 +2165,7 @@ module.exports = { layoutDiplomacyClusters, clusterRim, updateClusterContour, te
 // A persistent, read-only account of a faction. Editing happens in the typed editors.
 function renderDiplomacyDossier(element, options) {
   const { node, columns = {}, history = [], range, renderPortrait, openNote, openRanks, openThreads,
-    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, editHouse, close } = options;
+    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, houseDetails, leadershipHistory, editLeadership, editOrganization, close } = options;
   element.replaceChildren();
   if (!node) return;
   const make = (parent, tag, cls, text) => {
@@ -2195,7 +2195,7 @@ function renderDiplomacyDossier(element, options) {
   const links = make(element, "nav", "azur-dossier-links");
   links.setAttribute("aria-label", isCharacter ? "Character resources" : isHouse ? "House resources" : "Faction resources");
   button(links, isCharacter ? "Open note" : isHouse ? "House note" : "Faction note", openNote, node);
-  if (isHouse) button(links, "Edit house", editHouse, node);
+  if (!isCharacter) button(links, isHouse ? "Edit house" : "Edit faction", editOrganization, node);
   if (!isCharacter) button(links, "Rank chart", openRanks, node);
   if (!isCharacter) button(links, "Story Threads", openThreads, node);
 
@@ -2211,6 +2211,20 @@ function renderDiplomacyDossier(element, options) {
         if (entry.unresolved) make(value, "span", "", entry.name + " (unresolved)");
         else button(value, entry.name, openNote, entry, "azur-dossier-person-link");
       });
+    }
+  }
+
+  if (isHouse) {
+    const section = make(element, "section", "azur-dossier-history");
+    make(section, "h3", "azur-dossier-section-title", "Heads and heirs through history");
+    button(section, "Edit leadership history", editLeadership, node);
+    if (!leadershipHistory?.length) make(section, "p", "azur-dossier-empty", "No dated leadership recorded in this view.");
+    for (const entry of leadershipHistory || []) {
+      const row = make(section, "p");
+      make(row, "span", "azur-dossier-date", entry.from + " – " + (entry.to || "open"));
+      row.appendChild(document.createTextNode(" " + (entry.role === "head" ? "Head: " : "Heir: ")));
+      if (entry.person.unresolved) make(row, "span", "", entry.person.name + " (unresolved)");
+      else button(row, entry.person.name, openNote, entry.person, "azur-dossier-person-link");
     }
   }
 
@@ -7010,6 +7024,116 @@ module.exports = {
   applyFrontmatter,
   readFrontmatter,
 };
+},
+"house-leadership-form": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
+const { readFrontmatter, applyFrontmatter } = require("./frontmatter");
+const { azurAudienceList, azurMayChange, azurPrivNorm } = require("./privacy-model");
+const { diplomacyRecordOptions, rebuildRecord } = require("./record");
+const { allianceActor } = require("./alliances");
+const { azurScope } = require("./world-scope");
+
+function openHouseLeadership(plugin, house) {
+  const { Modal, Notice } = require("obsidian");
+  const { app } = plugin;
+  const scope = azurScope(plugin.settings, house.path);
+  const permitted = (person, group) => {
+    const audience = azurAudienceList(person?.visible_to);
+    if (audience === null) return true;
+    const groupAudience = azurAudienceList(group?.visible_to);
+    return audience.length === 0 && groupAudience?.length === 0 && !!azurPrivNorm(person?.author) && azurPrivNorm(person.author) === azurPrivNorm(group?.author);
+  };
+  class LeadershipModal extends Modal {
+    onOpen() { this.draw(); }
+    draw() {
+      const root = this.contentEl; root.empty();
+      const fm = app.metadataCache.getFileCache(house)?.frontmatter || {};
+      root.createEl("h2", { text: "Leadership history · " + house.basename });
+      root.createEl("p", { text: "Record each period separately. Leave the end blank if the period has no recorded end. Existing undated head and heir fields remain separate." });
+      const status = root.createEl("p", { attr: { role: "status" } });
+      const list = root.createEl("div");
+      const records = houseLeadership(fm[HOUSE_LEADERSHIP]);
+      if (!records.length) list.createEl("p", { text: "No dated leadership recorded yet." });
+      const form = root.createEl("form");
+      const role = form.createEl("label", { text: "Role " }).createEl("select");
+      role.createEl("option", { value: "head", text: "Head" }); role.createEl("option", { value: "heir", text: "Heir" });
+      const person = form.createEl("label", { text: " Character " }).createEl("input", { type: "text", attr: { required: "", list: "azur-house-leadership-people", placeholder: "Name or note path" } });
+      const choices = form.createEl("datalist", { attr: { id: "azur-house-leadership-people" } });
+      for (const file of app.vault.getMarkdownFiles()) {
+        const meta = app.metadataCache.getFileCache(file)?.frontmatter;
+        if (scope(file.path) && allianceActor(meta?.category, meta?.faction_type) === "character" && permitted(meta, fm)) choices.createEl("option", { value: file.path.replace(/\.md$/i, "") });
+      }
+      const from = form.createEl("label", { text: " From " }).createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
+      const to = form.createEl("label", { text: " To (optional) " }).createEl("input", { type: "text", attr: { placeholder: "YYYY-MM-DD" } });
+      const save = form.createEl("button", { text: "Add period", cls: "mod-cta", attr: { type: "submit" } });
+      let editing = null;
+      const write = async (old, replacement) => {
+        await app.vault.process(house, (text) => {
+          const latest = readFrontmatter(text);
+          if (!azurMayChange(latest) || String(latest.category || "").toLowerCase() !== "house") throw new Error("This house cannot be edited.");
+          const raw = latest[HOUSE_LEADERSHIP];
+          const values = raw == null ? [] : Array.isArray(raw) ? [...raw] : [raw];
+          if (old !== null) { const index = values.indexOf(old); if (index < 0) throw new Error("This period changed. Reopen the history and try again."); values.splice(index, 1); }
+          if (replacement) {
+            const target = /\[\[([^\]]+)\]\]/.exec(replacement)[1];
+            const file = app.metadataCache.getFirstLinkpathDest(target, house.path);
+            if (file) {
+              const personFm = app.metadataCache.getFileCache(file)?.frontmatter;
+              if (!scope(file.path) || allianceActor(personFm?.category, personFm?.faction_type) !== "character" || !permitted(personFm, latest)) throw new Error("Choose a character that can be included in this house.");
+            }
+            if (values.includes(replacement)) throw new Error("This period is already recorded.");
+            values.push(replacement);
+          }
+          return rebuildRecord(applyFrontmatter(text, { [HOUSE_LEADERSHIP]: [HOUSE_LEADERSHIP + ":", ...values.map((v) => "  - " + JSON.stringify(v))] }), house.basename, diplomacyRecordOptions(app, house.path));
+        });
+      };
+      for (const entry of records) {
+        const row = list.createEl("p");
+        row.createSpan({ text: `${entry.role === "head" ? "Head" : "Heir"}: ${entry.link} · ${entry.from} – ${entry.to || "open"} ` });
+        row.createEl("button", { text: "Edit" }).addEventListener("click", () => { editing = entry.raw; role.value = entry.role; person.value = entry.link.slice(2, -2); from.value = entry.from; to.value = entry.to; save.setText("Save period"); person.focus(); });
+        row.createEl("button", { text: "Remove" }).addEventListener("click", async () => { try { await write(entry.raw, null); this.close(); new Notice("Leadership period removed."); } catch (e) { status.setText(e.message); } });
+      }
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const start = azurLoreDate(from.value), end = to.value.trim() ? azurLoreDate(to.value) : null;
+        const target = person.value.trim().replace(/^\[\[|\]\]$/g, "").replace(/\.md$/i, "");
+        if (!target || /[\[\]|#\r\n]/.test(target)) { status.setText("Enter a character name or note path."); return; }
+        if (!start || (to.value.trim() && !end) || (end && end.ordinal < start.ordinal)) { status.setText("Enter valid dates; the end must not be before the start."); return; }
+        save.disabled = true;
+        try { await write(editing, `${role.value} ${azurLoreDateText(start)} ${end ? azurLoreDateText(end) : "*"} [[${target}]]`); this.close(); new Notice("House leadership history saved."); }
+        catch (e) { status.setText(e.message); save.disabled = false; }
+      });
+    }
+  }
+  new LeadershipModal(app).open();
+}
+module.exports = { openHouseLeadership };
+},
+"house-leadership": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate } = require("./calendar");
+const HOUSE_LEADERSHIP = "house_leadership";
+
+function houseLeadership(value) {
+  return (Array.isArray(value) ? value : [value]).flatMap((raw) => {
+    const m = /^(head|heir)\s+(\d{3,4}-\d{2}-\d{2})\s+(\d{3,4}-\d{2}-\d{2}|\*)\s+(\[\[[^\]\r\n]+\]\])$/i.exec(String(raw ?? "").trim());
+    if (!m) return [];
+    const start = azurLoreDate(m[2]), end = m[3] === "*" ? null : azurLoreDate(m[3]);
+    if (!start || (m[3] !== "*" && !end) || (end && end.ordinal < start.ordinal)) return [];
+    return [{ role: m[1].toLowerCase(), from: m[2], to: m[3] === "*" ? "" : m[3], start, end, link: m[4], raw: String(raw) }];
+  });
+}
+
+function leadershipInRange(entry, range) {
+  if (!range) return !entry.end;
+  return entry.start.year <= range.to && (!entry.end || entry.end.year >= range.from);
+}
+
+module.exports = { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange };
 },
 "hover-card": function (require, module, exports) {
 "use strict";
@@ -15310,6 +15434,7 @@ module.exports = {
 const { allianceActor, canFormAlliance } = require("./alliances");
 const { parseDatedImages } = require("./dated-images");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
+const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -15435,8 +15560,11 @@ function generate(fm, title, options = {}) {
     if (asText(fm.house_words)) lines.push(`${title} has the words “${asText(fm.house_words)}”.`);
     if (asText(fm.heraldry)) lines.push(`${title} has this heraldry: ${asText(fm.heraldry)}.`);
     if (names("house_seat").length) lines.push(`${title} has its seat at ${joinNames(names("house_seat"))}.`);
-    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head.`);
-    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs.`);
+    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head without a specified date.`);
+    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs without a specified date.`);
+    for (const entry of houseLeadership(fm[HOUSE_LEADERSHIP])) {
+      lines.push(`${entry.link} was ${entry.role === "head" ? "head" : "an heir"} of ${title} from ${entry.from}${entry.to ? " through " + entry.to : ", with no end date recorded"} in the world's calendar.`);
+    }
     if (names("house_founders").length) lines.push(`${title} lists ${joinNames(names("house_founders"))} as its founders.`);
   }
   if (names("part_of").length) lines.push(`${title} is part of ${joinNames(names("part_of"))}.`);
@@ -19675,6 +19803,8 @@ const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
 const { openFactionMembershipForm } = require("./faction-membership-form");
+const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
+const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch } = require("./view-controls");
@@ -20697,12 +20827,13 @@ function defineView(plugin) {
       };
       const isHouse = /^house$/i.test(node.category);
       const houseDetails = [];
+      let leadershipHistory = [];
       if (isHouse) {
         for (const [key, label] of [["house_type", "Type"], ["house_words", "Words"], ["heraldry", "Heraldry"]]) {
           const value = String(node.fm[key] || "").trim();
           if (value) houseDetails.push({ label, text: value });
         }
-        for (const [key, label] of [["house_seat", "Seat"], ["house_head", "Head"], ["house_heirs", "Heirs"], ["house_founders", "Founders"]]) {
+        for (const [key, label] of [["house_seat", "Seat"], ["house_head", "Head (undated)"], ["house_heirs", "Heirs (undated)"], ["house_founders", "Founders"]]) {
           const links = flat(node.fm[key]).flatMap((raw) => {
             const target = targetOf(raw);
             const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
@@ -20712,17 +20843,30 @@ function defineView(plugin) {
           });
           if (links.length) houseDetails.push({ label, links });
         }
+        leadershipHistory = houseLeadership(node.fm[HOUSE_LEADERSHIP]).flatMap((entry) => {
+          const target = targetOf(entry.link);
+          const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
+          if (!file) return this.showUnresolved && target ? [{ ...entry, person: { name: target.split("/").pop(), unresolved: target } }] : [];
+          if (!azurScope(plugin.settings, node.id)(file.path) || !azurFmVisible(app.metadataCache.getFileCache(file)?.frontmatter)) return [];
+          return [{ ...entry, person: { id: file.path, name: file.basename } }];
+        }).sort((a, b) => b.start.ordinal - a.start.ordinal);
+        for (const [role, label] of [["head", "Head for selected years"], ["heir", "Heirs for selected years"]]) {
+          const links = leadershipHistory.filter((entry) => entry.role === role && leadershipInRange(entry, this.range)).map((entry) => entry.person);
+          if (links.length) houseDetails.push({ label: this.range ? label : role === "head" ? "Open-ended head" : "Open-ended heirs", links });
+        }
       }
       renderDiplomacyDossier(this.dossierEl, {
-        node, history, range, houseDetails,
+        node, history, range, houseDetails, leadershipHistory,
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
           holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
-        editHouse: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter) && plugin.azurEntryForm
-          ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the house editor: " + error.message)), entry) : null,
+        editOrganization: node.actor === "organization" && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter) && plugin.azurEntryForm
+          ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the entry editor: " + error.message)), entry) : null,
+        editLeadership: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter)
+          ? (entry) => openRelated((file) => openHouseLeadership(plugin, file), entry) : null,
         openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),

@@ -115,6 +115,8 @@ In the guided editor and World graph, an `allies` link joins two organizations o
 
 For ordinary membership changes, select a faction in Diplomacy and use **Joined** or **Left**. Lorebook appends one line to the faction's `membership_log`, such as `joined 0690-02-15 [[Character]]`. The dossier, Year filter, and Record use these lines. Use **History** notes for treaties or transfers that need their own event and links to its causes and consequences. Dates use `YYYY-MM-DD` form.
 
+For a house, **Edit leadership history** in its Diplomacy dossier records dated heads and heirs directly on the house note. Each period has a start and an optional inclusive end; multiple heirs and overlapping periods are allowed. The selected Year range shows overlapping periods, while the full history remains visible below. An open end means no end has been recorded, not that a succession has been inferred. Existing `house_head` and `house_heirs` fields remain undated. The `house_leadership` property stores entries such as `head 0690-02-15 0700-01-01 [[Character]]` or `heir 0695-01-01 * [[Character]]`; the generated Record describes each period for Hindsight.
+
 | Category | Properties |
 | --- | --- |
 | `Treaty` | `treaty_parties` lists at least two parties, including an organization and at most one character. `start` is required. An optional `end` is the last day of the treaty. |

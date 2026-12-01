@@ -24,6 +24,16 @@ const houseText = generate({
 for (const fact of ["noble house", "Stand together", "A silver star", "[[Citadel]]", "[[Ruler]]", "[[Heir]]", "[[Founder]]"]) {
   assert.ok(houseText.includes(fact), fact);
 }
+const { houseLeadership, leadershipInRange } = require("../src/house-leadership");
+const leadership = houseLeadership(["head 0100-01-01 0110-12-31 [[Old]]", "heir 0105-01-01 * [[Heir]]", "head 0110-01-01 0100-01-01 [[Invalid]]"]);
+assert.strictEqual(leadership.length, 2);
+assert.ok(leadershipInRange(leadership[0], { from: 110, to: 110 }));
+assert.ok(!leadershipInRange(leadership[0], { from: 111, to: 111 }));
+assert.ok(!leadershipInRange(leadership[0], null));
+assert.ok(leadershipInRange(leadership[1], null));
+const leadershipText = generate({ type: "Encyclopedia", category: "House", house_leadership: leadership.map((entry) => entry.raw) }, "Craiz").join(" ");
+assert.match(leadershipText, /\[\[Old\]\] was head of Craiz from 0100-01-01 through 0110-12-31/);
+assert.match(leadershipText, /\[\[Heir\]\] was an heir of Craiz from 0105-01-01, with no end date recorded/);
 const logText = generate({ type: "Encyclopedia", category: "Faction", membership_log: [
   "joined 0100-01-01 [[Person]]", "left 0110-05-01 [[Person]]",
 ] }, "Guild", opts).join(" ");
