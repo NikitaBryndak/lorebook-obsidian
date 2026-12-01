@@ -3,6 +3,8 @@
 const { azurLoreDate, azurLoreDateText } = require("./calendar");
 const { TFile } = require("obsidian");
 const { asText } = require("./record");
+const { allianceActor } = require("./alliances");
+const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
 
 function azurLoreLinkTarget(value) {
@@ -40,6 +42,7 @@ function azurLoreGraph(records, resolve) {
   }
   return {
     records, byPath,
+    resolve: (target, sourcePath) => byPath.get(resolve(target, sourcePath)),
     outgoing: (path, key) => index(key).out.get(path) || empty,
     incoming: (path, key) => index(key).into.get(path) || empty,
   };
@@ -58,14 +61,14 @@ function azurLoreGraphFor(plugin, sourceFile = null) {
   return azurLoreGraph(records, (target, sourcePath) => metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
 }
 
-function azurCausalEvents(graph, path, direction) {
+function azurCausalEvents(graph, path, direction, isEvent = azurIsHistoricalEvent) {
   const causes = direction === "causes";
   const found = new Map();
   for (const record of graph.outgoing(path, causes ? "caused_by" : "led_to")) {
-    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+    if (isEvent(record)) found.set(record.path, record);
   }
   for (const record of graph.incoming(path, causes ? "led_to" : "caused_by")) {
-    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+    if (isEvent(record)) found.set(record.path, record);
   }
   return Array.from(found.values());
 }
@@ -150,6 +153,20 @@ const TAG_FIELDS = [
 ];
 const TAG_PREFIXES = TAG_FIELDS.map(([, prefix]) => prefix);
 
+// Require every party to resolve inside the visible graph before exposing a diplomacy record.
+function azurIsStoryEvent(graph, record) {
+  if (azurIsHistoricalEvent(record)) return true;
+  if (!record || String(record.type).toLowerCase() !== "history") return false;
+  const category = DIPLOMACY_CATEGORIES.find((name) => name.toLowerCase() === String(record.category).toLowerCase());
+  if (!category) return false;
+  const fields = category === "Treaty" ? [] : category === "Faction Transfer"
+    ? ["membership_character", "membership_from", "membership_faction"] : ["membership_character", "membership_faction"];
+  if (fields.some((key) => (Array.isArray(record.fm[key]) ? record.fm[key].length : record.fm[key] ? 1 : 0) !== 1)) return false;
+  return !validateDiplomacyEntry(category, (key) => record.fm[key],
+    (raw) => graph.resolve(azurLoreLinkTarget(raw), record.path),
+    (party) => party ? allianceActor(party.category, party.fm.faction_type) : "");
+}
+
 // Story Threads derives both views from the same path-resolved Lorebook graph.
 function azurStoryModel(graph, path) {
   const entry = graph.byPath.get(path) || null;
@@ -167,18 +184,20 @@ function azurStoryModel(graph, path) {
       return true;
     });
   };
-  if (azurIsHistoricalEvent(entry)) {
+  const isStoryEvent = (record) => azurIsStoryEvent(graph, record);
+  if (isStoryEvent(entry)) {
     model.kind = "event";
-    model.causes = azurCausalEvents(graph, path, "causes").filter((record) => record.path !== path);
-    model.consequences = azurCausalEvents(graph, path, "consequences").filter((record) => record.path !== path);
-    model.cast = unique(graph.outgoing(path, "participants"));
-    model.factions = unique(graph.outgoing(path, "factions_involved"));
+    model.causes = azurCausalEvents(graph, path, "causes", isStoryEvent).filter((record) => record.path !== path);
+    model.consequences = azurCausalEvents(graph, path, "consequences", isStoryEvent).filter((record) => record.path !== path);
+    const parties = ["treaty_parties", "membership_character", "membership_from", "membership_faction"].flatMap((key) => graph.outgoing(path, key));
+    model.cast = unique([...graph.outgoing(path, "participants"), ...parties.filter((party) => allianceActor(party.category, party.fm.faction_type) === "character")]);
+    model.factions = unique([...graph.outgoing(path, "factions_involved"), ...parties.filter((party) => allianceActor(party.category, party.fm.faction_type) === "organization")]);
     model.locations = unique(graph.outgoing(path, "associated_locations"));
   } else {
     model.kind = "entry";
-    const incoming = ["participants", "factions_involved", "associated_locations", "caused_by", "led_to"]
+    const incoming = ["participants", "factions_involved", "associated_locations", "caused_by", "led_to", "treaty_parties", "membership_character", "membership_from", "membership_faction"]
       .flatMap((key) => graph.incoming(path, key));
-    model.relatedEvents = unique(incoming.filter(azurIsHistoricalEvent))
+    model.relatedEvents = unique(incoming.filter(isStoryEvent))
       .map((record) => ({ record, ordinal: azurLoreDate(record.fm.start)?.ordinal ?? Infinity }))
       .sort((a, b) => a.ordinal - b.ordinal || a.record.name.localeCompare(b.record.name) || a.record.path.localeCompare(b.record.path))
       .map(({ record }) => record);
@@ -270,7 +289,7 @@ function azurStoryThreads(plugin) {
           attr: { type: "button", title: record.path, "data-azur-story-group": title, "data-azur-story-path": record.path },
         });
         row.createSpan({ cls: "azur-story-name", text: record.name });
-        if (azurIsHistoricalEvent(record)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        if (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
         row.addEventListener("click", (event) => this.openNote(record, event));
         if (focused?.azurStoryGroup === title && focused.azurStoryPath === record.path) focusTarget = row;
       }
@@ -333,6 +352,10 @@ function azurStoryThreads(plugin) {
     }
   };
 
+  plugin.azurOpenStoryThreads = (file) => {
+    if (isMarkdown(file) && azurLorePathInScope(plugin, file, file.path) && azurIsEntryFm(metadataCache.getFileCache(file)?.frontmatter)) return open(file);
+  };
+  plugin.register(() => { delete plugin.azurOpenStoryThreads; });
   plugin.registerView(viewType, (leaf) => new StoryThreadsView(leaf));
   plugin.addCommand({ id: "open-story-threads", name: "Open story threads", callback: () => open() });
   plugin.registerEvent(workspace.on("file-menu", (menu, file) => {

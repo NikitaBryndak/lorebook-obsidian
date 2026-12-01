@@ -439,7 +439,7 @@ function azurFactions(plugin) {
     const { FactionView, isFactionFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
 
-    const open = async (file, side) => {
+    const open = async (file, side, sidebarOnly = false) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
@@ -448,7 +448,9 @@ function azurFactions(plugin) {
         const inSide = !!leaf && typeof leaf.getRoot === "function" && leaf.getRoot() === ws.rightSplit;
         if (leaf && !!side !== inSide) { leaf.detach(); leaf = null; }
         if (!leaf) {
-          leaf = (side ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
+          leaf = side ? ws.getRightLeaf(false) : null;
+          if (!leaf && sidebarOnly) return;
+          if (!leaf) leaf = ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") {
           leaf.view.setFile(file);
@@ -456,6 +458,11 @@ function azurFactions(plugin) {
         ws.revealLeaf(leaf);
       } catch (e) { console.error("Lorebook Factions: open failed", e); }
     };
+
+    plugin.azurOpenFactionChart = (file) => {
+      if (isFactionFile(file) && azurPathVisible(file.path) && azurScope(plugin.settings, file.path)(file.path)) return open(file, true, true);
+    };
+    plugin.register(() => { delete plugin.azurOpenFactionChart; });
 
     plugin.addCommand({
       id: "open-faction-chart",

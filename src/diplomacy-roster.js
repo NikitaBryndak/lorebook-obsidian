@@ -1,70 +1,62 @@
 "use strict";
-
 const isFactionNode = (node) => node.actor === "organization";
-const comparePath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-// Collect direct memberships and alliances from both directions. The faction graph keeps its own
-// adjacency, while the roster can name people who have no card on the diplomacy map.
+const comparePath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const spansOf = (tie) => tie.historySpans || [{ s: -Infinity, e: null }];
 function factionRosters(graph) {
   const rosters = new Map();
-  for (const node of graph.nodes.values()) {
-    if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
-  }
-  const add = (group, other, kind) => {
-    const node = graph.nodes.get(other);
-    if (node.actor) rosters.get(group)?.[kind].set(other, node);
+  for (const node of graph.nodes.values()) if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
+  const add = (group, other, kind, tie) => {
+    const node = graph.nodes.get(other), map = rosters.get(group)?.[kind];
+    if (!node?.actor || !map) return;
+    if (!map.has(other)) map.set(other, { node, spans: [] });
+    map.get(other).spans.push(...spansOf(tie));
   };
-  for (const { ties } of graph.edges) {
-    for (const { key, from, to } of ties) {
-      if (key === "contains") add(from, to, "members");
-      else if (key === "members" || key === "parent_factions") add(to, from, "members");
-      else if (key === "allies") {
-        add(from, to, "allies");
-        add(to, from, "allies");
-      }
-    }
+  for (const { ties } of graph.edges) for (const tie of ties) {
+    const { key, from, to } = tie;
+    if (key === "contains") add(from, to, "members", tie);
+    else if (key === "members" || key === "parent_factions") add(to, from, "members", tie);
+    else if (key === "allies") { add(from, to, "allies", tie); add(to, from, "allies", tie); }
   }
-
   const sort = (a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id);
   const out = new Map();
   for (const [group, { members, allies }] of rosters) {
-    const roster = { members: Array.from(members.values(), (node) => ({ node })), allies: new Map() };
-    for (const [id, node] of allies) {
-      if (!members.has(id)) roster.allies.set(id, { node });
+    const indirect = new Map();
+    for (const ally of allies.values()) for (const member of rosters.get(ally.node.id)?.members.values() || []) {
+      if (member.node.id === group || isFactionNode(member.node)) continue;
+      if (!indirect.has(member.node.id)) indirect.set(member.node.id, { node: member.node, routes: [] });
+      indirect.get(member.node.id).routes.push({ via: ally.node, alliance: ally.spans, membership: member.spans });
     }
-    // People from an allied faction appear with their affiliation. Direct links take precedence,
-    // and sharing a member with a faction does not itself create an alliance between the groups.
-    for (const faction of allies.values()) {
-      for (const [id, node] of rosters.get(faction.id)?.members || []) {
-        if (id === group || members.has(id) || isFactionNode(node)) continue;
-        if (!roster.allies.has(id)) roster.allies.set(id, { node, via: [] });
-        roster.allies.get(id).via?.push(faction);
-      }
-    }
-    const allyEntries = Array.from(roster.allies.values()).sort(sort);
-    for (const entry of allyEntries) entry.via?.sort((a, b) => a.name.localeCompare(b.name) || comparePath(a.id, b.id));
-    out.set(group, { members: roster.members.sort(sort), allies: allyEntries });
+    out.set(group, { members: [...members.values()].sort(sort), allies: [...allies.values()].sort(sort), indirect: [...indirect.values()].sort(sort) });
   }
   return out;
 }
-
-function visibleRoster(roster, isPresent) {
-  const columns = [];
-  for (const [key, label] of [["members", "Members"], ["allies", "Allies"]]) {
-    const entries = [];
-    for (const { node, via } of roster[key]) {
-      if (!isPresent(node)) continue;
-      const affiliations = via?.filter(isPresent);
-      if (via && !affiliations.length) continue;
-      entries.push({ node, via: affiliations });
-    }
-    columns.push({ label, entries });
-  }
-  return columns;
+function overlaps(spans, from, to) {
+  if (from === null || from === undefined) return spans.length > 0;
+  if (to === null || to === undefined) to = from;
+  return spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
 }
-
-module.exports = {
-  factionRosters,
-  isFactionNode,
-  visibleRoster,
-};
+function routesOverlap(route, from, to) {
+  if (from === null || from === undefined) { from = -Infinity; to = Infinity; }
+  else if (to === null || to === undefined) to = from;
+  const start = (span) => span.startOrdinal ?? span.s * 10000;
+  const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+  return route.alliance.some((a) => route.membership.some((m) =>
+    Math.max(start(a), start(m), from * 10000) <= Math.min(end(a), end(m), to * 10000 + 9999)));
+}
+function visibleRoster(roster, isPresent, from, to, current = false) {
+  const active = (spans) => current ? spans.some((span) => span.e === null) : overlaps(spans, from, to);
+  const members = roster.members.filter((e) => isPresent(e.node) && active(e.spans)).map(({ node }) => ({ node }));
+  const occupied = new Set(members.map((e) => e.node.id));
+  const allies = roster.allies.filter((e) => isPresent(e.node) && !occupied.has(e.node.id) && active(e.spans)).map(({ node }) => ({ node }));
+  for (const e of allies) occupied.add(e.node.id);
+  for (const entry of roster.indirect || []) {
+    if (occupied.has(entry.node.id) || !isPresent(entry.node)) continue;
+    const via = entry.routes.filter((r) => isPresent(r.via) &&
+      (current ? active(r.alliance) && active(r.membership) : routesOverlap(r, from, to)))
+      .map((r) => r.via).sort((a, b) => a.name.localeCompare(b.name) || comparePath(a.id, b.id));
+    if (via.length) allies.push({ node: entry.node, via });
+  }
+  allies.sort((a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id));
+  return [{ label: "Members", entries: members }, { label: "Allies", entries: allies }];
+}
+module.exports = { factionRosters, isFactionNode, visibleRoster };

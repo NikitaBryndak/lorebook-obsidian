@@ -933,9 +933,10 @@ function makeApp(files) {
     let view;
     let saves = 0;
     const plugin = {
-      app: {},
+      app: { workspace: { on() {} } },
       settings: { worldGraphPos: {} },
       registerView(type, create) { view = create(); },
+      registerEvent() {},
       addCommand() {},
       saveSettings() { saves++; },
     };
@@ -1145,6 +1146,7 @@ function makeApp(files) {
     const plugin = new Lorebook(app);
     await plugin.loadSettings();
     plugin.settings.entryFolders.Encyclopedia = "/";
+    plugin.settings.entryFolders.History = "/";
     stub.normalizePath = (p) => p;
     require("../src/entry-editor").azurNewEntry(plugin);
     const open = Modal.prototype.open;
@@ -1190,7 +1192,28 @@ function makeApp(files) {
       await new Promise(setImmediate);
       check("guided editor saves unresolved allies without creating a note", () => {
         assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]).allies, ["[[Ben]]", "[[Missing organization]]"]);
+        assert.match(app.files["Ada.md"], /\[\[Ben\]\] pending migration to a faction/);
+        assert.match(app.files["Ada.md"], /\[\[Missing organization\]\] in an unresolved alliance link/);
         assert.strictEqual(Object.keys(app.files).length, 4);
+      });
+      plugin.azurEntryForm.open({
+        type: "History", category: "Faction Transfer", name: "Ada changes faction",
+        values: { membership_character: ["[[Ada]]"], membership_from: ["[[Guild]]"], membership_faction: ["[[Guild]]"], start: "0300-01-01" },
+      });
+      modal.submit();
+      check("guided transfer requires different source and destination factions", () => {
+        assert.match(Notice.log.at(-1), /different source and destination/);
+        assert.ok(!app.files["Ada changes faction.md"]);
+      });
+      modal.values.membership_faction = ["[[River Pact]]"];
+      modal.submit();
+      await new Promise(setImmediate);
+      check("guided transfer writes the Record with the first save", () => {
+        const text = app.files["Ada changes faction.md"];
+        assert.strictEqual(Lorebook.editorHelpers.readFrontmatter(text).category, "Faction Transfer");
+        assert.match(text, /Record \(auto-generated\)/);
+        assert.match(text, /\[\[Ada\]\] transferring from \[\[Guild\]\] to \[\[River Pact\]\]/);
+        assert.match(text, /effective date 0300-01-01/);
       });
     } finally {
       Modal.prototype.open = open;
@@ -1967,7 +1990,7 @@ function makeApp(files) {
     const types = DICT.defaultSchema.types;
     assert.deepStrictEqual(Object.keys(types), ["Encyclopedia", "History", "Location"]);
     assert.deepStrictEqual(Object.keys(types.Encyclopedia.categories), ["Character", "Faction", "Species", "Item", "Event", "Concept", "Language", "Word"]);
-    assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event"]);
+    assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event", "Treaty", "Faction Membership", "Faction Transfer"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;
     assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [22, 14, 2, 3, 4, 1]);

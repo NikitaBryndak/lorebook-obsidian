@@ -33,6 +33,7 @@ const { CFG, DEBOUNCE_MS, LOREBOOK_DEFAULT_MONTHS, LOREBOOK_DEFAULT_SETTINGS, RE
 const { setCoverSync } = require("./cover");
 const { azurDateCalculator } = require("./date-calculator");
 const { azurDictionary } = require("./dictionary");
+const { azurAllianceMigration } = require("./diplomacy-migration");
 const { azurNewEntry } = require("./entry-editor");
 const { AZUR_DEFAULT_SCHEMA, azurConfiguredTemplates, azurEntrySchema } = require("./entry-schema");
 const { azurFactions } = require("./faction-chart");
@@ -57,7 +58,7 @@ const { azurPrivacySetup } = require("./privacy-controls");
 const { AZUR_PRIVACY, azurAudienceHas, azurAudienceList, azurBasesPick, azurBasesVerdicts, azurCanSee, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurGroupsText, azurNormGroups, azurParseGroups, azurPathVisible, azurRewriteFrontmatter, azurRewriteLinks, azurSecretAudience, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
-const { rebuild } = require("./record");
+const { rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { azurSpotify } = require("./spotify-cards");
@@ -144,6 +145,9 @@ module.exports = class LorebookPlugin extends Plugin {
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => this.schedule(file))
     );
+    this.registerEvent(this.app.metadataCache.on("resolve", (file) => {
+      if (this.app.metadataCache.getFileCache(file)?.frontmatter?.allies?.length) this.schedule(file);
+    }));
     this.registerEvent(
       this.app.vault.on("rename", (file) => this.schedule(file))
     );
@@ -185,6 +189,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
+    try { azurAllianceMigration(this); } catch (e) { console.error("Lorebook: alliance migration failed to start", e); }
     try { azurWanted(this); } catch (e) { console.error("Lorebook: azurWanted failed to start", e); }
     try { azurDateCalculator(this); } catch (e) { console.error("Lorebook: azurDateCalculator failed to start", e); }
 
@@ -262,18 +267,19 @@ module.exports = class LorebookPlugin extends Plugin {
   async refresh(file, announce) {
     try {
       const current = await this.app.vault.read(file);
-      const next = rebuild(current, file.basename);
+      const options = diplomacyRecordOptions(this.app, file.path);
+      const next = rebuild(current, file.basename, options);
       if (next === current) {
         if (announce) new Notice("Lorebook: already up to date.");
         return false;
       }
       // Safety stop: if rebuilding the result would change it again, the block is
       // not stable and writing it would loop forever.
-      if (rebuild(next, file.basename) !== next) {
+      if (rebuild(next, file.basename, options) !== next) {
         console.warn("Lorebook: block is not stable for", file.path, "- skipped");
         return false;
       }
-      await this.app.vault.process(file, (text) => rebuild(text, file.basename));
+      await this.app.vault.process(file, (text) => rebuild(text, file.basename, options));
       if (announce) new Notice("Lorebook: block updated.");
       return true;
     } catch (e) {

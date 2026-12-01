@@ -2006,77 +2006,493 @@ module.exports = {
   azurDictionary,
 };
 },
-"diplomacy-roster": function (require, module, exports) {
+"diplomacy-dossier": function (require, module, exports) {
 "use strict";
 
-const isFactionNode = (node) => node.actor === "organization";
-const comparePath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-// Collect direct memberships and alliances from both directions. The faction graph keeps its own
-// adjacency, while the roster can name people who have no card on the diplomacy map.
-function factionRosters(graph) {
-  const rosters = new Map();
-  for (const node of graph.nodes.values()) {
-    if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
-  }
-  const add = (group, other, kind) => {
-    const node = graph.nodes.get(other);
-    if (node.actor) rosters.get(group)?.[kind].set(other, node);
+// A persistent, read-only account of a faction. Editing happens in the typed editors.
+function renderDiplomacyDossier(element, options) {
+  const { node, columns = {}, history = [], range, renderPortrait, openNote, openRanks, openThreads,
+    openNewTreaty, openMembershipChange, openEditHistory, canEditHistory, inspectCharacter, close } = options;
+  element.replaceChildren();
+  if (!node) return;
+  const make = (parent, tag, cls, text) => {
+    const child = document.createElement(tag);
+    if (cls) child.className = cls;
+    if (text !== undefined && text !== null) child.textContent = String(text);
+    parent.appendChild(child);
+    return child;
   };
-  for (const { ties } of graph.edges) {
-    for (const { key, from, to } of ties) {
-      if (key === "contains") add(from, to, "members");
-      else if (key === "members" || key === "parent_factions") add(to, from, "members");
-      else if (key === "allies") {
-        add(from, to, "allies");
-        add(to, from, "allies");
+  const button = (parent, label, callback, value, cls = "azur-dossier-button") => {
+    if (typeof callback !== "function") return null;
+    const el = make(parent, "button", cls, label);
+    el.type = "button";
+    el.addEventListener("click", () => callback(value));
+    return el;
+  };
+  const isCharacter = node.actor === "character";
+  const header = make(element, "header", "azur-dossier-header");
+  const heading = make(header, "div", "azur-dossier-heading");
+  make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : "Faction dossier");
+  make(heading, "h2", "azur-dossier-title", node.name || "Untitled faction");
+  if (range && !isCharacter) make(heading, "p", "azur-dossier-range", range);
+  const closeButton = button(header, "×", close, node, "azur-dossier-close");
+  if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : "Close faction dossier");
+
+  const links = make(element, "nav", "azur-dossier-links");
+  links.setAttribute("aria-label", isCharacter ? "Character resources" : "Faction resources");
+  button(links, isCharacter ? "Open note" : "Faction note", openNote, node);
+  if (!isCharacter) button(links, "Rank chart", openRanks, node);
+  if (!isCharacter) button(links, "Story Threads", openThreads, node);
+
+  const roster = !isCharacter && make(element, "div", "azur-dossier-roster");
+  const groups = Array.isArray(columns) ? columns : [
+    { label: "Members", entries: columns.members || [] },
+    { label: "Allies", entries: columns.allies || [] },
+  ];
+  for (const group of isCharacter ? [] : groups) {
+    const section = make(roster, "section", "azur-dossier-column");
+    const title = make(section, "h3", "azur-dossier-section-title");
+    make(title, "span", "", group.label);
+    make(title, "span", "azur-dossier-count", (group.entries || []).length);
+    if (!(group.entries || []).length) {
+      make(section, "p", "azur-dossier-empty", `No ${String(group.label).toLowerCase()} in this view.`);
+      continue;
+    }
+    const list = make(section, "ul", "azur-dossier-list");
+    for (const entry of group.entries) {
+      const item = make(list, "li", "azur-dossier-person");
+      renderPortrait(make(item, "span", "azur-dossier-portrait"), entry.node);
+      const info = make(item, "div", "azur-dossier-person-info");
+      if (!button(info, entry.node.name || "Untitled", openNote, entry.node, "azur-dossier-person-link")) {
+        make(info, "span", "", entry.node.name || "Untitled");
+      }
+      if (entry.node.actor === "character") button(info, "History", inspectCharacter, entry.node, "azur-dossier-inspect");
+      if (entry.via && entry.via.length) {
+        const via = make(info, "div", "azur-dossier-via");
+        via.appendChild(document.createTextNode("Via "));
+        entry.via.forEach((affiliation, index) => {
+          if (index) via.appendChild(document.createTextNode(", "));
+          if (!button(via, affiliation.name, openNote, affiliation, "azur-dossier-via-link")) {
+            via.appendChild(document.createTextNode(affiliation.name));
+          }
+        });
       }
     }
   }
 
+  const actions = make(element, "div", "azur-dossier-actions");
+  if (openMembershipChange) {
+    button(actions, "Joined", openMembershipChange, "joined");
+    button(actions, "Left", openMembershipChange, "left");
+  }
+  if (!isCharacter) button(actions, "New treaty", openNewTreaty, node);
+
+  const timeline = make(element, "section", "azur-dossier-history");
+  make(timeline, "h3", "azur-dossier-section-title", "History across all years");
+  if (!history.length) make(timeline, "p", "azur-dossier-empty", "No history records in this view.");
+  const list = make(timeline, "ul", "azur-dossier-history-list");
+  for (const record of history) {
+    const item = make(list, "li", "azur-dossier-history-item");
+    const dates = [record.start, record.end].filter((value) => value !== undefined && value !== null && value !== "");
+    if (dates.length) make(item, "span", "azur-dossier-date", dates.join(" – "));
+    if (record.kind === "joined" || record.kind === "left") {
+      const [person, faction] = record.parties;
+      make(item, "span", "", isCharacter ? (record.kind === "joined" ? "Joined " : "Left ") + faction.name
+        : person.name + " " + record.kind);
+      continue;
+    }
+    if (!button(item, record.name || record.kind || "History record", openNote, record, "azur-dossier-person-link")) {
+      make(item, "span", "", record.name || record.kind || "History record");
+    }
+    if (record.kind) make(item, "span", "azur-dossier-kind", record.kind);
+    if (record.parties && record.parties.length) {
+      make(item, "div", "azur-dossier-parties", record.parties.map((party) => typeof party === "string" ? party : party.name || party.path || "").filter(Boolean).join(record.kind === "transfer" ? " → " : ", "));
+    }
+    if (!canEditHistory || canEditHistory(record)) button(item, "Edit", openEditHistory, record, "azur-dossier-edit");
+  }
+}
+
+module.exports = { renderDiplomacyDossier };
+},
+"diplomacy-entry": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate } = require("./calendar");
+
+const TREATY = "Treaty";
+const MEMBERSHIP = "Faction Membership";
+const TRANSFER = "Faction Transfer";
+const DIPLOMACY_CATEGORIES = [TREATY, MEMBERSHIP, TRANSFER];
+const DIPLOMACY_FIELDS = {
+  treaty_parties: ["organization", "character"],
+  membership_character: ["character"],
+  membership_from: ["organization"],
+  membership_faction: ["organization"],
+};
+
+function validateDiplomacyEntry(category, valueFor, resolve, actorOf) {
+  const start = azurLoreDate(valueFor("start"));
+  const endValue = valueFor("end");
+  const end = azurLoreDate(endValue);
+  if (!start) return "Enter an in-world start date for this record.";
+  if (endValue && (!end || end.ordinal < start.ordinal)) return "The end date must be on or after the start date.";
+  if (category === TRANSFER && endValue) return "A transfer takes place on its start date. Leave the end date empty.";
+
+  const unique = (key) => {
+    const raw = valueFor(key);
+    const files = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(resolve);
+    return files.every(Boolean) && new Set(files.map((file) => file.path)).size === files.length ? files : [];
+  };
+  if (category === TREATY) {
+    const parties = unique("treaty_parties");
+    const organizations = parties.filter((file) => actorOf(file) === "organization");
+    if (parties.length < 2 || !organizations.length ||
+        parties.length - organizations.length > 1 ||
+        parties.some((file) => !DIPLOMACY_FIELDS.treaty_parties.includes(actorOf(file)))) {
+      return "Choose at least two treaty parties, including an organization and at most one character.";
+    }
+    return "";
+  }
+  const [person] = unique("membership_character");
+  const [faction] = unique("membership_faction");
+  if (actorOf(person) !== "character" || actorOf(faction) !== "organization") return "Choose a character and a faction.";
+  if (category === TRANSFER) {
+    const [from] = unique("membership_from");
+    if (actorOf(from) !== "organization" || from.path === faction.path) return "Choose a different source and destination faction.";
+  }
+  return "";
+}
+
+module.exports = { TREATY, MEMBERSHIP, TRANSFER, DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, validateDiplomacyEntry };
+},
+"diplomacy-history": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate } = require("./calendar");
+const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
+
+// Only fully resolved records are exposed: an omitted participant may be outside the visible scope.
+function diplomacyHistory(entries, nodes, resolve, flat, targetOf) {
+  const records = [], byNode = new Map();
+  const log = [];
+  const index = (id, record) => {
+    if (!byNode.has(id)) byNode.set(id, []);
+    byNode.get(id).push(record);
+  };
+  for (const entry of entries) {
+    const faction = nodes.get(entry.path);
+    if (faction?.actor === "organization") {
+      for (const event of membershipLog(entry.fm?.[MEMBERSHIP_LOG])) {
+        const person = nodes.get(resolve(targetOf(event.link), entry.path));
+        if (person?.actor !== "character") continue;
+        const record = { kind: event.action, start: event.date, startYear: event.day.year,
+          startOrdinal: event.day.ordinal, parties: [person, faction] };
+        log.push(record);
+        index(person.id, record);
+        index(faction.id, record);
+      }
+    }
+    const type = String(entry.category || entry.fm?.category || "").trim().toLowerCase();
+    if (String(entry.type || entry.fm?.type || "").trim().toLowerCase() !== "history") continue;
+    const kind = type === "treaty" ? "treaty" : type === "faction membership" ? "membership" : type === "faction transfer" ? "transfer" : "";
+    if (!kind) continue;
+    const fm = entry.fm || {};
+    const raw = kind === "treaty" ? flat(fm.treaty_parties) : kind === "transfer" ? [...flat(fm.membership_character), ...flat(fm.membership_from), ...flat(fm.membership_faction)] : [...flat(fm.membership_character), ...flat(fm.membership_faction)];
+    if (kind === "transfer" && (flat(fm.membership_character).length !== 1 || flat(fm.membership_from).length !== 1 || flat(fm.membership_faction).length !== 1)) continue;
+    if (kind === "membership" && (flat(fm.membership_character).length !== 1 || flat(fm.membership_faction).length !== 1)) continue;
+    const ids = raw.map((item) => resolve(targetOf(item), entry.path));
+    if (ids.some((id) => !id || !nodes.has(id)) || new Set(ids).size !== ids.length) continue;
+    const parties = ids.map((id) => nodes.get(id));
+    if (kind === "treaty" && (parties.length < 2 || !parties.some((p) => p.actor === "organization") || parties.some((p) => !p.actor) || parties.filter((p) => p.actor === "character").length > 1)) continue;
+    if (kind === "membership" && (parties[0]?.actor !== "character" || parties[1]?.actor !== "organization")) continue;
+    if (kind === "transfer" && (parties[0]?.actor !== "character" || parties[1]?.actor !== "organization" || parties[2]?.actor !== "organization")) continue;
+    const startDate = azurLoreDate(fm.start), endDate = fm.end ? azurLoreDate(fm.end) : null;
+    if (!startDate || (fm.end && !endDate) || (endDate && endDate.ordinal < startDate.ordinal) || (kind === "transfer" && fm.end)) continue;
+    const startYear = startDate.year, endYear = endDate ? endDate.year : null;
+    const display = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(Array.isArray(v) ? v[0] || "" : v || "");
+    const record = { path: entry.path, name: entry.name, kind, start: display(fm.start), end: display(fm.end), parties, startYear, endYear, startOrdinal: startDate.ordinal, endOrdinal: endDate?.ordinal ?? null };
+    records.push(record);
+    for (const id of ids) index(id, record);
+  }
+  // Synthesize pair periods for transfers. The first departure implies a prior membership;
+  // subsequent arrivals and departures retain every rejoining interval.
+  const events = new Map();
+  const addChange = (person, faction, r, arrival) => {
+    const key = person.id + "\u0000" + faction.id;
+    if (!events.has(key)) events.set(key, { person, faction, changes: [] });
+    const changes = events.get(key).changes;
+    if (!changes.some((change) => change.arrival === arrival && change.r.startOrdinal === r.startOrdinal)) changes.push({ r, arrival });
+  };
+  for (const record of log) addChange(...record.parties, record, record.kind === "joined");
+  const transfers = records.filter((r) => r.kind === "transfer");
+  const counts = new Map();
+  for (const r of transfers) { const key = r.parties[0].id + "\u0000" + r.startOrdinal; counts.set(key, (counts.get(key) || 0) + 1); }
+  for (const r of transfers) {
+    // Conflicting simultaneous transfers have no reliable order.
+    if (counts.get(r.parties[0].id + "\u0000" + r.startOrdinal) > 1) continue;
+    for (const [faction, arrival] of [[r.parties[1], false], [r.parties[2], true]]) {
+      addChange(r.parties[0], faction, r, arrival);
+    }
+  }
+  for (const { person, faction, changes } of events.values()) {
+    changes.sort((a, b) => a.r.startOrdinal - b.r.startOrdinal || Number(a.arrival) - Number(b.arrival));
+    const explicit = records.filter((r) => !r.synthetic && r.kind === "membership" && r.parties[0] === person && r.parties[1] === faction);
+    // An explicit interval is stronger evidence than an inferred unbounded beginning.
+    let start = changes[0].arrival || explicit.some((r) => r.startOrdinal <= changes[0].r.startOrdinal)
+      ? null : { year: -Infinity, ordinal: -Infinity };
+    for (const { r, arrival } of changes) {
+      if (arrival) { if (!start) start = { year: r.startYear, ordinal: r.startOrdinal }; }
+      else if (start) {
+        const end = /-01-01$/.test(r.start) ? r.startYear - 1 : r.startYear;
+        if (start.year <= end) records.push({
+          kind: "membership", parties: [person, faction], startYear: start.year, endYear: end,
+          startOrdinal: start.ordinal, endOrdinal: r.startOrdinal - 1, synthetic: true,
+        });
+        start = null;
+      }
+    }
+    if (start) records.push({
+      kind: "membership", parties: [person, faction], startYear: start.year, endYear: null,
+      startOrdinal: start.ordinal, endOrdinal: null, synthetic: true,
+    });
+    // Explicit open memberships end at the next departure.
+    for (const r of explicit) {
+      const departure = changes.find((c) => !c.arrival && c.r.startOrdinal >= r.startOrdinal && (r.endOrdinal === null || c.r.startOrdinal <= r.endOrdinal));
+      if (departure) {
+        const end = /-01-01$/.test(departure.r.start) ? departure.r.startYear - 1 : departure.r.startYear;
+        r.endYear = Math.min(r.endYear ?? Infinity, end);
+        r.effectiveEndOrdinal = departure.r.startOrdinal - 1;
+      }
+    }
+  }
+  return { records, byNode };
+}
+module.exports = { diplomacyHistory };
+},
+"diplomacy-migration": function (require, module, exports) {
+"use strict";
+
+const obsidian = require("obsidian");
+const { allianceActor, AZUR_TEMPORARY_FACTION } = require("./alliances");
+const { azurScope, azurIsEntryFm } = require("./world-scope");
+const { AZUR_PRIVACY, azurAudienceList, azurMayChange, azurPathVisible, azurPrivNorm } = require("./privacy-model");
+const { readFrontmatter, applyFrontmatter } = require("./frontmatter");
+const { rebuildRecord, diplomacyRecordOptions } = require("./record");
+
+const values = (v) => Array.isArray(v) ? v : v == null ? [] : [v];
+const target = (v) => { const s = String(v).trim(), m = /^\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(s); return m ? m[1].trim() : /^[^\[\]#|]+$/.test(s) ? s : ""; };
+const link = (path) => `[[${path.replace(/\.md$/i, "")}]]`;
+const safeName = (s) => !!s && s !== "." && s !== ".." && !/[\\/:*?"<>|#\[\]\x00-\x1f]/.test(s) && !/[. ]$/.test(s);
+function eligibility(fm) {
+  if (!azurMayChange(fm)) return null;
+  const audience = azurAudienceList(fm.visible_to);
+  if (audience === null) return "public";
+  const viewer = azurPrivNorm(AZUR_PRIVACY.viewer);
+  return !audience.length && viewer && values(fm.author).some((a) => azurPrivNorm(a) === viewer) ? "private" : null;
+}
+
+async function scan(plugin) {
+  const { app } = plugin, focus = app.workspace.getActiveFile()?.path;
+  const scope = azurScope(plugin.settings, focus);
+  const notes = new Map(), unresolved = [], skipped = [];
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!scope(file.path) || !azurPathVisible(file.path)) continue;
+    const text = await app.vault.read(file), fm = readFrontmatter(text);
+    if (!azurIsEntryFm(fm) || allianceActor(fm.category, fm.faction_type) !== "character") continue;
+    notes.set(file.path, { file, text, fm, access: eligibility(fm) });
+  }
+  const pairs = new Map();
+  for (const note of notes.values()) for (const raw of values(note.fm.allies)) {
+    if (typeof raw !== "string") continue;
+    const name = target(raw);
+    if (!name) continue;
+    const dest = app.metadataCache.getFirstLinkpathDest(name, note.file.path);
+    if (!dest) { if (note.access) unresolved.push({ source: note.file.path, name }); continue; }
+    // Never disclose a hidden or out-of-scope target, even as an unresolved name.
+    if (!scope(dest.path) || !azurPathVisible(dest.path)) continue;
+    const other = notes.get(dest.path);
+    if (!other || other.file.path === note.file.path) continue;
+    const ids = [note.file.path, other.file.path].sort(), key = ids.join("\0");
+    if (!note.access || !other.access) { if (!skipped.includes(key)) skipped.push(key); continue; }
+    if (!pairs.has(key)) pairs.set(key, { paths: ids, selected: true, private: note.access === "private" || other.access === "private", name: `${notes.get(ids[0]).file.basename} & ${notes.get(ids[1]).file.basename} alliance` });
+  }
+  return { notes, pairs: [...pairs.values()], unresolved, skipped: skipped.length, scope };
+}
+
+function newText(note, counterpart, resolve, app) {
+  const original = note.fm.allies;
+  const kept = values(original).filter((v) => {
+    const t = typeof v === "string" && target(v);
+    return !t || resolve(t, note.file.path)?.path !== counterpart;
+  });
+  if (kept.length === values(original).length) return note.text;
+  // Only the allies property is rewritten; other properties and the body stay byte-for-byte.
+  const lines = kept.length ? ["allies:", ...kept.map((v) => "  - " + JSON.stringify(v))] : null;
+  return rebuildRecord(applyFrontmatter(note.text, { allies: lines }), note.file.basename, diplomacyRecordOptions(app, note.file.path));
+}
+
+async function applyPlan(plugin, plan) {
+  const { app } = plugin, selected = plan.pairs.filter((p) => p.selected);
+  if (!selected.length) throw new Error("Select at least one alliance.");
+  const destinations = new Set();
+  for (const pair of selected) {
+    const name = pair.name.trim();
+    if (!safeName(name)) throw new Error(`Invalid faction name: ${name}`);
+    const folder = pair.paths[0].split("/").slice(0, -1).join("/");
+    pair.destination = (folder ? folder + "/" : "") + name + ".md";
+    const key = pair.destination.toLowerCase();
+    if (!plan.scope(pair.destination) || destinations.has(key) || app.vault.getAbstractFileByPath(pair.destination) || app.vault.getMarkdownFiles().some((f) => f.path.toLowerCase() === key)) throw new Error(`Destination already exists or is outside the world: ${pair.destination}`);
+    destinations.add(key);
+  }
+  // Recheck every source before making any changes, including audience and scope.
+  const current = new Map();
+  for (const pair of selected) for (const path of pair.paths) {
+    if (current.has(path)) continue;
+    const note = plan.notes.get(path), file = app.vault.getAbstractFileByPath(path);
+    if (!file || !plan.scope(path) || !azurPathVisible(path) || await app.vault.read(file) !== note.text) throw new Error(`A source note changed or is no longer available: ${path}. Close and review again.`);
+    const fm = readFrontmatter(note.text);
+    if (!fm || eligibility(fm) !== note.access) throw new Error(`A source note is no longer editable: ${path}`);
+    current.set(path, { ...note });
+  }
+  let completed = 0;
+  for (const pair of selected) {
+    const stillLinked = pair.paths.some((path) => values(current.get(path).fm.allies).some((v) => {
+      const t = typeof v === "string" && target(v);
+      return t && app.metadataCache.getFirstLinkpathDest(t, path)?.path === pair.paths.find((p) => p !== path);
+    }));
+    if (!stillLinked) throw new Error(`${completed} alliance(s) completed. Link resolution changed for ${pair.paths.join(" and ")}; review again.`);
+    const before = new Map(), after = new Map();
+    for (const path of pair.paths) {
+      const n = current.get(path), other = pair.paths.find((p) => p !== path);
+      before.set(path, n.text);
+      after.set(path, newText(n, other, (t, s) => app.metadataCache.getFirstLinkpathDest(t, s), app));
+    }
+    let created = null, content = "";
+    try {
+      content = rebuildRecord(["---", "type: Encyclopedia", "category: Faction", `faction_type: ${JSON.stringify(AZUR_TEMPORARY_FACTION)}`, ...(pair.private ? [`author: ${JSON.stringify(AZUR_PRIVACY.viewer)}`, "visible_to: []"] : []), "members:", ...pair.paths.map((p) => "  - " + JSON.stringify(link(p))), "---", ""].join("\n"), pair.name.trim(), diplomacyRecordOptions(app, pair.destination));
+      created = await app.vault.create(pair.destination, content);
+      for (const path of pair.paths) {
+        const n = current.get(path);
+        if (before.get(path) === after.get(path)) continue;
+        await app.vault.process(n.file, (text) => { if (text !== before.get(path)) throw new Error(`Note changed during apply: ${path}`); return after.get(path); });
+      }
+      for (const path of pair.paths) { const n = current.get(path); n.text = after.get(path); n.fm = readFrontmatter(n.text); }
+      completed++;
+    } catch (error) {
+      const failures = [];
+      for (const path of pair.paths) {
+        if (before.get(path) === after.get(path)) continue;
+        try { await app.vault.process(current.get(path).file, (text) => { if (text === before.get(path)) return text; if (text !== after.get(path)) throw new Error("changed"); return before.get(path); }); } catch (_) { failures.push(path); }
+      }
+      // Only remove our just-created file when its contents have not been edited.
+      if (created && !failures.length) try { if (await app.vault.read(created) !== content) throw new Error("changed"); await app.vault.delete(created); } catch (_) { failures.push(pair.destination); }
+      throw new Error(`${completed} alliance(s) completed before the error: ${error.message}. ${failures.length ? `Manual review required: ${failures.join(", ")}` : "The current alliance was rolled back; review again before retrying."}`);
+    }
+  }
+  return completed;
+}
+
+function azurAllianceMigration(plugin) {
+  class MigrationModal extends obsidian.Modal {
+    async onOpen() {
+      this.contentEl.createEl("h2", { text: "Review alliance migration" });
+      this.contentEl.createEl("p", { text: "Scanning visible character entries…" });
+      try { this.plan = await scan(plugin); this.draw(); } catch (e) { this.contentEl.createEl("p", { text: `Could not scan: ${e.message}` }); }
+    }
+    draw() {
+      const root = this.contentEl; root.empty();
+      root.createEl("h2", { text: "Review alliance migration" });
+      root.createEl("p", { text: "Each selected pair creates one temporary faction with exactly these two characters and no other ties. Matching character-to-character allies links are removed, and the generated Record is refreshed in changed notes and the new faction. Other properties, non-generated note text and unresolved links are preserved. Faction notes are created alongside the first character." });
+      root.createEl("p", { text: "Editable public notes and your own author-only notes are eligible. A faction involving a private note is author-only. Group-restricted notes are skipped. The allies property is rewritten; review any formatting or comments in it first." });
+      if (!this.plan.pairs.length) root.createEl("p", { text: "No eligible character alliances found." });
+      for (const p of this.plan.pairs) {
+        const row = root.createDiv();
+        const label = row.createEl("label"); const box = label.createEl("input", { type: "checkbox" }); box.checked = p.selected; box.addEventListener("change", () => { p.selected = box.checked; });
+        label.createSpan({ text: ` ${p.paths.join(" ↔ ")}${p.private ? " (author-only faction)" : ""} ` });
+        const input = row.createEl("input", { type: "text", attr: { "aria-label": `Faction name for ${p.paths.join(" and ")}` } }); input.value = p.name; input.addEventListener("input", () => { p.name = input.value; });
+      }
+      if (this.plan.skipped) root.createEl("p", { text: `${this.plan.skipped} pair(s) involving private or uneditable notes were skipped.` });
+      if (this.plan.unresolved.length) {
+        root.createEl("h3", { text: "Unresolved links — preserved" });
+        for (const item of this.plan.unresolved) root.createEl("p", { text: `${item.source}: ${item.name}` });
+      }
+      const apply = root.createEl("button", { text: "Apply selected migrations", cls: "mod-cta" });
+      apply.disabled = !this.plan.pairs.length;
+      apply.addEventListener("click", async () => {
+        apply.disabled = true;
+        try { const count = await applyPlan(plugin, this.plan); this.close(); new obsidian.Notice(`Migrated ${count} alliance(s).`); }
+        catch (e) { root.createEl("p", { text: `Migration stopped: ${e.message}` }); new obsidian.Notice("Alliance migration stopped. See the review window for details."); }
+      });
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  plugin.addCommand({ id: "review-alliance-migration", name: "Review alliance migration", callback: () => new MigrationModal(plugin.app).open() });
+}
+module.exports = { azurAllianceMigration, scan, applyPlan, newText };
+},
+"diplomacy-roster": function (require, module, exports) {
+"use strict";
+const isFactionNode = (node) => node.actor === "organization";
+const comparePath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const spansOf = (tie) => tie.historySpans || [{ s: -Infinity, e: null }];
+function factionRosters(graph) {
+  const rosters = new Map();
+  for (const node of graph.nodes.values()) if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
+  const add = (group, other, kind, tie) => {
+    const node = graph.nodes.get(other), map = rosters.get(group)?.[kind];
+    if (!node?.actor || !map) return;
+    if (!map.has(other)) map.set(other, { node, spans: [] });
+    map.get(other).spans.push(...spansOf(tie));
+  };
+  for (const { ties } of graph.edges) for (const tie of ties) {
+    const { key, from, to } = tie;
+    if (key === "contains") add(from, to, "members", tie);
+    else if (key === "members" || key === "parent_factions") add(to, from, "members", tie);
+    else if (key === "allies") { add(from, to, "allies", tie); add(to, from, "allies", tie); }
+  }
   const sort = (a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id);
   const out = new Map();
   for (const [group, { members, allies }] of rosters) {
-    const roster = { members: Array.from(members.values(), (node) => ({ node })), allies: new Map() };
-    for (const [id, node] of allies) {
-      if (!members.has(id)) roster.allies.set(id, { node });
+    const indirect = new Map();
+    for (const ally of allies.values()) for (const member of rosters.get(ally.node.id)?.members.values() || []) {
+      if (member.node.id === group || isFactionNode(member.node)) continue;
+      if (!indirect.has(member.node.id)) indirect.set(member.node.id, { node: member.node, routes: [] });
+      indirect.get(member.node.id).routes.push({ via: ally.node, alliance: ally.spans, membership: member.spans });
     }
-    // People from an allied faction appear with their affiliation. Direct links take precedence,
-    // and sharing a member with a faction does not itself create an alliance between the groups.
-    for (const faction of allies.values()) {
-      for (const [id, node] of rosters.get(faction.id)?.members || []) {
-        if (id === group || members.has(id) || isFactionNode(node)) continue;
-        if (!roster.allies.has(id)) roster.allies.set(id, { node, via: [] });
-        roster.allies.get(id).via?.push(faction);
-      }
-    }
-    const allyEntries = Array.from(roster.allies.values()).sort(sort);
-    for (const entry of allyEntries) entry.via?.sort((a, b) => a.name.localeCompare(b.name) || comparePath(a.id, b.id));
-    out.set(group, { members: roster.members.sort(sort), allies: allyEntries });
+    out.set(group, { members: [...members.values()].sort(sort), allies: [...allies.values()].sort(sort), indirect: [...indirect.values()].sort(sort) });
   }
   return out;
 }
-
-function visibleRoster(roster, isPresent) {
-  const columns = [];
-  for (const [key, label] of [["members", "Members"], ["allies", "Allies"]]) {
-    const entries = [];
-    for (const { node, via } of roster[key]) {
-      if (!isPresent(node)) continue;
-      const affiliations = via?.filter(isPresent);
-      if (via && !affiliations.length) continue;
-      entries.push({ node, via: affiliations });
-    }
-    columns.push({ label, entries });
-  }
-  return columns;
+function overlaps(spans, from, to) {
+  if (from === null || from === undefined) return spans.length > 0;
+  if (to === null || to === undefined) to = from;
+  return spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
 }
-
-module.exports = {
-  factionRosters,
-  isFactionNode,
-  visibleRoster,
-};
+function routesOverlap(route, from, to) {
+  if (from === null || from === undefined) { from = -Infinity; to = Infinity; }
+  else if (to === null || to === undefined) to = from;
+  const start = (span) => span.startOrdinal ?? span.s * 10000;
+  const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+  return route.alliance.some((a) => route.membership.some((m) =>
+    Math.max(start(a), start(m), from * 10000) <= Math.min(end(a), end(m), to * 10000 + 9999)));
+}
+function visibleRoster(roster, isPresent, from, to, current = false) {
+  const active = (spans) => current ? spans.some((span) => span.e === null) : overlaps(spans, from, to);
+  const members = roster.members.filter((e) => isPresent(e.node) && active(e.spans)).map(({ node }) => ({ node }));
+  const occupied = new Set(members.map((e) => e.node.id));
+  const allies = roster.allies.filter((e) => isPresent(e.node) && !occupied.has(e.node.id) && active(e.spans)).map(({ node }) => ({ node }));
+  for (const e of allies) occupied.add(e.node.id);
+  for (const entry of roster.indirect || []) {
+    if (occupied.has(entry.node.id) || !isPresent(entry.node)) continue;
+    const via = entry.routes.filter((r) => isPresent(r.via) &&
+      (current ? active(r.alliance) && active(r.membership) : routesOverlap(r, from, to)))
+      .map((r) => r.via).sort((a, b) => a.name.localeCompare(b.name) || comparePath(a.id, b.id));
+    if (via.length) allies.push({ node: entry.node, via });
+  }
+  allies.sort((a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id));
+  return [{ label: "Members", entries: members }, { label: "Allies", entries: allies }];
+}
+module.exports = { factionRosters, isFactionNode, visibleRoster };
 },
 "entry-editor": function (require, module, exports) {
 "use strict";
@@ -2085,11 +2501,13 @@ const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./al
 const { azurLoreDate } = require("./calendar");
 const { LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
+const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
 const { AZUR_TIE_DETAILS, AZUR_TIE_KEYS, applySongs, applySummary, azurTieBond, azurTieDetails, azurTieFor, azurTieList, azurTieNorm, azurTieSplit, azurTieStrings, azurTieTidyText, azurTieYaml, readSongs, readSummary, removeCover, songIframe, songParse } = require("./note-text");
 const { azurAudienceControl, azurAudienceRaw } = require("./privacy-controls");
-const { AZUR_PRIVACY, azurMayChange, azurPathVisible, azurVisibleLines } = require("./privacy-model");
+const { AZUR_PRIVACY, azurAudienceList, azurMayChange, azurPathVisible, azurVisibleLines } = require("./privacy-model");
+const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
@@ -2469,6 +2887,7 @@ function azurNewEntry(plugin) {
       super(app);
       this.file = (init && init.file) || null;      // set when editing an existing note
       this.temporaryFactionSource = seed?.temporaryFactionSource || null;
+      this.historySource = seed?.historySource || null;
       this.schema = init?.schema || azurEntrySchema(plugin.settings);
       this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
@@ -2533,8 +2952,8 @@ function azurNewEntry(plugin) {
       const folder = obsidian.normalizePath(this.template()?.folder ||
         (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
         (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type));
-      const source = this.temporaryFactionSource?.path;
-      if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "Temporary faction.md"].filter(Boolean).join("/"))) {
+      const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
+      if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
         return source.split("/").slice(0, -1).join("/");
       }
       return folder;
@@ -2582,14 +3001,23 @@ function azurNewEntry(plugin) {
       }
       if (this.temporaryFactionSource) own = own.filter((field) => ["faction_type", "allies", "members"].includes(field.key));
       const ownKeys = new Set(own.map((field) => field.key));
-      return { common: (t.common || []).filter((field) => !ownKeys.has(field.key)), own };
+      return {
+        common: (t.common || []).filter((field) => !ownKeys.has(field.key) &&
+          !(this.isDiplomacyEntry() && this.category === TRANSFER && field.key === "end")),
+        own,
+      };
     }
+
+    isDiplomacyEntry() { return this.type === "History" && DIPLOMACY_CATEGORIES.includes(this.category); }
 
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
       contentEl.addClass("azur-entry-form");
-      contentEl.createEl("h2", { text: this.temporaryFactionSource ? "New temporary faction" : this.file ? "Edit entry" : "New entry" });
+      const formTitle = this.temporaryFactionSource ? "New temporary faction" :
+        this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
+          this.file ? "Edit entry" : "New entry";
+      contentEl.createEl("h2", { text: formTitle });
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
       const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
@@ -2631,7 +3059,8 @@ function azurNewEntry(plugin) {
           .setName("Visible to")
           .setDesc("Everyone, only you, or chosen groups and people. Others do not see the entry in Lorebook.");
         const fmNow = this.initial?.frontmatter || this.noteMetadata(this.temporaryFactionSource);
-        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : null);
+        const seededPrivate = this.historySource && azurAudienceList(this.noteMetadata(this.app.vault.getAbstractFileByPath(this.historySource))?.visible_to) !== null;
+        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : seededPrivate ? [] : null);
       }
 
       // 2. The properties of this category
@@ -2994,6 +3423,7 @@ function azurNewEntry(plugin) {
       const add = body.createEl("button", { attr: { type: "button" } });
       const isAllies = field.key === "allies";
       const isTemporaryRoster = field.key === "members" && !!this.temporaryFactionSource;
+      const historyRoles = this.isDiplomacyEntry() && Object.hasOwn(DIPLOMACY_FIELDS, field.key) ? DIPLOMACY_FIELDS[field.key] : null;
       if (isAllies && this.sourceAllianceActor() === "character" && this.actorOf(this.file) === "character") {
         const create = body.createEl("button", { text: "Create temporary faction", attr: { type: "button" } });
         create.addEventListener("click", () => this.openTemporaryFaction());
@@ -3049,8 +3479,10 @@ function azurNewEntry(plugin) {
         add.setAttribute("aria-label", `${action}: ${fieldLabel}`);
         add.onclick = () => {
           const currentSource = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+          const inScope = azurScope(plugin.settings, currentSource);
+          const roles = isTemporaryRoster ? ["character"] : historyRoles;
           const accept = isAllies ? (file) => this.canPickAlly(file, currentSource) :
-            isTemporaryRoster ? (file) => azurScope(plugin.settings, currentSource)(file.path) && this.actorOf(file) === "character" : null;
+            roles ? (file) => inScope(file.path) && roles.includes(this.actorOf(file)) : null;
           new AzurNotePicker(this.app, currentSource, excluded, ({ file, target }) => {
             const value = file ? noteLink(file, currentSource) : `[[${target}]]`;
             if (!value) { new obsidian.Notice(`Could not make an unambiguous link to ${file.path}`); return; }
@@ -3058,7 +3490,7 @@ function azurNewEntry(plugin) {
             this.values[field.key] = field.kind === "link" ? [value] : [...values, value];
             render();
             add.focus();
-          }, accept, !isTemporaryRoster).open();
+          }, accept, !roles).open();
         };
         return removeButtons;
       };
@@ -3150,6 +3582,42 @@ function azurNewEntry(plugin) {
         }
       }
       const sourcePath = this.file?.path || this.targetPath(name);
+      if (this.isDiplomacyEntry()) {
+        const entryFields = [...own, ...common];
+        const entryValue = (key) => {
+          const field = entryFields.find((candidate) => candidate.key === key);
+          return field ? this.valueFor(field) : "";
+        };
+        const inScope = azurScope(plugin.settings, sourcePath);
+        const resolve = (raw) => {
+          const file = linkFile(raw, sourcePath);
+          return file && inScope(file.path) ? file : null;
+        };
+        const problem = validateDiplomacyEntry(this.category, entryValue, resolve, (file) => this.actorOf(file));
+        if (problem) { new obsidian.Notice(problem); return; }
+        if (this.category === TRANSFER) {
+          const character = resolve(linkValues(entryValue("membership_character"))[0]);
+          const date = azurLoreDate(entryValue("start")).ordinal;
+          const conflict = this.app.vault.getMarkdownFiles().some((file) => {
+            if (file.path === sourcePath || !inScope(file.path)) return false;
+            const fm = this.noteMetadata(file);
+            return fm?.type === "History" && fm.category === TRANSFER && azurLoreDate(fm.start)?.ordinal === date &&
+              linkFile(linkValues(fm.membership_character)[0], file.path)?.path === character.path;
+          });
+          if (conflict) {
+            new obsidian.Notice("This character already has a transfer on that date. Edit the existing transfer or choose a different date.");
+            return;
+          }
+        }
+        const restricted = [...Object.keys(DIPLOMACY_FIELDS), "caused_by", "led_to"]
+          .flatMap((key) => linkValues(entryValue(key)))
+          .some((raw) => azurAudienceList(this.noteMetadata(linkFile(raw, sourcePath))?.visible_to) !== null);
+        const audience = this.audience ? this.audience.value() : azurAudienceRaw(this.initial?.frontmatter.visible_to);
+        if (restricted && (!AZUR_PRIVACY.viewer || audience?.length !== 0)) {
+          new obsidian.Notice("This record links to a restricted note. Set your Lorebook author name and choose Only you for this record.");
+          return;
+        }
+      }
       const allies = [...own, ...common].find((field) => field.key === "allies");
       if (allies) {
         const initialRole = allianceActor(this.initial?.category, this.initial?.frontmatter.faction_type);
@@ -3238,6 +3706,9 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
+        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members")) {
+          next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
+        }
         changed = next !== text;
         return next;
       });
@@ -3294,7 +3765,9 @@ function azurNewEntry(plugin) {
         author: AZUR_PRIVACY.viewer || "",
         visibleTo: this.audience ? this.audience.value() : null,
       });
-      const file = await vault.create(path, content);
+      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length;
+      const text = hasDiplomacy ? rebuildRecord(content, name, diplomacyRecordOptions(this.app, path)) : content;
+      const file = await vault.create(path, text);
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
         plugin.settings.lastEntryCategory = this.category;
@@ -3311,7 +3784,7 @@ function azurNewEntry(plugin) {
         next.open();
         return;
       }
-      await workspace.getLeaf(false).openFile(file);
+      await workspace.getLeaf(this.historySource ? "tab" : false).openFile(file);
       new obsidian.Notice(`Created ${name}`);
     }
   }
@@ -3444,7 +3917,7 @@ function azurNewEntry(plugin) {
       argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body, author: AZUR_PRIVACY.viewer || "",
     }));
   };
-  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), stub: writeStub, choices: entryChoices };
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, stub: writeStub, choices: entryChoices };
   plugin.register(() => { delete plugin.azurEntryForm; });
 }
 
@@ -3456,6 +3929,7 @@ module.exports = {
 "use strict";
 
 const { AZUR_TEMPORARY_FACTION } = require("./alliances");
+const { MEMBERSHIP, TRANSFER, TREATY } = require("./diplomacy-entry");
 
 // Default schema for worldbuilding notes.
 // A field is { key, label, kind, options? }. Kinds: text, select, list, link, links, date, number.
@@ -3472,6 +3946,9 @@ const AZUR_EVENT_FIELDS = [
   { key: "caused_by", label: "Caused by", kind: "links" },
   { key: "led_to", label: "Led to", kind: "links" },
 ];
+const diplomacyEventLinks = AZUR_EVENT_FIELDS.slice(2);
+const diplomacyCharacter = { key: "membership_character", label: "Character", kind: "link" };
+const diplomacyFaction = { key: "membership_faction", label: "Faction", kind: "link" };
 
 const AZUR_DEFAULT_SCHEMA = {
   types: {
@@ -3556,6 +4033,17 @@ const AZUR_DEFAULT_SCHEMA = {
       common: AZUR_EVENT_COMMON,
       categories: {
         "Historical Event": { fields: AZUR_EVENT_FIELDS },
+        [TREATY]: { fields: [
+          { key: "treaty_parties", label: "Treaty parties", kind: "links", hint: "At least two parties. Include a faction and at most one character." },
+          ...diplomacyEventLinks,
+        ] },
+        [MEMBERSHIP]: { fields: [diplomacyCharacter, diplomacyFaction, ...diplomacyEventLinks] },
+        [TRANSFER]: { fields: [
+          diplomacyCharacter,
+          { key: "membership_from", label: "Leaving faction", kind: "link" },
+          { ...diplomacyFaction, label: "Joining faction" },
+          ...diplomacyEventLinks,
+        ] },
       },
     },
     Location: {
@@ -4157,7 +4645,7 @@ function azurFactions(plugin) {
     const { FactionView, isFactionFile } = defineView(plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
 
-    const open = async (file, side) => {
+    const open = async (file, side, sidebarOnly = false) => {
       try {
         const ws = plugin.app.workspace;
         let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
@@ -4166,7 +4654,9 @@ function azurFactions(plugin) {
         const inSide = !!leaf && typeof leaf.getRoot === "function" && leaf.getRoot() === ws.rightSplit;
         if (leaf && !!side !== inSide) { leaf.detach(); leaf = null; }
         if (!leaf) {
-          leaf = (side ? ws.getRightLeaf(false) : null) || ws.getLeaf("tab");
+          leaf = side ? ws.getRightLeaf(false) : null;
+          if (!leaf && sidebarOnly) return;
+          if (!leaf) leaf = ws.getLeaf("tab");
           await leaf.setViewState({ type: VIEW_TYPE, active: true, state: file ? { path: file.path } : {} });
         } else if (file && leaf.view && typeof leaf.view.setFile === "function") {
           leaf.view.setFile(file);
@@ -4174,6 +4664,11 @@ function azurFactions(plugin) {
         ws.revealLeaf(leaf);
       } catch (e) { console.error("Lorebook Factions: open failed", e); }
     };
+
+    plugin.azurOpenFactionChart = (file) => {
+      if (isFactionFile(file) && azurPathVisible(file.path) && azurScope(plugin.settings, file.path)(file.path)) return open(file, true, true);
+    };
+    plugin.register(() => { delete plugin.azurOpenFactionChart; });
 
     plugin.addCommand({
       id: "open-faction-chart",
@@ -4211,6 +4706,112 @@ return azurFactions;
 module.exports = {
   azurFactions,
 };
+},
+"faction-membership-form": function (require, module, exports) {
+"use strict";
+
+const { allianceActor } = require("./alliances");
+const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
+const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { azurAudienceList, azurMayChange, azurPrivNorm } = require("./privacy-model");
+const { diplomacyRecordOptions, rebuildRecord } = require("./record");
+const { azurIsEntryFm, azurScope } = require("./world-scope");
+
+function openFactionMembershipForm(plugin, faction, action) {
+  const { Modal, Notice } = require("obsidian");
+  const { app } = plugin;
+  const scope = azurScope(plugin.settings, faction.path);
+  const metadata = (file) => app.metadataCache.getFileCache(file)?.frontmatter;
+  const actor = (fm) => allianceActor(fm?.category, fm?.faction_type);
+  const canInclude = (person, group) => {
+    const audience = azurAudienceList(person?.visible_to);
+    if (audience === null) return true;
+    const groupAudience = azurAudienceList(group?.visible_to);
+    return audience.length === 0 && groupAudience?.length === 0 &&
+      typeof person.author === "string" && typeof group.author === "string" &&
+      !!azurPrivNorm(person.author) && azurPrivNorm(person.author) === azurPrivNorm(group.author);
+  };
+  class MembershipModal extends Modal {
+    onOpen() {
+      const root = this.contentEl;
+      const group = metadata(faction);
+      root.createEl("h2", { text: (action === "joined" ? "Joined " : "Left ") + faction.basename });
+      const form = root.createEl("form");
+      const personLabel = form.createEl("label", { text: "Character " });
+      const person = personLabel.createEl("select", { attr: { required: "" } });
+      person.createEl("option", { text: "Choose a character", value: "" });
+      for (const file of [...app.vault.getMarkdownFiles()].sort((a, b) => a.basename.localeCompare(b.basename) || a.path.localeCompare(b.path))) {
+        if (!scope(file.path)) continue;
+        const fm = metadata(file);
+        if (azurIsEntryFm(fm) && actor(fm) === "character" && canInclude(fm, group)) {
+          person.createEl("option", { value: file.path, text: file.basename, attr: { title: file.path } });
+        }
+      }
+      const dateLabel = form.createEl("label", { text: " In-world date " });
+      const date = dateLabel.createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
+      const error = form.createEl("p", { attr: { role: "status" } });
+      const save = form.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const day = azurLoreDate(date.value);
+        if (!day) { error.setText("Enter an in-world date in YYYY-MM-DD format."); return; }
+        const path = person.value;
+        const file = app.vault.getAbstractFileByPath(path);
+        const target = path.replace(/\.md$/i, "");
+        if (!file || /[\[\]|#\r\n]/.test(target) || !scope(path) ||
+            app.metadataCache.getFirstLinkpathDest(target, faction.path)?.path !== path) {
+          error.setText("Choose a character with an unambiguous note link.");
+          return;
+        }
+        save.disabled = true;
+        try {
+          const personFm = readFrontmatter(await app.vault.read(file));
+          await app.vault.process(faction, (text) => {
+            const fm = readFrontmatter(text);
+            if (!scope(faction.path) || !azurMayChange(fm) || actor(fm) !== "organization" ||
+                actor(personFm) !== "character" || !canInclude(personFm, fm)) throw new Error("This faction cannot record that character.");
+            const original = fm[MEMBERSHIP_LOG];
+            const values = original == null ? [] : Array.isArray(original) ? original : [original];
+            const duplicate = membershipLog(values).some((entry) => entry.action === action && entry.day.ordinal === day.ordinal &&
+              app.metadataCache.getFirstLinkpathDest(entry.link.slice(2, -2).split("|")[0], faction.path)?.path === path);
+            if (duplicate) throw new Error("This change is already recorded.");
+            const row = action + " " + azurLoreDateText(day) + " [[" + target + "]]";
+            const updated = applyFrontmatter(text, { [MEMBERSHIP_LOG]: [MEMBERSHIP_LOG + ":", ...[...values, row].map((value) => "  - " + JSON.stringify(value))] });
+            return rebuildRecord(updated, faction.basename, diplomacyRecordOptions(app, faction.path));
+          });
+        } catch (failure) {
+          error.setText(failure.message);
+          save.disabled = false;
+          return;
+        }
+        this.close();
+        new Notice(file.basename + " " + action + " " + faction.basename + ".");
+      });
+    }
+  }
+  new MembershipModal(app).open();
+}
+
+module.exports = { openFactionMembershipForm };
+},
+"faction-membership-log": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate } = require("./calendar");
+const MEMBERSHIP_LOG = "membership_log";
+
+function membershipLog(value) {
+  return (Array.isArray(value) ? value : [value]).flatMap((raw) => {
+    const match = /^(joined|left)\s+(\d{3,4}-\d{2}-\d{2})\s+(\[\[[^\]\r\n]+\]\])$/i.exec(String(raw ?? "").trim());
+    if (!match) return [];
+    const [, action, date, link] = match;
+    const day = azurLoreDate(date);
+    return day ? [{ action: action.toLowerCase(), date, day, link }] : [];
+  });
+}
+
+module.exports = { MEMBERSHIP_LOG, membershipLog };
 },
 "family-tree": function (require, module, exports) {
 "use strict";
@@ -9060,6 +9661,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
   { sec: "Explore", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Maps, and the lore behind each place" },
   { sec: "Explore", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
+  { sec: "Explore", id: "open-character-diplomacy-history", ctx: true, icon: "history", label: "Faction history", desc: "Memberships, treaties and transfers for this character" },
   { sec: "Explore", id: "open-world-stats", icon: "bar-chart-3", label: "World statistics", desc: "Counts, completion and gaps" },
   { sec: "Explore", id: "open-dictionary", icon: "book-a", label: "Dictionary", desc: "Words of your invented languages" },
   { sec: "Radio", id: "toggle-radio", strip: true, chip: true, icon: "music", label: "Radio", desc: "Open or close the docked song player" },
@@ -9071,6 +9673,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-connect", strip: true, chip: true, icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", strip: true, chip: true, icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
+  { sec: "Tools", id: "review-alliance-migration", icon: "git-merge", label: "Review alliance migration", desc: "Preview temporary factions for older character alliances" },
   { sec: "Tools", id: "tidy-ties-all", icon: "git-merge", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
   { sec: "Tools", id: "compile-manuscript", ctx: true, icon: "book-marked", label: "Compile manuscript", desc: "Chapters into one book: Markdown, HTML or EPUB" },
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
@@ -10685,6 +11288,7 @@ const { CFG, DEBOUNCE_MS, LOREBOOK_DEFAULT_MONTHS, LOREBOOK_DEFAULT_SETTINGS, RE
 const { setCoverSync } = require("./cover");
 const { azurDateCalculator } = require("./date-calculator");
 const { azurDictionary } = require("./dictionary");
+const { azurAllianceMigration } = require("./diplomacy-migration");
 const { azurNewEntry } = require("./entry-editor");
 const { AZUR_DEFAULT_SCHEMA, azurConfiguredTemplates, azurEntrySchema } = require("./entry-schema");
 const { azurFactions } = require("./faction-chart");
@@ -10709,7 +11313,7 @@ const { azurPrivacySetup } = require("./privacy-controls");
 const { AZUR_PRIVACY, azurAudienceHas, azurAudienceList, azurBasesPick, azurBasesVerdicts, azurCanSee, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurGroupsText, azurNormGroups, azurParseGroups, azurPathVisible, azurRewriteFrontmatter, azurRewriteLinks, azurSecretAudience, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
-const { rebuild } = require("./record");
+const { rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { azurSpotify } = require("./spotify-cards");
@@ -10796,6 +11400,9 @@ module.exports = class LorebookPlugin extends Plugin {
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => this.schedule(file))
     );
+    this.registerEvent(this.app.metadataCache.on("resolve", (file) => {
+      if (this.app.metadataCache.getFileCache(file)?.frontmatter?.allies?.length) this.schedule(file);
+    }));
     this.registerEvent(
       this.app.vault.on("rename", (file) => this.schedule(file))
     );
@@ -10837,6 +11444,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
     try { azurSetupVaultCommand(this); } catch (e) { console.error("Lorebook: setup command failed to start", e); }
     try { azurNewEntry(this); } catch (e) { console.error("Lorebook: azurNewEntry failed to start", e); }
+    try { azurAllianceMigration(this); } catch (e) { console.error("Lorebook: alliance migration failed to start", e); }
     try { azurWanted(this); } catch (e) { console.error("Lorebook: azurWanted failed to start", e); }
     try { azurDateCalculator(this); } catch (e) { console.error("Lorebook: azurDateCalculator failed to start", e); }
 
@@ -10914,18 +11522,19 @@ module.exports = class LorebookPlugin extends Plugin {
   async refresh(file, announce) {
     try {
       const current = await this.app.vault.read(file);
-      const next = rebuild(current, file.basename);
+      const options = diplomacyRecordOptions(this.app, file.path);
+      const next = rebuild(current, file.basename, options);
       if (next === current) {
         if (announce) new Notice("Lorebook: already up to date.");
         return false;
       }
       // Safety stop: if rebuilding the result would change it again, the block is
       // not stable and writing it would loop forever.
-      if (rebuild(next, file.basename) !== next) {
+      if (rebuild(next, file.basename, options) !== next) {
         console.warn("Lorebook: block is not stable for", file.path, "- skipped");
         return false;
       }
-      await this.app.vault.process(file, (text) => rebuild(text, file.basename));
+      await this.app.vault.process(file, (text) => rebuild(text, file.basename, options));
       if (announce) new Notice("Lorebook: block updated.");
       return true;
     } catch (e) {
@@ -14301,7 +14910,8 @@ module.exports = {
 "record": function (require, module, exports) {
 "use strict";
 
-const { allianceActor } = require("./alliances");
+const { allianceActor, canFormAlliance } = require("./alliances");
+const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -14338,14 +14948,27 @@ function joinNames(names) {
  * "it" or "this"), states one thing, uses the exact names that appear in the world, and carries no
  * bookkeeping words. Values are never reinterpreted: a start date is reported as a start date.
  */
-function generate(fm, title) {
+function generate(fm, title, options = {}) {
   const lines = [];
   const category = asText(fm.category).toLowerCase();
   const isLocation = fm.type === "Location";
+  const isDiplomacy = String(fm.type || "").toLowerCase() === "history" && ["treaty", "faction membership", "faction transfer"].includes(category);
   const names = (key) => asList(fm[key]).map(cleanLink);
 
   // what the entry is
-  if (isLocation) {
+  if (isDiplomacy) {
+    lines.push(`${title} is ${article(category)} ${category}.`);
+    const date = (value) => value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : asText(value);
+    const start = date(fm.start), end = date(fm.end);
+    const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
+    if (category === "treaty" && parties.length) lines.push(`${title} is a treaty between ${joinNames(parties)}.`);
+    if (category === "faction membership" && person.length && faction.length) lines.push(`${title} records ${joinNames(person)} as a member of ${joinNames(faction)}.`);
+    if (category === "faction transfer" && person.length && source.length && faction.length) lines.push(`${title} records ${joinNames(person)} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
+    if (start) lines.push(`${title} has the ${category === "faction transfer" ? "effective" : "start"} date ${start} in the world's calendar.`);
+    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
+    if (names("caused_by").length) lines.push(`${title} was caused by ${joinNames(names("caused_by"))}.`);
+    if (names("led_to").length) lines.push(`${title} led to ${joinNames(names("led_to"))}.`);
+  } else if (isLocation) {
     let sentence = `${title} is ${article(category || "place")} ${category || "place"} location`;
     if (CFG.worldName) sentence += ` in ${CFG.worldName}`;
     if (asText(fm.population)) sentence += ` with a population of ${asText(fm.population)}`;
@@ -14408,8 +15031,18 @@ function generate(fm, title) {
 
   // typed relations: one sentence per relation, direction preserved
   if (names("members").length) {
-    const phrase = allianceActor(fm.category, fm.faction_type) === "organization" ? "has as members" : "is a member of";
-    lines.push(`${title} ${phrase} ${joinNames(names("members"))}.`);
+    const actor = allianceActor(fm.category, fm.faction_type);
+    const members = joinNames(names("members"));
+    if (options.classifyAlliance && actor) {
+      if (actor === "organization") lines.push(`${title} lists ${members} as members in its undated roster.`);
+      else lines.push(`${title} lists ${members} as undated faction affiliations.`);
+    } else {
+      const phrase = actor === "organization" ? "has as members" : "is a member of";
+      lines.push(`${title} ${phrase} ${members}.`);
+    }
+  }
+  for (const { action, date, link } of membershipLog(fm[MEMBERSHIP_LOG])) {
+    lines.push(link + " " + action + " " + title + " on " + date + " in the world's calendar.");
   }
   // family ties carry what the note says about them (dates, adopted, step, foster) in brackets after the name:
   // from its tie_details list, or from words written after the link in an older note
@@ -14419,21 +15052,35 @@ function generate(fm, title) {
     return sp.link + (text ? ` (${text})` : "");
   });
   for (const [key, phrase] of Object.entries(CFG.relations)) {
+    if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     const list = AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key);
+    if (key === "allies" && options.classifyAlliance) {
+      for (const item of list) {
+        const status = options.classifyAlliance(item, fm);
+        if (status === "undated") lines.push(`${title} lists ${item} as an ally in an undated direct link.`);
+        else if (status === "legacy") lines.push(`${title} has a legacy alliance link to ${item} pending migration to a faction.`);
+        else if (status === "unresolved") lines.push(`${title} lists ${item} in an unresolved alliance link pending verification.`);
+        else lines.push(`${title} ${phrase} ${item}.`);
+      }
+      continue;
+    }
     if (list.length) lines.push(`${title} ${phrase} ${joinNames(list)}.`);
   }
   if (names("associated_locations").length) lines.push(`${title} is associated with ${joinNames(names("associated_locations"))}.`);
 
-  return lines;
+  // Keep full targets for relation resolution above, then write note names into the Record.
+  return lines.map((line) => line.replace(/\[\[([^\]#|\r\n]+)([#|][^\]\r\n]*)?\]\]/g, (link, target, suffix = "") => {
+    const name = target.trim().split(/[\\/]/).pop().replace(/\.md$/i, "");
+    return name ? "[[" + name + suffix + "]]" : link;
+  }));
 }
 
-function rebuild(text, title) {
+function rebuildRecord(text, title, options) {
   const fm = readFrontmatter(text);
   if (!azurIsEntryFm(fm)) return text;
-  text = syncCover(text, fm);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = generate(fm, title);
+  const lines = generate(fm, title, options);
   if (!lines.length) return text;
   const block = ["> [!azur-auto]- " + TITLE, ...lines.map((l) => "> - " + l)].join(eol);
 
@@ -14445,11 +15092,35 @@ function rebuild(text, title) {
   return text.replace(/\s*$/, "") + eol + eol + block + eol;
 }
 
+function rebuild(text, title, options) {
+  const fm = readFrontmatter(text);
+  if (!azurIsEntryFm(fm)) return text;
+  return rebuildRecord(syncCover(text, fm), title, options);
+}
+
+function diplomacyRecordOptions(app, sourcePath) {
+  const cache = app?.metadataCache;
+  if (typeof cache?.getFirstLinkpathDest !== "function" || typeof cache?.getFileCache !== "function") return {};
+  return { classifyAlliance(raw, sourceFm) {
+    const source = allianceActor(sourceFm.category, sourceFm.faction_type);
+    if (!source) return undefined;
+    const match = /\[\[([^\]|#]+)/.exec(String(raw));
+    const target = cache.getFirstLinkpathDest(match ? match[1] : String(raw).trim(), sourcePath);
+    if (!target) return "unresolved";
+    const fm = cache.getFileCache(target)?.frontmatter;
+    if (!fm) return undefined;
+    return canFormAlliance(source, allianceActor(fm.category, fm.faction_type)) ? "undated" : "legacy";
+  } };
+}
+
 /** "Faction" -> "faction", "  High Risk!  " -> "high-risk" */
 
 module.exports = {
   asText,
+  diplomacyRecordOptions,
+  generate,
   rebuild,
+  rebuildRecord,
 };
 },
 "relations-wheel": function (require, module, exports) {
@@ -17930,6 +18601,7 @@ module.exports = { tidyLayout };
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
 const { CFG } = require("./config");
+const { diplomacyHistory } = require("./diplomacy-history");
 const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
 const { azurFamily } = require("./family-tree");
 const { azurRelations } = require("./relations-wheel");
@@ -18038,6 +18710,34 @@ function buildWorldGraph(entries, resolve) {
       }
     }
   }
+  const history = diplomacyHistory(entries, nodes, resolve, flat, targetOf);
+  for (const record of history.records) {
+    const pairs = record.kind === "membership" ? [[record.parties[0], record.parties[1]]] : record.kind === "transfer" ? [] : record.parties.flatMap((a, i) => record.parties.slice(i + 1).filter((b) => canFormAlliance(a.actor, b.actor)).map((b) => [a, b]));
+    for (const [first, second] of pairs) {
+      const a = first.id < second.id ? first.id : second.id, b = first.id < second.id ? second.id : first.id, k = a + "\u0000" + b;
+      let ed = raw.get(k);
+      if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false, ties: [], tieIds: new Map() }; raw.set(k, ed); }
+      const key = record.kind === "membership" ? "members" : "allies", kind = km[key];
+      const ties = ed.ties.filter((tie) => key === "allies" ? tie.key === key :
+        (tie.key === "members" && tie.from === first.id && tie.to === second.id) ||
+        (tie.key === "contains" && tie.from === second.id && tie.to === first.id));
+      if (!ties.length) {
+        const tie = { from: first.id, to: second.id, key, kind, text: "" };
+        ties.push(tie);
+        ed.ties.push(tie);
+        if (key === "members") ed.dirs.add(first.id === a ? "ab" : "ba");
+      }
+      const span = {
+        s: record.startYear, e: record.endYear,
+        startOrdinal: record.startOrdinal, endOrdinal: record.effectiveEndOrdinal ?? record.endOrdinal,
+      };
+      for (const tie of ties) {
+        tie.historySpans ||= [];
+        if (span.startOrdinal <= (span.endOrdinal ?? Infinity)) tie.historySpans.push(span);
+      }
+      ed.kinds.add(kind); ed.keys.add(key);
+    }
+  }
   const edges = [];
   for (const ed of raw.values()) {
     const kind = KIND_PRIORITY.find((k) => ed.kinds.has(k)) || Array.from(ed.kinds)[0];
@@ -18049,7 +18749,7 @@ function buildWorldGraph(entries, resolve) {
   const adj = new Map();
   for (const id of nodes.keys()) adj.set(id, []);
   for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
-  return { nodes, edges, adj };
+  return { nodes, edges, adj, diplomacyHistory: history.byNode };
 }
 
 function hash(s) {
@@ -18167,9 +18867,16 @@ function presence(node, from, to) {
 }
 // A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
 function tieActive(edge, from, to) {
+  if (edge.ties && edge.ties.some((t) => t.historySpans)) return edge.ties.some((t) => tieInRange(t, from, to));
   if (from === null || from === undefined || edge.open || !edge.spans || !edge.spans.length) return true;
   if (to === null || to === undefined) to = from;
   return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
+}
+function tieInRange(tie, from, to) {
+  if (!tie.historySpans) return true;
+  if (from === null || from === undefined) return tie.historySpans.length > 0;
+  if (to === null || to === undefined) to = from;
+  return tie.historySpans.some((s) => s.s <= to && (s.e === null || s.e >= from));
 }
 // The first and last year that anything in the world is dated, or null when nothing is.
 function yearSpan(graph) {
@@ -18177,6 +18884,7 @@ function yearSpan(graph) {
   const take = (y) => { if (y !== null && y !== undefined && Number.isFinite(y)) { if (y < min) min = y; if (y > max) max = y; } };
   for (const n of graph.nodes.values()) { take(n.born); take(n.died); }
   for (const e of graph.edges) for (const s of e.spans || []) { take(s.s); take(s.e); }
+  for (const records of (graph.diplomacyHistory || new Map()).values()) for (const record of records) { take(record.startYear); take(record.endYear); }
   return Number.isFinite(min) ? { min, max } : null;
 }
 // "aged 23", "23 years old", "ended 0210" for the dossier in a given year; empty for an event or an undated entry.
@@ -18198,15 +18906,20 @@ function filterGraph(graph, f) {
   const year = f.year === undefined ? null : f.year, yearTo = f.yearTo === undefined || f.yearTo === null ? year : f.yearTo;
   const nodes = new Set(), edges = [], gone = new Set();
   for (const e of graph.edges) {
-    if (hideKind.has(e.kind)) continue;
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if (hidden(a) || hidden(b)) continue;
     if (year !== null && (presence(a, year, yearTo) === "before" || presence(b, year, yearTo) === "before" || !tieActive(e, year, yearTo))) continue;
-    edges.push(e);
+    const active = e.ties.filter((t) => tieInRange(t, year, yearTo));
+    const kinds = KIND_PRIORITY.filter((k) => active.some((t) => t.kind === k));
+    const kind = kinds[0] || active[0]?.kind || e.kind;
+    if (hideKind.has(kind)) continue;
+    const sides = new Set(active.filter((t) => !SYMMETRIC_KEYS.has(t.key)).map((t) => t.from === e.a ? "ab" : "ba"));
+    const edge = active.length === e.ties.length ? e : { ...e, ties: active, kinds, kind, keys: [...new Set(active.map((t) => t.key))], dir: sides.size === 1 ? [...sides][0] : "both" };
+    edges.push(edge);
     nodes.add(e.a); nodes.add(e.b);
   }
   for (const n of graph.nodes.values()) {
-    if (!f.everyone && (!n.roster || n.degree > 0)) continue;
+    if (!f.everyone && !n.roster) continue;
     if (hidden(n) || presence(n, year, yearTo) === "before") continue;
     if (f.everyone || rosterInRange(n.roster, year, yearTo).some((column) => column.entries.length)) nodes.add(n.id);
   }
@@ -18243,10 +18956,10 @@ function diplomacyTies(edge) {
   const seen = new Map();
   for (const t of edge.ties || []) {
     if (!DIPLOMACY_KEYS.includes(t.key)) continue;
-    let x = { from: t.from, to: t.to, key: t.key, kind: t.kind, text: t.text };
+    let x = { ...t };
     if (t.key === "parent_factions") x = { from: t.to, to: t.from, key: "contains", kind: t.kind, text: t.text };
     else if (t.key === "members") x.key = "contains";
-    if (SYMMETRIC_KEYS.has(x.key) && x.from > x.to) x = { from: x.to, to: x.from, key: x.key, kind: x.kind, text: x.text };   // no side to a symmetric tie
+    if (SYMMETRIC_KEYS.has(x.key) && x.from > x.to) x = { ...x, from: x.to, to: x.from };   // no side to a symmetric tie
     const id = tieId(x), have = seen.get(id);
     if (have) { if (!have.text && x.text) have.text = x.text; } else seen.set(id, x);
   }
@@ -18258,8 +18971,8 @@ function diplomacyWords(edge) {
   for (const t of edge.ties || []) { const w = DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
   return out;
 }
-function rosterInRange(roster, from, to) {
-  return visibleRoster(roster, (node) => presence(node, from, to) === "here");
+function rosterInRange(roster, from, to, current) {
+  return visibleRoster(roster, (node) => presence(node, from, to) === "here", from, to, current);
 }
 
 // The graph of organizations: only edges between two of them, and of
@@ -18282,7 +18995,7 @@ function diplomacyFilter(graph) {
     const keys = [];
     for (const t of ties) if (!keys.includes(t.key)) keys.push(t.key);
     const sides = new Set(ties.filter((t) => !SYMMETRIC_KEYS.has(t.key)).map((t) => (t.from === e.a ? "ab" : "ba")));
-    edges.push({ id: e.id, a: e.a, b: e.b, kind: kinds[0] || ties[0].kind, kinds, keys, dir: sides.size === 1 ? Array.from(sides)[0] : "both", spans: [], open: true, ties });
+    edges.push({ id: e.id, a: e.a, b: e.b, kind: kinds[0] || ties[0].kind, kinds, keys, dir: sides.size === 1 ? Array.from(sides)[0] : "both", spans: e.spans, open: e.open, ties });
     nodes.get(e.a).degree++;
     nodes.get(e.b).degree++;
   }
@@ -18290,7 +19003,7 @@ function diplomacyFilter(graph) {
   const adj = new Map();
   for (const id of nodes.keys()) adj.set(id, []);
   for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
-  return { nodes, edges, adj };
+  return { nodes, edges, adj, diplomacyHistory: graph.diplomacyHistory };
 }
 
 // A canvas from a chain of entries: the cards left to right, a labelled thread between each pair.
@@ -18352,15 +19065,118 @@ module.exports = {
   yearSpan,
 };
 },
+"world-graph-saved": function (require, module, exports) {
+"use strict";
+
+const { AZUR_PRIVACY, azurPrivNorm } = require("./privacy-model");
+
+function normalizeGraphView(value) {
+  const strings = (list) => Array.isArray(list) ? [...new Set(list.filter((item) => typeof item === "string"))] : [];
+  const path = (item) => typeof item === "string" ? item : "";
+  const range = value?.range;
+  return {
+    mode: value?.mode === "diplomacy" ? "diplomacy" : "world",
+    range: Number.isInteger(range?.from) && Number.isInteger(range?.to) && range.from <= range.to
+      ? { from: range.from, to: range.to } : null,
+    hiddenCats: strings(value?.hiddenCats),
+    hiddenKinds: strings(value?.hiddenKinds),
+    everyone: value?.everyone === true,
+    showFactions: value?.showFactions === true,
+    selected: path(value?.selected),
+    scopePath: path(value?.scopePath),
+    query: path(value?.query),
+  };
+}
+
+function openSavedGraphViews(app, snapshot, restore) {
+  const { Modal, Notice } = require("obsidian");
+  const key = "lorebook-graph-views:" + azurPrivNorm(AZUR_PRIVACY.viewer);
+  const load = () => {
+    const records = app.loadLocalStorage(key);
+    return Array.isArray(records) ? records.filter((record) => typeof record?.name === "string" && record.view) : [];
+  };
+  if (typeof app.loadLocalStorage !== "function" || typeof app.saveLocalStorage !== "function") {
+    new Notice("Saved graph views need Obsidian’s local storage.");
+    return;
+  }
+
+  class SavedGraphViewsModal extends Modal {
+    onOpen() { this.show(); }
+    onClose() { this.contentEl.replaceChildren(); }
+
+    show() {
+      const root = this.contentEl;
+      root.replaceChildren();
+      root.addClass("azur-wg-saved");
+      root.createEl("h2", { text: "Saved graph views" });
+      const saveRow = root.createDiv({ cls: "azur-wg-saved-row" });
+      const name = saveRow.createEl("input", { type: "text", attr: { placeholder: "View name", "aria-label": "View name", maxlength: "100" } });
+      const save = saveRow.createEl("button", { text: "Save current view", cls: "mod-cta", attr: { type: "button" } });
+      const status = root.createEl("p", { attr: { role: "status" } });
+      const list = root.createEl("ul", { cls: "azur-wg-saved-list" });
+      const write = (records) => {
+        try { app.saveLocalStorage(key, records); return true; }
+        catch (error) { status.setText("Couldn't save graph views to local storage."); return false; }
+      };
+      const commit = () => {
+        const label = name.value.trim();
+        if (!label) { status.setText("Enter a name for this view."); return; }
+        const records = load();
+        if (records.some((item) => item.name.toLowerCase() === label.toLowerCase())) {
+          status.setText("A saved view already has that name.");
+          return;
+        }
+        if (write([...records, { name: label, view: normalizeGraphView(snapshot) }])) {
+          name.value = "";
+          draw();
+          status.setText("Saved " + label + ".");
+        }
+      };
+      const draw = () => {
+        list.replaceChildren();
+        const records = load();
+        if (!records.length) list.createEl("li", { text: "No saved views yet." });
+        for (const record of records) {
+          const row = list.createEl("li", { cls: "azur-wg-saved-row" });
+          row.createSpan({ text: record.name });
+          const open = row.createEl("button", { text: "Open", attr: { type: "button", "aria-label": "Open " + record.name } });
+          open.addEventListener("click", () => { this.close(); restore(normalizeGraphView(record.view)); });
+          const remove = row.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": "Remove " + record.name } });
+          remove.addEventListener("click", () => {
+            if (write(load().filter((item) => item.name !== record.name))) {
+              draw();
+              status.setText("Removed " + record.name + ".");
+              name.focus();
+            }
+          });
+        }
+      };
+      save.addEventListener("click", commit);
+      name.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } });
+      draw();
+    }
+  }
+
+  try { new SavedGraphViewsModal(app).open(); }
+  catch (error) { new Notice("Couldn't open saved graph views."); }
+}
+
+module.exports = { normalizeGraphView, openSavedGraphViews };
+},
 "world-graph": function (require, module, exports) {
 "use strict";
 
 const { azurBoards } = require("./boards");
-const { azurFmVisible } = require("./privacy-model");
+const { allianceActor } = require("./alliances");
+const { renderDiplomacyDossier } = require("./diplomacy-dossier");
+const { TREATY } = require("./diplomacy-entry");
+const { openFactionMembershipForm } = require("./faction-membership-form");
+const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 const { tidyLayout } = require("./world-graph-layout");
+const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
 const graphModel = require("./world-graph-model");
 const {
   KIND_PRIORITY,
@@ -18415,6 +19231,34 @@ function defineView(plugin) {
   const kindLabel = (k) => (azurRelations.helpers.radioKinds.find((x) => x.id === k) || { label: k }).label;
   const summaries = new Map();
 
+  function drawPortrait(parent, node, size, x = 0, y = 0) {
+    const frame = svg(parent, "svg", { x, y, width: size, height: size, viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" });
+    const drawInitial = () => {
+      frame.replaceChildren();
+      svg(frame, "rect", { class: "azur-wg-plain", width: size, height: size });
+      svg(frame, "text", { class: "azur-wg-initial", x: size / 2, y: size * 0.68, "text-anchor": "middle", "font-size": Math.round(size * 0.55) }, (node.name.trim()[0] || "?").toUpperCase());
+    };
+    const cover = flat(node.fm.cover_image)[0];
+    const dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), node.id);
+    const src = dest && app.vault.getResourcePath(dest);
+    if (!src) {
+      drawInitial();
+      return frame;
+    }
+    const focus = plugin.azurFocus;
+    let crop;
+    try {
+      const natural = focus?.size(node.fm, node.id);
+      if (natural?.w > 0 && natural.h > 0) crop = focus.crop(natural.w, natural.h, size, size, focus.get(node.fm, node.id));
+    } catch (err) { /* use a top-aligned crop until dimensions are available */ }
+    const image = svg(frame, "image", crop ? { x: crop.x, y: crop.y, width: crop.w, height: crop.h, preserveAspectRatio: "none" }
+      : { width: size, height: size, preserveAspectRatio: "xMidYMin slice" });
+    image.addEventListener("error", drawInitial, { once: true });
+    image.setAttribute("href", src);
+    try { Promise.resolve(focus?.ensure(node.fm, node.id)).catch(() => {}); } catch (err) { /* the default crop still works */ }
+    return frame;
+  }
+
   class WorldGraphView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
@@ -18438,6 +19282,7 @@ function defineView(plugin) {
       this.threadMode = (plugin.settings && plugin.settings.worldGraphThreads) === "each" ? "each" : "one";   // one thread for a pair, or one for each kind of tie
       this.playTimer = 0;
       this.mode = "world";                     // "world", or "diplomacy": the factions and how they stand to each other
+      this.selected = "";
       this.dipPinned = new Map();              // the diplomacy layout, kept while the view is open
     }
     getViewType() { return VIEW_TYPE; }
@@ -18459,6 +19304,33 @@ function defineView(plugin) {
       try { if (this.leaf && this.leaf.updateHeader) this.leaf.updateHeader(); if (app.workspace.requestSaveLayout) app.workspace.requestSaveLayout(); } catch (err) { /* the tab title is not worth a failure */ }
     }
 
+    snapshot() {
+      return normalizeGraphView({
+        mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
+        everyone: this.everyone, showFactions: this.showFactions, selected: this.selected,
+        scopePath: this.scopePath, query: this.query,
+      });
+    }
+
+    restoreSnapshot(state) {
+      clearInterval(this.playTimer);
+      this.playTimer = 0;
+      this.scopeLocked = true;
+      this.scopePath = state.scopePath && azurPathVisible(state.scopePath) ? state.scopePath : "";
+      this.hiddenCats = new Set(state.hiddenCats);
+      this.hiddenKinds = new Set(state.hiddenKinds);
+      this.everyone = state.everyone;
+      this.showFactions = state.showFactions;
+      this.selected = state.selected;
+      this.range = state.range;
+      this.query = this.searchEl.value = state.query;
+      this.pathMode = false;
+      this.pathFrom = this.pathTo = this.path = null;
+      this.fitted = false;
+      if (state.mode !== this.mode) this.setMode(state.mode);
+      else this.refresh(true);
+    }
+
     async onOpen() {
       const root = this.contentEl;
       root.empty();
@@ -18468,16 +19340,19 @@ function defineView(plugin) {
 
       const bar = root.createDiv({ cls: "azur-wg-toolbar" });
       this.titleEl = bar.createDiv({ cls: "azur-wg-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
-      const search = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
-      search.addEventListener("input", () => { this.query = search.value; this.applyState(); });
+      this.searchEl = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
+      this.searchEl.value = this.query;
+      this.searchEl.addEventListener("input", () => { this.query = this.searchEl.value; this.applyState(); });
       const btn = (text, fn, cls, label, parent) => { const b = (parent || bar).createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      const modes = bar.createDiv({ cls: "azur-wg-modes", attr: { role: "group", "aria-label": "Graph mode" } });
+      this.worldBtn = btn("World", () => this.setMode("world"), "", "World graph", modes);
+      this.dipBtn = btn("Diplomacy", () => this.setMode("diplomacy"), "", "Diplomacy web", modes);
       // The filters (categories, kinds, who is shown) fold behind one button; the toolbar keeps what is used all the time.
       this.chipsEl = document.createElement("div");
       this.chipsEl.className = "azur-wg-chips";
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
       this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a given year: entries appear when they start and fade when they end");
-      this.dipBtn = btn("Diplomacy", () => this.setMode(this.mode === "diplomacy" ? "world" : "diplomacy"), "", "Only the factions, and only how they stand to each other: allies, rivals, enemies, fear and parent bodies");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -18512,9 +19387,15 @@ function defineView(plugin) {
       }, "A pair tied in several ways gets one thread in its strongest kind, with a coloured square for each kind, or up to three threads side by side");
       this.threadBtn.classList.add("azur-wg-labelbtn");
       vb("Tidy the layout", () => this.tidy(), "Rearrange all visible cards, including cards you dragged, to reduce crossings and crowding.");
+      vb("Saved views", () => openSavedGraphViews(app, this.snapshot(), (state) => this.restoreSnapshot(state)), "Save or open a graph view");
+      this.migrationBtn = vb("Review alliances", () => plugin.hubCommands?.get("review-alliance-migration")?.callback(),
+        "Review legacy character alliances and unresolved names");
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
-      this.stageEl = root.createDiv({ cls: "azur-wg-stage" });
+      const workspace = root.createDiv({ cls: "azur-wg-workspace" });
+      this.stageEl = workspace.createDiv({ cls: "azur-wg-stage" });
+      this.dossierEl = workspace.createEl("aside", { cls: "azur-wg-dossier", attr: { "aria-label": "Diplomacy dossier" } });
+      this.dossierEl.hidden = true;
       this.svgEl = svg(null, "svg", { class: "azur-wg-svg", width: "100%", height: "100%" });
       this.stageEl.appendChild(this.svgEl);
       this.worldEl = svg(this.svgEl, "g", { class: "azur-wg-world" });
@@ -18557,13 +19438,13 @@ function defineView(plugin) {
     // ----- data -----
     collect() {
       const f = app.workspace.getActiveFile();
-      if (f && f.extension === "md") this.scopePath = f.path;
+      if (!this.scopeLocked && f && f.extension === "md") this.scopePath = f.path;
       const inScope = azurScope(plugin.settings, this.scopePath);
       const out = [];
       for (const file of app.vault.getMarkdownFiles()) {
         if (!inScope(file.path)) continue;
         const c = app.metadataCache.getFileCache(file), fm = c && c.frontmatter;
-        if (!azurIsEntryFm(fm)) continue;
+        if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
         out.push({ path: file.path, name: file.basename, category: catOf(fm), type: String(fm.type || ""), fm });
       }
       return out;
@@ -18572,7 +19453,9 @@ function defineView(plugin) {
       const entries = this.collect();
       const old = this.graph;
       const whole = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      this.worldNodes = whole.nodes;
       this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
+      this.range = this.clampRange(this.range);
       const pins = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const n of this.graph.nodes.values()) {
         const p = pins.get(n.id), o = old && old.nodes.get(n.id);
@@ -18699,11 +19582,15 @@ function defineView(plugin) {
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
       this.dipBtn.classList.toggle("is-on", dip);
       this.dipBtn.setAttribute("aria-pressed", String(dip));
+      this.worldBtn.classList.toggle("is-on", !dip);
+      this.worldBtn.setAttribute("aria-pressed", String(!dip));
+      this.migrationBtn.disabled = !plugin.hubCommands?.has("review-alliance-migration");
       this.titleEl.setText(dip ? "Diplomacy web" : "World graph");
       this.filterUi.setCount((hiddenCategories?.size ?? 0) + this.hiddenKinds.size + (this.everyone ? 1 : 0));
       for (const e of shown.edges) this.drawEdge(e);
       const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
       for (const n of order) this.drawNode(n);
+      this.renderDossier();
       this.applyTransform();
       this.applyState();
       this.renderYear();
@@ -18773,22 +19660,7 @@ function defineView(plugin) {
       const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
       grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
       svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
-      const cover = flat(n.fm.cover_image)[0], dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), n.id);
-      const src = dest ? app.vault.getResourcePath(dest) : null;
-      if (src) {
-        const inner = svg(grp, "svg", { x: -r, y: -r, width: size, height: size });
-        let placed = false;
-        const af = plugin.azurFocus;
-        try {
-          const sz = af && af.size ? af.size(n.fm, n.id) : null;
-          if (sz && sz.w > 0 && sz.h > 0) { const c = af.crop(sz.w, sz.h, size, size, af.get(n.fm, n.id)); svg(inner, "image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" }); placed = true; }
-        } catch (err) { /* fall back below */ }
-        if (!placed) svg(inner, "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMin slice" });
-        try { if (af && af.ensure) Promise.resolve(af.ensure(n.fm, n.id)).catch(() => {}); } catch (err) { /* ignore */ }
-      } else {
-        svg(grp, "rect", { class: "azur-wg-plain", x: -r, y: -r, width: size, height: size });
-        svg(grp, "text", { class: "azur-wg-initial", x: 0, y: r * 0.36, "text-anchor": "middle", "font-size": Math.round(r * 1.1) }, (n.name.trim()[0] || "?").toUpperCase());
-      }
+      drawPortrait(grp, n, size, -r, -r);
       svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
       svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
       grp.addEventListener("pointerenter", (ev) => this.hover(n.id, ev));
@@ -18799,7 +19671,13 @@ function defineView(plugin) {
         this.hover(n.id, { clientX: bounds.right, clientY: bounds.top });
       });
       grp.addEventListener("blur", () => this.hover(null));
-      grp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.choose(n.id, ev); });
+      grp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || (this.mode === "diplomacy" && ev.key === " ")) {
+          ev.preventDefault();
+          this.choose(n.id, ev);
+        }
+      });
+      if (this.mode === "diplomacy") grp.setAttribute("role", "button");
       this.nodeEls.set(n.id, { grp, node: n });
     }
     // a picture was measured: draw again after things settle, keeping the view
@@ -18840,7 +19718,9 @@ function defineView(plugin) {
       const hot = new Set(), hotEdges = new Set();
       if (id) {
         hot.add(id);
-        for (const { to, edge } of this.graph.adj.get(id)) { if (this.shown.nodes.has(to)) { hot.add(to); hotEdges.add(edge.id); } }
+        for (const { to, edge } of this.graph.adj.get(id)) {
+          if (this.edgeEls.has(edge.id)) { hot.add(to); hotEdges.add(edge.id); }
+        }
       }
       this.svgEl.classList.toggle("has-hot", !!id);
       for (const [nid, rec] of this.nodeEls) rec.grp.classList.toggle("is-hot", hot.has(nid));
@@ -18879,17 +19759,22 @@ function defineView(plugin) {
     toggleYear() {
       if (this.range) { this.setRange(null); return; }
       const span = yearSpan(this.graph);
-      if (!span) { new obsidian.Notice("No entry has a start date yet, so there is no year to show."); return; }
+      if (!span) { new obsidian.Notice("No dated entries or diplomatic records to show yet."); return; }
       this.setRange(span.min, span.max);
+    }
+    clampRange(range) {
+      if (!range) return null;
+      const span = yearSpan(this.graph);
+      if (!span) return null;
+      const clamp = (year) => Math.max(span.min, Math.min(span.max, Math.round(year)));
+      const to = clamp(range.to);
+      return { from: Math.min(clamp(range.from), to), to };
     }
     // from and to are kept inside the dated years, and from never passes to
     setRange(from, to) {
+      this.pathFrom = this.pathTo = this.path = null;
       if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; this.range = null; this.render(); return; }
-      const span = yearSpan(this.graph) || { min: from, max: to };
-      const clamp = (y) => Math.max(span.min, Math.min(span.max, Math.round(y)));
-      from = clamp(from); to = clamp(to === undefined ? from : to);
-      if (from > to) from = to;
-      this.range = { from, to };
+      this.range = this.clampRange({ from, to: to ?? from });
       this.render();
     }
     setYear(y) { this.setRange(y, y); }
@@ -18966,7 +19851,10 @@ function defineView(plugin) {
       c.createDiv({ cls: "azur-wg-cardname", text: n.name });
       const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
       c.createDiv({ cls: "azur-wg-cardcat", text: [n.temporary ? "Temporary alliance" : n.category || n.type, when, this.range ? ageText(n, this.range.to) + (ageText(n, this.range.to) && this.range.from !== this.range.to ? " in " + this.range.to : "") : ""].filter(Boolean).join(" · ") });
-      const adjAll = this.graph.adj.get(id);
+      const adjAll = this.range ? this.graph.adj.get(id).flatMap(({ to, edge }) => {
+        const active = this.edgeEls.get(edge.id)?.edge;
+        return active ? [{ to, edge: active }] : [];
+      }) : this.graph.adj.get(id);
       if (adjAll.length) {
         const counts = new Map();
         for (const { edge } of adjAll) for (const k of edge.kinds) counts.set(k, (counts.get(k) || 0) + 1);
@@ -18975,7 +19863,7 @@ function defineView(plugin) {
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       if (n.roster) {
         const columns = c.createDiv({ cls: "azur-wg-roster" });
-        for (const { label, entries } of rosterInRange(n.roster, this.range?.from, this.range?.to)) {
+        for (const { label, entries } of rosterInRange(n.roster, this.range?.from, this.range?.to, !this.range)) {
           const column = columns.createDiv({ cls: "azur-wg-roster-column" });
           column.createEl("h4", { text: label + " (" + entries.length + ")" });
           if (!entries.length) column.createDiv({ cls: "azur-wg-roster-empty", text: "None recorded" });
@@ -19025,11 +19913,106 @@ function defineView(plugin) {
     // ----- choosing: open a note, or take part in a path -----
     choose(id, ev) {
       if (this.pathMode) return this.pickForPath(id);
-      const file = app.vault.getAbstractFileByPath(id);
-      if (!(file instanceof obsidian.TFile)) return;
+      if (this.mode === "diplomacy" && !obsidian.Keymap.isModEvent(ev)) {
+        this.showDossier(id, ev.type === "keydown");
+        return;
+      }
+      this.openNote(id, obsidian.Keymap.isModEvent(ev));
+    }
+
+    fileAt(path) {
+      if (!path || !azurPathVisible(path)) return null;
+      const file = app.vault.getAbstractFileByPath(path);
+      return file instanceof obsidian.TFile && file.extension === "md" ? file : null;
+    }
+
+    openNote(id, newLeaf = false) {
+      const file = this.fileAt(id);
+      if (!file) return;
       const ws = app.workspace;
-      const leaf = ws.getLeaf(obsidian.Keymap.isModEvent(ev));
+      const leaf = ws.getLeaf(newLeaf);
       (leaf === this.leaf ? ws.getLeaf("tab") : leaf).openFile(file).catch((e) => console.error("Lorebook World graph: open failed", e));
+    }
+
+    showDossier(id, focus = false) {
+      this.selected = id;
+      this.hover(null);
+      this.renderDossier();
+      if (focus) this.dossierEl.querySelector("button")?.focus();
+    }
+
+    renderDossier() {
+      const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
+      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id);
+      const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
+      this.dossierEl.hidden = !visible;
+      for (const [id, { grp }] of this.nodeEls) {
+        if (this.mode === "diplomacy") {
+          const selected = visible && id === this.selected;
+          grp.classList.toggle("azur-wg-selection", selected);
+          grp.setAttribute("aria-pressed", String(selected));
+        }
+      }
+      if (!visible) {
+        this.dossierEl.replaceChildren();
+        this.recenterAfterDossier(previousStage);
+        return;
+      }
+      const history = (this.graph.diplomacyHistory?.get(node.id) || []).slice().sort((a, b) =>
+        b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
+      const year = (number) => String(number).padStart(4, "0");
+      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? "Year " + year(this.range.to) :
+        "Years " + year(this.range.from) + "–" + year(this.range.to);
+      const startRecord = (category, field, entry) => {
+        if (!this.fileAt(entry.id)) return;
+        plugin.azurEntryForm?.open({
+          type: "History", category, historySource: entry.id,
+          values: { [field]: ["[[" + entry.id.replace(/\.md$/i, "") + "]]"] },
+        });
+      };
+      const openRelated = (callback, entry) => {
+        const file = this.fileAt(entry.id);
+        if (file) callback(file);
+      };
+      renderDiplomacyDossier(this.dossierEl, {
+        node, history, range,
+        columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
+        renderPortrait: (holder, entry) => {
+          holder.style.setProperty("--wgc", "var(" + catColourVar(entry.category, this.cats) + ")");
+          drawPortrait(holder, entry, 40);
+        },
+        openNote: (entry) => this.openNote(entry.id || entry.path),
+        openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
+        openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
+        inspectCharacter: (entry) => this.showDossier(entry.id, true),
+        openNewTreaty: (entry) => startRecord(TREATY, "treaty_parties", entry),
+        openMembershipChange: node.actor === "organization" && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter)
+          ? (action) => openRelated((file) => openFactionMembershipForm(plugin, file, action), node) : null,
+        canEditHistory: (record) => {
+          const file = this.fileAt(record.path);
+          return !!file && azurMayChange(app.metadataCache.getFileCache(file)?.frontmatter);
+        },
+        openEditHistory: (record) => {
+          const file = this.fileAt(record.path);
+          if (file && azurMayChange(app.metadataCache.getFileCache(file)?.frontmatter)) {
+            plugin.azurEntryForm?.edit(file).catch((error) => new obsidian.Notice("Could not open the history record: " + error.message));
+          }
+        },
+        close: () => {
+          const target = this.nodeEls.get(this.selected)?.grp || this.dipBtn;
+          this.showDossier("");
+          target.focus();
+        },
+      });
+      this.recenterAfterDossier(previousStage);
+    }
+
+    recenterAfterDossier(previousStage) {
+      if (!previousStage) return;
+      const nextStage = this.stageEl.getBoundingClientRect();
+      this.view.x += (nextStage.width - previousStage.width) / 2;
+      this.view.y += (nextStage.height - previousStage.height) / 2;
+      this.applyTransform();
     }
     togglePath() {
       this.pathMode = !this.pathMode;
@@ -19040,7 +20023,16 @@ function defineView(plugin) {
     pickForPath(id) {
       if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
       if (id === this.pathFrom) return;
-      this.path = shortestPath(this.graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))), this.mode === "world" && !this.showFactions);
+      let graph = this.graph;
+      if (this.range) {
+        const adj = new Map(Array.from(this.shown.nodes, (node) => [node, []]));
+        for (const edge of this.shown.edges) {
+          adj.get(edge.a).push({ to: edge.b, edge });
+          adj.get(edge.b).push({ to: edge.a, edge });
+        }
+        graph = { nodes: adj, adj };
+      }
+      this.path = shortestPath(graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))), !this.range && this.mode === "world" && !this.showFactions);
       this.pathTo = id;
       this.applyState();
     }
@@ -19173,27 +20165,46 @@ function azurWorldGraph(plugin) {
   const app = plugin.app;
   const View = defineView(plugin);
   plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
-  const open = async () => {
+  const openMode = async (mode, file) => {
     try {
       const ws = app.workspace;
       let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
-      if (!leaf) { leaf = ws.getLeaf("tab"); await leaf.setViewState({ type: VIEW_TYPE, active: true }); }
-      ws.revealLeaf(leaf);
+      if (!leaf) {
+        leaf = ws.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { mode } });
+      }
+      const view = leaf.view;
+      if (file && view instanceof View) {
+        view.scopePath = file.path;
+        view.scopeLocked = true;
+        view.selected = file.path;
+        if (view.mode === mode) view.refresh(true);
+      }
+      if (view instanceof View) view.setMode(mode);
+      await ws.revealLeaf(leaf);
+      if (file && view instanceof View) view.dossierEl?.querySelector("button")?.focus();
     } catch (e) { console.error("Lorebook World graph: open failed", e); }
   };
-  plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: open });
-  // The same view in its diplomacy mode: a new tab starts in it, and an open one is switched to it.
-  const openDiplomacy = async () => {
-    try {
-      const ws = app.workspace;
-      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
-      if (!leaf) leaf = ws.getLeaf("tab");
-      await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { mode: "diplomacy" } });
-      if (leaf.view && typeof leaf.view.setMode === "function") leaf.view.setMode("diplomacy");
-      ws.revealLeaf(leaf);
-    } catch (e) { console.error("Lorebook Diplomacy web: open failed", e); }
+  plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: () => openMode("world") });
+  plugin.addCommand({ id: "open-diplomacy-web", name: "Open diplomacy web", callback: () => openMode("diplomacy") });
+  const isCharacter = (file) => {
+    if (!(file instanceof obsidian.TFile) || !azurPathVisible(file.path)) return false;
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    return azurIsEntryFm(fm) && allianceActor(fm.category, fm.faction_type) === "character";
   };
-  plugin.addCommand({ id: "open-diplomacy-web", name: "Open diplomacy web", callback: openDiplomacy });
+  plugin.addCommand({
+    id: "open-character-diplomacy-history",
+    name: "Open character's faction history",
+    checkCallback: (checking) => {
+      const file = app.workspace.getActiveFile();
+      if (!isCharacter(file)) return false;
+      if (!checking) openMode("diplomacy", file);
+      return true;
+    },
+  });
+  plugin.registerEvent(app.workspace.on("file-menu", (menu, file) => {
+    if (isCharacter(file)) menu.addItem((item) => item.setTitle("Faction history").setIcon("history").onClick(() => openMode("diplomacy", file)));
+  }));
 
   plugin.addCommand({
     id: "colour-graph",
@@ -19242,6 +20253,8 @@ module.exports = { azurWorldGraph };
 const { azurLoreDate, azurLoreDateText } = require("./calendar");
 const { TFile } = require("obsidian");
 const { asText } = require("./record");
+const { allianceActor } = require("./alliances");
+const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
 
 function azurLoreLinkTarget(value) {
@@ -19279,6 +20292,7 @@ function azurLoreGraph(records, resolve) {
   }
   return {
     records, byPath,
+    resolve: (target, sourcePath) => byPath.get(resolve(target, sourcePath)),
     outgoing: (path, key) => index(key).out.get(path) || empty,
     incoming: (path, key) => index(key).into.get(path) || empty,
   };
@@ -19297,14 +20311,14 @@ function azurLoreGraphFor(plugin, sourceFile = null) {
   return azurLoreGraph(records, (target, sourcePath) => metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
 }
 
-function azurCausalEvents(graph, path, direction) {
+function azurCausalEvents(graph, path, direction, isEvent = azurIsHistoricalEvent) {
   const causes = direction === "causes";
   const found = new Map();
   for (const record of graph.outgoing(path, causes ? "caused_by" : "led_to")) {
-    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+    if (isEvent(record)) found.set(record.path, record);
   }
   for (const record of graph.incoming(path, causes ? "led_to" : "caused_by")) {
-    if (azurIsHistoricalEvent(record)) found.set(record.path, record);
+    if (isEvent(record)) found.set(record.path, record);
   }
   return Array.from(found.values());
 }
@@ -19389,6 +20403,20 @@ const TAG_FIELDS = [
 ];
 const TAG_PREFIXES = TAG_FIELDS.map(([, prefix]) => prefix);
 
+// Require every party to resolve inside the visible graph before exposing a diplomacy record.
+function azurIsStoryEvent(graph, record) {
+  if (azurIsHistoricalEvent(record)) return true;
+  if (!record || String(record.type).toLowerCase() !== "history") return false;
+  const category = DIPLOMACY_CATEGORIES.find((name) => name.toLowerCase() === String(record.category).toLowerCase());
+  if (!category) return false;
+  const fields = category === "Treaty" ? [] : category === "Faction Transfer"
+    ? ["membership_character", "membership_from", "membership_faction"] : ["membership_character", "membership_faction"];
+  if (fields.some((key) => (Array.isArray(record.fm[key]) ? record.fm[key].length : record.fm[key] ? 1 : 0) !== 1)) return false;
+  return !validateDiplomacyEntry(category, (key) => record.fm[key],
+    (raw) => graph.resolve(azurLoreLinkTarget(raw), record.path),
+    (party) => party ? allianceActor(party.category, party.fm.faction_type) : "");
+}
+
 // Story Threads derives both views from the same path-resolved Lorebook graph.
 function azurStoryModel(graph, path) {
   const entry = graph.byPath.get(path) || null;
@@ -19406,18 +20434,20 @@ function azurStoryModel(graph, path) {
       return true;
     });
   };
-  if (azurIsHistoricalEvent(entry)) {
+  const isStoryEvent = (record) => azurIsStoryEvent(graph, record);
+  if (isStoryEvent(entry)) {
     model.kind = "event";
-    model.causes = azurCausalEvents(graph, path, "causes").filter((record) => record.path !== path);
-    model.consequences = azurCausalEvents(graph, path, "consequences").filter((record) => record.path !== path);
-    model.cast = unique(graph.outgoing(path, "participants"));
-    model.factions = unique(graph.outgoing(path, "factions_involved"));
+    model.causes = azurCausalEvents(graph, path, "causes", isStoryEvent).filter((record) => record.path !== path);
+    model.consequences = azurCausalEvents(graph, path, "consequences", isStoryEvent).filter((record) => record.path !== path);
+    const parties = ["treaty_parties", "membership_character", "membership_from", "membership_faction"].flatMap((key) => graph.outgoing(path, key));
+    model.cast = unique([...graph.outgoing(path, "participants"), ...parties.filter((party) => allianceActor(party.category, party.fm.faction_type) === "character")]);
+    model.factions = unique([...graph.outgoing(path, "factions_involved"), ...parties.filter((party) => allianceActor(party.category, party.fm.faction_type) === "organization")]);
     model.locations = unique(graph.outgoing(path, "associated_locations"));
   } else {
     model.kind = "entry";
-    const incoming = ["participants", "factions_involved", "associated_locations", "caused_by", "led_to"]
+    const incoming = ["participants", "factions_involved", "associated_locations", "caused_by", "led_to", "treaty_parties", "membership_character", "membership_from", "membership_faction"]
       .flatMap((key) => graph.incoming(path, key));
-    model.relatedEvents = unique(incoming.filter(azurIsHistoricalEvent))
+    model.relatedEvents = unique(incoming.filter(isStoryEvent))
       .map((record) => ({ record, ordinal: azurLoreDate(record.fm.start)?.ordinal ?? Infinity }))
       .sort((a, b) => a.ordinal - b.ordinal || a.record.name.localeCompare(b.record.name) || a.record.path.localeCompare(b.record.path))
       .map(({ record }) => record);
@@ -19509,7 +20539,7 @@ function azurStoryThreads(plugin) {
           attr: { type: "button", title: record.path, "data-azur-story-group": title, "data-azur-story-path": record.path },
         });
         row.createSpan({ cls: "azur-story-name", text: record.name });
-        if (azurIsHistoricalEvent(record)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        if (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
         row.addEventListener("click", (event) => this.openNote(record, event));
         if (focused?.azurStoryGroup === title && focused.azurStoryPath === record.path) focusTarget = row;
       }
@@ -19572,6 +20602,10 @@ function azurStoryThreads(plugin) {
     }
   };
 
+  plugin.azurOpenStoryThreads = (file) => {
+    if (isMarkdown(file) && azurLorePathInScope(plugin, file, file.path) && azurIsEntryFm(metadataCache.getFileCache(file)?.frontmatter)) return open(file);
+  };
+  plugin.register(() => { delete plugin.azurOpenStoryThreads; });
   plugin.registerView(viewType, (leaf) => new StoryThreadsView(leaf));
   plugin.addCommand({ id: "open-story-threads", name: "Open story threads", callback: () => open() });
   plugin.registerEvent(workspace.on("file-menu", (menu, file) => {

@@ -1,11 +1,16 @@
 "use strict";
 
 const { azurBoards } = require("./boards");
-const { azurFmVisible } = require("./privacy-model");
+const { allianceActor } = require("./alliances");
+const { renderDiplomacyDossier } = require("./diplomacy-dossier");
+const { TREATY } = require("./diplomacy-entry");
+const { openFactionMembershipForm } = require("./faction-membership-form");
+const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 const { tidyLayout } = require("./world-graph-layout");
+const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
 const graphModel = require("./world-graph-model");
 const {
   KIND_PRIORITY,
@@ -60,6 +65,34 @@ function defineView(plugin) {
   const kindLabel = (k) => (azurRelations.helpers.radioKinds.find((x) => x.id === k) || { label: k }).label;
   const summaries = new Map();
 
+  function drawPortrait(parent, node, size, x = 0, y = 0) {
+    const frame = svg(parent, "svg", { x, y, width: size, height: size, viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" });
+    const drawInitial = () => {
+      frame.replaceChildren();
+      svg(frame, "rect", { class: "azur-wg-plain", width: size, height: size });
+      svg(frame, "text", { class: "azur-wg-initial", x: size / 2, y: size * 0.68, "text-anchor": "middle", "font-size": Math.round(size * 0.55) }, (node.name.trim()[0] || "?").toUpperCase());
+    };
+    const cover = flat(node.fm.cover_image)[0];
+    const dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), node.id);
+    const src = dest && app.vault.getResourcePath(dest);
+    if (!src) {
+      drawInitial();
+      return frame;
+    }
+    const focus = plugin.azurFocus;
+    let crop;
+    try {
+      const natural = focus?.size(node.fm, node.id);
+      if (natural?.w > 0 && natural.h > 0) crop = focus.crop(natural.w, natural.h, size, size, focus.get(node.fm, node.id));
+    } catch (err) { /* use a top-aligned crop until dimensions are available */ }
+    const image = svg(frame, "image", crop ? { x: crop.x, y: crop.y, width: crop.w, height: crop.h, preserveAspectRatio: "none" }
+      : { width: size, height: size, preserveAspectRatio: "xMidYMin slice" });
+    image.addEventListener("error", drawInitial, { once: true });
+    image.setAttribute("href", src);
+    try { Promise.resolve(focus?.ensure(node.fm, node.id)).catch(() => {}); } catch (err) { /* the default crop still works */ }
+    return frame;
+  }
+
   class WorldGraphView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
@@ -83,6 +116,7 @@ function defineView(plugin) {
       this.threadMode = (plugin.settings && plugin.settings.worldGraphThreads) === "each" ? "each" : "one";   // one thread for a pair, or one for each kind of tie
       this.playTimer = 0;
       this.mode = "world";                     // "world", or "diplomacy": the factions and how they stand to each other
+      this.selected = "";
       this.dipPinned = new Map();              // the diplomacy layout, kept while the view is open
     }
     getViewType() { return VIEW_TYPE; }
@@ -104,6 +138,33 @@ function defineView(plugin) {
       try { if (this.leaf && this.leaf.updateHeader) this.leaf.updateHeader(); if (app.workspace.requestSaveLayout) app.workspace.requestSaveLayout(); } catch (err) { /* the tab title is not worth a failure */ }
     }
 
+    snapshot() {
+      return normalizeGraphView({
+        mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
+        everyone: this.everyone, showFactions: this.showFactions, selected: this.selected,
+        scopePath: this.scopePath, query: this.query,
+      });
+    }
+
+    restoreSnapshot(state) {
+      clearInterval(this.playTimer);
+      this.playTimer = 0;
+      this.scopeLocked = true;
+      this.scopePath = state.scopePath && azurPathVisible(state.scopePath) ? state.scopePath : "";
+      this.hiddenCats = new Set(state.hiddenCats);
+      this.hiddenKinds = new Set(state.hiddenKinds);
+      this.everyone = state.everyone;
+      this.showFactions = state.showFactions;
+      this.selected = state.selected;
+      this.range = state.range;
+      this.query = this.searchEl.value = state.query;
+      this.pathMode = false;
+      this.pathFrom = this.pathTo = this.path = null;
+      this.fitted = false;
+      if (state.mode !== this.mode) this.setMode(state.mode);
+      else this.refresh(true);
+    }
+
     async onOpen() {
       const root = this.contentEl;
       root.empty();
@@ -113,16 +174,19 @@ function defineView(plugin) {
 
       const bar = root.createDiv({ cls: "azur-wg-toolbar" });
       this.titleEl = bar.createDiv({ cls: "azur-wg-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
-      const search = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
-      search.addEventListener("input", () => { this.query = search.value; this.applyState(); });
+      this.searchEl = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
+      this.searchEl.value = this.query;
+      this.searchEl.addEventListener("input", () => { this.query = this.searchEl.value; this.applyState(); });
       const btn = (text, fn, cls, label, parent) => { const b = (parent || bar).createEl("button", { cls: "azur-wg-btn" + (cls ? " " + cls : ""), text, attr: { type: "button" } }); if (label) b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
+      const modes = bar.createDiv({ cls: "azur-wg-modes", attr: { role: "group", "aria-label": "Graph mode" } });
+      this.worldBtn = btn("World", () => this.setMode("world"), "", "World graph", modes);
+      this.dipBtn = btn("Diplomacy", () => this.setMode("diplomacy"), "", "Diplomacy web", modes);
       // The filters (categories, kinds, who is shown) fold behind one button; the toolbar keeps what is used all the time.
       this.chipsEl = document.createElement("div");
       this.chipsEl.className = "azur-wg-chips";
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
       this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a given year: entries appear when they start and fade when they end");
-      this.dipBtn = btn("Diplomacy", () => this.setMode(this.mode === "diplomacy" ? "world" : "diplomacy"), "", "Only the factions, and only how they stand to each other: allies, rivals, enemies, fear and parent bodies");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -157,9 +221,15 @@ function defineView(plugin) {
       }, "A pair tied in several ways gets one thread in its strongest kind, with a coloured square for each kind, or up to three threads side by side");
       this.threadBtn.classList.add("azur-wg-labelbtn");
       vb("Tidy the layout", () => this.tidy(), "Rearrange all visible cards, including cards you dragged, to reduce crossings and crowding.");
+      vb("Saved views", () => openSavedGraphViews(app, this.snapshot(), (state) => this.restoreSnapshot(state)), "Save or open a graph view");
+      this.migrationBtn = vb("Review alliances", () => plugin.hubCommands?.get("review-alliance-migration")?.callback(),
+        "Review legacy character alliances and unresolved names");
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
-      this.stageEl = root.createDiv({ cls: "azur-wg-stage" });
+      const workspace = root.createDiv({ cls: "azur-wg-workspace" });
+      this.stageEl = workspace.createDiv({ cls: "azur-wg-stage" });
+      this.dossierEl = workspace.createEl("aside", { cls: "azur-wg-dossier", attr: { "aria-label": "Diplomacy dossier" } });
+      this.dossierEl.hidden = true;
       this.svgEl = svg(null, "svg", { class: "azur-wg-svg", width: "100%", height: "100%" });
       this.stageEl.appendChild(this.svgEl);
       this.worldEl = svg(this.svgEl, "g", { class: "azur-wg-world" });
@@ -202,13 +272,13 @@ function defineView(plugin) {
     // ----- data -----
     collect() {
       const f = app.workspace.getActiveFile();
-      if (f && f.extension === "md") this.scopePath = f.path;
+      if (!this.scopeLocked && f && f.extension === "md") this.scopePath = f.path;
       const inScope = azurScope(plugin.settings, this.scopePath);
       const out = [];
       for (const file of app.vault.getMarkdownFiles()) {
         if (!inScope(file.path)) continue;
         const c = app.metadataCache.getFileCache(file), fm = c && c.frontmatter;
-        if (!azurIsEntryFm(fm)) continue;
+        if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
         out.push({ path: file.path, name: file.basename, category: catOf(fm), type: String(fm.type || ""), fm });
       }
       return out;
@@ -217,7 +287,9 @@ function defineView(plugin) {
       const entries = this.collect();
       const old = this.graph;
       const whole = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      this.worldNodes = whole.nodes;
       this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
+      this.range = this.clampRange(this.range);
       const pins = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const n of this.graph.nodes.values()) {
         const p = pins.get(n.id), o = old && old.nodes.get(n.id);
@@ -344,11 +416,15 @@ function defineView(plugin) {
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
       this.dipBtn.classList.toggle("is-on", dip);
       this.dipBtn.setAttribute("aria-pressed", String(dip));
+      this.worldBtn.classList.toggle("is-on", !dip);
+      this.worldBtn.setAttribute("aria-pressed", String(!dip));
+      this.migrationBtn.disabled = !plugin.hubCommands?.has("review-alliance-migration");
       this.titleEl.setText(dip ? "Diplomacy web" : "World graph");
       this.filterUi.setCount((hiddenCategories?.size ?? 0) + this.hiddenKinds.size + (this.everyone ? 1 : 0));
       for (const e of shown.edges) this.drawEdge(e);
       const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
       for (const n of order) this.drawNode(n);
+      this.renderDossier();
       this.applyTransform();
       this.applyState();
       this.renderYear();
@@ -418,22 +494,7 @@ function defineView(plugin) {
       const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
       grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
       svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
-      const cover = flat(n.fm.cover_image)[0], dest = cover && app.metadataCache.getFirstLinkpathDest(targetOf(cover), n.id);
-      const src = dest ? app.vault.getResourcePath(dest) : null;
-      if (src) {
-        const inner = svg(grp, "svg", { x: -r, y: -r, width: size, height: size });
-        let placed = false;
-        const af = plugin.azurFocus;
-        try {
-          const sz = af && af.size ? af.size(n.fm, n.id) : null;
-          if (sz && sz.w > 0 && sz.h > 0) { const c = af.crop(sz.w, sz.h, size, size, af.get(n.fm, n.id)); svg(inner, "image", { href: src, x: c.x, y: c.y, width: c.w, height: c.h, preserveAspectRatio: "none" }); placed = true; }
-        } catch (err) { /* fall back below */ }
-        if (!placed) svg(inner, "image", { href: src, width: "100%", height: "100%", preserveAspectRatio: "xMidYMin slice" });
-        try { if (af && af.ensure) Promise.resolve(af.ensure(n.fm, n.id)).catch(() => {}); } catch (err) { /* ignore */ }
-      } else {
-        svg(grp, "rect", { class: "azur-wg-plain", x: -r, y: -r, width: size, height: size });
-        svg(grp, "text", { class: "azur-wg-initial", x: 0, y: r * 0.36, "text-anchor": "middle", "font-size": Math.round(r * 1.1) }, (n.name.trim()[0] || "?").toUpperCase());
-      }
+      drawPortrait(grp, n, size, -r, -r);
       svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
       svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
       grp.addEventListener("pointerenter", (ev) => this.hover(n.id, ev));
@@ -444,7 +505,13 @@ function defineView(plugin) {
         this.hover(n.id, { clientX: bounds.right, clientY: bounds.top });
       });
       grp.addEventListener("blur", () => this.hover(null));
-      grp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.choose(n.id, ev); });
+      grp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || (this.mode === "diplomacy" && ev.key === " ")) {
+          ev.preventDefault();
+          this.choose(n.id, ev);
+        }
+      });
+      if (this.mode === "diplomacy") grp.setAttribute("role", "button");
       this.nodeEls.set(n.id, { grp, node: n });
     }
     // a picture was measured: draw again after things settle, keeping the view
@@ -485,7 +552,9 @@ function defineView(plugin) {
       const hot = new Set(), hotEdges = new Set();
       if (id) {
         hot.add(id);
-        for (const { to, edge } of this.graph.adj.get(id)) { if (this.shown.nodes.has(to)) { hot.add(to); hotEdges.add(edge.id); } }
+        for (const { to, edge } of this.graph.adj.get(id)) {
+          if (this.edgeEls.has(edge.id)) { hot.add(to); hotEdges.add(edge.id); }
+        }
       }
       this.svgEl.classList.toggle("has-hot", !!id);
       for (const [nid, rec] of this.nodeEls) rec.grp.classList.toggle("is-hot", hot.has(nid));
@@ -524,17 +593,22 @@ function defineView(plugin) {
     toggleYear() {
       if (this.range) { this.setRange(null); return; }
       const span = yearSpan(this.graph);
-      if (!span) { new obsidian.Notice("No entry has a start date yet, so there is no year to show."); return; }
+      if (!span) { new obsidian.Notice("No dated entries or diplomatic records to show yet."); return; }
       this.setRange(span.min, span.max);
+    }
+    clampRange(range) {
+      if (!range) return null;
+      const span = yearSpan(this.graph);
+      if (!span) return null;
+      const clamp = (year) => Math.max(span.min, Math.min(span.max, Math.round(year)));
+      const to = clamp(range.to);
+      return { from: Math.min(clamp(range.from), to), to };
     }
     // from and to are kept inside the dated years, and from never passes to
     setRange(from, to) {
+      this.pathFrom = this.pathTo = this.path = null;
       if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; this.range = null; this.render(); return; }
-      const span = yearSpan(this.graph) || { min: from, max: to };
-      const clamp = (y) => Math.max(span.min, Math.min(span.max, Math.round(y)));
-      from = clamp(from); to = clamp(to === undefined ? from : to);
-      if (from > to) from = to;
-      this.range = { from, to };
+      this.range = this.clampRange({ from, to: to ?? from });
       this.render();
     }
     setYear(y) { this.setRange(y, y); }
@@ -611,7 +685,10 @@ function defineView(plugin) {
       c.createDiv({ cls: "azur-wg-cardname", text: n.name });
       const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
       c.createDiv({ cls: "azur-wg-cardcat", text: [n.temporary ? "Temporary alliance" : n.category || n.type, when, this.range ? ageText(n, this.range.to) + (ageText(n, this.range.to) && this.range.from !== this.range.to ? " in " + this.range.to : "") : ""].filter(Boolean).join(" · ") });
-      const adjAll = this.graph.adj.get(id);
+      const adjAll = this.range ? this.graph.adj.get(id).flatMap(({ to, edge }) => {
+        const active = this.edgeEls.get(edge.id)?.edge;
+        return active ? [{ to, edge: active }] : [];
+      }) : this.graph.adj.get(id);
       if (adjAll.length) {
         const counts = new Map();
         for (const { edge } of adjAll) for (const k of edge.kinds) counts.set(k, (counts.get(k) || 0) + 1);
@@ -620,7 +697,7 @@ function defineView(plugin) {
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       if (n.roster) {
         const columns = c.createDiv({ cls: "azur-wg-roster" });
-        for (const { label, entries } of rosterInRange(n.roster, this.range?.from, this.range?.to)) {
+        for (const { label, entries } of rosterInRange(n.roster, this.range?.from, this.range?.to, !this.range)) {
           const column = columns.createDiv({ cls: "azur-wg-roster-column" });
           column.createEl("h4", { text: label + " (" + entries.length + ")" });
           if (!entries.length) column.createDiv({ cls: "azur-wg-roster-empty", text: "None recorded" });
@@ -670,11 +747,106 @@ function defineView(plugin) {
     // ----- choosing: open a note, or take part in a path -----
     choose(id, ev) {
       if (this.pathMode) return this.pickForPath(id);
-      const file = app.vault.getAbstractFileByPath(id);
-      if (!(file instanceof obsidian.TFile)) return;
+      if (this.mode === "diplomacy" && !obsidian.Keymap.isModEvent(ev)) {
+        this.showDossier(id, ev.type === "keydown");
+        return;
+      }
+      this.openNote(id, obsidian.Keymap.isModEvent(ev));
+    }
+
+    fileAt(path) {
+      if (!path || !azurPathVisible(path)) return null;
+      const file = app.vault.getAbstractFileByPath(path);
+      return file instanceof obsidian.TFile && file.extension === "md" ? file : null;
+    }
+
+    openNote(id, newLeaf = false) {
+      const file = this.fileAt(id);
+      if (!file) return;
       const ws = app.workspace;
-      const leaf = ws.getLeaf(obsidian.Keymap.isModEvent(ev));
+      const leaf = ws.getLeaf(newLeaf);
       (leaf === this.leaf ? ws.getLeaf("tab") : leaf).openFile(file).catch((e) => console.error("Lorebook World graph: open failed", e));
+    }
+
+    showDossier(id, focus = false) {
+      this.selected = id;
+      this.hover(null);
+      this.renderDossier();
+      if (focus) this.dossierEl.querySelector("button")?.focus();
+    }
+
+    renderDossier() {
+      const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
+      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id);
+      const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
+      this.dossierEl.hidden = !visible;
+      for (const [id, { grp }] of this.nodeEls) {
+        if (this.mode === "diplomacy") {
+          const selected = visible && id === this.selected;
+          grp.classList.toggle("azur-wg-selection", selected);
+          grp.setAttribute("aria-pressed", String(selected));
+        }
+      }
+      if (!visible) {
+        this.dossierEl.replaceChildren();
+        this.recenterAfterDossier(previousStage);
+        return;
+      }
+      const history = (this.graph.diplomacyHistory?.get(node.id) || []).slice().sort((a, b) =>
+        b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
+      const year = (number) => String(number).padStart(4, "0");
+      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? "Year " + year(this.range.to) :
+        "Years " + year(this.range.from) + "–" + year(this.range.to);
+      const startRecord = (category, field, entry) => {
+        if (!this.fileAt(entry.id)) return;
+        plugin.azurEntryForm?.open({
+          type: "History", category, historySource: entry.id,
+          values: { [field]: ["[[" + entry.id.replace(/\.md$/i, "") + "]]"] },
+        });
+      };
+      const openRelated = (callback, entry) => {
+        const file = this.fileAt(entry.id);
+        if (file) callback(file);
+      };
+      renderDiplomacyDossier(this.dossierEl, {
+        node, history, range,
+        columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
+        renderPortrait: (holder, entry) => {
+          holder.style.setProperty("--wgc", "var(" + catColourVar(entry.category, this.cats) + ")");
+          drawPortrait(holder, entry, 40);
+        },
+        openNote: (entry) => this.openNote(entry.id || entry.path),
+        openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
+        openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
+        inspectCharacter: (entry) => this.showDossier(entry.id, true),
+        openNewTreaty: (entry) => startRecord(TREATY, "treaty_parties", entry),
+        openMembershipChange: node.actor === "organization" && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter)
+          ? (action) => openRelated((file) => openFactionMembershipForm(plugin, file, action), node) : null,
+        canEditHistory: (record) => {
+          const file = this.fileAt(record.path);
+          return !!file && azurMayChange(app.metadataCache.getFileCache(file)?.frontmatter);
+        },
+        openEditHistory: (record) => {
+          const file = this.fileAt(record.path);
+          if (file && azurMayChange(app.metadataCache.getFileCache(file)?.frontmatter)) {
+            plugin.azurEntryForm?.edit(file).catch((error) => new obsidian.Notice("Could not open the history record: " + error.message));
+          }
+        },
+        close: () => {
+          const target = this.nodeEls.get(this.selected)?.grp || this.dipBtn;
+          this.showDossier("");
+          target.focus();
+        },
+      });
+      this.recenterAfterDossier(previousStage);
+    }
+
+    recenterAfterDossier(previousStage) {
+      if (!previousStage) return;
+      const nextStage = this.stageEl.getBoundingClientRect();
+      this.view.x += (nextStage.width - previousStage.width) / 2;
+      this.view.y += (nextStage.height - previousStage.height) / 2;
+      this.applyTransform();
     }
     togglePath() {
       this.pathMode = !this.pathMode;
@@ -685,7 +857,16 @@ function defineView(plugin) {
     pickForPath(id) {
       if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
       if (id === this.pathFrom) return;
-      this.path = shortestPath(this.graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))), this.mode === "world" && !this.showFactions);
+      let graph = this.graph;
+      if (this.range) {
+        const adj = new Map(Array.from(this.shown.nodes, (node) => [node, []]));
+        for (const edge of this.shown.edges) {
+          adj.get(edge.a).push({ to: edge.b, edge });
+          adj.get(edge.b).push({ to: edge.a, edge });
+        }
+        graph = { nodes: adj, adj };
+      }
+      this.path = shortestPath(graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))), !this.range && this.mode === "world" && !this.showFactions);
       this.pathTo = id;
       this.applyState();
     }
@@ -818,27 +999,46 @@ function azurWorldGraph(plugin) {
   const app = plugin.app;
   const View = defineView(plugin);
   plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
-  const open = async () => {
+  const openMode = async (mode, file) => {
     try {
       const ws = app.workspace;
       let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
-      if (!leaf) { leaf = ws.getLeaf("tab"); await leaf.setViewState({ type: VIEW_TYPE, active: true }); }
-      ws.revealLeaf(leaf);
+      if (!leaf) {
+        leaf = ws.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { mode } });
+      }
+      const view = leaf.view;
+      if (file && view instanceof View) {
+        view.scopePath = file.path;
+        view.scopeLocked = true;
+        view.selected = file.path;
+        if (view.mode === mode) view.refresh(true);
+      }
+      if (view instanceof View) view.setMode(mode);
+      await ws.revealLeaf(leaf);
+      if (file && view instanceof View) view.dossierEl?.querySelector("button")?.focus();
     } catch (e) { console.error("Lorebook World graph: open failed", e); }
   };
-  plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: open });
-  // The same view in its diplomacy mode: a new tab starts in it, and an open one is switched to it.
-  const openDiplomacy = async () => {
-    try {
-      const ws = app.workspace;
-      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
-      if (!leaf) leaf = ws.getLeaf("tab");
-      await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { mode: "diplomacy" } });
-      if (leaf.view && typeof leaf.view.setMode === "function") leaf.view.setMode("diplomacy");
-      ws.revealLeaf(leaf);
-    } catch (e) { console.error("Lorebook Diplomacy web: open failed", e); }
+  plugin.addCommand({ id: "open-world-graph", name: "Open the world graph", callback: () => openMode("world") });
+  plugin.addCommand({ id: "open-diplomacy-web", name: "Open diplomacy web", callback: () => openMode("diplomacy") });
+  const isCharacter = (file) => {
+    if (!(file instanceof obsidian.TFile) || !azurPathVisible(file.path)) return false;
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    return azurIsEntryFm(fm) && allianceActor(fm.category, fm.faction_type) === "character";
   };
-  plugin.addCommand({ id: "open-diplomacy-web", name: "Open diplomacy web", callback: openDiplomacy });
+  plugin.addCommand({
+    id: "open-character-diplomacy-history",
+    name: "Open character's faction history",
+    checkCallback: (checking) => {
+      const file = app.workspace.getActiveFile();
+      if (!isCharacter(file)) return false;
+      if (!checking) openMode("diplomacy", file);
+      return true;
+    },
+  });
+  plugin.registerEvent(app.workspace.on("file-menu", (menu, file) => {
+    if (isCharacter(file)) menu.addItem((item) => item.setTitle("Faction history").setIcon("history").onClick(() => openMode("diplomacy", file)));
+  }));
 
   plugin.addCommand({
     id: "colour-graph",

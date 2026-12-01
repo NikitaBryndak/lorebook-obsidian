@@ -1,6 +1,7 @@
 "use strict";
 
-const { allianceActor } = require("./alliances");
+const { allianceActor, canFormAlliance } = require("./alliances");
+const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -37,14 +38,27 @@ function joinNames(names) {
  * "it" or "this"), states one thing, uses the exact names that appear in the world, and carries no
  * bookkeeping words. Values are never reinterpreted: a start date is reported as a start date.
  */
-function generate(fm, title) {
+function generate(fm, title, options = {}) {
   const lines = [];
   const category = asText(fm.category).toLowerCase();
   const isLocation = fm.type === "Location";
+  const isDiplomacy = String(fm.type || "").toLowerCase() === "history" && ["treaty", "faction membership", "faction transfer"].includes(category);
   const names = (key) => asList(fm[key]).map(cleanLink);
 
   // what the entry is
-  if (isLocation) {
+  if (isDiplomacy) {
+    lines.push(`${title} is ${article(category)} ${category}.`);
+    const date = (value) => value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : asText(value);
+    const start = date(fm.start), end = date(fm.end);
+    const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
+    if (category === "treaty" && parties.length) lines.push(`${title} is a treaty between ${joinNames(parties)}.`);
+    if (category === "faction membership" && person.length && faction.length) lines.push(`${title} records ${joinNames(person)} as a member of ${joinNames(faction)}.`);
+    if (category === "faction transfer" && person.length && source.length && faction.length) lines.push(`${title} records ${joinNames(person)} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
+    if (start) lines.push(`${title} has the ${category === "faction transfer" ? "effective" : "start"} date ${start} in the world's calendar.`);
+    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
+    if (names("caused_by").length) lines.push(`${title} was caused by ${joinNames(names("caused_by"))}.`);
+    if (names("led_to").length) lines.push(`${title} led to ${joinNames(names("led_to"))}.`);
+  } else if (isLocation) {
     let sentence = `${title} is ${article(category || "place")} ${category || "place"} location`;
     if (CFG.worldName) sentence += ` in ${CFG.worldName}`;
     if (asText(fm.population)) sentence += ` with a population of ${asText(fm.population)}`;
@@ -107,8 +121,18 @@ function generate(fm, title) {
 
   // typed relations: one sentence per relation, direction preserved
   if (names("members").length) {
-    const phrase = allianceActor(fm.category, fm.faction_type) === "organization" ? "has as members" : "is a member of";
-    lines.push(`${title} ${phrase} ${joinNames(names("members"))}.`);
+    const actor = allianceActor(fm.category, fm.faction_type);
+    const members = joinNames(names("members"));
+    if (options.classifyAlliance && actor) {
+      if (actor === "organization") lines.push(`${title} lists ${members} as members in its undated roster.`);
+      else lines.push(`${title} lists ${members} as undated faction affiliations.`);
+    } else {
+      const phrase = actor === "organization" ? "has as members" : "is a member of";
+      lines.push(`${title} ${phrase} ${members}.`);
+    }
+  }
+  for (const { action, date, link } of membershipLog(fm[MEMBERSHIP_LOG])) {
+    lines.push(link + " " + action + " " + title + " on " + date + " in the world's calendar.");
   }
   // family ties carry what the note says about them (dates, adopted, step, foster) in brackets after the name:
   // from its tie_details list, or from words written after the link in an older note
@@ -118,21 +142,35 @@ function generate(fm, title) {
     return sp.link + (text ? ` (${text})` : "");
   });
   for (const [key, phrase] of Object.entries(CFG.relations)) {
+    if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     const list = AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key);
+    if (key === "allies" && options.classifyAlliance) {
+      for (const item of list) {
+        const status = options.classifyAlliance(item, fm);
+        if (status === "undated") lines.push(`${title} lists ${item} as an ally in an undated direct link.`);
+        else if (status === "legacy") lines.push(`${title} has a legacy alliance link to ${item} pending migration to a faction.`);
+        else if (status === "unresolved") lines.push(`${title} lists ${item} in an unresolved alliance link pending verification.`);
+        else lines.push(`${title} ${phrase} ${item}.`);
+      }
+      continue;
+    }
     if (list.length) lines.push(`${title} ${phrase} ${joinNames(list)}.`);
   }
   if (names("associated_locations").length) lines.push(`${title} is associated with ${joinNames(names("associated_locations"))}.`);
 
-  return lines;
+  // Keep full targets for relation resolution above, then write note names into the Record.
+  return lines.map((line) => line.replace(/\[\[([^\]#|\r\n]+)([#|][^\]\r\n]*)?\]\]/g, (link, target, suffix = "") => {
+    const name = target.trim().split(/[\\/]/).pop().replace(/\.md$/i, "");
+    return name ? "[[" + name + suffix + "]]" : link;
+  }));
 }
 
-function rebuild(text, title) {
+function rebuildRecord(text, title, options) {
   const fm = readFrontmatter(text);
   if (!azurIsEntryFm(fm)) return text;
-  text = syncCover(text, fm);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = generate(fm, title);
+  const lines = generate(fm, title, options);
   if (!lines.length) return text;
   const block = ["> [!azur-auto]- " + TITLE, ...lines.map((l) => "> - " + l)].join(eol);
 
@@ -144,9 +182,33 @@ function rebuild(text, title) {
   return text.replace(/\s*$/, "") + eol + eol + block + eol;
 }
 
+function rebuild(text, title, options) {
+  const fm = readFrontmatter(text);
+  if (!azurIsEntryFm(fm)) return text;
+  return rebuildRecord(syncCover(text, fm), title, options);
+}
+
+function diplomacyRecordOptions(app, sourcePath) {
+  const cache = app?.metadataCache;
+  if (typeof cache?.getFirstLinkpathDest !== "function" || typeof cache?.getFileCache !== "function") return {};
+  return { classifyAlliance(raw, sourceFm) {
+    const source = allianceActor(sourceFm.category, sourceFm.faction_type);
+    if (!source) return undefined;
+    const match = /\[\[([^\]|#]+)/.exec(String(raw));
+    const target = cache.getFirstLinkpathDest(match ? match[1] : String(raw).trim(), sourcePath);
+    if (!target) return "unresolved";
+    const fm = cache.getFileCache(target)?.frontmatter;
+    if (!fm) return undefined;
+    return canFormAlliance(source, allianceActor(fm.category, fm.faction_type)) ? "undated" : "legacy";
+  } };
+}
+
 /** "Faction" -> "faction", "  High Risk!  " -> "high-risk" */
 
 module.exports = {
   asText,
+  diplomacyRecordOptions,
+  generate,
   rebuild,
+  rebuildRecord,
 };

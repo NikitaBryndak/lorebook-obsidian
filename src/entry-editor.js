@@ -4,11 +4,13 @@ const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./al
 const { azurLoreDate } = require("./calendar");
 const { LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
+const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
 const { AZUR_TIE_DETAILS, AZUR_TIE_KEYS, applySongs, applySummary, azurTieBond, azurTieDetails, azurTieFor, azurTieList, azurTieNorm, azurTieSplit, azurTieStrings, azurTieTidyText, azurTieYaml, readSongs, readSummary, removeCover, songIframe, songParse } = require("./note-text");
 const { azurAudienceControl, azurAudienceRaw } = require("./privacy-controls");
-const { AZUR_PRIVACY, azurMayChange, azurPathVisible, azurVisibleLines } = require("./privacy-model");
+const { AZUR_PRIVACY, azurAudienceList, azurMayChange, azurPathVisible, azurVisibleLines } = require("./privacy-model");
+const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
@@ -388,6 +390,7 @@ function azurNewEntry(plugin) {
       super(app);
       this.file = (init && init.file) || null;      // set when editing an existing note
       this.temporaryFactionSource = seed?.temporaryFactionSource || null;
+      this.historySource = seed?.historySource || null;
       this.schema = init?.schema || azurEntrySchema(plugin.settings);
       this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
@@ -452,8 +455,8 @@ function azurNewEntry(plugin) {
       const folder = obsidian.normalizePath(this.template()?.folder ||
         (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
         (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type));
-      const source = this.temporaryFactionSource?.path;
-      if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "Temporary faction.md"].filter(Boolean).join("/"))) {
+      const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
+      if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
         return source.split("/").slice(0, -1).join("/");
       }
       return folder;
@@ -501,14 +504,23 @@ function azurNewEntry(plugin) {
       }
       if (this.temporaryFactionSource) own = own.filter((field) => ["faction_type", "allies", "members"].includes(field.key));
       const ownKeys = new Set(own.map((field) => field.key));
-      return { common: (t.common || []).filter((field) => !ownKeys.has(field.key)), own };
+      return {
+        common: (t.common || []).filter((field) => !ownKeys.has(field.key) &&
+          !(this.isDiplomacyEntry() && this.category === TRANSFER && field.key === "end")),
+        own,
+      };
     }
+
+    isDiplomacyEntry() { return this.type === "History" && DIPLOMACY_CATEGORIES.includes(this.category); }
 
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
       contentEl.addClass("azur-entry-form");
-      contentEl.createEl("h2", { text: this.temporaryFactionSource ? "New temporary faction" : this.file ? "Edit entry" : "New entry" });
+      const formTitle = this.temporaryFactionSource ? "New temporary faction" :
+        this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
+          this.file ? "Edit entry" : "New entry";
+      contentEl.createEl("h2", { text: formTitle });
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
       const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
@@ -550,7 +562,8 @@ function azurNewEntry(plugin) {
           .setName("Visible to")
           .setDesc("Everyone, only you, or chosen groups and people. Others do not see the entry in Lorebook.");
         const fmNow = this.initial?.frontmatter || this.noteMetadata(this.temporaryFactionSource);
-        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : null);
+        const seededPrivate = this.historySource && azurAudienceList(this.noteMetadata(this.app.vault.getAbstractFileByPath(this.historySource))?.visible_to) !== null;
+        this.audience = azurAudienceControl(plugin, basics, fmNow && Object.hasOwn(fmNow, "visible_to") ? fmNow.visible_to : seededPrivate ? [] : null);
       }
 
       // 2. The properties of this category
@@ -913,6 +926,7 @@ function azurNewEntry(plugin) {
       const add = body.createEl("button", { attr: { type: "button" } });
       const isAllies = field.key === "allies";
       const isTemporaryRoster = field.key === "members" && !!this.temporaryFactionSource;
+      const historyRoles = this.isDiplomacyEntry() && Object.hasOwn(DIPLOMACY_FIELDS, field.key) ? DIPLOMACY_FIELDS[field.key] : null;
       if (isAllies && this.sourceAllianceActor() === "character" && this.actorOf(this.file) === "character") {
         const create = body.createEl("button", { text: "Create temporary faction", attr: { type: "button" } });
         create.addEventListener("click", () => this.openTemporaryFaction());
@@ -968,8 +982,10 @@ function azurNewEntry(plugin) {
         add.setAttribute("aria-label", `${action}: ${fieldLabel}`);
         add.onclick = () => {
           const currentSource = this.file?.path || this.targetPath(cleanName(this.name) || "New entry");
+          const inScope = azurScope(plugin.settings, currentSource);
+          const roles = isTemporaryRoster ? ["character"] : historyRoles;
           const accept = isAllies ? (file) => this.canPickAlly(file, currentSource) :
-            isTemporaryRoster ? (file) => azurScope(plugin.settings, currentSource)(file.path) && this.actorOf(file) === "character" : null;
+            roles ? (file) => inScope(file.path) && roles.includes(this.actorOf(file)) : null;
           new AzurNotePicker(this.app, currentSource, excluded, ({ file, target }) => {
             const value = file ? noteLink(file, currentSource) : `[[${target}]]`;
             if (!value) { new obsidian.Notice(`Could not make an unambiguous link to ${file.path}`); return; }
@@ -977,7 +993,7 @@ function azurNewEntry(plugin) {
             this.values[field.key] = field.kind === "link" ? [value] : [...values, value];
             render();
             add.focus();
-          }, accept, !isTemporaryRoster).open();
+          }, accept, !roles).open();
         };
         return removeButtons;
       };
@@ -1069,6 +1085,42 @@ function azurNewEntry(plugin) {
         }
       }
       const sourcePath = this.file?.path || this.targetPath(name);
+      if (this.isDiplomacyEntry()) {
+        const entryFields = [...own, ...common];
+        const entryValue = (key) => {
+          const field = entryFields.find((candidate) => candidate.key === key);
+          return field ? this.valueFor(field) : "";
+        };
+        const inScope = azurScope(plugin.settings, sourcePath);
+        const resolve = (raw) => {
+          const file = linkFile(raw, sourcePath);
+          return file && inScope(file.path) ? file : null;
+        };
+        const problem = validateDiplomacyEntry(this.category, entryValue, resolve, (file) => this.actorOf(file));
+        if (problem) { new obsidian.Notice(problem); return; }
+        if (this.category === TRANSFER) {
+          const character = resolve(linkValues(entryValue("membership_character"))[0]);
+          const date = azurLoreDate(entryValue("start")).ordinal;
+          const conflict = this.app.vault.getMarkdownFiles().some((file) => {
+            if (file.path === sourcePath || !inScope(file.path)) return false;
+            const fm = this.noteMetadata(file);
+            return fm?.type === "History" && fm.category === TRANSFER && azurLoreDate(fm.start)?.ordinal === date &&
+              linkFile(linkValues(fm.membership_character)[0], file.path)?.path === character.path;
+          });
+          if (conflict) {
+            new obsidian.Notice("This character already has a transfer on that date. Edit the existing transfer or choose a different date.");
+            return;
+          }
+        }
+        const restricted = [...Object.keys(DIPLOMACY_FIELDS), "caused_by", "led_to"]
+          .flatMap((key) => linkValues(entryValue(key)))
+          .some((raw) => azurAudienceList(this.noteMetadata(linkFile(raw, sourcePath))?.visible_to) !== null);
+        const audience = this.audience ? this.audience.value() : azurAudienceRaw(this.initial?.frontmatter.visible_to);
+        if (restricted && (!AZUR_PRIVACY.viewer || audience?.length !== 0)) {
+          new obsidian.Notice("This record links to a restricted note. Set your Lorebook author name and choose Only you for this record.");
+          return;
+        }
+      }
       const allies = [...own, ...common].find((field) => field.key === "allies");
       if (allies) {
         const initialRole = allianceActor(this.initial?.category, this.initial?.frontmatter.faction_type);
@@ -1157,6 +1209,9 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
+        if (this.isDiplomacyEntry() || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members")) {
+          next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
+        }
         changed = next !== text;
         return next;
       });
@@ -1213,7 +1268,9 @@ function azurNewEntry(plugin) {
         author: AZUR_PRIVACY.viewer || "",
         visibleTo: this.audience ? this.audience.value() : null,
       });
-      const file = await vault.create(path, content);
+      const hasDiplomacy = this.isDiplomacyEntry() || linkValues(this.values.allies).length || linkValues(this.values.members).length;
+      const text = hasDiplomacy ? rebuildRecord(content, name, diplomacyRecordOptions(this.app, path)) : content;
+      const file = await vault.create(path, text);
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
         plugin.settings.lastEntryCategory = this.category;
@@ -1230,7 +1287,7 @@ function azurNewEntry(plugin) {
         next.open();
         return;
       }
-      await workspace.getLeaf(false).openFile(file);
+      await workspace.getLeaf(this.historySource ? "tab" : false).openFile(file);
       new obsidian.Notice(`Created ${name}`);
     }
   }
@@ -1363,7 +1420,7 @@ function azurNewEntry(plugin) {
       argument: "", cover: "", focus: "", songs: "", complete: false, body: modal.body, author: AZUR_PRIVACY.viewer || "",
     }));
   };
-  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), stub: writeStub, choices: entryChoices };
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, stub: writeStub, choices: entryChoices };
   plugin.register(() => { delete plugin.azurEntryForm; });
 }
 

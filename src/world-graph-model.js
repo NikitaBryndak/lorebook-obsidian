@@ -3,6 +3,7 @@
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
 const { CFG } = require("./config");
+const { diplomacyHistory } = require("./diplomacy-history");
 const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
 const { azurFamily } = require("./family-tree");
 const { azurRelations } = require("./relations-wheel");
@@ -111,6 +112,34 @@ function buildWorldGraph(entries, resolve) {
       }
     }
   }
+  const history = diplomacyHistory(entries, nodes, resolve, flat, targetOf);
+  for (const record of history.records) {
+    const pairs = record.kind === "membership" ? [[record.parties[0], record.parties[1]]] : record.kind === "transfer" ? [] : record.parties.flatMap((a, i) => record.parties.slice(i + 1).filter((b) => canFormAlliance(a.actor, b.actor)).map((b) => [a, b]));
+    for (const [first, second] of pairs) {
+      const a = first.id < second.id ? first.id : second.id, b = first.id < second.id ? second.id : first.id, k = a + "\u0000" + b;
+      let ed = raw.get(k);
+      if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false, ties: [], tieIds: new Map() }; raw.set(k, ed); }
+      const key = record.kind === "membership" ? "members" : "allies", kind = km[key];
+      const ties = ed.ties.filter((tie) => key === "allies" ? tie.key === key :
+        (tie.key === "members" && tie.from === first.id && tie.to === second.id) ||
+        (tie.key === "contains" && tie.from === second.id && tie.to === first.id));
+      if (!ties.length) {
+        const tie = { from: first.id, to: second.id, key, kind, text: "" };
+        ties.push(tie);
+        ed.ties.push(tie);
+        if (key === "members") ed.dirs.add(first.id === a ? "ab" : "ba");
+      }
+      const span = {
+        s: record.startYear, e: record.endYear,
+        startOrdinal: record.startOrdinal, endOrdinal: record.effectiveEndOrdinal ?? record.endOrdinal,
+      };
+      for (const tie of ties) {
+        tie.historySpans ||= [];
+        if (span.startOrdinal <= (span.endOrdinal ?? Infinity)) tie.historySpans.push(span);
+      }
+      ed.kinds.add(kind); ed.keys.add(key);
+    }
+  }
   const edges = [];
   for (const ed of raw.values()) {
     const kind = KIND_PRIORITY.find((k) => ed.kinds.has(k)) || Array.from(ed.kinds)[0];
@@ -122,7 +151,7 @@ function buildWorldGraph(entries, resolve) {
   const adj = new Map();
   for (const id of nodes.keys()) adj.set(id, []);
   for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
-  return { nodes, edges, adj };
+  return { nodes, edges, adj, diplomacyHistory: history.byNode };
 }
 
 function hash(s) {
@@ -240,9 +269,16 @@ function presence(node, from, to) {
 }
 // A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
 function tieActive(edge, from, to) {
+  if (edge.ties && edge.ties.some((t) => t.historySpans)) return edge.ties.some((t) => tieInRange(t, from, to));
   if (from === null || from === undefined || edge.open || !edge.spans || !edge.spans.length) return true;
   if (to === null || to === undefined) to = from;
   return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
+}
+function tieInRange(tie, from, to) {
+  if (!tie.historySpans) return true;
+  if (from === null || from === undefined) return tie.historySpans.length > 0;
+  if (to === null || to === undefined) to = from;
+  return tie.historySpans.some((s) => s.s <= to && (s.e === null || s.e >= from));
 }
 // The first and last year that anything in the world is dated, or null when nothing is.
 function yearSpan(graph) {
@@ -250,6 +286,7 @@ function yearSpan(graph) {
   const take = (y) => { if (y !== null && y !== undefined && Number.isFinite(y)) { if (y < min) min = y; if (y > max) max = y; } };
   for (const n of graph.nodes.values()) { take(n.born); take(n.died); }
   for (const e of graph.edges) for (const s of e.spans || []) { take(s.s); take(s.e); }
+  for (const records of (graph.diplomacyHistory || new Map()).values()) for (const record of records) { take(record.startYear); take(record.endYear); }
   return Number.isFinite(min) ? { min, max } : null;
 }
 // "aged 23", "23 years old", "ended 0210" for the dossier in a given year; empty for an event or an undated entry.
@@ -271,15 +308,20 @@ function filterGraph(graph, f) {
   const year = f.year === undefined ? null : f.year, yearTo = f.yearTo === undefined || f.yearTo === null ? year : f.yearTo;
   const nodes = new Set(), edges = [], gone = new Set();
   for (const e of graph.edges) {
-    if (hideKind.has(e.kind)) continue;
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if (hidden(a) || hidden(b)) continue;
     if (year !== null && (presence(a, year, yearTo) === "before" || presence(b, year, yearTo) === "before" || !tieActive(e, year, yearTo))) continue;
-    edges.push(e);
+    const active = e.ties.filter((t) => tieInRange(t, year, yearTo));
+    const kinds = KIND_PRIORITY.filter((k) => active.some((t) => t.kind === k));
+    const kind = kinds[0] || active[0]?.kind || e.kind;
+    if (hideKind.has(kind)) continue;
+    const sides = new Set(active.filter((t) => !SYMMETRIC_KEYS.has(t.key)).map((t) => t.from === e.a ? "ab" : "ba"));
+    const edge = active.length === e.ties.length ? e : { ...e, ties: active, kinds, kind, keys: [...new Set(active.map((t) => t.key))], dir: sides.size === 1 ? [...sides][0] : "both" };
+    edges.push(edge);
     nodes.add(e.a); nodes.add(e.b);
   }
   for (const n of graph.nodes.values()) {
-    if (!f.everyone && (!n.roster || n.degree > 0)) continue;
+    if (!f.everyone && !n.roster) continue;
     if (hidden(n) || presence(n, year, yearTo) === "before") continue;
     if (f.everyone || rosterInRange(n.roster, year, yearTo).some((column) => column.entries.length)) nodes.add(n.id);
   }
@@ -316,10 +358,10 @@ function diplomacyTies(edge) {
   const seen = new Map();
   for (const t of edge.ties || []) {
     if (!DIPLOMACY_KEYS.includes(t.key)) continue;
-    let x = { from: t.from, to: t.to, key: t.key, kind: t.kind, text: t.text };
+    let x = { ...t };
     if (t.key === "parent_factions") x = { from: t.to, to: t.from, key: "contains", kind: t.kind, text: t.text };
     else if (t.key === "members") x.key = "contains";
-    if (SYMMETRIC_KEYS.has(x.key) && x.from > x.to) x = { from: x.to, to: x.from, key: x.key, kind: x.kind, text: x.text };   // no side to a symmetric tie
+    if (SYMMETRIC_KEYS.has(x.key) && x.from > x.to) x = { ...x, from: x.to, to: x.from };   // no side to a symmetric tie
     const id = tieId(x), have = seen.get(id);
     if (have) { if (!have.text && x.text) have.text = x.text; } else seen.set(id, x);
   }
@@ -331,8 +373,8 @@ function diplomacyWords(edge) {
   for (const t of edge.ties || []) { const w = DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
   return out;
 }
-function rosterInRange(roster, from, to) {
-  return visibleRoster(roster, (node) => presence(node, from, to) === "here");
+function rosterInRange(roster, from, to, current) {
+  return visibleRoster(roster, (node) => presence(node, from, to) === "here", from, to, current);
 }
 
 // The graph of organizations: only edges between two of them, and of
@@ -355,7 +397,7 @@ function diplomacyFilter(graph) {
     const keys = [];
     for (const t of ties) if (!keys.includes(t.key)) keys.push(t.key);
     const sides = new Set(ties.filter((t) => !SYMMETRIC_KEYS.has(t.key)).map((t) => (t.from === e.a ? "ab" : "ba")));
-    edges.push({ id: e.id, a: e.a, b: e.b, kind: kinds[0] || ties[0].kind, kinds, keys, dir: sides.size === 1 ? Array.from(sides)[0] : "both", spans: [], open: true, ties });
+    edges.push({ id: e.id, a: e.a, b: e.b, kind: kinds[0] || ties[0].kind, kinds, keys, dir: sides.size === 1 ? Array.from(sides)[0] : "both", spans: e.spans, open: e.open, ties });
     nodes.get(e.a).degree++;
     nodes.get(e.b).degree++;
   }
@@ -363,7 +405,7 @@ function diplomacyFilter(graph) {
   const adj = new Map();
   for (const id of nodes.keys()) adj.set(id, []);
   for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
-  return { nodes, edges, adj };
+  return { nodes, edges, adj, diplomacyHistory: graph.diplomacyHistory };
 }
 
 // A canvas from a chain of entries: the cards left to right, a labelled thread between each pair.

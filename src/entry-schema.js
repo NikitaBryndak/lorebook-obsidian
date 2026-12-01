@@ -1,6 +1,7 @@
 "use strict";
 
 const { AZUR_TEMPORARY_FACTION } = require("./alliances");
+const { MEMBERSHIP, TRANSFER, TREATY } = require("./diplomacy-entry");
 
 // Default schema for worldbuilding notes.
 // A field is { key, label, kind, options? }. Kinds: text, select, list, link, links, date, number.
@@ -17,6 +18,9 @@ const AZUR_EVENT_FIELDS = [
   { key: "caused_by", label: "Caused by", kind: "links" },
   { key: "led_to", label: "Led to", kind: "links" },
 ];
+const diplomacyEventLinks = AZUR_EVENT_FIELDS.slice(2);
+const diplomacyCharacter = { key: "membership_character", label: "Character", kind: "link" };
+const diplomacyFaction = { key: "membership_faction", label: "Faction", kind: "link" };
 
 const AZUR_DEFAULT_SCHEMA = {
   types: {
@@ -101,6 +105,17 @@ const AZUR_DEFAULT_SCHEMA = {
       common: AZUR_EVENT_COMMON,
       categories: {
         "Historical Event": { fields: AZUR_EVENT_FIELDS },
+        [TREATY]: { fields: [
+          { key: "treaty_parties", label: "Treaty parties", kind: "links", hint: "At least two parties. Include a faction and at most one character." },
+          ...diplomacyEventLinks,
+        ] },
+        [MEMBERSHIP]: { fields: [diplomacyCharacter, diplomacyFaction, ...diplomacyEventLinks] },
+        [TRANSFER]: { fields: [
+          diplomacyCharacter,
+          { key: "membership_from", label: "Leaving faction", kind: "link" },
+          { ...diplomacyFaction, label: "Joining faction" },
+          ...diplomacyEventLinks,
+        ] },
       },
     },
     Location: {

@@ -105,6 +105,20 @@ You can add your own relation properties with the "Extra relations" setting, as 
 
 In the guided editor and World graph, an `allies` link joins two organizations or a character and an organization. A temporary faction is a Faction note with `faction_type: Temporary alliance` and a `members` roster. In Diplomacy, **Members** lists people and groups that belong to the faction, and **Allies** lists outside allies with their affiliations when relevant.
 
+### Dated diplomacy records
+
+For ordinary membership changes, select a faction in Diplomacy and use **Joined** or **Left**. Lorebook appends one line to the faction's `membership_log`, such as `joined 0690-02-15 [[Character]]`. The dossier, Year filter, and Record use these lines. Use **History** notes for treaties or transfers that need their own event and links to its causes and consequences. Dates use `YYYY-MM-DD` form.
+
+| Category | Properties |
+| --- | --- |
+| `Treaty` | `treaty_parties` lists at least two parties, including an organization and at most one character. `start` is required. An optional `end` is the last day of the treaty. |
+| `Faction Membership` | Existing standalone membership notes remain readable. `membership_character` and `membership_faction` are single links. `start` is required. An optional `end` is the last day of the membership. |
+| `Faction Transfer` | `membership_character`, `membership_from`, and `membership_faction` are single links. `start` is the day the character leaves one faction and joins the other. |
+
+Use `caused_by` and `led_to` for related events. Dated records take precedence over matching undated graph ties. Transfers leave memberships in other factions alone. The graph filters by year, so a midyear transfer can show both factions in that year. The dossier and **Record (auto-generated)** keep the exact day.
+
+The Record block puts the parties, dates, and related events in readable sentences for tools such as Hindsight that read the note body. Each history note is the source for its own facts.
+
 The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
 
 `parents`, `children`, `spouses`, `partners` and `lovers` hold plain `[[links]]`. What is said about a tie is kept in `tie_details`, a list with one line per person: `[[Mira]]: m. 0201, div. 0209` for a union, or `[[Mira]]: adopted` (also `step`, `foster`) for a parent or child who is not tied by birth. Edit this entry manages the list for you; it keeps it in step with the links. Older notes that wrote the words after the link still work, and the Tidy family links command moves them. The Family tree reads `parents`, `children`, `spouses` and `partners` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.

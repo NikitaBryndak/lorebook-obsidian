@@ -22,7 +22,12 @@ jobs:
         run: node scripts/build.js --check
 
       - name: Smoke test
-        run: node test/smoke.js
+        run: |
+          node test/smoke.js
+          node test/diplomacy-history.js
+          node test/diplomacy-migration.js
+          node test/diplomacy-record.js
+          node test/story-diplomacy.js
 
       - name: Check styles.css
         run: |
