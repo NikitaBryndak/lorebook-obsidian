@@ -7051,25 +7051,36 @@ function openHouseLeadership(plugin, house) {
     draw() {
       const root = this.contentEl; root.empty();
       const fm = app.metadataCache.getFileCache(house)?.frontmatter || {};
-      root.createEl("h2", { text: "Leadership history · " + house.basename });
-      root.createEl("p", { text: "Record each period separately. Leave the end blank if the period has no recorded end. Existing undated head and heir fields remain separate." });
-      const status = root.createEl("p", { attr: { role: "status" } });
-      const list = root.createEl("div");
-      const records = houseLeadership(fm[HOUSE_LEADERSHIP]);
+      root.addClass("azur-leadership-modal");
+      root.createEl("p", { cls: "azur-leadership-kicker", text: "House chronicle" });
+      root.createEl("h2", { text: house.basename + " · Leadership" });
+      root.createEl("p", { cls: "azur-leadership-intro", text: "Keep a record of the heads and heirs of this house through the years." });
+      const status = root.createEl("p", { cls: "azur-leadership-status", attr: { role: "status", "aria-live": "polite" } });
+      const list = root.createEl("section", { cls: "azur-leadership-list" });
+      list.createEl("h3", { text: "Recorded periods" });
+      const records = houseLeadership(fm[HOUSE_LEADERSHIP]).sort((a, b) => b.start.ordinal - a.start.ordinal);
       if (!records.length) list.createEl("p", { text: "No dated leadership recorded yet." });
-      const form = root.createEl("form");
-      const role = form.createEl("label", { text: "Role " }).createEl("select");
+      const form = root.createEl("form", { cls: "azur-leadership-form" });
+      const formTitle = form.createEl("h3", { text: "Add a period" });
+      const grid = form.createDiv({ cls: "azur-leadership-grid" });
+      const field = (label, cls = "") => grid.createEl("label", { cls: "azur-leadership-field " + cls, text: label });
+      const role = field("Role").createEl("select");
       role.createEl("option", { value: "head", text: "Head" }); role.createEl("option", { value: "heir", text: "Heir" });
-      const person = form.createEl("label", { text: " Character " }).createEl("input", { type: "text", attr: { required: "", list: "azur-house-leadership-people", placeholder: "Name or note path" } });
+      const person = field("Character").createEl("input", { type: "text", attr: { required: "", list: "azur-house-leadership-people", placeholder: "Name or note path" } });
       const choices = form.createEl("datalist", { attr: { id: "azur-house-leadership-people" } });
       for (const file of app.vault.getMarkdownFiles()) {
         const meta = app.metadataCache.getFileCache(file)?.frontmatter;
         if (scope(file.path) && allianceActor(meta?.category, meta?.faction_type) === "character" && permitted(meta, fm)) choices.createEl("option", { value: file.path.replace(/\.md$/i, "") });
       }
-      const from = form.createEl("label", { text: " From " }).createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
-      const to = form.createEl("label", { text: " To (optional) " }).createEl("input", { type: "text", attr: { placeholder: "YYYY-MM-DD" } });
-      const save = form.createEl("button", { text: "Add period", cls: "mod-cta", attr: { type: "submit" } });
+      const from = field("From").createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
+      const to = field("Until (optional)").createEl("input", { type: "text", attr: { placeholder: "YYYY-MM-DD" } });
+      form.createEl("p", { cls: "azur-leadership-hint", text: "Leave the end blank when it is unknown. Existing undated head and heir fields remain separate." });
+      const actions = form.createDiv({ cls: "azur-leadership-actions" });
+      const cancel = actions.createEl("button", { text: "Cancel edit", attr: { type: "button" } });
+      cancel.hidden = true;
+      const save = actions.createEl("button", { text: "Add period", cls: "mod-cta", attr: { type: "submit" } });
       let editing = null;
+      cancel.addEventListener("click", () => { editing = null; form.reset(); formTitle.setText("Add a period"); save.setText("Add period"); cancel.hidden = true; status.setText(""); });
       const write = async (old, replacement) => {
         await app.vault.process(house, (text) => {
           const latest = readFrontmatter(text);
@@ -7091,10 +7102,19 @@ function openHouseLeadership(plugin, house) {
         });
       };
       for (const entry of records) {
-        const row = list.createEl("p");
-        row.createSpan({ text: `${entry.role === "head" ? "Head" : "Heir"}: ${entry.link} · ${entry.from} – ${entry.to || "open"} ` });
-        row.createEl("button", { text: "Edit" }).addEventListener("click", () => { editing = entry.raw; role.value = entry.role; person.value = entry.link.slice(2, -2); from.value = entry.from; to.value = entry.to; save.setText("Save period"); person.focus(); });
-        row.createEl("button", { text: "Remove" }).addEventListener("click", async () => { try { await write(entry.raw, null); this.close(); new Notice("Leadership period removed."); } catch (e) { status.setText(e.message); } });
+        const row = list.createDiv({ cls: "azur-leadership-row" });
+        const details = row.createDiv({ cls: "azur-leadership-row-details" });
+        const name = entry.link.slice(2, -2).split("|").pop().split("/").pop();
+        details.createEl("strong", { text: name });
+        details.createEl("span", { text: `${entry.role === "head" ? "Head" : "Heir"} · ${entry.from} – ${entry.to || "no end recorded"}` });
+        const rowActions = row.createDiv({ cls: "azur-leadership-row-actions" });
+        rowActions.createEl("button", { text: "Edit", attr: { type: "button", "aria-label": "Edit " + name + " leadership period" } }).addEventListener("click", () => { editing = entry.raw; role.value = entry.role; person.value = entry.link.slice(2, -2); from.value = entry.from; to.value = entry.to; formTitle.setText("Edit period"); save.setText("Save changes"); cancel.hidden = false; person.focus(); });
+        const remove = rowActions.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": "Remove " + name + " leadership period" } });
+        remove.addEventListener("click", async () => {
+          if (remove.dataset.confirm !== "yes") { remove.dataset.confirm = "yes"; remove.setText("Confirm removal"); return; }
+          remove.disabled = true;
+          try { await write(entry.raw, null); this.close(); new Notice("Leadership period removed."); } catch (e) { status.setText(e.message); remove.disabled = false; }
+        });
       }
       form.addEventListener("submit", async (event) => {
         event.preventDefault();

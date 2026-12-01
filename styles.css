@@ -7990,3 +7990,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-house-details { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr); column-gap: .75rem; row-gap: .4rem; margin: 0 0 .8rem; padding: .65rem 0; border-block: 1px solid var(--az-hair, var(--background-modifier-border)); }
 .azur-house-details dt { color: var(--az-muted, var(--text-muted)); font-family: var(--az-label, var(--font-interface)); }
 .azur-house-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* A small chronicle rather than a second, dense properties editor. */
+.azur-leadership-modal { max-width: 42rem; }
+.azur-leadership-modal h2 { margin: .15rem 0 .3rem; }
+.azur-leadership-kicker { margin: 0; color: var(--az-rubric, var(--text-accent)); font-size: .75em; letter-spacing: .1em; text-transform: uppercase; }
+.azur-leadership-intro, .azur-leadership-hint { color: var(--az-muted, var(--text-muted)); line-height: 1.45; }
+.azur-leadership-intro { margin: 0 0 1.2rem; }
+.azur-leadership-status:empty { display: none; }
+.azur-leadership-status { color: var(--text-error); }
+.azur-leadership-list { border-block: 1px solid var(--az-line, var(--background-modifier-border)); padding: .9rem 0; }
+.azur-leadership-modal h3 { margin: 0 0 .7rem; color: var(--az-rubric, var(--text-accent)); font-size: 1em; }
+.azur-leadership-list > p { margin: 0; color: var(--az-muted, var(--text-muted)); }
+.azur-leadership-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem 0; }
+.azur-leadership-row + .azur-leadership-row { border-top: 1px solid var(--az-hair, var(--background-modifier-border)); }
+.azur-leadership-row-details { display: grid; gap: .15rem; min-width: 0; overflow-wrap: anywhere; }
+.azur-leadership-row-details span { color: var(--az-muted, var(--text-muted)); font-size: .85em; }
+.azur-leadership-row-actions, .azur-leadership-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.azur-leadership-form { padding-top: 1rem; }
+.azur-leadership-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.azur-leadership-field { display: grid; gap: .3rem; font-size: .9em; }
+.azur-leadership-field :is(input, select) { width: 100%; min-width: 0; }
+.azur-leadership-hint { margin: .7rem 0; font-size: .85em; }
+.azur-leadership-actions { justify-content: flex-end; }
+.azur-leadership-actions [hidden] { display: none; }
+@media (max-width: 480px) { .azur-leadership-grid { grid-template-columns: 1fr; } .azur-leadership-row { align-items: flex-start; flex-direction: column; } }
