@@ -57,7 +57,7 @@ The `.obsidian` folder is hidden on some systems. Show hidden files in your file
 
 ## A note on the look
 
-The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In the settings, **Theme** offers the default Azur vellum plus six premade palettes: Birch bark, Lapis, Cloister, Madder rose, Ink and silver, and Ember. Your own colour choices still win over a preset.
+The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In **Settings → Lorebook → Theme → Look**, choose Azur vellum, one of the six chronicle palettes, or **Cyberpunk**. Cyberpunk restyles the Obsidian workspace and Lorebook views with angular panels, bundled Unbounded and Manrope fonts, and cyan and magenta accents. It follows Obsidian's light and dark modes. The background and accent pickers customise the selected look. See the [Cyberpunk design guidelines](docs/cyberpunk-design.md).
 
 The look is optional but highly recommended: Lorebook is designed around it, and every view is drawn to match. If you prefer your own theme, turn off **Use the Lorebook look** in the settings (or run **Switch the Lorebook look on or off** from the Lorebook menu). Every feature keeps working; the panels then borrow your theme's colours and fonts. The plugin asks once before turning the look off, and a note at the top of the settings recommends keeping it on. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
 

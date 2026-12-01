@@ -91,3 +91,33 @@ pendingPaths.set("Roy", "Roy");
 const resolved = W.diplomacyFilter(W.buildWorldGraph([...pendingEntries, entry("Roy", "Character")], (name) => pendingPaths.get(name), { showUnresolved: true }));
 assert.deepStrictEqual(W.rosterInRange(resolved.nodes.get("A").roster, 100)[0].entries.map(({ node }) => [node.name, node.unresolved]), [["Roy", undefined]]);
 console.log("diplomacy graph tests passed");
+
+const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread } = require("../src/diplomacy-clusters");
+const layout = layoutDiplomacyClusters(
+  [{ id: "A", name: "Guild", x: 0, y: 0 }, { id: "B", name: "Order", x: 0, y: 0 }],
+  ({ id }) => id === "A" ? Array.from({ length: 19 }, (_, index) => ({ node: { id: index }, ally: index === 18 })) : [],
+);
+const guild = layout.get("A"), order = layout.get("B");
+assert.strictEqual(guild.members.length, 19);
+assert.strictEqual(guild.members.find(({ node }) => node.id === 18).ally, true);
+assert.ok(guild.members.every(({ x, y }) => Math.abs(x) + 42 < guild.width / 2 && y + 52 < guild.height / 2));
+assert.ok(order.x - order.width / 2 > guild.x + guild.width / 2);
+const original = updateClusterContour(guild);
+assert.match(original.path, /^M .* Q .* Z$/);
+const portrait = guild.members.at(-1);
+portrait.position = { x: 1200, y: 700 };
+const extended = updateClusterContour(guild);
+assert.ok(!extended.path.includes("NaN"));
+assert.ok(extended.bounds.maxX > 1240 && extended.bounds.maxY > 752, "the outline follows portraits far beyond the original grid");
+for (const dx of [-42, 42]) for (const dy of [-5, 52]) {
+  const x = portrait.position.x + dx, y = portrait.position.y + dy;
+  const length = Math.hypot(x, y);
+  assert.ok(clusterRim(guild, x / length, y / length) > length, "portrait and label stay inside the map outline");
+}
+assert.ok(clusterRim(guild, 1, 0) < 500, "a long diagonal arm does not turn the rest of the outline into a rectangle");
+delete portrait.position;
+assert.deepStrictEqual(updateClusterContour(guild).bounds, original.bounds, "moving back contracts the territory");
+assert.strictEqual(new Set(Array.from({ length: 12 }, (_, i) => territoryColor(i))).size, 12);
+assert.strictEqual(clusterRim({ x: 0, y: 0 }, 1, 0), 0, "compact edges still begin at the node");
+assert.match(inkThread(0, 0, 100, 0, .2), /^M 0 0 C .* S .* 100 0$/);
+assert.notStrictEqual(inkThread(0, 0, 100, 0, .2), inkThread(0, 0, 100, 0, .8));

@@ -36,19 +36,23 @@ const AZUR_PRESETS = {
   madder: { name: "Madder rose", desc: "Blush paper, madder red.", paperLight: "#efdcd2", paperDark: "#1a1013", accentLight: "#8f3247", accentDark: "#e8909f" },
   ink: { name: "Ink and silver", desc: "Neutral paper and near-black ink. No colour at all.", paperLight: "#e7e5e0", paperDark: "#121214", accentLight: "#2b2b30", accentDark: "#d0d0d6" },
   ember: { name: "Ember", desc: "Warm charcoal in the dark, burnt orange accent.", paperLight: "#ead9c2", paperDark: "#1a1410", accentLight: "#b4561a", accentDark: "#f0904a" },
+  cyberpunk: { name: "Cyberpunk", desc: "A full interface reskin with angular panels, terminal typography, and cyan and magenta accents.", paperLight: "#eef3fa", paperDark: "#0b0e18", accentLight: "#8b165e", accentDark: "#ff72c6" },
 };
 
 function azurColours(plugin) {
-  const apply = () => {
-    const body = document.body;
+  const workspace = plugin.app.workspace;
+  const documents = new Set([document]);
+  const applyTo = (doc) => {
+    const body = doc.body;
     const settings = plugin.settings || {};
     // A preset theme is a body class; the default look has none.
     // Switching the look off adds a class to <html>; the stylesheet then stops applying the look.
     const lookOn = settings.lookEnabled !== false;
     // the Live Preview cover float can be turned off if the editor scrolls oddly
     body.classList.toggle("azur-lp-no-float", settings.livePreviewCover === false);
-    document.documentElement.classList.toggle("lorebook-plain", !lookOn);
-    const chosen = lookOn && typeof settings.themePreset === "string" && settings.themePreset !== "azur" && AZUR_PRESETS[settings.themePreset] ? settings.themePreset : "";
+    doc.documentElement.classList.toggle("lorebook-plain", !lookOn);
+    const preset = settings.themePreset;
+    const chosen = lookOn && typeof preset === "string" && preset !== "azur" && Object.hasOwn(AZUR_PRESETS, preset) ? preset : "";
     for (const id of Object.keys(AZUR_PRESETS)) body.classList.toggle("azur-theme-" + id, id === chosen);
     for (const { key, cls, prop } of AZUR_COLOUR_KEYS) {
       const value = settings[key];
@@ -62,8 +66,26 @@ function azurColours(plugin) {
     }
   };
 
+  const apply = () => documents.forEach(applyTo);
   plugin.applyColours = apply;
   apply();
+
+  plugin.registerEvent(workspace.on("window-open", (_workspaceWindow, win) => {
+    documents.add(win.document);
+    applyTo(win.document);
+  }));
+  plugin.registerEvent(workspace.on("window-close", () => {
+    for (const doc of documents) {
+      if (doc !== document && (!doc.defaultView || doc.defaultView.closed)) documents.delete(doc);
+    }
+  }));
+  workspace.onLayoutReady(() => {
+    if (!documents.size) return;
+    workspace.iterateAllLeaves((leaf) => {
+      documents.add(leaf.containerEl.ownerDocument);
+    });
+    apply();
+  });
 
   // The look is optional but recommended: one switch, in the settings, the menu and the palette.
   plugin.setLook = async (on) => {
@@ -82,13 +104,16 @@ function azurColours(plugin) {
   });
 
   plugin.register(() => {
-    document.documentElement.classList.remove("lorebook-plain");
-    document.body.classList.remove("azur-lp-no-float");
-    for (const { cls, prop } of AZUR_COLOUR_KEYS) {
-      document.body.classList.remove(cls);
-      document.body.style.removeProperty(prop);
+    for (const doc of documents) {
+      doc.documentElement.classList.remove("lorebook-plain");
+      doc.body.classList.remove("azur-lp-no-float");
+      for (const { cls, prop } of AZUR_COLOUR_KEYS) {
+        doc.body.classList.remove(cls);
+        doc.body.style.removeProperty(prop);
+      }
+      for (const id of Object.keys(AZUR_PRESETS)) doc.body.classList.remove("azur-theme-" + id);
     }
-    for (const id of Object.keys(AZUR_PRESETS)) document.body.classList.remove("azur-theme-" + id);
+    documents.clear();
   });
 }
 
@@ -132,7 +157,7 @@ function azurMakeSettingTab(plugin) {
     onOpen() {
       const { contentEl } = this;
       contentEl.createEl("h3", { text: "Turn the Lorebook look off?" });
-      contentEl.createEl("p", { text: "Lorebook is designed around its parchment look. Every view is drawn to match it, and it is what makes the plugin feel finished." });
+      contentEl.createEl("p", { text: "The selected Lorebook look styles Obsidian and every Lorebook view." });
       contentEl.createEl("p", { text: "Without it, the panels borrow the colours and fonts of your own theme. All features keep working, and you can turn the look back on at any time." });
       new obsidian.Setting(contentEl)
         .addButton((b) => b.setButtonText("Keep the look").setCta().onClick(() => this.close()))
@@ -156,7 +181,7 @@ function azurMakeSettingTab(plugin) {
       const banner = containerEl.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
       banner.createEl("strong", { text: lookOn ? "Recommended: keep the Lorebook look on." : "The Lorebook look is off." });
       banner.createDiv({ text: lookOn
-        ? "Lorebook is designed around its parchment look: the typography, the colours and every view are made to go together. You can switch it off if you prefer your own theme."
+        ? "The selected look styles Obsidian and Lorebook together. Choose a palette or switch to the full Cyberpunk reskin below."
         : "The panels borrow your theme's colours and fonts. Everything still works, but Lorebook is at its best with the look on." });
       new obsidian.Setting(containerEl)
         .setName("Use the Lorebook look")
@@ -167,7 +192,7 @@ function azurMakeSettingTab(plugin) {
           new LookOffModal(plugin.app, async () => { await plugin.setLook(false); new Notice("The Lorebook look is off. Turn it back on in the settings or from the Lorebook menu."); this.display(); }).open();
           this.display();
         }));
-      const presetNow = AZUR_PRESETS[plugin.settings.themePreset] ? plugin.settings.themePreset : "azur";
+      const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
       if (lookOn) {
       const themeSetting = new obsidian.Setting(containerEl)
         .setName("Look")
@@ -211,8 +236,8 @@ function azurMakeSettingTab(plugin) {
         const current = azurIsHex(saved) ? saved : (preset && preset[row.key]) || AZUR_THEME_COLOURS[row.key];
 
         new obsidian.Setting(containerEl)
-          .setName(row.name)
-          .setDesc("Pick a colour or reset to the theme default (paper and blood red).")
+          .setName(presetNow === "cyberpunk" ? row.name.replace("Paper", "Background") : row.name)
+          .setDesc("Pick a colour or reset to the selected look’s default.")
           .addColorPicker((picker) =>
             picker.setValue(current).onChange(async (value) => {
               plugin.settings[row.key] = value;

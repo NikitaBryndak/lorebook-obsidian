@@ -1,6 +1,7 @@
 "use strict";
 
 const { azurBoards } = require("./boards");
+const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread } = require("./diplomacy-clusters");
 const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
@@ -45,7 +46,7 @@ const {
 // entries. Display only: it reads the entries and never writes to a note. A board made from a chain is a
 // new .canvas file. The second command colours Obsidian's own graph view by category.
 const VIEW_TYPE = "azur-worldgraph";
-const MIN_ZOOM = 0.15, MAX_ZOOM = 3;
+const MIN_ZOOM = 0.15, CLUSTER_MIN_ZOOM = 0.05, MAX_ZOOM = 3;
 const DIP_WORD_ZOOM = 0.55;   // below this zoom the words come off the threads
 
 // ---------- the view ----------
@@ -102,6 +103,9 @@ function defineView(plugin) {
       this.hiddenCats = new Set();
       this.showFactions = false;
       this.showUnresolved = true;
+      this.expandFactions = false;
+      this.clusterPins = new Map();
+      this.clusterMemberPins = new Map();
       this.hiddenKinds = new Set();
       this.query = "";
       this.everyone = false;
@@ -123,12 +127,15 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.mode === "diplomacy" ? "Diplomacy web" : "World graph"; }
     getIcon() { return this.mode === "diplomacy" ? "swords" : "share-2"; }
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode, showUnresolved: this.showUnresolved }); }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode, showUnresolved: this.showUnresolved, expandFactions: this.expandFactions }); }
     async setState(state, result) {
       const changed = typeof state?.showUnresolved === "boolean" && this.showUnresolved !== state.showUnresolved;
       if (changed) this.showUnresolved = state.showUnresolved;
+      const expansionChanged = typeof state?.expandFactions === "boolean" && state.expandFactions !== this.expandFactions;
+      if (expansionChanged) this.expandFactions = state.expandFactions;
       if (state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode) this.setMode(state.mode);
       else if (changed && this.graph) this.refresh(false);
+      else if (expansionChanged && this.graph) { this.render(); this.fit(); }
       if (super.setState) await super.setState(state, result);
     }
     // Switch between the whole world and the diplomacy web: another graph, so another layout.
@@ -146,7 +153,7 @@ function defineView(plugin) {
       return normalizeGraphView({
         mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
         everyone: this.everyone, showFactions: this.showFactions, showUnresolved: this.showUnresolved, selected: this.selected,
-        scopePath: this.scopePath, query: this.query,
+        scopePath: this.scopePath, query: this.query, expandFactions: this.expandFactions,
       });
     }
 
@@ -160,6 +167,7 @@ function defineView(plugin) {
       this.everyone = state.everyone;
       this.showFactions = state.showFactions;
       this.showUnresolved = state.showUnresolved;
+      this.expandFactions = state.expandFactions;
       this.selected = state.selected;
       this.range = state.range;
       this.query = this.searchEl.value = state.query;
@@ -186,6 +194,12 @@ function defineView(plugin) {
       const modes = bar.createDiv({ cls: "azur-wg-modes", attr: { role: "group", "aria-label": "Graph mode" } });
       this.worldBtn = btn("World", () => this.setMode("world"), "", "World graph", modes);
       this.dipBtn = btn("Diplomacy", () => this.setMode("diplomacy"), "", "Diplomacy web", modes);
+      this.expandBtn = btn("Expand factions", () => {
+        this.expandFactions = !this.expandFactions;
+        this.render();
+        this.fit();
+        app.workspace.requestSaveLayout?.();
+      }, "azur-wg-expand", "Expand factions to show their members");
       // The filters (categories, kinds, who is shown) fold behind one button; the toolbar keeps what is used all the time.
       this.chipsEl = document.createElement("div");
       this.chipsEl.className = "azur-wg-chips";
@@ -342,6 +356,13 @@ function defineView(plugin) {
     }
     tidy() {
       if (!this.shown?.nodes.size) return;
+      if (this.clusterLayout) {
+        this.clusterPins.clear();
+        this.clusterMemberPins.clear();
+        this.render();
+        this.fit();
+        return;
+      }
       tidyLayout(this.graph, this.shown);
       const positions = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const id of this.shown.nodes) {
@@ -418,6 +439,28 @@ function defineView(plugin) {
       const hiddenCategories = dip ? undefined : this.hiddenCats;
       const shown = filterGraph(g, { hiddenCategories, hiddenKinds: this.hiddenKinds, hideFactions: !dip && !this.showFactions, everyone: this.everyone, query: this.query, year: this.range ? this.range.from : null, yearTo: this.range ? this.range.to : null });
       this.shown = shown;
+      this.clusterLayout = dip && this.expandFactions ? layoutDiplomacyClusters(
+        [...shown.nodes].map((id) => g.nodes.get(id)),
+        (node) => node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range)
+          .flatMap((column, index) => column.entries.map((entry) => ({ ...entry, ally: index === 1 }))) : [],
+      ) : null;
+      if (this.clusterLayout) {
+        const factionIds = [...g.nodes.values()].filter((node) => !node.unresolved).map(({ id }) => id).sort();
+        const colors = new Map(factionIds.map((id, index) => [id, territoryColor(index)]));
+        for (const [id, cluster] of this.clusterLayout) {
+          Object.assign(cluster, this.clusterPins.get(id));
+          cluster.color = colors.get(id);
+          for (const entry of cluster.members) {
+            const saved = this.clusterMemberPins.get(id + "\u0000" + entry.node.id);
+            entry.position = saved || { x: entry.x, y: entry.y };
+          }
+          updateClusterContour(cluster);
+        }
+      }
+      this.svgEl.classList.toggle("is-territory-map", !!this.clusterLayout);
+      this.expandBtn.hidden = !dip;
+      this.expandBtn.classList.toggle("is-on", !!this.clusterLayout);
+      this.expandBtn.setAttribute("aria-pressed", String(!!this.clusterLayout));
       this.edgesEl.replaceChildren();
       this.nodesEl.replaceChildren();
       this.nodeEls.clear();
@@ -453,13 +496,17 @@ function defineView(plugin) {
       // a pair tied in several ways gets a thread for each kind, side by side, each in its own colour; a marriage is a
       // double rule, a partnership dashes, a lover dots
       const lines = [], inners = [];
+      const ink = !!this.clusterLayout && !this.contentEl.closest(".azur-theme-cyberpunk") &&
+        !this.contentEl.ownerDocument.documentElement.classList.contains("lorebook-plain");
+      const lineTag = ink ? "path" : "line";
+      grp.classList.toggle("is-inked", ink);
       const allKinds = KIND_PRIORITY.filter((x) => e.kinds.includes(x));
       const drawn = this.threadMode === "each" ? allKinds.slice(0, 3) : allKinds.slice(0, 1);
       for (const k of drawn) {
         const keys = (e.ties || []).filter((t) => t.kind === k).map((t) => t.key);
         const style = ["allies", "spouses", "partners", "lovers"].find((x) => keys.includes(x)) || "";
-        lines.push(svg(grp, "line", { class: "azur-wg-thread azur-relations-line azur-relations-k-" + k + (style ? " is-" + style : "") }));
-        inners.push(style === "spouses" ? svg(grp, "line", { class: "azur-wg-thread-inner" }) : null);
+        lines.push(svg(grp, lineTag, { class: "azur-wg-thread azur-relations-line azur-relations-k-" + k + (style ? " is-" + style : "") }));
+        inners.push(style === "spouses" ? svg(grp, lineTag, { class: "azur-wg-thread-inner" }) : null);
       }
       // a square for each kind the thread does not show on its own, so a pair tied in many ways stays one line
       const pipKinds = this.threadMode === "each" ? allKinds.slice(3) : (allKinds.length > 1 ? allKinds : []);
@@ -470,7 +517,7 @@ function defineView(plugin) {
         svg(pips, "rect", { class: "azur-wg-pipbg", x: -pw / 2, y: -6, width: pw, height: 12 });
         pipKinds.forEach((k, i) => svg(pips, "rect", { class: "azur-wg-pip azur-relations-k-" + k + (alliance && k === "friends" ? " is-alliance" : ""), x: -pw / 2 + 3 + i * 8, y: -3, width: 6, height: 6 }));
       }
-      const hit = svg(grp, "line", { class: "azur-wg-hit" });
+      const hit = svg(grp, lineTag, { class: "azur-wg-hit", fill: "none" });
       let head = null;
       if (e.dir !== "both") head = svg(grp, "path", { class: "azur-wg-arrow azur-relations-arrowhead", d: "M-5 -4 L5 0 L-5 4 Z" });
       let label = null;
@@ -485,32 +532,135 @@ function defineView(plugin) {
       hit.addEventListener("pointerenter", (ev) => this.hoverEdge(e.id, ev));
       hit.addEventListener("pointermove", (ev) => { if (!this.cardId) this.placeCard(ev); });
       hit.addEventListener("pointerleave", () => { if (!this.cardId) this.hover(null); });
-      this.edgeEls.set(e.id, { grp, edge: e, lines, inners, hit, head, label, pips });
+      this.edgeEls.set(e.id, { grp, edge: e, lines, inners, hit, head, label, pips, ink });
       this.placeEdge(this.edgeEls.get(e.id));
     }
     placeEdge(rec) {
-      const e = rec.edge, g = this.graph, a = g.nodes.get(e.a), b = g.nodes.get(e.b);
+      const e = rec.edge, g = this.graph;
+      const a = this.clusterLayout?.get(e.a) || g.nodes.get(e.a), b = this.clusterLayout?.get(e.b) || g.nodes.get(e.b);
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+      const ar = clusterRim(a, ny, -nx), br = clusterRim(b, -ny, nx);
+      const room = ar + br > len - 8 ? Math.max(0, len - 8) / (ar + br) : 1;
+      const ax = a.x + ny * ar * room, ay = a.y - nx * ar * room;
+      const bx = b.x - ny * br * room, by = b.y + nx * br * room;
       const n = rec.lines.length, GAP = 5;
-      const put = (l, o) => { l.setAttribute("x1", a.x + nx * o); l.setAttribute("y1", a.y + ny * o); l.setAttribute("x2", b.x + nx * o); l.setAttribute("y2", b.y + ny * o); };
+      const put = (l, o) => {
+        const x1 = ax + nx * o, y1 = ay + ny * o, x2 = bx + nx * o, y2 = by + ny * o;
+        if (rec.ink) l.setAttribute("d", inkThread(x1, y1, x2, y2, hash(e.id)));
+        else { l.setAttribute("x1", x1); l.setAttribute("y1", y1); l.setAttribute("x2", x2); l.setAttribute("y2", y2); }
+      };
       rec.lines.forEach((l, i) => { const o = (i - (n - 1) / 2) * GAP; put(l, o); if (rec.inners[i]) put(rec.inners[i], o); });
       put(rec.hit, 0);
       if (rec.head) {
         const to = e.dir === "ab" ? b : a, from = e.dir === "ab" ? a : b;
-        const ang = Math.atan2(to.y - from.y, to.x - from.x), r = radiusOf(to) + 9, o0 = -((n - 1) / 2) * GAP;
+        const ang = Math.atan2(to.y - from.y, to.x - from.x);
+        const r = to.width ? (e.dir === "ab" ? br : ar) * room + 5 : radiusOf(to) + 9;
+        const o0 = -((n - 1) / 2) * GAP;
         rec.head.setAttribute("transform", "translate(" + (to.x - Math.cos(ang) * r + nx * o0 * (e.dir === "ab" ? 1 : -1)) + " " + (to.y - Math.sin(ang) * r + ny * o0 * (e.dir === "ab" ? 1 : -1)) + ") rotate(" + (ang * 180 / Math.PI) + ")");
       }
-      if (rec.pips) rec.pips.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + (a.y + b.y) / 2 + ")");
-      if (rec.label) rec.label.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + ((a.y + b.y) / 2 + (rec.pips ? 15 : 0)) + ")");
+      if (rec.pips) rec.pips.setAttribute("transform", "translate(" + (ax + bx) / 2 + " " + (ay + by) / 2 + ")");
+      if (rec.label) rec.label.setAttribute("transform", "translate(" + (ax + bx) / 2 + " " + ((ay + by) / 2 + (rec.pips ? 15 : 0)) + ")");
+    }
+    drawCluster(grp, faction, cluster) {
+      const { height, members } = cluster;
+      grp.classList.add("azur-wg-cluster");
+      if (cluster.color) grp.style.setProperty("--wgc", cluster.color);
+      const shape = svg(grp, "path", { class: "azur-wg-cluster-shape", d: cluster.contour.path });
+      const label = faction.name.length > 34 ? faction.name.slice(0, 33) + "…" : faction.name;
+      svg(grp, "text", { class: "azur-wg-cluster-title", y: 31 - height / 2, "text-anchor": "middle" }, label);
+      const ruleY = 41 - height / 2;
+      svg(grp, "path", { class: "azur-wg-cluster-rubric", transform: "translate(0 " + ruleY + ")",
+        d: "M -32 1 Q -21 -1 -8 0 M 9 0 Q 19 1 29 -1 M -4 0 Q -1 -1 0 -3 Q 2 -1 4 0 Q 1 1 0 3 Q -1 1 -4 0 Z", "aria-hidden": "true" });
+      svg(grp, "title", {}, faction.name);
+      if (!members.length) svg(grp, "text", { class: "azur-wg-cluster-caption", y: 15, "text-anchor": "middle" }, "No members or allies recorded");
+      for (const entry of members) {
+        const { node, ally, via } = entry;
+        const key = faction.id + "\u0000" + node.id;
+        let position = entry.position;
+        const member = svg(grp, "g", { class: "azur-wg-cluster-member" + (node.unresolved ? " is-unresolved" : ""),
+          transform: "translate(" + position.x + " " + position.y + ")", role: "button", tabindex: "0",
+          "aria-label": node.name + (ally ? ", ally" : ", member") + (node.unresolved ? ", unresolved" : "") });
+        svg(member, "title", {}, node.name + (via?.length ? " · Ally via " + via.map((f) => f.name).join(", ") : ally ? " · Ally" : ""));
+        svg(member, "rect", { x: -42, y: -5, width: 84, height: 57, rx: 5 });
+        svg(member, "rect", { class: "azur-wg-cluster-portrait-frame", x: -19, y: -2.5, width: 38, height: 38 });
+        drawPortrait(member, node, 33, -16.5, 0);
+        if (ally) {
+          const badge = svg(member, "g", { class: "azur-wg-ally-badge", "aria-hidden": "true" });
+          svg(badge, "rect", { x: 7, y: 21, width: 29, height: 14, rx: 4 });
+          svg(badge, "text", { x: 21.5, y: 31, "text-anchor": "middle" }, "Ally");
+        }
+        svg(member, "text", { y: 49, "text-anchor": "middle" }, node.name.length > 15 ? node.name.slice(0, 14) + "…" : node.name);
+        const open = () => node.unresolved ? this.openUnresolved(node) : this.showDossier(node.id, true);
+        const moveTo = (x, y) => {
+          position = entry.position = { x, y };
+          this.clusterMemberPins.set(key, position);
+          member.setAttribute("transform", "translate(" + position.x + " " + position.y + ")");
+          const outline = updateClusterContour(cluster).path;
+          shape.setAttribute("d", outline);
+          for (const { edge } of this.graph.adj.get(faction.id)) {
+            const visible = this.edgeEls.get(edge.id);
+            if (visible) this.placeEdge(visible);
+          }
+        };
+        let drag = null, moved = false, frame = 0, next = null;
+        const applyPosition = () => {
+          frame = 0;
+          if (!next) return;
+          if (member.isConnected) moveTo(next.x, next.y);
+          next = null;
+        };
+        member.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          moved = false;
+          drag = { id: event.pointerId, x: event.clientX, y: event.clientY, position };
+          member.setPointerCapture(event.pointerId);
+        });
+        member.addEventListener("pointermove", (event) => {
+          if (drag?.id !== event.pointerId) return;
+          const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+          if (!moved && Math.hypot(dx, dy) < 4) return;
+          moved = true;
+          member.classList.add("is-dragging");
+          next = { x: drag.position.x + dx / this.view.k, y: drag.position.y + dy / this.view.k };
+          if (!frame) frame = requestAnimationFrame(applyPosition);
+        });
+        member.addEventListener("lostpointercapture", () => {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            applyPosition();
+          }
+          drag = null;
+          member.classList.remove("is-dragging");
+        });
+        member.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (!moved || event.detail === 0) open();
+          moved = false;
+        });
+        member.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); open(); }
+          const offsets = { ArrowLeft: [-8, 0], ArrowRight: [8, 0], ArrowUp: [0, -8], ArrowDown: [0, 8] };
+          if (Object.hasOwn(offsets, event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const [dx, dy] = offsets[event.key];
+            moveTo(position.x + dx, position.y + dy);
+          }
+        });
+      }
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
-      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.unresolved ? " is-unresolved" : "") + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.unresolved ? n.name + " (unresolved link)" : n.name });
+      const cluster = this.clusterLayout?.get(n.id), position = cluster || n;
+      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.unresolved ? " is-unresolved" : "") + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + position.x + " " + position.y + ")", tabindex: "0", role: "link", "aria-label": n.unresolved ? n.name + " (unresolved link)" : n.name });
       grp.style.setProperty("--wgc", n.unresolved ? "var(--az-muted)" : "var(" + catColourVar(n.category, this.cats) + ")");
-      svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
-      drawPortrait(grp, n, size, -r, -r);
-      svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
-      svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
+      if (cluster) this.drawCluster(grp, n, cluster);
+      else {
+        svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
+        drawPortrait(grp, n, size, -r, -r);
+        svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
+        svg(grp, "text", { class: "azur-wg-label", x: 0, y: r + 15, "text-anchor": "middle" }, n.name);
+      }
       grp.addEventListener("pointerenter", (ev) => this.hover(n.id, ev));
       grp.addEventListener("pointermove", (ev) => { if (this.mode !== "diplomacy") this.placeCard(ev); });
       grp.addEventListener("pointerleave", () => this.mode === "diplomacy" ? this.scheduleRosterClose() : this.hover(null));
@@ -525,7 +675,7 @@ function defineView(plugin) {
           this.choose(n.id, ev);
         }
       });
-      if (this.mode === "diplomacy" && !n.unresolved) grp.setAttribute("role", "button");
+      if (this.mode === "diplomacy" && !n.unresolved) grp.setAttribute("role", cluster ? "group" : "button");
       this.nodeEls.set(n.id, { grp, node: n });
     }
     // a picture was measured: draw again after things settle, keeping the view
@@ -541,10 +691,12 @@ function defineView(plugin) {
     // classes that depend on the search, the hovered entry and the found chain
     applyState() {
       if (!this.shown) return;
-      const q = this.query.trim();
+      const q = this.query.trim().toLowerCase();
       this.svgEl.classList.toggle("has-match", !!q);
       for (const [id, rec] of this.nodeEls) {
-        rec.grp.classList.toggle("is-match", !!q && rec.node.name.toLowerCase().includes(q.toLowerCase()));
+        const members = this.clusterLayout?.get(id)?.members || [];
+        rec.grp.classList.toggle("is-match", !!q && (rec.node.name.toLowerCase().includes(q) ||
+          members.some(({ node }) => node.name.toLowerCase().includes(q))));
         rec.grp.classList.toggle("is-path", !!this.path && this.path.nodes.includes(id));
         rec.grp.classList.toggle("is-from", this.pathFrom === id);
       }
@@ -573,7 +725,7 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("has-hot", !!id);
       for (const [nid, rec] of this.nodeEls) rec.grp.classList.toggle("is-hot", hot.has(nid));
       for (const [eid, rec] of this.edgeEls) rec.grp.classList.toggle("is-hot", hotEdges.has(eid));
-      if (!id || this.dragging) { this.cardEl.classList.remove("is-open"); this.cardId = null; return; }
+      if (!id || this.dragging || this.clusterLayout) { this.cardEl.classList.remove("is-open"); this.cardId = null; return; }
       this.showCard(id, ev);
     }
 
@@ -814,7 +966,7 @@ function defineView(plugin) {
         if (this.mode === "diplomacy") {
           const selected = visible && id === this.selected;
           grp.classList.toggle("azur-wg-selection", selected);
-          grp.setAttribute("aria-pressed", String(selected));
+          if (!this.clusterLayout) grp.setAttribute("aria-pressed", String(selected));
         }
       }
       if (!visible) {
@@ -942,7 +1094,7 @@ function defineView(plugin) {
     }
     zoomAt(f, cx, cy) {
       const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
-      const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.k * f)), s = k / v.k;
+      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(MAX_ZOOM, v.k * f)), s = k / v.k;
       v.x = px - (px - v.x) * s; v.y = py - (py - v.y) * s; v.k = k;
       this.applyTransform();
     }
@@ -950,20 +1102,29 @@ function defineView(plugin) {
     fit() {
       const r = this.svgEl.getBoundingClientRect(), list = Array.from(this.shown ? this.shown.nodes : []).map((id) => this.graph.nodes.get(id));
       if (!list.length || !r.width) return;
-      const b = bounds(list), w = b.maxX - b.minX, h = b.maxY - b.minY;
-      const k = Math.max(MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
+      const b = this.clusterLayout ? [...this.clusterLayout.values()].reduce((extent, cluster) => {
+        const local = cluster.contour.bounds;
+        return {
+          minX: Math.min(extent.minX, cluster.x + local.minX), minY: Math.min(extent.minY, cluster.y + local.minY),
+          maxX: Math.max(extent.maxX, cluster.x + local.maxX), maxY: Math.max(extent.maxY, cluster.y + local.maxY),
+        };
+      }, { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }) : bounds(list);
+      const w = b.maxX - b.minX, h = b.maxY - b.minY;
+      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
       this.view = { k, x: (r.width - w * k) / 2 - b.minX * k, y: (r.height - h * k) / 2 - b.minY * k };
       this.applyTransform();
       this.stageAt = this.stageOffset();
     }
     onDown(ev) {
       if (ev.button !== 0 || (ev.pointerType === "touch" && ev.isPrimary === false)) return;
+      if (ev.target.closest?.(".azur-wg-cluster-member")) return;
       const target = ev.target.closest ? ev.target.closest(".azur-wg-node") : null;
       const rec = target ? Array.from(this.nodeEls.values()).find((r) => r.grp === target) : null;
       const start = { x: ev.clientX, y: ev.clientY }, v0 = { x: this.view.x, y: this.view.y };
-      // The card is found again by its id on every step: the graph and its elements are rebuilt when a picture is
-      // measured or a note changes, and a drag must follow the new ones or the card would let go of its threads.
-      const id = rec ? rec.node.id : null, p0 = rec ? { x: rec.node.x, y: rec.node.y } : null;
+      // Resolve the current element on every step because a graph refresh can replace it mid-drag.
+      const id = rec?.node.id, expanded = !!this.clusterLayout;
+      const position = id && (this.clusterLayout?.get(id) || rec.node);
+      const p0 = position && { x: position.x, y: position.y };
       let moved = false, pending = null, raf = 0;
       const apply = () => {
         raf = 0;
@@ -971,9 +1132,11 @@ function defineView(plugin) {
         const { dx, dy } = pending;
         pending = null;
         if (id) {
-          const node = this.graph.nodes.get(id), cur = this.nodeEls.get(id);
+          const node = expanded ? this.clusterLayout?.get(id) : this.graph.nodes.get(id);
+          const cur = this.nodeEls.get(id);
           if (!node) return;
           node.x = p0.x + dx / this.view.k; node.y = p0.y + dy / this.view.k;
+          if (expanded) this.clusterPins.set(id, { x: node.x, y: node.y });
           if (cur) cur.grp.setAttribute("transform", "translate(" + node.x + " " + node.y + ")");
           for (const { edge } of this.graph.adj.get(id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
         } else {
@@ -996,8 +1159,8 @@ function defineView(plugin) {
         if (raf) { cancelAnimationFrame(raf); apply(); }
         this.dragging = false;
         this.stageEl.classList.remove("is-dragging");
-        if (!moved && id) this.choose(id, e);
-        else if (moved && id) {
+        if (!moved && id && e.type !== "pointercancel") this.choose(id, e);
+        else if (moved && id && !expanded) {
           const node = this.graph.nodes.get(id);
           if (node?.unresolved) return;
           if (node && this.mode === "diplomacy") { node.fixed = true; this.dipPinned.set(id, [node.x, node.y]); }

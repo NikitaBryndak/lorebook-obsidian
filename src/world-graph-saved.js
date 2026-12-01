@@ -15,6 +15,7 @@ function normalizeGraphView(value) {
     everyone: value?.everyone === true,
     showFactions: value?.showFactions === true,
     showUnresolved: value?.showUnresolved !== false,
+    expandFactions: value?.expandFactions === true,
     selected: path(value?.selected),
     scopePath: path(value?.scopePath),
     query: path(value?.query),
