@@ -1233,6 +1233,31 @@ function makeApp(files) {
         plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Character" });
         assert.strictEqual(modal.existingEntry("Ada", modal.targetPath("Ada")).path, legacyPath);
       });
+      const imported = new TFile("Images/original.png");
+      const existingCover = new TFile("Images/New Name.png");
+      app.tfiles[imported.path] = imported;
+      app.tfiles[existingCover.path] = existingCover;
+      app.vault.getFiles = () => Object.values(app.tfiles);
+      app.metadataCache.fileToLinktext = (file) => file.path;
+      app.fileManager = { renameFile: async (file, path) => {
+        delete app.tfiles[file.path];
+        file.path = path;
+        app.tfiles[path] = file;
+      } };
+      imported.extension = "png";
+      modal.cover = imported.path;
+      modal.importedCover = { file: imported, link: modal.cover };
+      await modal.nameImportedCover("New Name");
+      check("imported cover uses the final entry name without overwriting an existing image", () => {
+        assert.strictEqual(imported.path, "Images/New Name 1.png");
+        assert.strictEqual(modal.cover, imported.path);
+        assert.strictEqual(app.tfiles[existingCover.path], existingCover);
+      });
+      modal.cover = "Images/other.png";
+      await modal.nameImportedCover("Another Name");
+      check("choosing another cover leaves the imported file untouched", () => {
+        assert.strictEqual(imported.path, "Images/New Name 1.png");
+      });
     } finally {
       Modal.prototype.open = open;
     }

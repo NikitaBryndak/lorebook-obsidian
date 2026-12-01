@@ -3242,12 +3242,13 @@ function azurNewEntry(plugin) {
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
         new AzurImagePicker(this.app, (file) => {
+          this.importedCover = null;
           this.cover = this.app.metadataCache.fileToLinktext(file, "");
           showCover();
         }).open();
       }));
       pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
-      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.cover = ""; showCover(); }));
+      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.importedCover = null; this.cover = ""; showCover(); }));
 
       // Face position: click on the face so small square crops (family tree, relations
       // wheel) centre on it. Left empty, the plugin finds the face by itself.
@@ -3496,12 +3497,31 @@ function azurNewEntry(plugin) {
           }
           const file = await vault.createBinary(path, await f.arrayBuffer());
           this.cover = this.app.metadataCache.fileToLinktext(file, "");
+          this.importedCover = { file, link: this.cover };
           done();
         } catch (e) {
           new obsidian.Notice("Could not add the picture: " + e.message);
         }
       });
       input.click();
+    }
+
+    async nameImportedCover(name) {
+      const imported = this.importedCover;
+      if (!imported || this.cover !== imported.link) return;
+      const { vault } = this.app;
+      const file = imported.file;
+      if (vault.getAbstractFileByPath(file.path) !== file) throw new Error("The imported picture is no longer available.");
+      const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
+      const extension = file.extension ? "." + file.extension : "";
+      const used = new Set(vault.getFiles().filter((item) => item.path !== file.path).map((item) => item.path.toLowerCase()));
+      let path = folder + name + extension;
+      for (let suffix = 1; used.has(path.toLowerCase()) || (vault.getAbstractFileByPath(path) && vault.getAbstractFileByPath(path) !== file); suffix++) {
+        path = folder + name + " " + suffix + extension;
+      }
+      if (path !== file.path) await this.app.fileManager.renameFile(file, path);
+      this.cover = this.app.metadataCache.fileToLinktext(file, "");
+      this.importedCover = { file, link: this.cover };
     }
 
     // Rebuild the category choices for the current type.
@@ -3816,6 +3836,7 @@ function azurNewEntry(plugin) {
     // Write only what changed to the existing note: touched properties, the
     // summary, the cover picture and the song section. Everything else stays.
     async saveNote(own, common) {
+      await this.nameImportedCover(this.file.basename);
       const init = this.initial;
       const edits = Object.create(null);
       for (const f of [...own, ...common]) {
@@ -3905,6 +3926,7 @@ function azurNewEntry(plugin) {
         return;
       }
       await this.ensureFolder();
+      await this.nameImportedCover(name);
 
       const content = buildNote({
         name,
