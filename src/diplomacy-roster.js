@@ -7,7 +7,7 @@ function factionRosters(graph) {
   for (const node of graph.nodes.values()) if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
   const add = (group, other, kind, tie) => {
     const node = graph.nodes.get(other), map = rosters.get(group)?.[kind];
-    if (!node?.actor || !map) return;
+    if (!map || (!node?.actor && !node?.unresolved)) return;
     if (!map.has(other)) map.set(other, { node, spans: [] });
     map.get(other).spans.push(...spansOf(tie));
   };
@@ -22,7 +22,7 @@ function factionRosters(graph) {
   for (const [group, { members, allies }] of rosters) {
     const indirect = new Map();
     for (const ally of allies.values()) for (const member of rosters.get(ally.node.id)?.members.values() || []) {
-      if (member.node.id === group || isFactionNode(member.node)) continue;
+      if (member.node.id === group || isFactionNode(member.node) || member.node.unresolved) continue;
       if (!indirect.has(member.node.id)) indirect.set(member.node.id, { node: member.node, routes: [] });
       indirect.get(member.node.id).routes.push({ via: ally.node, alliance: ally.spans, membership: member.spans });
     }

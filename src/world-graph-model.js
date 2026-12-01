@@ -81,7 +81,7 @@ function yearOf(v) {
 const UNION_KEYS = new Set(["spouses", "partners", "lovers"]);
 
 // entries: [{ path, name, category, type, fm }]; resolve(target, sourcePath) -> a path or undefined.
-function buildWorldGraph(entries, resolve) {
+function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
   const km = azurRelations.helpers.KIND_MAP;
   const nodes = new Map();
   for (const e of entries) {
@@ -93,18 +93,34 @@ function buildWorldGraph(entries, resolve) {
   }
   const raw = new Map();
   for (const e of entries) {
+    const source = nodes.get(e.path);
     for (const key of Object.keys(km)) {
       for (const item of flat(e.fm && e.fm[key])) {
-        const to = resolve(targetOf(item), e.path);
+        const target = targetOf(item);
+        let to = resolve(target, e.path);
+        // Only truly missing notes get placeholders. Resolved notes outside the graph stay private.
+        if (showUnresolved && !to && target) {
+          const link = /\[\[([^#|\]]+)(?:#[^|\]]*)?(?:\|([^\]]*))?\]\]/.exec(item);
+          if (link) {
+            // Each relative link belongs to its source. Missing notes cannot bridge two real entries.
+            to = "\u0000" + source.id + "\u0000" + target;
+            if (!nodes.has(to)) {
+              const name = link[2]?.trim() || target.split("/").pop().replace(/\.md$/i, "") || target;
+              nodes.set(to, { id: to, name, category: "Unresolved", fm: {}, degree: 0, x: 0, y: 0, born: null, died: null,
+                unresolved: target, sourcePath: source.id });
+            }
+          }
+        }
         if (!to || to === e.path || !nodes.has(to)) continue;
-        if (key === "allies" && !canFormAlliance(nodes.get(e.path).actor, nodes.get(to).actor)) continue;
+        const dest = nodes.get(to);
+        if (key === "allies" && !dest.unresolved && !canFormAlliance(source.actor, dest.actor)) continue;
         const a = e.path < to ? e.path : to, b = e.path < to ? to : e.path, k = a + "\u0000" + b;
         let ed = raw.get(k);
         if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false, ties: [], tieIds: new Map() }; raw.set(k, ed); }
         ed.kinds.add(km[key]);
         ed.keys.add(key);
         if (key !== "allies") ed.dirs.add(e.path === a ? "ab" : "ba");
-        addTie(ed, { from: e.path, to, key: key === "members" && nodes.get(e.path).actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
+        addTie(ed, { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(String(item).replace(/!?\[\[[^\]]*\]\]/, ""));
           if (info.start !== null || info.end !== null) ed.spans.push({ s: info.start === null ? -Infinity : info.start, e: info.end });
@@ -236,7 +252,7 @@ function bounds(list) {
 
 // Breadth first: the shortest chain of relations between two entries. kinds (a Set) limits the lines it may use.
 function shortestPath(graph, from, to, kinds, hideFactions = false) {
-  if (!graph.nodes.has(from) || !graph.nodes.has(to)) return null;
+  if (!graph.nodes.has(from) || !graph.nodes.has(to) || graph.nodes.get(from).unresolved || graph.nodes.get(to).unresolved) return null;
   if (from === to) return { nodes: [from], edges: [] };
   const prev = new Map([[from, null]]);
   const queue = [from];
@@ -321,7 +337,7 @@ function filterGraph(graph, f) {
     nodes.add(e.a); nodes.add(e.b);
   }
   for (const n of graph.nodes.values()) {
-    if (!f.everyone && !n.roster) continue;
+    if (n.unresolved || (!f.everyone && !n.roster)) continue;
     if (hidden(n) || presence(n, year, yearTo) === "before") continue;
     if (f.everyone || rosterInRange(n.roster, year, yearTo).some((column) => column.entries.length)) nodes.add(n.id);
   }
@@ -377,8 +393,7 @@ function rosterInRange(roster, from, to, current) {
   return visibleRoster(roster, (node) => presence(node, from, to) === "here", from, to, current);
 }
 
-// The graph of organizations: only edges between two of them, and of
-// those only the diplomatic ties (a pair joined by nothing diplomatic has no edge). A faction with no diplomatic tie
+// The graph of organizations and their unresolved links. Only diplomatic ties appear. A faction with no diplomatic tie
 // stays in `nodes` with degree 0. Its roster can still make it visible without "Show everyone". The nodes are
 // copies, so the world graph keeps its own degrees and places. An edge
 // takes the strongest colour kind of its ties (the order of KIND_PRIORITY) and an arrowhead when its directed ties
@@ -390,9 +405,12 @@ function diplomacyFilter(graph) {
   for (const n of graph.nodes.values()) if (isFactionNode(n)) nodes.set(n.id, { ...n, degree: 0, roster: rosters.get(n.id) });
   const edges = [];
   for (const e of graph.edges) {
-    if (!nodes.has(e.a) || !nodes.has(e.b)) continue;
+    const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
+    if ((!isFactionNode(a) && !a.unresolved) || (!isFactionNode(b) && !b.unresolved)) continue;
     const ties = diplomacyTies(e);
     if (!ties.length) continue;
+    if (a.unresolved && !nodes.has(a.id)) nodes.set(a.id, { ...a, degree: 0 });
+    if (b.unresolved && !nodes.has(b.id)) nodes.set(b.id, { ...b, degree: 0 });
     const kinds = KIND_PRIORITY.filter((k) => ties.some((t) => t.kind === k));
     const keys = [];
     for (const t of ties) if (!keys.includes(t.key)) keys.push(t.key);

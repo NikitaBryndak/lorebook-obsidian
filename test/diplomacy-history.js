@@ -62,4 +62,31 @@ assert.deepStrictEqual(logged.diplomacyHistory.get("P").map((record) => record.k
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 105)[0].entries.length, 1);
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 111)[0].entries.length, 0);
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, null, null, true)[0].entries.length, 0);
+
+const pendingEntries = [
+  entry("A", "Faction", { members: ["[[Roy]]", "[[Roy|Duplicate]]", "[[Hidden]]"], allies: ["[[B]]", "[[Later/Friend.md|Friend]]"] }),
+  entry("B", "Faction"), entry("C", "Faction", { members: ["[[Unknown]]"] }), entry("P", "Character", { friends: ["[[Roy]]"] }),
+];
+const pendingPaths = new Map([["B", "B"], ["Hidden", "Private/Hidden.md"]]);
+const pendingWorld = W.buildWorldGraph(pendingEntries, (name) => pendingPaths.get(name), { showUnresolved: true });
+const pending = W.diplomacyFilter(pendingWorld);
+const roster = W.rosterInRange(pending.nodes.get("A").roster, null, null, true);
+assert.deepStrictEqual(roster.map((group) => group.entries.map(({ node }) => [node.name, node.unresolved])),
+  [[["Roy", "Roy"]], [["B", undefined], ["Friend", "Later/Friend.md"]]]);
+assert.deepStrictEqual(W.rosterInRange(pending.nodes.get("B").roster, 100)[1].entries.map(({ node }) => node.name), ["A"],
+  "unresolved members do not become indirect allies");
+assert.ok(W.filterGraph(pending, {}).nodes.has("C"), "a faction with only unresolved entries can open its dossier");
+const unresolvedIn = (graph) => [...W.filterGraph(graph, {}).nodes].map((id) => graph.nodes.get(id))
+  .filter((node) => node.unresolved).map((node) => [node.sourcePath, node.name]).sort();
+assert.deepStrictEqual(unresolvedIn(pendingWorld), [["A", "Friend"], ["A", "Roy"], ["C", "Unknown"], ["P", "Roy"]]);
+assert.deepStrictEqual(unresolvedIn(pending), [["A", "Friend"], ["A", "Roy"], ["C", "Unknown"]]);
+assert.strictEqual(W.shortestPath(pendingWorld, "P", "A"), null, "missing links do not connect unrelated notes");
+const hiddenWorld = W.buildWorldGraph(pendingEntries, (name) => pendingPaths.get(name), { showUnresolved: false });
+const hiddenDiplomacy = W.diplomacyFilter(hiddenWorld);
+assert.deepStrictEqual(unresolvedIn(hiddenWorld), []);
+assert.deepStrictEqual(unresolvedIn(hiddenDiplomacy), []);
+assert.deepStrictEqual(W.rosterInRange(hiddenDiplomacy.nodes.get("A").roster, null, null, true)[0].entries, []);
+pendingPaths.set("Roy", "Roy");
+const resolved = W.diplomacyFilter(W.buildWorldGraph([...pendingEntries, entry("Roy", "Character")], (name) => pendingPaths.get(name), { showUnresolved: true }));
+assert.deepStrictEqual(W.rosterInRange(resolved.nodes.get("A").roster, 100)[0].entries.map(({ node }) => [node.name, node.unresolved]), [["Roy", undefined]]);
 console.log("diplomacy graph tests passed");

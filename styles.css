@@ -7060,6 +7060,7 @@ body.azur-privacy-on .callout[data-callout="secret"][data-azur-secret="show"] .c
 .azur-wg-thread.is-allies { stroke-width: 2.5; stroke-dasharray: 9 3 2 3; }
 .azur-wg-pip.is-alliance { stroke: var(--az-card); stroke-width: 1; stroke-dasharray: 2 1; }
 .azur-wg-node.is-temporary-faction .azur-wg-frame { stroke-dasharray: 4 2; }
+.azur-wg-node.is-unresolved .azur-wg-frame { stroke-dasharray: 3 3; }
 .azur-wg-card.is-roster {
   width: 28rem;
   max-height: calc(100% - 8px);

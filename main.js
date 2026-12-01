@@ -2067,6 +2067,7 @@ function renderDiplomacyDossier(element, options) {
         make(info, "span", "", entry.node.name || "Untitled");
       }
       if (entry.node.actor === "character") button(info, "History", inspectCharacter, entry.node, "azur-dossier-inspect");
+      if (entry.node.unresolved) make(info, "div", "azur-dossier-via", "Unresolved");
       if (entry.via && entry.via.length) {
         const via = make(info, "div", "azur-dossier-via");
         via.appendChild(document.createTextNode("Via "));
@@ -2440,7 +2441,7 @@ function factionRosters(graph) {
   for (const node of graph.nodes.values()) if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });
   const add = (group, other, kind, tie) => {
     const node = graph.nodes.get(other), map = rosters.get(group)?.[kind];
-    if (!node?.actor || !map) return;
+    if (!map || (!node?.actor && !node?.unresolved)) return;
     if (!map.has(other)) map.set(other, { node, spans: [] });
     map.get(other).spans.push(...spansOf(tie));
   };
@@ -2455,7 +2456,7 @@ function factionRosters(graph) {
   for (const [group, { members, allies }] of rosters) {
     const indirect = new Map();
     for (const ally of allies.values()) for (const member of rosters.get(ally.node.id)?.members.values() || []) {
-      if (member.node.id === group || isFactionNode(member.node)) continue;
+      if (member.node.id === group || isFactionNode(member.node) || member.node.unresolved) continue;
       if (!indirect.has(member.node.id)) indirect.set(member.node.id, { node: member.node, routes: [] });
       indirect.get(member.node.id).routes.push({ via: ally.node, alliance: ally.spans, membership: member.spans });
     }
@@ -18679,7 +18680,7 @@ function yearOf(v) {
 const UNION_KEYS = new Set(["spouses", "partners", "lovers"]);
 
 // entries: [{ path, name, category, type, fm }]; resolve(target, sourcePath) -> a path or undefined.
-function buildWorldGraph(entries, resolve) {
+function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
   const km = azurRelations.helpers.KIND_MAP;
   const nodes = new Map();
   for (const e of entries) {
@@ -18691,18 +18692,34 @@ function buildWorldGraph(entries, resolve) {
   }
   const raw = new Map();
   for (const e of entries) {
+    const source = nodes.get(e.path);
     for (const key of Object.keys(km)) {
       for (const item of flat(e.fm && e.fm[key])) {
-        const to = resolve(targetOf(item), e.path);
+        const target = targetOf(item);
+        let to = resolve(target, e.path);
+        // Only truly missing notes get placeholders. Resolved notes outside the graph stay private.
+        if (showUnresolved && !to && target) {
+          const link = /\[\[([^#|\]]+)(?:#[^|\]]*)?(?:\|([^\]]*))?\]\]/.exec(item);
+          if (link) {
+            // Each relative link belongs to its source. Missing notes cannot bridge two real entries.
+            to = "\u0000" + source.id + "\u0000" + target;
+            if (!nodes.has(to)) {
+              const name = link[2]?.trim() || target.split("/").pop().replace(/\.md$/i, "") || target;
+              nodes.set(to, { id: to, name, category: "Unresolved", fm: {}, degree: 0, x: 0, y: 0, born: null, died: null,
+                unresolved: target, sourcePath: source.id });
+            }
+          }
+        }
         if (!to || to === e.path || !nodes.has(to)) continue;
-        if (key === "allies" && !canFormAlliance(nodes.get(e.path).actor, nodes.get(to).actor)) continue;
+        const dest = nodes.get(to);
+        if (key === "allies" && !dest.unresolved && !canFormAlliance(source.actor, dest.actor)) continue;
         const a = e.path < to ? e.path : to, b = e.path < to ? to : e.path, k = a + "\u0000" + b;
         let ed = raw.get(k);
         if (!ed) { ed = { a, b, kinds: new Set(), keys: new Set(), dirs: new Set(), spans: [], plain: false, ties: [], tieIds: new Map() }; raw.set(k, ed); }
         ed.kinds.add(km[key]);
         ed.keys.add(key);
         if (key !== "allies") ed.dirs.add(e.path === a ? "ab" : "ba");
-        addTie(ed, { from: e.path, to, key: key === "members" && nodes.get(e.path).actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
+        addTie(ed, { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(String(item).replace(/!?\[\[[^\]]*\]\]/, ""));
           if (info.start !== null || info.end !== null) ed.spans.push({ s: info.start === null ? -Infinity : info.start, e: info.end });
@@ -18834,7 +18851,7 @@ function bounds(list) {
 
 // Breadth first: the shortest chain of relations between two entries. kinds (a Set) limits the lines it may use.
 function shortestPath(graph, from, to, kinds, hideFactions = false) {
-  if (!graph.nodes.has(from) || !graph.nodes.has(to)) return null;
+  if (!graph.nodes.has(from) || !graph.nodes.has(to) || graph.nodes.get(from).unresolved || graph.nodes.get(to).unresolved) return null;
   if (from === to) return { nodes: [from], edges: [] };
   const prev = new Map([[from, null]]);
   const queue = [from];
@@ -18919,7 +18936,7 @@ function filterGraph(graph, f) {
     nodes.add(e.a); nodes.add(e.b);
   }
   for (const n of graph.nodes.values()) {
-    if (!f.everyone && !n.roster) continue;
+    if (n.unresolved || (!f.everyone && !n.roster)) continue;
     if (hidden(n) || presence(n, year, yearTo) === "before") continue;
     if (f.everyone || rosterInRange(n.roster, year, yearTo).some((column) => column.entries.length)) nodes.add(n.id);
   }
@@ -18975,8 +18992,7 @@ function rosterInRange(roster, from, to, current) {
   return visibleRoster(roster, (node) => presence(node, from, to) === "here", from, to, current);
 }
 
-// The graph of organizations: only edges between two of them, and of
-// those only the diplomatic ties (a pair joined by nothing diplomatic has no edge). A faction with no diplomatic tie
+// The graph of organizations and their unresolved links. Only diplomatic ties appear. A faction with no diplomatic tie
 // stays in `nodes` with degree 0. Its roster can still make it visible without "Show everyone". The nodes are
 // copies, so the world graph keeps its own degrees and places. An edge
 // takes the strongest colour kind of its ties (the order of KIND_PRIORITY) and an arrowhead when its directed ties
@@ -18988,9 +19004,12 @@ function diplomacyFilter(graph) {
   for (const n of graph.nodes.values()) if (isFactionNode(n)) nodes.set(n.id, { ...n, degree: 0, roster: rosters.get(n.id) });
   const edges = [];
   for (const e of graph.edges) {
-    if (!nodes.has(e.a) || !nodes.has(e.b)) continue;
+    const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
+    if ((!isFactionNode(a) && !a.unresolved) || (!isFactionNode(b) && !b.unresolved)) continue;
     const ties = diplomacyTies(e);
     if (!ties.length) continue;
+    if (a.unresolved && !nodes.has(a.id)) nodes.set(a.id, { ...a, degree: 0 });
+    if (b.unresolved && !nodes.has(b.id)) nodes.set(b.id, { ...b, degree: 0 });
     const kinds = KIND_PRIORITY.filter((k) => ties.some((t) => t.kind === k));
     const keys = [];
     for (const t of ties) if (!keys.includes(t.key)) keys.push(t.key);
@@ -19082,6 +19101,7 @@ function normalizeGraphView(value) {
     hiddenKinds: strings(value?.hiddenKinds),
     everyone: value?.everyone === true,
     showFactions: value?.showFactions === true,
+    showUnresolved: value?.showUnresolved !== false,
     selected: path(value?.selected),
     scopePath: path(value?.scopePath),
     query: path(value?.query),
@@ -19267,6 +19287,7 @@ function defineView(plugin) {
       this.view = { x: 0, y: 0, k: 1 };
       this.hiddenCats = new Set();
       this.showFactions = false;
+      this.showUnresolved = true;
       this.hiddenKinds = new Set();
       this.query = "";
       this.everyone = false;
@@ -19288,9 +19309,12 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.mode === "diplomacy" ? "Diplomacy web" : "World graph"; }
     getIcon() { return this.mode === "diplomacy" ? "swords" : "share-2"; }
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode }); }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode, showUnresolved: this.showUnresolved }); }
     async setState(state, result) {
+      const changed = typeof state?.showUnresolved === "boolean" && this.showUnresolved !== state.showUnresolved;
+      if (changed) this.showUnresolved = state.showUnresolved;
       if (state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode) this.setMode(state.mode);
+      else if (changed && this.graph) this.refresh(false);
       if (super.setState) await super.setState(state, result);
     }
     // Switch between the whole world and the diplomacy web: another graph, so another layout.
@@ -19307,7 +19331,7 @@ function defineView(plugin) {
     snapshot() {
       return normalizeGraphView({
         mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
-        everyone: this.everyone, showFactions: this.showFactions, selected: this.selected,
+        everyone: this.everyone, showFactions: this.showFactions, showUnresolved: this.showUnresolved, selected: this.selected,
         scopePath: this.scopePath, query: this.query,
       });
     }
@@ -19321,6 +19345,7 @@ function defineView(plugin) {
       this.hiddenKinds = new Set(state.hiddenKinds);
       this.everyone = state.everyone;
       this.showFactions = state.showFactions;
+      this.showUnresolved = state.showUnresolved;
       this.selected = state.selected;
       this.range = state.range;
       this.query = this.searchEl.value = state.query;
@@ -19367,6 +19392,11 @@ function defineView(plugin) {
       vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
       const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
       this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      this.unresolvedBtn = vb("Unresolved links", () => {
+        this.showUnresolved = !this.showUnresolved;
+        this.refresh(false);
+        app.workspace.requestSaveLayout?.();
+      }, "Show or hide unresolved links in the graph and dossier");
       // the same width whatever it says, so the panel never changes height when it is pressed
       const LABELS = { hover: "Words: on hover", auto: "Words: when zoomed in", on: "Words: always", off: "Words: never" };
       if (!LABELS[this.labelMode]) this.labelMode = "hover";
@@ -19452,7 +19482,8 @@ function defineView(plugin) {
     refresh(relayout) {
       const entries = this.collect();
       const old = this.graph;
-      const whole = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      const whole = buildWorldGraph(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path,
+        { showUnresolved: this.showUnresolved });
       this.worldNodes = whole.nodes;
       this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
       this.range = this.clampRange(this.range);
@@ -19461,7 +19492,7 @@ function defineView(plugin) {
         const p = pins.get(n.id), o = old && old.nodes.get(n.id);
         if (p) { n.x = p[0]; n.y = p[1]; n.fixed = true; } else if (o && !relayout) { n.x = o.x; n.y = o.y; n.placed = true; }
       }
-      this.cats = Array.from(new Set(Array.from(this.graph.nodes.values()).map((n) => n.category))).sort();
+      this.cats = [...new Set([...this.graph.nodes.values()].filter((n) => !n.unresolved).map((n) => n.category))].sort();
       const fresh = Array.from(this.graph.nodes.values()).filter((n) => !n.placed && !n.fixed);
       if (relayout) {
         seedPositions(this.graph);
@@ -19501,6 +19532,7 @@ function defineView(plugin) {
       const positions = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const id of this.shown.nodes) {
         const node = this.graph.nodes.get(id);
+        if (node.unresolved) continue;
         node.fixed = true;
         positions.set(id, [node.x, node.y]);
       }
@@ -19580,6 +19612,8 @@ function defineView(plugin) {
       this.emptyEl.setText(dip && g.nodes.size === 0 ? "No Faction entries yet. Give a faction allies, rivals, enemies, afraid_of, parent_factions or members and the faction web appears here." : dip && !this.range ? "No factions with visible diplomatic ties or rosters. Add relations or use Show everyone." : g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
       this.everyoneBtn.classList.toggle("is-on", this.everyone);
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      this.unresolvedBtn.classList.toggle("is-on", this.showUnresolved);
+      this.unresolvedBtn.setAttribute("aria-pressed", String(this.showUnresolved));
       this.dipBtn.classList.toggle("is-on", dip);
       this.dipBtn.setAttribute("aria-pressed", String(dip));
       this.worldBtn.classList.toggle("is-on", !dip);
@@ -19657,8 +19691,8 @@ function defineView(plugin) {
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
-      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
-      grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
+      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.unresolved ? " is-unresolved" : "") + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.unresolved ? n.name + " (unresolved link)" : n.name });
+      grp.style.setProperty("--wgc", n.unresolved ? "var(--az-muted)" : "var(" + catColourVar(n.category, this.cats) + ")");
       svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
       drawPortrait(grp, n, size, -r, -r);
       svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
@@ -19677,7 +19711,7 @@ function defineView(plugin) {
           this.choose(n.id, ev);
         }
       });
-      if (this.mode === "diplomacy") grp.setAttribute("role", "button");
+      if (this.mode === "diplomacy" && !n.unresolved) grp.setAttribute("role", "button");
       this.nodeEls.set(n.id, { grp, node: n });
     }
     // a picture was measured: draw again after things settle, keeping the view
@@ -19891,6 +19925,7 @@ function defineView(plugin) {
       c.classList.add("is-open");
       this.placeCard(ev);
       const set = (t) => { if (this.cardId === id) { sum.setText(t); if (!n.roster) this.placeCard(ev); } };
+      if (n.unresolved) return;
       if (summaries.has(id)) { set(summaries.get(id)); return; }
       const file = app.vault.getAbstractFileByPath(id);
       if (!(file instanceof obsidian.TFile)) return;
@@ -19912,6 +19947,11 @@ function defineView(plugin) {
 
     // ----- choosing: open a note, or take part in a path -----
     choose(id, ev) {
+      const node = this.graph.nodes.get(id);
+      if (node?.unresolved) {
+        if (!this.pathMode) this.openUnresolved(node, obsidian.Keymap.isModEvent(ev));
+        return;
+      }
       if (this.pathMode) return this.pickForPath(id);
       if (this.mode === "diplomacy" && !obsidian.Keymap.isModEvent(ev)) {
         this.showDossier(id, ev.type === "keydown");
@@ -19932,6 +19972,16 @@ function defineView(plugin) {
       const ws = app.workspace;
       const leaf = ws.getLeaf(newLeaf);
       (leaf === this.leaf ? ws.getLeaf("tab") : leaf).openFile(file).catch((e) => console.error("Lorebook World graph: open failed", e));
+    }
+
+    openUnresolved(entry, newLeaf = false) {
+      const dest = app.metadataCache.getFirstLinkpathDest(entry.unresolved, entry.sourcePath);
+      if (dest) {
+        if (this.worldNodes.has(dest.path)) this.openNote(dest.path, newLeaf);
+        return;
+      }
+      app.workspace.openLinkText(entry.unresolved, entry.sourcePath, newLeaf)
+        .catch((error) => new obsidian.Notice("Could not open the link: " + error.message));
     }
 
     showDossier(id, focus = false) {
@@ -19978,10 +20028,10 @@ function defineView(plugin) {
         node, history, range,
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
-          holder.style.setProperty("--wgc", "var(" + catColourVar(entry.category, this.cats) + ")");
+          holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40);
         },
-        openNote: (entry) => this.openNote(entry.id || entry.path),
+        openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
         openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
@@ -20135,6 +20185,7 @@ function defineView(plugin) {
         if (!moved && id) this.choose(id, e);
         else if (moved && id) {
           const node = this.graph.nodes.get(id);
+          if (node?.unresolved) return;
           if (node && this.mode === "diplomacy") { node.fixed = true; this.dipPinned.set(id, [node.x, node.y]); }
           else if (node) { node.fixed = true; this.pinned.set(id, [node.x, node.y]); this.savePins(false); }
         }

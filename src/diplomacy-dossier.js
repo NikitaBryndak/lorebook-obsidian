@@ -58,6 +58,7 @@ function renderDiplomacyDossier(element, options) {
         make(info, "span", "", entry.node.name || "Untitled");
       }
       if (entry.node.actor === "character") button(info, "History", inspectCharacter, entry.node, "azur-dossier-inspect");
+      if (entry.node.unresolved) make(info, "div", "azur-dossier-via", "Unresolved");
       if (entry.via && entry.via.length) {
         const via = make(info, "div", "azur-dossier-via");
         via.appendChild(document.createTextNode("Via "));

@@ -101,6 +101,7 @@ function defineView(plugin) {
       this.view = { x: 0, y: 0, k: 1 };
       this.hiddenCats = new Set();
       this.showFactions = false;
+      this.showUnresolved = true;
       this.hiddenKinds = new Set();
       this.query = "";
       this.everyone = false;
@@ -122,9 +123,12 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.mode === "diplomacy" ? "Diplomacy web" : "World graph"; }
     getIcon() { return this.mode === "diplomacy" ? "swords" : "share-2"; }
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode }); }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode, showUnresolved: this.showUnresolved }); }
     async setState(state, result) {
+      const changed = typeof state?.showUnresolved === "boolean" && this.showUnresolved !== state.showUnresolved;
+      if (changed) this.showUnresolved = state.showUnresolved;
       if (state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode) this.setMode(state.mode);
+      else if (changed && this.graph) this.refresh(false);
       if (super.setState) await super.setState(state, result);
     }
     // Switch between the whole world and the diplomacy web: another graph, so another layout.
@@ -141,7 +145,7 @@ function defineView(plugin) {
     snapshot() {
       return normalizeGraphView({
         mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
-        everyone: this.everyone, showFactions: this.showFactions, selected: this.selected,
+        everyone: this.everyone, showFactions: this.showFactions, showUnresolved: this.showUnresolved, selected: this.selected,
         scopePath: this.scopePath, query: this.query,
       });
     }
@@ -155,6 +159,7 @@ function defineView(plugin) {
       this.hiddenKinds = new Set(state.hiddenKinds);
       this.everyone = state.everyone;
       this.showFactions = state.showFactions;
+      this.showUnresolved = state.showUnresolved;
       this.selected = state.selected;
       this.range = state.range;
       this.query = this.searchEl.value = state.query;
@@ -201,6 +206,11 @@ function defineView(plugin) {
       vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
       const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
       this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      this.unresolvedBtn = vb("Unresolved links", () => {
+        this.showUnresolved = !this.showUnresolved;
+        this.refresh(false);
+        app.workspace.requestSaveLayout?.();
+      }, "Show or hide unresolved links in the graph and dossier");
       // the same width whatever it says, so the panel never changes height when it is pressed
       const LABELS = { hover: "Words: on hover", auto: "Words: when zoomed in", on: "Words: always", off: "Words: never" };
       if (!LABELS[this.labelMode]) this.labelMode = "hover";
@@ -286,7 +296,8 @@ function defineView(plugin) {
     refresh(relayout) {
       const entries = this.collect();
       const old = this.graph;
-      const whole = buildWorldGraph(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
+      const whole = buildWorldGraph(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path,
+        { showUnresolved: this.showUnresolved });
       this.worldNodes = whole.nodes;
       this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
       this.range = this.clampRange(this.range);
@@ -295,7 +306,7 @@ function defineView(plugin) {
         const p = pins.get(n.id), o = old && old.nodes.get(n.id);
         if (p) { n.x = p[0]; n.y = p[1]; n.fixed = true; } else if (o && !relayout) { n.x = o.x; n.y = o.y; n.placed = true; }
       }
-      this.cats = Array.from(new Set(Array.from(this.graph.nodes.values()).map((n) => n.category))).sort();
+      this.cats = [...new Set([...this.graph.nodes.values()].filter((n) => !n.unresolved).map((n) => n.category))].sort();
       const fresh = Array.from(this.graph.nodes.values()).filter((n) => !n.placed && !n.fixed);
       if (relayout) {
         seedPositions(this.graph);
@@ -335,6 +346,7 @@ function defineView(plugin) {
       const positions = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const id of this.shown.nodes) {
         const node = this.graph.nodes.get(id);
+        if (node.unresolved) continue;
         node.fixed = true;
         positions.set(id, [node.x, node.y]);
       }
@@ -414,6 +426,8 @@ function defineView(plugin) {
       this.emptyEl.setText(dip && g.nodes.size === 0 ? "No Faction entries yet. Give a faction allies, rivals, enemies, afraid_of, parent_factions or members and the faction web appears here." : dip && !this.range ? "No factions with visible diplomatic ties or rosters. Add relations or use Show everyone." : g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
       this.everyoneBtn.classList.toggle("is-on", this.everyone);
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      this.unresolvedBtn.classList.toggle("is-on", this.showUnresolved);
+      this.unresolvedBtn.setAttribute("aria-pressed", String(this.showUnresolved));
       this.dipBtn.classList.toggle("is-on", dip);
       this.dipBtn.setAttribute("aria-pressed", String(dip));
       this.worldBtn.classList.toggle("is-on", !dip);
@@ -491,8 +505,8 @@ function defineView(plugin) {
     }
     drawNode(n) {
       const r = radiusOf(n), size = r * 2;
-      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.name });
-      grp.style.setProperty("--wgc", "var(" + catColourVar(n.category, this.cats) + ")");
+      const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.unresolved ? " is-unresolved" : "") + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + n.x + " " + n.y + ")", tabindex: "0", role: "link", "aria-label": n.unresolved ? n.name + " (unresolved link)" : n.name });
+      grp.style.setProperty("--wgc", n.unresolved ? "var(--az-muted)" : "var(" + catColourVar(n.category, this.cats) + ")");
       svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });
       drawPortrait(grp, n, size, -r, -r);
       svg(grp, "rect", { class: "azur-wg-edge-line", x: -r, y: -r, width: size, height: size });
@@ -511,7 +525,7 @@ function defineView(plugin) {
           this.choose(n.id, ev);
         }
       });
-      if (this.mode === "diplomacy") grp.setAttribute("role", "button");
+      if (this.mode === "diplomacy" && !n.unresolved) grp.setAttribute("role", "button");
       this.nodeEls.set(n.id, { grp, node: n });
     }
     // a picture was measured: draw again after things settle, keeping the view
@@ -725,6 +739,7 @@ function defineView(plugin) {
       c.classList.add("is-open");
       this.placeCard(ev);
       const set = (t) => { if (this.cardId === id) { sum.setText(t); if (!n.roster) this.placeCard(ev); } };
+      if (n.unresolved) return;
       if (summaries.has(id)) { set(summaries.get(id)); return; }
       const file = app.vault.getAbstractFileByPath(id);
       if (!(file instanceof obsidian.TFile)) return;
@@ -746,6 +761,11 @@ function defineView(plugin) {
 
     // ----- choosing: open a note, or take part in a path -----
     choose(id, ev) {
+      const node = this.graph.nodes.get(id);
+      if (node?.unresolved) {
+        if (!this.pathMode) this.openUnresolved(node, obsidian.Keymap.isModEvent(ev));
+        return;
+      }
       if (this.pathMode) return this.pickForPath(id);
       if (this.mode === "diplomacy" && !obsidian.Keymap.isModEvent(ev)) {
         this.showDossier(id, ev.type === "keydown");
@@ -766,6 +786,16 @@ function defineView(plugin) {
       const ws = app.workspace;
       const leaf = ws.getLeaf(newLeaf);
       (leaf === this.leaf ? ws.getLeaf("tab") : leaf).openFile(file).catch((e) => console.error("Lorebook World graph: open failed", e));
+    }
+
+    openUnresolved(entry, newLeaf = false) {
+      const dest = app.metadataCache.getFirstLinkpathDest(entry.unresolved, entry.sourcePath);
+      if (dest) {
+        if (this.worldNodes.has(dest.path)) this.openNote(dest.path, newLeaf);
+        return;
+      }
+      app.workspace.openLinkText(entry.unresolved, entry.sourcePath, newLeaf)
+        .catch((error) => new obsidian.Notice("Could not open the link: " + error.message));
     }
 
     showDossier(id, focus = false) {
@@ -812,10 +842,10 @@ function defineView(plugin) {
         node, history, range,
         columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
         renderPortrait: (holder, entry) => {
-          holder.style.setProperty("--wgc", "var(" + catColourVar(entry.category, this.cats) + ")");
+          holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40);
         },
-        openNote: (entry) => this.openNote(entry.id || entry.path),
+        openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
         openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
@@ -969,6 +999,7 @@ function defineView(plugin) {
         if (!moved && id) this.choose(id, e);
         else if (moved && id) {
           const node = this.graph.nodes.get(id);
+          if (node?.unresolved) return;
           if (node && this.mode === "diplomacy") { node.fixed = true; this.dipPinned.set(id, [node.x, node.y]); }
           else if (node) { node.fixed = true; this.pinned.set(id, [node.x, node.y]); this.savePins(false); }
         }
