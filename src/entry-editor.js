@@ -14,6 +14,12 @@ const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
+const CATEGORY_FOLDERS = {
+  Encyclopedia: { Character: "Characters", Faction: "Factions", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
+  History: { "Historical Event": "Events", Treaty: "Treaties", "Faction Membership": "Faction Memberships", "Faction Transfer": "Faction Transfers" },
+  Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
+};
+
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -450,11 +456,18 @@ function azurNewEntry(plugin) {
 
     template() { return this.schema.types[this.type].categories[this.category]?.template; }
 
-    folder() {
+    baseFolder() {
       const folders = plugin.settings?.entryFolders || {};
-      const folder = obsidian.normalizePath(this.template()?.folder ||
+      return obsidian.normalizePath(this.template()?.folder ||
         (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
         (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type));
+    }
+
+    folder() {
+      const base = this.baseFolder();
+      const categoryFolder = Object.hasOwn(CATEGORY_FOLDERS, this.type) && CATEGORY_FOLDERS[this.type][this.category];
+      const folder = base && base !== "/" && categoryFolder && !this.template()?.folder
+        ? obsidian.normalizePath(base + "/" + categoryFolder) : base;
       const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
       if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
         return source.split("/").slice(0, -1).join("/");
@@ -465,6 +478,19 @@ function azurNewEntry(plugin) {
     targetPath(name) {
       const folder = this.folder();
       return folder === "/" || !folder ? `${name}.md` : `${folder}/${name}.md`;
+    }
+
+    existingEntry(name, path) {
+      const { vault } = this.app;
+      const existing = vault.getAbstractFileByPath(path);
+      if (existing) return existing;
+      const base = this.baseFolder();
+      const legacy = base && base !== "/" ? base + "/" + name + ".md" : name + ".md";
+      if (legacy === path || !azurScope(plugin.settings, path)(legacy)) return null;
+      const file = vault.getAbstractFileByPath(legacy);
+      if (!(file instanceof obsidian.TFile)) return null;
+      const fm = this.noteMetadata(file);
+      return fm?.type === this.type && fm.category === this.category ? file : null;
     }
 
     initialValue(field) {
@@ -1238,10 +1264,9 @@ function azurNewEntry(plugin) {
     async createNote(name, own, common, another) {
       const { vault, workspace } = this.app;
       const path = this.targetPath(name);
-      await this.ensureFolder();
 
       // Never overwrite an existing note; open it instead.
-      const existing = vault.getAbstractFileByPath(path);
+      const existing = this.existingEntry(name, path);
       if (existing) {
         if (this.temporaryFactionSource) throw new Error("Choose a different name for the temporary faction.");
         if (!(existing instanceof obsidian.TFile)) throw new Error(`A folder already exists at “${path}”`);
@@ -1250,6 +1275,7 @@ function azurNewEntry(plugin) {
         await workspace.getLeaf(false).openFile(existing);
         return;
       }
+      await this.ensureFolder();
 
       const content = buildNote({
         name,
@@ -1411,7 +1437,7 @@ function azurNewEntry(plugin) {
     const name = cleanName(seed && seed.name);
     if (!name) throw new Error("A stub needs a name");
     const path = modal.targetPath(name);
-    const existing = plugin.app.vault.getAbstractFileByPath(path);
+    const existing = modal.existingEntry(name, path);
     if (existing) return existing;
     await modal.ensureFolder();
     const { own, common } = modal.fieldsFor();

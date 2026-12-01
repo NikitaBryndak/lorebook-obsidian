@@ -109,7 +109,7 @@ The picture under the title follows `cover_image`. When you set or change the pr
 
 ## Where the note is saved
 
-Each built-in type has a folder, set under **New entries**. The defaults are `04 - Encyclopedia`, `03 - Atlas` and `05 - Chronicle`. The folder is created when it does not exist. A custom template can override its type's folder.
+Each built-in type has a folder, set under **New entries**. Lorebook creates category subfolders as needed, such as `04 - Encyclopedia/Characters`, `03 - Atlas/Cities`, and `05 - Chronicle/Treaties`. An explicit template folder is used as written. A type folder set to `/` saves at the vault root. Existing entries can still be edited in their original folders.
 
 Cover pictures and map images added from your device are copied to an `Images` folder under the **Files folder** setting (`06 - FILES/Images` by default). Boards go in `Boards` and folios in `Folios` under the same folder. If the file name is taken, Lorebook adds a number rather than overwriting it.
 

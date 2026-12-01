@@ -78,8 +78,9 @@ assert.deepStrictEqual(W.rosterInRange(pending.nodes.get("B").roster, 100)[1].en
 assert.ok(W.filterGraph(pending, {}).nodes.has("C"), "a faction with only unresolved entries can open its dossier");
 const unresolvedIn = (graph) => [...W.filterGraph(graph, {}).nodes].map((id) => graph.nodes.get(id))
   .filter((node) => node.unresolved).map((node) => [node.sourcePath, node.name]).sort();
-assert.deepStrictEqual(unresolvedIn(pendingWorld), [["A", "Friend"], ["A", "Roy"], ["C", "Unknown"], ["P", "Roy"]]);
-assert.deepStrictEqual(unresolvedIn(pending), [["A", "Friend"], ["A", "Roy"], ["C", "Unknown"]]);
+assert.deepStrictEqual(unresolvedIn(pendingWorld), [["A", "Friend"], ["A", "Roy"], ["C", "Unknown"]]);
+assert.deepStrictEqual(unresolvedIn(pending), [["A", "Friend"]], "unresolved members stay in the roster, not on the diplomacy graph");
+assert.ok(!pending.edges.some((edge) => edge.ties.some((tie) => tie.unresolvedMember)));
 assert.strictEqual(W.shortestPath(pendingWorld, "P", "A"), null, "missing links do not connect unrelated notes");
 const hiddenWorld = W.buildWorldGraph(pendingEntries, (name) => pendingPaths.get(name), { showUnresolved: false });
 const hiddenDiplomacy = W.diplomacyFilter(hiddenWorld);

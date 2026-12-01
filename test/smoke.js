@@ -1215,6 +1215,24 @@ function makeApp(files) {
         assert.match(text, /\[\[Ada\]\] transferring from \[\[Guild\]\] to \[\[River Pact\]\]/);
         assert.match(text, /effective date 0300-01-01/);
       });
+      check("guided entries route each built-in type to a category folder and find legacy entries", () => {
+        plugin.settings.entryFolders = { Encyclopedia: "04 - Encyclopedia", History: "05 - Chronicle", Location: "03 - Atlas" };
+        const cases = [
+          ["Encyclopedia", "Character", "04 - Encyclopedia/Characters"],
+          ["Encyclopedia", "Faction", "04 - Encyclopedia/Factions"],
+          ["History", "Treaty", "05 - Chronicle/Treaties"],
+          ["Location", "City", "03 - Atlas/Cities"],
+        ];
+        for (const [type, category, folder] of cases) {
+          plugin.azurEntryForm.open({ type, category });
+          assert.strictEqual(modal.targetPath("Name"), folder + "/Name.md");
+        }
+        const legacyPath = "04 - Encyclopedia/Ada.md";
+        app.files[legacyPath] = app.files["Ada.md"];
+        app.tfiles[legacyPath] = new TFile(legacyPath);
+        plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Character" });
+        assert.strictEqual(modal.existingEntry("Ada", modal.targetPath("Ada")).path, legacyPath);
+      });
     } finally {
       Modal.prototype.open = open;
     }

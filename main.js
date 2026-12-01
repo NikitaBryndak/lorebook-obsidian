@@ -2512,6 +2512,12 @@ const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
+const CATEGORY_FOLDERS = {
+  Encyclopedia: { Character: "Characters", Faction: "Factions", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
+  History: { "Historical Event": "Events", Treaty: "Treaties", "Faction Membership": "Faction Memberships", "Faction Transfer": "Faction Transfers" },
+  Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
+};
+
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -2948,11 +2954,18 @@ function azurNewEntry(plugin) {
 
     template() { return this.schema.types[this.type].categories[this.category]?.template; }
 
-    folder() {
+    baseFolder() {
       const folders = plugin.settings?.entryFolders || {};
-      const folder = obsidian.normalizePath(this.template()?.folder ||
+      return obsidian.normalizePath(this.template()?.folder ||
         (Object.prototype.hasOwnProperty.call(folders, this.type) && folders[this.type]) ||
         (this.type === "History" ? LOREBOOK_HISTORY_FOLDER : this.type));
+    }
+
+    folder() {
+      const base = this.baseFolder();
+      const categoryFolder = Object.hasOwn(CATEGORY_FOLDERS, this.type) && CATEGORY_FOLDERS[this.type][this.category];
+      const folder = base && base !== "/" && categoryFolder && !this.template()?.folder
+        ? obsidian.normalizePath(base + "/" + categoryFolder) : base;
       const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
       if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
         return source.split("/").slice(0, -1).join("/");
@@ -2963,6 +2976,19 @@ function azurNewEntry(plugin) {
     targetPath(name) {
       const folder = this.folder();
       return folder === "/" || !folder ? `${name}.md` : `${folder}/${name}.md`;
+    }
+
+    existingEntry(name, path) {
+      const { vault } = this.app;
+      const existing = vault.getAbstractFileByPath(path);
+      if (existing) return existing;
+      const base = this.baseFolder();
+      const legacy = base && base !== "/" ? base + "/" + name + ".md" : name + ".md";
+      if (legacy === path || !azurScope(plugin.settings, path)(legacy)) return null;
+      const file = vault.getAbstractFileByPath(legacy);
+      if (!(file instanceof obsidian.TFile)) return null;
+      const fm = this.noteMetadata(file);
+      return fm?.type === this.type && fm.category === this.category ? file : null;
     }
 
     initialValue(field) {
@@ -3736,10 +3762,9 @@ function azurNewEntry(plugin) {
     async createNote(name, own, common, another) {
       const { vault, workspace } = this.app;
       const path = this.targetPath(name);
-      await this.ensureFolder();
 
       // Never overwrite an existing note; open it instead.
-      const existing = vault.getAbstractFileByPath(path);
+      const existing = this.existingEntry(name, path);
       if (existing) {
         if (this.temporaryFactionSource) throw new Error("Choose a different name for the temporary faction.");
         if (!(existing instanceof obsidian.TFile)) throw new Error(`A folder already exists at “${path}”`);
@@ -3748,6 +3773,7 @@ function azurNewEntry(plugin) {
         await workspace.getLeaf(false).openFile(existing);
         return;
       }
+      await this.ensureFolder();
 
       const content = buildNote({
         name,
@@ -3909,7 +3935,7 @@ function azurNewEntry(plugin) {
     const name = cleanName(seed && seed.name);
     if (!name) throw new Error("A stub needs a name");
     const path = modal.targetPath(name);
-    const existing = plugin.app.vault.getAbstractFileByPath(path);
+    const existing = modal.existingEntry(name, path);
     if (existing) return existing;
     await modal.ensureFolder();
     const { own, common } = modal.fieldsFor();
@@ -18701,8 +18727,8 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         if (showUnresolved && !to && target) {
           const link = /\[\[([^#|\]]+)(?:#[^|\]]*)?(?:\|([^\]]*))?\]\]/.exec(item);
           if (link) {
-            // Each relative link belongs to its source. Missing notes cannot bridge two real entries.
-            to = "\u0000" + source.id + "\u0000" + target;
+            // Identical missing targets share a node, while distinct qualified paths stay distinct.
+            to = "\u0000" + target.replace(/\.md$/i, "").toLowerCase();
             if (!nodes.has(to)) {
               const name = link[2]?.trim() || target.split("/").pop().replace(/\.md$/i, "") || target;
               nodes.set(to, { id: to, name, category: "Unresolved", fm: {}, degree: 0, x: 0, y: 0, born: null, died: null,
@@ -18719,7 +18745,9 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         ed.kinds.add(km[key]);
         ed.keys.add(key);
         if (key !== "allies") ed.dirs.add(e.path === a ? "ab" : "ba");
-        addTie(ed, { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() });
+        const tie = { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() };
+        if (key === "members" && dest.unresolved) tie.unresolvedMember = true;
+        addTie(ed, tie);
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(String(item).replace(/!?\[\[[^\]]*\]\]/, ""));
           if (info.start !== null || info.end !== null) ed.spans.push({ s: info.start === null ? -Infinity : info.start, e: info.end });
@@ -18858,6 +18886,7 @@ function shortestPath(graph, from, to, kinds, hideFactions = false) {
   for (let h = 0; h < queue.length; h++) {
     const cur = queue[h];
     for (const { to: nx, edge } of graph.adj.get(cur)) {
+      if (graph.nodes.get(nx).unresolved) continue;
       if (kinds && !edge.kinds.some((k) => kinds.has(k))) continue;
       if (prev.has(nx) || (hideFactions && graph.nodes.get(nx).actor === "organization")) continue;
       prev.set(nx, { from: cur, edge });
@@ -18985,7 +19014,7 @@ function diplomacyTies(edge) {
 // The short words on a thread of the diplomacy web: ["allied", "parent of"]
 function diplomacyWords(edge) {
   const out = [];
-  for (const t of edge.ties || []) { const w = DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
+  for (const t of edge.ties || []) { const w = t.key === "contains" && t.unresolvedMember ? "has member" : DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
   return out;
 }
 function rosterInRange(roster, from, to, current) {
@@ -19006,7 +19035,8 @@ function diplomacyFilter(graph) {
   for (const e of graph.edges) {
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if ((!isFactionNode(a) && !a.unresolved) || (!isFactionNode(b) && !b.unresolved)) continue;
-    const ties = diplomacyTies(e);
+    // Missing entries listed as members remain in the roster until their type is known.
+    const ties = diplomacyTies({ ...e, ties: e.ties.filter((tie) => !tie.unresolvedMember) });
     if (!ties.length) continue;
     if (a.unresolved && !nodes.has(a.id)) nodes.set(a.id, { ...a, degree: 0 });
     if (b.unresolved && !nodes.has(b.id)) nodes.set(b.id, { ...b, degree: 0 });
