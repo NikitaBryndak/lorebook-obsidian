@@ -92,16 +92,23 @@ const resolved = W.diplomacyFilter(W.buildWorldGraph([...pendingEntries, entry("
 assert.deepStrictEqual(W.rosterInRange(resolved.nodes.get("A").roster, 100)[0].entries.map(({ node }) => [node.name, node.unresolved]), [["Roy", undefined]]);
 console.log("diplomacy graph tests passed");
 
-const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread } = require("../src/diplomacy-clusters");
+const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
+  DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera } = require("../src/diplomacy-clusters");
 const layout = layoutDiplomacyClusters(
-  [{ id: "A", name: "Guild", x: 0, y: 0 }, { id: "B", name: "Order", x: 0, y: 0 }],
+  [{ id: "A", name: "Guild", x: -44, y: 52 }, { id: "B", name: "Order", x: 125, y: -61 }],
   ({ id }) => id === "A" ? Array.from({ length: 19 }, (_, index) => ({ node: { id: index }, ally: index === 18 })) : [],
 );
 const guild = layout.get("A"), order = layout.get("B");
 assert.strictEqual(guild.members.length, 19);
 assert.strictEqual(guild.members.find(({ node }) => node.id === 18).ally, true);
 assert.ok(guild.members.every(({ x, y }) => Math.abs(x) + 42 < guild.width / 2 && y + 52 < guild.height / 2));
-assert.ok(order.x - order.width / 2 > guild.x + guild.width / 2);
+assert.strictEqual(order.x / DIPLOMACY_EXPANSION_SCALE, 125);
+assert.strictEqual(order.y / DIPLOMACY_EXPANSION_SCALE, -61);
+const camera = { x: 170, y: 100, k: 1.125 };
+const expandedCamera = rescaleDiplomacyCamera(camera, true);
+assert.strictEqual(expandedCamera.x + order.x * expandedCamera.k, camera.x + 125 * camera.k);
+assert.strictEqual(expandedCamera.y + order.y * expandedCamera.k, camera.y - 61 * camera.k);
+assert.deepStrictEqual(rescaleDiplomacyCamera(expandedCamera, false), camera);
 const original = updateClusterContour(guild);
 assert.match(original.path, /^M .* Q .* Z$/);
 const portrait = guild.members.at(-1);

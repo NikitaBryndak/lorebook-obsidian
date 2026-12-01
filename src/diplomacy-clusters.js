@@ -2,7 +2,7 @@
 
 const MEMBER_WIDTH = 96;
 const MEMBER_HEIGHT = 65;
-const GUTTER = 92;
+const DIPLOMACY_EXPANSION_SCALE = 2.25;
 const TERRITORY_COLORS = ["lapis", "verdigris", "ochre", "murex", "madder", "gold"];
 
 function territoryColor(index) {
@@ -12,31 +12,28 @@ function territoryColor(index) {
 
 function layoutDiplomacyClusters(factions, membersOf) {
   const clusters = new Map();
-  const ordered = [...factions].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
-  const columns = Math.max(1, Math.ceil(Math.sqrt(ordered.length)));
-  let top = 0;
-  for (let index = 0; index < ordered.length; index += columns) {
-    const row = ordered.slice(index, index + columns).sort((a, b) => a.x - b.x || a.id.localeCompare(b.id));
-    let left = 0, height = 0;
-    for (const faction of row) {
-      const members = membersOf(faction);
-      const perRow = Math.min(6, Math.ceil(Math.sqrt(members.length)));
-      const width = Math.max(190, perRow * MEMBER_WIDTH + 48, Math.min(340, faction.name.length * 9 + 36));
-      const h = perRow ? 110 + Math.ceil(members.length / perRow) * MEMBER_HEIGHT : 104;
-      clusters.set(faction.id, { x: left + width / 2, y: top + h / 2, width, height: h,
-        titleWidth: Math.min(34, faction.name.length) * 9,
-        inkPhase: [...faction.id].reduce((phase, char) => (phase * 17 + char.codePointAt(0)) % 157, 0) / 25,
-        members: members.map((entry, i) => ({
-          ...entry, x: (i % perRow - (Math.min(perRow, members.length - Math.floor(i / perRow) * perRow) - 1) / 2) * MEMBER_WIDTH,
-          y: 65 + Math.floor(i / perRow) * MEMBER_HEIGHT - h / 2 + (perRow > 1 ? (i % 2 ? 6 : -4) : 0),
-        })),
-      });
-      left += width + GUTTER;
-      height = Math.max(height, h);
-    }
-    top += height + GUTTER;
+  for (const faction of factions) {
+    const members = membersOf(faction);
+    const perRow = Math.min(6, Math.ceil(Math.sqrt(members.length)));
+    const width = Math.max(190, perRow * MEMBER_WIDTH + 48, Math.min(340, faction.name.length * 9 + 36));
+    const height = perRow ? 110 + Math.ceil(members.length / perRow) * MEMBER_HEIGHT : 104;
+    clusters.set(faction.id, {
+      x: faction.x * DIPLOMACY_EXPANSION_SCALE,
+      y: faction.y * DIPLOMACY_EXPANSION_SCALE,
+      width, height,
+      titleWidth: Math.min(34, faction.name.length) * 9,
+      inkPhase: [...faction.id].reduce((phase, char) => (phase * 17 + char.codePointAt(0)) % 157, 0) / 25,
+      members: members.map((entry, i) => ({
+        ...entry, x: (i % perRow - (Math.min(perRow, members.length - Math.floor(i / perRow) * perRow) - 1) / 2) * MEMBER_WIDTH,
+        y: 65 + Math.floor(i / perRow) * MEMBER_HEIGHT - height / 2 + (perRow > 1 ? (i % 2 ? 6 : -4) : 0),
+      })),
+    });
   }
   return clusters;
+}
+
+function rescaleDiplomacyCamera(view, expanded) {
+  return { ...view, k: expanded ? view.k / DIPLOMACY_EXPANSION_SCALE : view.k * DIPLOMACY_EXPANSION_SCALE };
 }
 
 // A connected territory grows around the title and each occupied position. Empty space between
@@ -128,4 +125,5 @@ function updateClusterContour(cluster) {
   return cluster.contour;
 }
 
-module.exports = { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread };
+module.exports = { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
+  DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera };

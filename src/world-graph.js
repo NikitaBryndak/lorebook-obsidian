@@ -1,7 +1,8 @@
 "use strict";
 
 const { azurBoards } = require("./boards");
-const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread } = require("./diplomacy-clusters");
+const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
+  DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera } = require("./diplomacy-clusters");
 const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
@@ -104,7 +105,6 @@ function defineView(plugin) {
       this.showFactions = false;
       this.showUnresolved = true;
       this.expandFactions = false;
-      this.clusterPins = new Map();
       this.clusterMemberPins = new Map();
       this.hiddenKinds = new Set();
       this.query = "";
@@ -131,22 +131,61 @@ function defineView(plugin) {
     async setState(state, result) {
       const changed = typeof state?.showUnresolved === "boolean" && this.showUnresolved !== state.showUnresolved;
       if (changed) this.showUnresolved = state.showUnresolved;
-      const expansionChanged = typeof state?.expandFactions === "boolean" && state.expandFactions !== this.expandFactions;
-      if (expansionChanged) this.expandFactions = state.expandFactions;
-      if (state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode) this.setMode(state.mode);
+      const changingMode = state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode;
+      if (typeof state?.expandFactions === "boolean") {
+        if (changingMode) this.expandFactions = state.expandFactions;
+        else this.setFactionExpansion(state.expandFactions, !changed);
+      }
+      if (changingMode) this.setMode(state.mode);
       else if (changed && this.graph) this.refresh(false);
-      else if (expansionChanged && this.graph) { this.render(); this.fit(); }
       if (super.setState) await super.setState(state, result);
     }
     // Switch between the whole world and the diplomacy web: another graph, so another layout.
     setMode(mode) {
       if (mode !== "diplomacy") mode = "world";
       if (mode === this.mode) return;
+      this.stopFactionTransition?.();
       this.mode = mode;
       this.pathMode = false; this.pathFrom = null; this.pathTo = null; this.path = null;
       this.fitted = false;
       if (this.graph) this.refresh(true);   // not opened yet: onOpen draws it in this mode
       try { if (this.leaf && this.leaf.updateHeader) this.leaf.updateHeader(); if (app.workspace.requestSaveLayout) app.workspace.requestSaveLayout(); } catch (err) { /* the tab title is not worth a failure */ }
+    }
+
+    setFactionExpansion(expanded, animate = true) {
+      if (expanded === this.expandFactions) return;
+      this.expandFactions = expanded;
+      if (!this.graph || this.mode !== "diplomacy") return;
+
+      this.stopFactionTransition?.();
+      const reducedMotion = this.worldEl.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const previous = animate && !reducedMotion && this.worldEl.animate ? this.worldEl.cloneNode(true) : null;
+      if (previous) {
+        previous.classList.add("azur-wg-transition-copy");
+        previous.setAttribute("aria-hidden", "true");
+        for (const child of previous.querySelectorAll("[tabindex]")) child.removeAttribute("tabindex");
+        this.svgEl.insertBefore(previous, this.worldEl);
+      }
+      this.view = rescaleDiplomacyCamera(this.view, expanded);
+      this.render();
+      if (!previous) return;
+
+      const timing = { duration: 280, easing: "cubic-bezier(.22,.61,.36,1)" };
+      const outgoing = previous.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+      const incoming = this.worldEl.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+      const territories = (expanded ? this.worldEl : previous).querySelectorAll(".azur-wg-cluster-content");
+      const unfurl = Array.from(territories, (territory) => territory.animate(
+        expanded ? [{ transform: "scale(.78)" }, { transform: "scale(1)" }] :
+          [{ transform: "scale(1)" }, { transform: "scale(.78)" }], timing));
+      const cleanup = () => {
+        previous.remove();
+        outgoing.cancel();
+        incoming.cancel();
+        for (const animation of unfurl) animation.cancel();
+        this.stopFactionTransition = null;
+      };
+      this.stopFactionTransition = cleanup;
+      outgoing.onfinish = cleanup;
     }
 
     snapshot() {
@@ -195,9 +234,7 @@ function defineView(plugin) {
       this.worldBtn = btn("World", () => this.setMode("world"), "", "World graph", modes);
       this.dipBtn = btn("Diplomacy", () => this.setMode("diplomacy"), "", "Diplomacy web", modes);
       this.expandBtn = btn("Expand factions", () => {
-        this.expandFactions = !this.expandFactions;
-        this.render();
-        this.fit();
+        this.setFactionExpansion(!this.expandFactions);
         app.workspace.requestSaveLayout?.();
       }, "azur-wg-expand", "Expand factions to show their members");
       // The filters (categories, kinds, who is shown) fold behind one button; the toolbar keeps what is used all the time.
@@ -291,7 +328,7 @@ function defineView(plugin) {
       this.registerEvent(app.vault.on("rename", again));
       this.refresh(true);
     }
-    async onClose() { clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
+    async onClose() { this.stopFactionTransition?.(); clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
 
     // ----- data -----
     collect() {
@@ -357,11 +394,7 @@ function defineView(plugin) {
     tidy() {
       if (!this.shown?.nodes.size) return;
       if (this.clusterLayout) {
-        this.clusterPins.clear();
         this.clusterMemberPins.clear();
-        this.render();
-        this.fit();
-        return;
       }
       tidyLayout(this.graph, this.shown);
       const positions = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
@@ -448,7 +481,6 @@ function defineView(plugin) {
         const factionIds = [...g.nodes.values()].filter((node) => !node.unresolved).map(({ id }) => id).sort();
         const colors = new Map(factionIds.map((id, index) => [id, territoryColor(index)]));
         for (const [id, cluster] of this.clusterLayout) {
-          Object.assign(cluster, this.clusterPins.get(id));
           cluster.color = colors.get(id);
           for (const entry of cluster.members) {
             const saved = this.clusterMemberPins.get(id + "\u0000" + entry.node.id);
@@ -565,6 +597,7 @@ function defineView(plugin) {
       const { height, members } = cluster;
       grp.classList.add("azur-wg-cluster");
       if (cluster.color) grp.style.setProperty("--wgc", cluster.color);
+      grp = svg(grp, "g", { class: "azur-wg-cluster-content" });
       const shape = svg(grp, "path", { class: "azur-wg-cluster-shape", d: cluster.contour.path });
       const label = faction.name.length > 34 ? faction.name.slice(0, 33) + "…" : faction.name;
       svg(grp, "text", { class: "azur-wg-cluster-title", y: 31 - height / 2, "text-anchor": "middle" }, label);
@@ -1136,7 +1169,11 @@ function defineView(plugin) {
           const cur = this.nodeEls.get(id);
           if (!node) return;
           node.x = p0.x + dx / this.view.k; node.y = p0.y + dy / this.view.k;
-          if (expanded) this.clusterPins.set(id, { x: node.x, y: node.y });
+          if (expanded) {
+            const anchor = this.graph.nodes.get(id);
+            anchor.x = node.x / DIPLOMACY_EXPANSION_SCALE;
+            anchor.y = node.y / DIPLOMACY_EXPANSION_SCALE;
+          }
           if (cur) cur.grp.setAttribute("transform", "translate(" + node.x + " " + node.y + ")");
           for (const { edge } of this.graph.adj.get(id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
         } else {
@@ -1160,7 +1197,7 @@ function defineView(plugin) {
         this.dragging = false;
         this.stageEl.classList.remove("is-dragging");
         if (!moved && id && e.type !== "pointercancel") this.choose(id, e);
-        else if (moved && id && !expanded) {
+        else if (moved && id) {
           const node = this.graph.nodes.get(id);
           if (node?.unresolved) return;
           if (node && this.mode === "diplomacy") { node.fixed = true; this.dipPinned.set(id, [node.x, node.y]); }

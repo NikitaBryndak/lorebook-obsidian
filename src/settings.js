@@ -9,7 +9,7 @@ const { azurGroupsText, azurParseGroups, azurViewer } = require("./privacy-model
 const { azurSetupVault } = require("./vault-setup");
 
 const AZUR_THEME_COLOURS = {
-  paperLight: "#eedfb4",
+  paperLight: "#f2ece0",
   paperDark: "#16110c",
   accentLight: "#a02616",
   accentDark: "#e0654a"
@@ -29,7 +29,7 @@ function azurIsHex(value) {
 }
 
 const AZUR_PRESETS = {
-  azur: { name: "Azur vellum (default)", desc: "Cream vellum and blood red. The original look.", paperLight: "#eedfb4", paperDark: "#16110c", accentLight: "#a02616", accentDark: "#e0654a" },
+  azur: { name: "Azur vellum (default)", desc: "Ivory vellum and cinnabar ink.", ...AZUR_THEME_COLOURS },
   birch: { name: "Birch bark", desc: "Cool grey paper, teal ink. Calm and modern.", paperLight: "#e8e5dc", paperDark: "#15181a", accentLight: "#1f5f66", accentDark: "#6fc0c8" },
   lapis: { name: "Lapis", desc: "Pale blue paper with lapis lazuli and gold.", paperLight: "#e1e6ee", paperDark: "#0f1521", accentLight: "#274b87", accentDark: "#8fb0ec" },
   cloister: { name: "Cloister", desc: "Sage paper, verdigris green.", paperLight: "#dde5d0", paperDark: "#0f1612", accentLight: "#2f5f3f", accentDark: "#7dc29a" },

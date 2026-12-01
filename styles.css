@@ -213,13 +213,13 @@ settings:
   color-scheme: light;
 
   /* vellum */
-  --az-paper:      #eedfb4;   /* the page */
-  --az-paper-2:    #e6d8aa;   /* sidebars */
-  --az-binding:    #e0d09c;   /* tab strip, title bar, status bar */
-  --az-card:       #f4e9c6;   /* raised panels */
-  --az-card-2:     #f9f1d6;   /* hover / pressed */
-  --az-line:       #c4ad74;
-  --az-line-2:     #a68d52;
+  --az-paper:      #f2ece0;   /* the page */
+  --az-paper-2:    #e8dfd0;   /* sidebars */
+  --az-binding:    #ded3c2;   /* tab strip, title bar, status bar */
+  --az-card:       #f7f1e7;   /* raised panels */
+  --az-card-2:     #fbf7ee;   /* hover / pressed */
+  --az-line:       #bbaa94;
+  --az-line-2:     #9e8a71;
 
   /* iron-gall ink */
   --az-ink:        #2a1e14;
@@ -237,25 +237,25 @@ settings:
   --az-madder:     #8f3247;
 
   --az-plate:      #2a1e14;   /* notices, tooltips */
-  --az-plate-ink:  #f4e9c6;
+  --az-plate-ink:  var(--az-card);
 
   /* page effects */
-  --az-vignette:   rgba(95,60,10,.30);
-  --az-stain:      rgba(150,95,25,.12);
-  --az-grain:      .28;
+  --az-vignette:   rgba(73,55,46,.20);
+  --az-stain:      rgba(111,83,67,.08);
+  --az-grain:      .24;
   --az-grain-blend: multiply;
   --az-shadow:     0 3px 14px rgba(80,50,10,.22);
   --az-shadow-l:   0 12px 40px rgba(80,50,10,.32);
 
   /* Obsidian's base scale, remapped so every derived token inherits the palette */
-  --color-base-00: #eedfb4;
-  --color-base-05: #f1e5bd;
-  --color-base-10: #f4e9c6;
-  --color-base-20: #e6d8aa;
-  --color-base-25: #e0d09c;
-  --color-base-30: #d0bd83;
-  --color-base-35: #c4ad74;
-  --color-base-40: #b09860;
+  --color-base-00: var(--az-paper);
+  --color-base-05: #f5efe5;
+  --color-base-10: var(--az-card);
+  --color-base-20: var(--az-paper-2);
+  --color-base-25: var(--az-binding);
+  --color-base-30: #cdbfae;
+  --color-base-35: var(--az-line);
+  --color-base-40: #ab9880;
   --color-base-50: #5f4d2b;
   --color-base-60: #574528;
   --color-base-70: #463823;
@@ -7409,6 +7409,8 @@ body.is-phone .azur-hc.azur-hc-word { display: block; }
 
 /* Expanded Diplomacy faction clusters */
 .azur-wg-expand[hidden] { display: none; }
+.azur-wg-transition-copy, .azur-wg-transition-copy * { pointer-events: none !important; }
+.azur-wg-cluster-content { transform-origin: 0 0; }
 .azur-wg-cluster-shape { fill: color-mix(in srgb, var(--az-card) 76%, var(--wgc)); stroke: var(--wgc); stroke-width: 2; }
 .azur-wg-svg.is-territory-map.has-hot:not(.has-match):not(.has-path) .azur-wg-cluster:not(.is-hot) { opacity: 1; }
 .azur-wg-cluster { cursor: grab; }
