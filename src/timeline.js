@@ -76,7 +76,7 @@ function linkLabels(fm, keys, sourcePath, resolvePath) {
 const PLACE_KEYS = ["associated_locations", "part_of"];
 // Which factions an entry belongs to or acts for. `members` names the factions of anyone but a faction, whose
 // members are its people; a faction is placed by its parent factions.
-const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(category === "Faction" ? [] : ["members"]);
+const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(/^(Faction|House)$/i.test(category) ? [] : ["members"]);
 
 // ---------- lanes: the chart split into bands ----------
 // assignLanes(items, mode) -> [{ label, items }]. mode is "none" (one lane, "All entries"), "category", "place" (an
@@ -238,7 +238,7 @@ function extractSummary(md) {
 // What the start and end dates mean depends on the kind of entry.
 function dateWords(category) {
   if (category === "Character") return ["Born", "Died"];
-  if (category === "Faction") return ["Founded", "Ended"];
+  if (/^(Faction|House)$/i.test(category)) return ["Founded", "Ended"];
   return ["Start", "End"];
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }

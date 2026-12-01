@@ -39,6 +39,12 @@ const Module = require("module");
 const originalLoad = Module._load;
 Module._load = function(request, ...args) { return request === "obsidian" ? new Proxy({}, { get: () => class {} }) : originalLoad.call(this, request, ...args); };
 const W = require("../src/world-graph-model");
+const houseGraph = W.diplomacyFilter(W.buildWorldGraph([
+  { path: "House", name: "House Targarian", category: "House", fm: { members: ["Alice"] } },
+  { path: "Alice", name: "Alice", category: "Character", fm: {} },
+  { path: "Bob", name: "Bob", category: "Character", fm: { members: ["House"] } },
+], (name) => name));
+assert.deepStrictEqual(W.rosterInRange(houseGraph.nodes.get("House").roster, null, null, true)[0].entries.map(({ node }) => node.name), ["Alice", "Bob"]);
 const entry = (name, category, fm = {}, type = "Encyclopedia") => ({ path: name, name, category, type, fm });
 const graphEntries = [entry("P", "Character"), entry("A", "Faction", { rivals: ["B"] }), entry("B", "Faction"), entry("C", "Faction"),
   entry("T", "Treaty", { treaty_parties: ["A", "B"], start: "0100-01-01", end: "0110-01-01" }, "History"),

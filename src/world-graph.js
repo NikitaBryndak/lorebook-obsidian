@@ -1036,7 +1036,7 @@ function defineView(plugin) {
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
-        openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
+        openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
         openNewTreaty: (entry) => startRecord(TREATY, "treaty_parties", entry),

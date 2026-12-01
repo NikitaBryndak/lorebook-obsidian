@@ -10,7 +10,7 @@ const AZUR_TEMPORARY_FACTION = "Temporary alliance";
 function allianceActor(category, factionType) {
   const key = String(category ?? "").trim().toLowerCase();
   if (key === "character") return "character";
-  if (/^(faction|organi[sz]ation)$/.test(key) || String(factionType ?? "").trim()) return "organization";
+  if (/^(faction|house|organi[sz]ation)$/.test(key) || String(factionType ?? "").trim()) return "organization";
   return "";
 }
 
@@ -2668,7 +2668,7 @@ const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const CATEGORY_FOLDERS = {
-  Encyclopedia: { Character: "Characters", Faction: "Factions", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
+  Encyclopedia: { Character: "Characters", Faction: "Factions", House: "Houses", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
   History: { "Historical Event": "Events", Treaty: "Treaties", "Faction Membership": "Faction Memberships", "Faction Transfer": "Faction Transfers" },
   Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
 };
@@ -4324,6 +4324,19 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "creators", label: "Creators", kind: "links", hint: "Who made it. Shown blue." },
           { key: "complicated", label: "Complicated", kind: "links", hint: "A bond that is none of the above. Shown blue." },
         ] },
+        House: { fields: [
+          { key: "status", label: "Status", kind: "select", options: ["", "Active", "Disbanded", "Hidden", "Unknown"] },
+          { key: "members", label: "Members", kind: "links", hint: "Characters and groups that belong to this house.", section: "Relations" },
+          { key: "allies", label: "Allies", kind: "links", hint: "People and organizations allied with this house." },
+          { key: "parent_factions", label: "Parent factions", kind: "links", hint: "Larger bodies this house belongs to." },
+          { key: "friends", label: "Friends", kind: "links" },
+          { key: "respect", label: "Respect", kind: "links" },
+          { key: "rivals", label: "Rivals", kind: "links" },
+          { key: "enemies", label: "Enemies", kind: "links" },
+          { key: "deep_hatred", label: "Deep hatred", kind: "links" },
+          { key: "afraid_of", label: "Afraid of", kind: "links" },
+          { key: "complicated", label: "Complicated", kind: "links" },
+        ] },
         Species: { fields: [
           { key: "status", label: "Status", kind: "select", options: ["", "Extant", "Extinct", "Rare", "Unknown"] },
           { key: "related_to", label: "Related to", kind: "links" },
@@ -4733,7 +4746,7 @@ function defineView(plugin) {
     const c = app.metadataCache.getFileCache(f);
     return (c && c.frontmatter) || null;
   };
-  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => c.trim().toLowerCase() === "faction");
+  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => /^(faction|house)$/i.test(c.trim()));
   const isFactionFile = (f) => f instanceof obsidian.TFile && f.extension === "md" && isFactionFm(fmOf(f));
 
   function collectFactions(focusPath) {
@@ -5351,7 +5364,7 @@ function buildFamilyGraph(entries, kind) {
   };
   const asKind = isKindTree(kind) ? kind : null;
   const kindLinks = (n) => {
-    const faction = String(n.category || "").trim().toLowerCase() === "faction";
+    const faction = /^(faction|house)$/i.test(String(n.category || "").trim());
     for (const [keys, side] of [[asKind.upKeys, "up"], [asKind.downKeys, "down"]]) for (const key of keys) {
       const dir = key === "members" ? (faction ? "down" : "up") : side;
       for (const raw of flat(n.fm[key])) {
@@ -17594,7 +17607,7 @@ function linkLabels(fm, keys, sourcePath, resolvePath) {
 const PLACE_KEYS = ["associated_locations", "part_of"];
 // Which factions an entry belongs to or acts for. `members` names the factions of anyone but a faction, whose
 // members are its people; a faction is placed by its parent factions.
-const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(category === "Faction" ? [] : ["members"]);
+const factionKeys = (category) => ["factions_involved", "parent_factions", "governing_faction"].concat(/^(Faction|House)$/i.test(category) ? [] : ["members"]);
 
 // ---------- lanes: the chart split into bands ----------
 // assignLanes(items, mode) -> [{ label, items }]. mode is "none" (one lane, "All entries"), "category", "place" (an
@@ -17756,7 +17769,7 @@ function extractSummary(md) {
 // What the start and end dates mean depends on the kind of entry.
 function dateWords(category) {
   if (category === "Character") return ["Born", "Died"];
-  if (category === "Faction") return ["Founded", "Ended"];
+  if (/^(Faction|House)$/i.test(category)) return ["Founded", "Ended"];
   return ["Start", "End"];
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -20625,7 +20638,7 @@ function defineView(plugin) {
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);
         },
         openNote: (entry) => entry.unresolved ? this.openUnresolved(entry) : this.openNote(entry.id || entry.path),
-        openRanks: plugin.azurOpenFactionChart && /^faction$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
+        openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
         openNewTreaty: (entry) => startRecord(TREATY, "treaty_parties", entry),

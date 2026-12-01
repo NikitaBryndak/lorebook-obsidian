@@ -5,7 +5,7 @@ const AZUR_TEMPORARY_FACTION = "Temporary alliance";
 function allianceActor(category, factionType) {
   const key = String(category ?? "").trim().toLowerCase();
   if (key === "character") return "character";
-  if (/^(faction|organi[sz]ation)$/.test(key) || String(factionType ?? "").trim()) return "organization";
+  if (/^(faction|house|organi[sz]ation)$/.test(key) || String(factionType ?? "").trim()) return "organization";
   return "";
 }
 

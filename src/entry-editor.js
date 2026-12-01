@@ -17,7 +17,7 @@ const { azurEnsureFolder } = require("./vault-setup");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const CATEGORY_FOLDERS = {
-  Encyclopedia: { Character: "Characters", Faction: "Factions", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
+  Encyclopedia: { Character: "Characters", Faction: "Factions", House: "Houses", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
   History: { "Historical Event": "Events", Treaty: "Treaties", "Faction Membership": "Faction Memberships", "Faction Transfer": "Faction Transfers" },
   Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
 };

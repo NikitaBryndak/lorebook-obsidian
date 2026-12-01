@@ -207,7 +207,7 @@ function buildFamilyGraph(entries, kind) {
   };
   const asKind = isKindTree(kind) ? kind : null;
   const kindLinks = (n) => {
-    const faction = String(n.category || "").trim().toLowerCase() === "faction";
+    const faction = /^(faction|house)$/i.test(String(n.category || "").trim());
     for (const [keys, side] of [[asKind.upKeys, "up"], [asKind.downKeys, "down"]]) for (const key of keys) {
       const dir = key === "members" ? (faction ? "down" : "up") : side;
       for (const raw of flat(n.fm[key])) {

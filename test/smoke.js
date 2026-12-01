@@ -2032,7 +2032,7 @@ function makeApp(files) {
   check("dictionary: the schema keeps existing category order and adds Language and Word at the end", () => {
     const types = DICT.defaultSchema.types;
     assert.deepStrictEqual(Object.keys(types), ["Encyclopedia", "History", "Location"]);
-    assert.deepStrictEqual(Object.keys(types.Encyclopedia.categories), ["Character", "Faction", "Species", "Item", "Event", "Concept", "Language", "Word"]);
+    assert.deepStrictEqual(Object.keys(types.Encyclopedia.categories), ["Character", "Faction", "House", "Species", "Item", "Event", "Concept", "Language", "Word"]);
     assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event", "Treaty", "Faction Membership", "Faction Transfer"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;

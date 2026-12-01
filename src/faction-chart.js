@@ -199,7 +199,7 @@ function defineView(plugin) {
     const c = app.metadataCache.getFileCache(f);
     return (c && c.frontmatter) || null;
   };
-  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => c.trim().toLowerCase() === "faction");
+  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => /^(faction|house)$/i.test(c.trim()));
   const isFactionFile = (f) => f instanceof obsidian.TFile && f.extension === "md" && isFactionFm(fmOf(f));
 
   function collectFactions(focusPath) {
