@@ -3281,12 +3281,12 @@ function azurNewEntry(plugin) {
       }
 
       // 2. The properties of this category
-      const props = this.makeSection(scroll, "Properties", true);
+      const props = this.makeSection(scroll, "Properties", !!this.temporaryFactionSource);
       this.fieldsEl = props.body;
       this.renderFields();
 
       // 3. Optional extras, folded until needed (open when they already hold something)
-      const picSec = this.makeSection(scroll, "Images", !!this.cover || this.datedImages.length > 0 || this.inspirationImages.length > 0);
+      const picSec = this.makeSection(scroll, "Images", false);
       const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
       const pic = new obsidian.Setting(picBody)
@@ -3389,7 +3389,7 @@ function azurNewEntry(plugin) {
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and, optionally, the years it represents." });
       this.renderImageCollection(gallery);
 
-      const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
+      const textSec = this.makeSection(scroll, "Summary and songs", false);
       const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
       const argSetting = new obsidian.Setting(textBody)
@@ -3698,9 +3698,10 @@ function azurNewEntry(plugin) {
         this.renderFields();
         this.updatePath();
       };
-      if (cats.length <= 8) { this.chipRow(this.categoryEl, "Category", cats, this.category, pick); return; }
+
       new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
         for (const c of cats) dd.addOption(c, c);
+        dd.selectEl.setAttribute("aria-label", "Category");
         dd.setValue(this.category).onChange(pick);
       });
     }
@@ -3847,7 +3848,7 @@ function azurNewEntry(plugin) {
       head.createSpan({ cls: "azur-entry-badge", text: filled ? `${filled} filled` : "" });
       const body = group.createDiv({ cls: "azur-entry-group-body" });
       const set = (on) => { group.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
-      set(filled > 0);
+      set(!!this.temporaryFactionSource && members.some((field) => field.key === "members"));
       head.addEventListener("click", () => set(group.hasClass("is-collapsed")));
       return body;
     }
@@ -3858,8 +3859,9 @@ function azurNewEntry(plugin) {
       const { common, own } = this.fieldsFor();
       // Era, start, end and associated locations come before the first section (Relations)
       const firstSection = own.findIndex((field) => field.section);
-      const ordered = firstSection < 0 ? [...own, ...common]
-        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)];
+      const shared = common.map((field) => ({ ...field, section: field.section || "Dates and places" }));
+      const ordered = firstSection < 0 ? [...own, ...shared]
+        : [...own.slice(0, firstSection), ...shared, ...own.slice(firstSection)];
       let lastSection = "";
       let body = this.fieldsEl;
       for (let i = 0; i < ordered.length; i++) {
@@ -10182,40 +10184,42 @@ function azurHubSetup(plugin) {
 //   entryOnly  listed only while an entry is open
 //   vis    one of the three choices of the "Visible to" control: private, public or show
 //   when   only listed while Spotify is connected or disconnected
-const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "Radio", "Tools", "Set up"];
-const LOREBOOK_HUB_COLLAPSED = { "Radio": true, "Tools": true, "Set up": true }; // folded until the reader opens them
+const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "People & factions", "Radio", "Tools", "Set up"];
+const LOREBOOK_HUB_COLLAPSED = { "This note": true, "Explore": true, "People & factions": true, "Radio": true, "Tools": true, "Set up": true }; // folded until the reader opens them
+const LOREBOOK_QUICK_ACTIONS = ["new-entry", "edit-entry", "open-world-graph", "open-living-atlas"];
+const LOREBOOK_NAMED_ACTIONS = new Set([...LOREBOOK_QUICK_ACTIONS, "open-lorebook-settings", "toggle-radio", "radio-connect", "radio-disconnect"]);
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
   { sec: "Create", id: "edit-entry", ctx: true, icon: "pencil", label: "Edit this entry", desc: "Properties, summary, picture, songs and face position" },
   { sec: "Create", id: "make-folio", ctx: true, icon: "scroll-text", label: "Folio of this entry", desc: "One illuminated page as a picture, to share or print" },
   { sec: "Create", id: "new-manuscript", icon: "book-open", label: "New manuscript", desc: "A book made of your chapter notes" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
-  { sec: "Explore", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
-  { sec: "Explore", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
-  { sec: "Explore", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
+  { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
+  { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
+  { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
-  { sec: "Explore", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
-  { sec: "Explore", id: "board-from-family", ctx: true, icon: "network", label: "Board from family", desc: "An editable canvas of the family, by generation" },
-  { sec: "Explore", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
+  { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
+  { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },
+  { sec: "People & factions", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
   { sec: "Explore", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
   { sec: "Explore", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Maps, and the lore behind each place" },
-  { sec: "Explore", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
-  { sec: "Explore", id: "open-character-diplomacy-history", ctx: true, icon: "history", label: "Faction history", desc: "Memberships, treaties and transfers for this character" },
+  { sec: "People & factions", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
+  { sec: "People & factions", id: "open-character-diplomacy-history", ctx: true, icon: "history", label: "Faction history", desc: "Memberships, treaties and transfers for this character" },
   { sec: "Explore", id: "open-world-stats", icon: "bar-chart-3", label: "World statistics", desc: "Counts, completion and gaps" },
   { sec: "Explore", id: "open-dictionary", icon: "book-a", label: "Dictionary", desc: "Words of your invented languages" },
-  { sec: "Radio", id: "toggle-radio", strip: true, chip: true, icon: "music", label: "Radio", desc: "Open or close the docked song player" },
-  { sec: "Radio", id: "radio-previous", strip: true, icon: "skip-back", label: "Previous song", desc: "" },
-  { sec: "Radio", id: "radio-play-pause", strip: true, icon: "play", label: "Play or pause", desc: "" },
-  { sec: "Radio", id: "radio-next", strip: true, icon: "skip-forward", label: "Next song", desc: "" },
-  { sec: "Radio", id: "radio-shuffle-all", strip: true, icon: "shuffle", label: "Play every song, shuffled", desc: "" },
-  { sec: "Radio", id: "radio-open-in-spotify", strip: true, icon: "external-link", label: "Open this song in Spotify", desc: "" },
-  { sec: "Radio", id: "radio-connect", strip: true, chip: true, icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
-  { sec: "Radio", id: "radio-disconnect", strip: true, chip: true, icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
+  { sec: "Radio", id: "toggle-radio", icon: "music", label: "Radio", desc: "Open or close the docked song player" },
+  { sec: "Radio", id: "radio-previous", icon: "skip-back", label: "Previous song", desc: "" },
+  { sec: "Radio", id: "radio-play-pause", icon: "play", label: "Play or pause", desc: "" },
+  { sec: "Radio", id: "radio-next", icon: "skip-forward", label: "Next song", desc: "" },
+  { sec: "Radio", id: "radio-shuffle-all", icon: "shuffle", label: "Play every song, shuffled", desc: "" },
+  { sec: "Radio", id: "radio-open-in-spotify", icon: "external-link", label: "Open this song in Spotify", desc: "" },
+  { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
+  { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "review-alliance-migration", icon: "git-merge", label: "Review alliance migration", desc: "Preview temporary factions for older character alliances" },
-  { sec: "Tools", id: "tidy-ties-all", icon: "git-merge", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
+  { sec: "Tools", id: "tidy-ties-all", icon: "link-2", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
   { sec: "Tools", id: "compile-manuscript", ctx: true, icon: "book-marked", label: "Compile manuscript", desc: "Chapters into one book: Markdown, HTML or EPUB" },
   { sec: "Tools", id: "audit-chronicle", icon: "clipboard-check", label: "Audit the chronicle", desc: "Missing entries, dates and continuity contradictions" },
   { sec: "Tools", id: "date-calculator", icon: "calendar-days", label: "Date calculator", desc: "Weekdays, ages and differences in your calendar" },
@@ -10227,7 +10231,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "export-for-group", icon: "package", label: "Export for a group…", desc: "A vault folder for your players, without what they may not see" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
-  { sec: "Set up", id: "toggle-look", icon: "palette", label: "Switch the look on or off", desc: "The parchment look is recommended" },
+  { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "The parchment look is recommended" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];
@@ -10283,197 +10287,170 @@ function azurHub(plugin) {
       const el = this.contentEl;
       el.empty();
       el.addClass("azur-hub");
-      const s = plugin.settings;
       const entry = openEntry();
       const head = el.createDiv({ cls: "azur-hub-head" });
       head.createEl("h2", { cls: "azur-hub-title", text: "Lorebook" });
-      if (entry) {
-        const cat = [entry.fm.category, entry.fm.type].filter((x) => typeof x === "string" && x)[0];
-        head.createDiv({ cls: "azur-hub-context", text: "Open: " + entry.file.basename + (cat ? " · " + cat : "") });
-      }
-      head.createDiv({
-        cls: "azur-hub-privacy" + (AZUR_PRIVACY.viewer ? "" : " is-off"),
-        text: AZUR_PRIVACY.viewer ? "You: " + AZUR_PRIVACY.viewer : "Privacy off",
-        attr: { title: AZUR_PRIVACY.viewer ? "Private notes of other people are hidden from you" : "Privacy is off: no name set on this device, so every note is visible" },
+      if (entry) head.createSpan({ cls: "azur-hub-context", text: entry.file.basename });
+      head.createSpan({
+        cls: "azur-hub-privacy",
+        text: AZUR_PRIVACY.viewer ? "Viewing as " + AZUR_PRIVACY.viewer : "Privacy off",
       });
-      const search = el.createEl("input", { cls: "azur-hub-search", type: "search", attr: { placeholder: "Find a function" } });
-      const recentEl = el.createDiv({ cls: "azur-hub-recent" });
-      const body = el.createDiv({ cls: "azur-hub-body" });
-      // what the hovered function does: one line under the list, in place of a description on every button
-      const hintEl = el.createDiv({ cls: "azur-hub-hint" });
-      const showHint = (ev) => {
-        const t = ev.target && ev.target.closest ? ev.target.closest("[data-hint]") : null;
-        hintEl.setText(t ? t.dataset.hint : "");
-      };
-      el.addEventListener("mouseover", showHint);
-      el.addEventListener("focusin", showHint);
-      el.addEventListener("mouseleave", () => hintEl.setText(""));
-      this.buttons = [];
 
-      const listed = LOREBOOK_HUB_ITEMS.filter((it) => {
-        if (!plugin.hubCommands.has(it.id)) return false;
-        if (it.when === "connected") return connected();
-        if (it.when === "disconnected") return !connected();
-        if (it.entryOnly && !entry) return false;
-        return true;
+      const searchRow = el.createDiv({ cls: "azur-hub-search-row" });
+      obsidian.setIcon(searchRow.createSpan({ cls: "azur-hub-icon", attr: { "aria-hidden": "true" } }), "search");
+      const search = searchRow.createEl("input", {
+        cls: "azur-hub-search", type: "text",
+        attr: { placeholder: "Search actions…", "aria-label": "Search Lorebook actions" },
       });
-      // who may see the open note, for the "Visible to" control
-      const visState = (fm) => {
-        const v = fm && fm.visible_to;
-        const list = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : v === undefined || v === null ? null : [String(v).trim()].filter(Boolean);
-        if (list === null || (list.length === 1 && /^everyone$/i.test(list[0])) || (typeof v === "string" && !v.trim())) return { key: "public", text: "Everyone" };
-        if (!list.length) return { key: "private", text: "Only the author" };
-        return { key: "show", text: list.join(", ") };
-      };
-      // an open entry pulls its own functions up into "This note"
-      const home = (it) => (entry && it.ctx ? "This note" : it.sec);
-      const collapsed = (sec) => {
-        const saved = s.menuCollapsed && typeof s.menuCollapsed === "object" ? s.menuCollapsed[sec] : undefined;
-        return typeof saved === "boolean" ? saved : LOREBOOK_HUB_COLLAPSED[sec] === true;
-      };
+      const clear = searchRow.createEl("button", { cls: "azur-hub-icon-button", attr: { type: "button", "aria-label": "Clear search", title: "Clear search" } });
+      obsidian.setIcon(clear, "x");
+      const layout = el.createDiv({ cls: "azur-hub-layout" });
+      const nav = layout.createEl("nav", { cls: "azur-hub-nav", attr: { "aria-label": "Action categories" } });
+      const panel = layout.createDiv({ cls: "azur-hub-panel" });
+      const results = el.createDiv({ cls: "azur-hub-results", attr: { role: "region", "aria-label": "Search results" } });
+      const hint = el.createDiv({ cls: "azur-hub-hint" });
 
-      const run1 = (it, cmd) => {
-        // remember what was used, for the recent row
-        if (!it.strip) {
-          const rec = (Array.isArray(s.menuRecent) ? s.menuRecent : []).filter((x) => x !== it.id);
-          s.menuRecent = [it.id].concat(rec).slice(0, 4);
-          plugin.saveSettings && plugin.saveSettings();
-        }
-        this.close();
-        setTimeout(() => run(cmd), 40);
-      };
-      const mkButton = (parent, it, cls) => {
-        const cmd = plugin.hubCommands.get(it.id);
-        const b = parent.createEl("button", { cls });
-        b.type = "button";
-        b.disabled = !usable(cmd);
-        b.addEventListener("click", () => run1(it, cmd));
-        if (it.desc) b.dataset.hint = it.desc;   // shown on the line under the list, so no tooltip as well
-        return b;
-      };
-
-      for (const sec of LOREBOOK_HUB_SECTIONS) {
-        const mine = listed.filter((it) => home(it) === sec);
-        if (!mine.length) continue;
-        const block = body.createDiv({ cls: "azur-hub-section" });
-        const heading = block.createDiv({ cls: "azur-hub-heading" });
-        const chev = heading.createSpan({ cls: "azur-hub-chevron" });
-        obsidian.setIcon(chev, "chevron-down");
-        heading.createSpan({ text: sec });
-        heading.tabIndex = 0;
-        heading.setAttribute("role", "button");
-        const grid = block.createDiv({ cls: "azur-hub-grid" });
-        const setFolded = (on) => { block.toggleClass("is-collapsed", on); heading.setAttribute("aria-expanded", String(!on)); };
-        setFolded(sec !== "This note" && collapsed(sec));
-        const toggle = () => {
-          const on = !block.hasClass("is-collapsed");
-          setFolded(on);
-          s.menuCollapsed = Object.assign({}, s.menuCollapsed, { [sec]: on });
-          plugin.saveSettings && plugin.saveSettings();
-        };
-        heading.addEventListener("click", toggle);
-        heading.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
-
-        const strip = mine.filter((it) => it.strip);
-        if (strip.length) {
-          const row = grid.createDiv({ cls: "azur-hub-strip" });
-          for (const it of strip) {
-            const b = mkButton(row, it, "azur-hub-item azur-hub-chip");
-            b.setAttribute("aria-label", it.label);
-            if (!it.desc) b.setAttribute("title", it.label);
-            if (!b.dataset.hint) b.dataset.hint = it.label;
-            obsidian.setIcon(b.createSpan({ cls: "azur-hub-icon" }), it.icon);
-            if (it.chip) b.createSpan({ cls: "azur-hub-label", text: it.label });
-            b.dataset.find = (it.label + " " + (it.desc || "") + " " + sec).toLowerCase();
-            this.buttons.push(b);
-          }
-        }
-        for (const it of mine.filter((x) => !x.strip && !x.vis)) {
-          const card = grid.createDiv({ cls: "azur-hub-card" });
-          const b = mkButton(card, it, "azur-hub-item");
-          obsidian.setIcon(b.createSpan({ cls: "azur-hub-icon" }), it.icon);
-          b.createSpan({ cls: "azur-hub-label", text: it.label });
-          b.dataset.find = (it.label + " " + it.desc + " " + sec).toLowerCase();
-          this.buttons.push(b);
-          const altCmd = it.alt && plugin.hubCommands.get(it.alt);
-          if (altCmd) {
-            const a = mkButton(card, { id: it.alt, strip: true }, "azur-hub-alt");
-            a.setAttribute("aria-label", it.label + ", small, in the side panel");
-            a.setAttribute("title", "Open small, in the side panel");
-            obsidian.setIcon(a, "panel-right");
-          }
-        }
-        // the three privacy actions are one control: who may see the open note, and a way to change it
-        const visItems = mine.filter((x) => x.vis);
-        if (visItems.length && entry) {
-          const st = visState(entry.fm);
-          const row = grid.createDiv({ cls: "azur-hub-vis" });
-          row.createSpan({ cls: "azur-hub-vis-label", text: "Visible to" });
-          const seg = row.createDiv({ cls: "azur-hub-seg", attr: { role: "group", "aria-label": "Who can see this note" } });
-          const names = { private: "Only me", public: "Everyone", show: "Choose…" };
-          for (const key of ["private", "public", "show"]) {
-            const it = visItems.find((x) => x.vis === key);
-            if (!it) continue;
-            const b = mkButton(seg, it, "azur-hub-item azur-hub-segbtn");
-            obsidian.setIcon(b.createSpan({ cls: "azur-hub-icon" }), it.icon);
-            b.createSpan({ cls: "azur-hub-label", text: names[key] });
-            b.setAttribute("aria-pressed", String(st.key === key));
-            b.toggleClass("is-current", st.key === key);
-            b.dataset.find = (it.label + " " + it.desc + " " + sec + " visible private public share").toLowerCase();
-            this.buttons.push(b);
-          }
-          row.createSpan({ cls: "azur-hub-vis-now", text: st.text });
+      const spotifyOnline = connected();
+      const actions = [];
+      for (const item of LOREBOOK_HUB_ITEMS) {
+        if (item.entryOnly && !entry) continue;
+        if (item.when && (item.when === "connected") !== spotifyOnline) continue;
+        const cmd = plugin.hubCommands.get(item.id);
+        if (!cmd || !usable(cmd)) continue;
+        const section = entry && item.ctx ? "This note" : item.sec;
+        actions.push({ ...item, cmd, section });
+        const alternate = plugin.hubCommands.get(item.alt);
+        if (alternate && usable(alternate)) {
+          actions.push({
+            id: item.alt, cmd: alternate, section, icon: item.icon,
+            label: item.label + " in side panel", desc: "Open beside the current note", side: true,
+          });
         }
       }
 
-      // the last few functions used, as small buttons above the sections
-      const recents = (Array.isArray(s.menuRecent) ? s.menuRecent : [])
-        .map((id) => listed.find((it) => it.id === id && !it.strip)).filter(Boolean);
-      if (recents.length) {
-        recentEl.createSpan({ cls: "azur-hub-recent-label", text: "Recent" });
-        for (const it of recents) {
-          const b = mkButton(recentEl, it, "azur-hub-chip azur-hub-recent-chip");
-          obsidian.setIcon(b.createSpan({ cls: "azur-hub-icon" }), it.icon);
-          b.createSpan({ text: it.label });
-        }
-      }
-
-      const filter = () => {
-        const q = search.value.trim().toLowerCase();
-        el.toggleClass("is-searching", !!q);
-        for (const b of this.buttons) {
-          const hide = !!q && !b.dataset.find.includes(q);
-          b.toggleClass("is-hidden", hide);
-          const card = b.closest(".azur-hub-card");
-          if (card) card.toggleClass("is-hidden", hide);
-        }
-        for (const st of body.querySelectorAll(".azur-hub-strip")) st.toggleClass("is-hidden", !st.querySelector(".azur-hub-item:not(.is-hidden)"));
-        for (const v of body.querySelectorAll(".azur-hub-vis")) v.toggleClass("is-hidden", !v.querySelector(".azur-hub-item:not(.is-hidden)"));
-        for (const sc of body.querySelectorAll(".azur-hub-section")) {
-          sc.toggleClass("is-hidden", !sc.querySelector(".azur-hub-item:not(.is-hidden)"));
-        }
-        recentEl.toggleClass("is-hidden", !!q);
+      const actionButton = (parent, action, { named = true, searchResult = false, active } = {}) => {
+        const button = parent.createEl("button", {
+          cls: "azur-hub-item" + (named ? "" : " azur-hub-icon-button" + (action.side ? " azur-hub-side-action" : "")),
+          attr: { type: "button", title: action.label, "aria-label": action.label },
+        });
+        const icon = button.createSpan({ cls: "azur-hub-icon", attr: { "aria-hidden": "true" } });
+        obsidian.setIcon(icon, action.icon);
+        if (action.side && !named) obsidian.setIcon(icon.createSpan({ cls: "azur-hub-side-marker" }), "panel-right");
+        if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
+        if (searchResult) button.createSpan({ cls: "azur-hub-meta", text: action.section });
+        if (active !== undefined) button.setAttribute("aria-pressed", String(active));
+        const explain = () => hint.setText(action.desc ? action.label + " · " + action.desc : action.label);
+        button.addEventListener("mouseenter", explain);
+        button.addEventListener("focus", explain);
+        button.addEventListener("mouseleave", () => {
+          if (button.ownerDocument.activeElement !== button) hint.setText("");
+        });
+        button.addEventListener("blur", () => hint.setText(""));
+        button.addEventListener("click", () => {
+          this.close();
+          setTimeout(() => run(action.cmd), 40);
+        });
+        return button;
       };
-      search.addEventListener("input", filter);
 
-      // arrow keys walk through the visible buttons; the search box sits before the first one
-      const walkable = () => [search].concat([...el.querySelectorAll("button.azur-hub-item, button.azur-hub-alt, .azur-hub-recent-chip, .azur-hub-heading")]
-        .filter((b) => !b.disabled && !b.closest(".is-hidden") && !(b.closest(".is-collapsed") && !b.classList.contains("azur-hub-heading") && !el.hasClass("is-searching"))));
+      const quick = LOREBOOK_QUICK_ACTIONS.map((id) => actions.find((action) => action.id === id)).filter(Boolean);
+      const categories = new Map();
+      if (quick.length) categories.set("Quick actions", quick);
+      for (const section of LOREBOOK_HUB_SECTIONS) {
+        const group = actions.filter((action) => action.section === section);
+        if (group.length) categories.set(section, group);
+      }
+      const categoryButtons = new Map();
+      const select = (section) => {
+        for (const [name, button] of categoryButtons) button.setAttribute("aria-pressed", String(name === section));
+        panel.empty();
+        panel.scrollTop = 0;
+        hint.setText("");
+        const group = categories.get(section) || [];
+        const named = group.filter((action) => LOREBOOK_NAMED_ACTIONS.has(action.id));
+        const icons = group.filter((action) => !action.vis && !LOREBOOK_NAMED_ACTIONS.has(action.id));
+        if (named.length) {
+          const grid = panel.createDiv({ cls: "azur-hub-featured" });
+          for (const action of named) actionButton(grid, action);
+        }
+        if (icons.length) {
+          const row = panel.createDiv({ cls: "azur-hub-shortcuts", attr: { role: "group", "aria-label": section + " shortcuts" } });
+          for (const action of icons) actionButton(row, action, { named: false });
+        }
+        const visibility = group.filter((action) => action.vis);
+        if (visibility.length) {
+          const audience = entry.fm.visible_to;
+          const names = (Array.isArray(audience) ? audience : [audience]).map((name) => String(name ?? "").trim()).filter(Boolean);
+          const current = Array.isArray(audience) && !names.length ? "private"
+            : !names.length || (names.length === 1 && /^everyone$/i.test(names[0])) ? "public" : "show";
+          const row = panel.createDiv({ cls: "azur-hub-audience" });
+          row.createDiv({ cls: "azur-hub-meta", text: "Visible to " + (current === "private" ? "the author" : current === "public" ? "everyone" : names.join(", ")) });
+          const controls = row.createDiv({ cls: "azur-hub-shortcuts", attr: { role: "group", "aria-label": "Change note visibility" } });
+          const labels = { private: "Only me", public: "Everyone", show: "Choose audience…" };
+          for (const action of visibility) actionButton(controls, { ...action, label: labels[action.vis] }, { active: current === action.vis });
+        }
+        if (!group.length) panel.createDiv({ cls: "azur-hub-meta", text: "No Lorebook actions are available." });
+      };
+      for (const section of categories.keys()) {
+        const button = nav.createEl("button", { text: section, attr: { type: "button" } });
+        categoryButtons.set(section, button);
+        button.addEventListener("click", () => select(section));
+      }
+      select(categories.keys().next().value);
+
+      const updateSearch = () => {
+        const query = search.value.trim().toLowerCase();
+        clear.hidden = !search.value;
+        layout.hidden = Boolean(query);
+        results.hidden = !query;
+        results.empty();
+        results.scrollTop = 0;
+        hint.setText("");
+        if (!query) return;
+        const words = query.split(/\s+/);
+        const matches = actions.map((action) => {
+          const label = action.label.toLowerCase();
+          const text = [label, action.desc, action.section, action.sec].join(" ").toLowerCase();
+          const rank = label === query ? 0 : label.startsWith(query) ? 1 : words.every((word) => label.includes(word)) ? 2 : 3;
+          return { action, rank, matches: words.every((word) => text.includes(word)) };
+        }).filter((result) => result.matches).sort((a, b) => a.rank - b.rank);
+        for (const { action } of matches) actionButton(results, action, { searchResult: true });
+        if (!matches.length) results.createDiv({ cls: "azur-hub-empty", text: "No matching actions.", attr: { role: "status" } });
+      };
+      search.addEventListener("input", updateSearch);
+      const resetSearch = () => {
+        search.value = "";
+        updateSearch();
+        search.focus();
+      };
+      clear.addEventListener("click", resetSearch);
+      updateSearch();
+
       el.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" && ev.target === search) {
+        if (ev.isComposing) return;
+        if (ev.key === "Escape" && search.value) {
           ev.preventDefault();
-          const first = this.buttons.find((b) => !b.hasClass("is-hidden") && !b.disabled);
-          if (first) first.click();
+          ev.stopPropagation();
+          resetSearch();
           return;
         }
-        const dir = ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : ev.key === "ArrowUp" || ev.key === "ArrowLeft" ? -1 : 0;
-        if (!dir || (ev.target === search && (ev.key === "ArrowLeft" || ev.key === "ArrowRight"))) return;
-        const list = walkable();
-        const i = list.indexOf(ev.target);
-        const next = list[Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + dir))];
-        if (next) { ev.preventDefault(); next.focus(); }
+        const buttons = [...(layout.hidden ? results : panel).querySelectorAll("button")];
+        if (ev.key === "Enter" && ev.target === search) {
+          ev.preventDefault();
+          if (layout.hidden) buttons[0]?.click();
+          return;
+        }
+        if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+        const index = buttons.indexOf(ev.target);
+        if (ev.target !== search && index < 0) return;
+        const next = ev.target === search && ev.key === "ArrowUp" ? buttons.at(-1)
+          : [search, ...buttons][index + 1 + (ev.key === "ArrowDown" ? 1 : -1)];
+        if (next) {
+          ev.preventDefault();
+          next.focus();
+        }
       });
-      setTimeout(() => search.focus(), 0);
+      search.focus();
     }
 
     onClose() {
@@ -16489,16 +16466,27 @@ function azurMakeSettingTab(plugin) {
     display() {
       const containerEl = this.containerEl;
       containerEl.empty();
+      const openSections = this.openSections ??= new Set(["Theme"]);
+      const section = (name) => {
+        const group = containerEl.createEl("details", { cls: "azur-settings-section" });
+        group.open = openSections.has(name);
+        group.createEl("summary", { text: name });
+        group.addEventListener("toggle", () => {
+          if (group.open) openSections.add(name);
+          else openSections.delete(name);
+        });
+        return group.createDiv({ cls: "azur-settings-fields" });
+      };
 
       // Theme presets
-      new obsidian.Setting(containerEl).setName("Theme").setHeading();
+      const themeFields = section("Theme");
       const lookOn = plugin.settings.lookEnabled !== false;
-      const banner = containerEl.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
+      const banner = themeFields.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
       banner.createEl("strong", { text: lookOn ? "Recommended: keep the Lorebook look on." : "The Lorebook look is off." });
       banner.createDiv({ text: lookOn
         ? "The selected look styles Obsidian and Lorebook together. Choose a palette or switch to the full Cyberpunk reskin below."
         : "The panels borrow your theme's colours and fonts. Everything still works, but Lorebook is at its best with the look on." });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(themeFields)
         .setName("Use the Lorebook look")
         .setDesc("On by default and highly recommended. Off keeps every feature and uses your own theme.")
         .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
@@ -16509,7 +16497,7 @@ function azurMakeSettingTab(plugin) {
         }));
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
       if (lookOn) {
-      const themeSetting = new obsidian.Setting(containerEl)
+      const themeSetting = new obsidian.Setting(themeFields)
         .setName("Look")
         .setDesc(AZUR_PRESETS[presetNow].desc)
         .addDropdown((dd) => {
@@ -16543,14 +16531,14 @@ function azurMakeSettingTab(plugin) {
 
       if (lookOn) {
       // Colours
-      new obsidian.Setting(containerEl).setName("Colours").setHeading();
+      const coloursFields = section("Colours");
 
       for (const row of COLOUR_ROWS) {
         const saved = plugin.settings[row.key];
         const preset = AZUR_PRESETS[presetNow];
         const current = azurIsHex(saved) ? saved : (preset && preset[row.key]) || AZUR_THEME_COLOURS[row.key];
 
-        new obsidian.Setting(containerEl)
+        new obsidian.Setting(coloursFields)
           .setName(presetNow === "cyberpunk" ? row.name.replace("Paper", "Background") : row.name)
           .setDesc("Pick a colour or reset to the selected look’s default.")
           .addColorPicker((picker) =>
@@ -16572,10 +16560,10 @@ function azurMakeSettingTab(plugin) {
       }
 
       // Features
-      new obsidian.Setting(containerEl).setName("Features").setHeading();
+      const featuresFields = section("Features");
 
       for (const toggle of TOGGLES) {
-        const setting = new obsidian.Setting(containerEl).setName(toggle.name);
+        const setting = new obsidian.Setting(featuresFields).setName(toggle.name);
         if (toggle.desc) setting.setDesc(toggle.desc);
         setting.addToggle((t) =>
           t.setValue(plugin.settings[toggle.key] !== false).onChange(async (value) => {
@@ -16587,7 +16575,7 @@ function azurMakeSettingTab(plugin) {
         );
       }
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(featuresFields)
         .setName("Show every command in the command palette")
         .setDesc("Off by default: the palette lists the common actions, including Living Atlas. Everything else is in the Lorebook menu. Turn on to list every command and ribbon icon; reload to apply.")
         .addToggle((t) =>
@@ -16599,7 +16587,7 @@ function azurMakeSettingTab(plugin) {
         );
 
       // New entries
-      new obsidian.Setting(containerEl).setName("New entries").setHeading();
+      const newentriesFields = section("New entries");
 
       if (!plugin.settings.entryFolders || typeof plugin.settings.entryFolders !== "object") {
         plugin.settings.entryFolders = { ...LOREBOOK_DEFAULT_SETTINGS.entryFolders };
@@ -16608,7 +16596,7 @@ function azurMakeSettingTab(plugin) {
       // One folder per entry type of the guided form. Created when missing.
       const types = new Set([...Object.keys(AZUR_DEFAULT_SCHEMA.types), ...Object.keys(plugin.settings.schema?.types || {})]);
       for (const typeName of types) {
-        new obsidian.Setting(containerEl)
+        new obsidian.Setting(newentriesFields)
           .setName(`Folder for ${typeName} entries`)
           .setDesc("Where the guided command saves new notes of this type. The folder is created if it does not exist.")
           .addText((text) =>
@@ -16622,7 +16610,7 @@ function azurMakeSettingTab(plugin) {
           );
       }
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Files folder")
         .setDesc("Pictures imported from your device go in an Images folder under this one, boards in Boards and folios in Folios.")
         .addText((text) =>
@@ -16635,7 +16623,7 @@ function azurMakeSettingTab(plugin) {
             })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Keep the cover picture in step with the property")
         .setDesc("When cover_image is set or changed, the picture under the note title is added or swapped to match. A note with no cover_image is left alone.")
         .addToggle((t) =>
@@ -16646,7 +16634,7 @@ function azurMakeSettingTab(plugin) {
           })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Custom entry templates")
         .setDesc("Choose the category, fields, folder and starter Markdown for a new kind of entry.")
         .addButton((button) => button.setButtonText("Manage").onClick(() =>
@@ -16654,12 +16642,12 @@ function azurMakeSettingTab(plugin) {
         ));
 
       // World
-      new obsidian.Setting(containerEl).setName("World").setHeading();
+      const worldFields = section("World");
 
       // A comma separated text field. A valid value is saved as you type; an invalid one is
       // not saved, and when you leave the field it is replaced by the last good value with a notice.
       const addListSetting = ({ key, name, desc, placeholder, problemFor }) => {
-        new obsidian.Setting(containerEl).setName(name).setDesc(desc).addText((text) => {
+        new obsidian.Setting(worldFields).setName(name).setDesc(desc).addText((text) => {
           const shown = () => (plugin.settings[key] || []).join(", ");
           const problem = (raw) => (problemFor ? problemFor(lbSplitList(raw)) : "");
           text.setPlaceholder(placeholder).setValue(shown()).onChange(async (raw) => {
@@ -16692,7 +16680,7 @@ function azurMakeSettingTab(plugin) {
         placeholder: "Templates, Drafts",
       });
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("World name")
         .setDesc("Optional. Added to the Record sentence for locations, as in \"X is a city location in <name>\". Run the refresh command to rewrite existing Record blocks.")
         .addText((text) =>
@@ -16703,7 +16691,7 @@ function azurMakeSettingTab(plugin) {
           })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("Use month names for in-world dates")
         .setDesc("When on, a date such as 1204-03-15 is shown beside the property as 15 Month (03), 1204. When off, no extra text is added and dates appear as written.")
         .addToggle((t) =>
@@ -16737,7 +16725,7 @@ function azurMakeSettingTab(plugin) {
         if (!trimmed) return {};
         try { return lbCleanRelations(JSON.parse(trimmed)); } catch (e) { return null; }
       };
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("Extra relations")
         .setDesc("Add your own relation properties as a JSON object, from property name to the phrase used in the Record sentence, for example {\"patrons\": \"is supported by\"}. They also appear in the Ties panel. Leave empty for none.")
         .addTextArea((ta) => {
@@ -16759,8 +16747,8 @@ function azurMakeSettingTab(plugin) {
         });
 
       // Calendar: weekdays, days per month, a leap rule, eras. Every field is optional; empty = dates as they are today.
-      new obsidian.Setting(containerEl).setName("Calendar").setHeading();
-      containerEl.createDiv({
+      const calendarFields = section("Calendar");
+      calendarFields.createDiv({
         cls: "setting-item-description azur-cal-intro",
         text: "Optional. Give your world weekdays, month lengths, leap years and eras. Leave everything empty and dates look and behave exactly as before. A change applies at once; an entry that is not valid is not saved.",
       });
@@ -16787,7 +16775,7 @@ function azurMakeSettingTab(plugin) {
         dd.selectEl.disabled = !cal.weekdays.length;
       };
 
-      const weekdaysSetting = new obsidian.Setting(containerEl)
+      const weekdaysSetting = new obsidian.Setting(calendarFields)
         .setName("Weekday names")
         .setDesc("Separated by commas, in order. Empty for no weekdays.");
       const weekdaysHint = hintFor(weekdaysSetting);
@@ -16805,7 +16793,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(calendarFields)
         .setName("First weekday")
         .setDesc("The weekday of day 1 of month 1 in year 1.")
         .addDropdown((dd) => {
@@ -16816,7 +16804,7 @@ function azurMakeSettingTab(plugin) {
           });
         });
 
-      const monthDaysSetting = new obsidian.Setting(containerEl)
+      const monthDaysSetting = new obsidian.Setting(calendarFields)
         .setName("Days in each month")
         .setDesc("Twelve numbers, one per month, separated by commas. Empty for no limits: any day from 1 to 31 is accepted, and the date calculator counts 30 days to a month.");
       const monthDaysHint = hintFor(monthDaysSetting);
@@ -16833,7 +16821,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      const leapSetting = new obsidian.Setting(containerEl)
+      const leapSetting = new obsidian.Setting(calendarFields)
         .setName("Leap years")
         .setDesc("Every N years (a year divisible by N, from year 1) the chosen month gets extra days. N = 0 for none.");
       const leapHint = hintFor(leapSetting);
@@ -16874,7 +16862,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      const erasSetting = new obsidian.Setting(containerEl)
+      const erasSetting = new obsidian.Setting(calendarFields)
         .setName("Eras")
         .setDesc("One per line: Name | short | start year. The short form labels the year (853 AS). The first year of an era is year 1 of it; a year before the first era shows as a plain number.");
       const erasHint = hintFor(erasSetting);
@@ -16897,15 +16885,15 @@ function azurMakeSettingTab(plugin) {
       });
 
       // Privacy
-      new obsidian.Setting(containerEl).setName("Privacy").setHeading();
-      const privacyLine = containerEl.createDiv({ cls: "azur-privacy-line" });
+      const privacyFields = section("Privacy");
+      const privacyLine = privacyFields.createDiv({ cls: "azur-privacy-line" });
       const showPrivacy = () => {
         privacyLine.empty();
         privacyLine.toggleClass("is-off", !azurViewer());
         privacyLine.setText(azurViewer() ? "Privacy is on. Private notes of other people are hidden from you." : "Privacy is off: no name set on this device");
       };
       showPrivacy();
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Your name (this device only)")
         .setDesc("Each person sets their own name on their own device. It is kept on this device, not in the vault, so it never syncs. New notes get it as their author. Leave it empty to turn privacy off on this device: every note and secret is then visible. This is trust based: files can still be opened directly.")
         .addText((text) => {
@@ -16920,7 +16908,7 @@ function azurMakeSettingTab(plugin) {
           text.inputEl.addEventListener("blur", apply);
           text.inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") apply(); });
         });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Groups")
         .setDesc("Shared with everyone who uses this vault. One group per line, like Players: Alex, Mira. A note's visible_to property can name groups and people.")
         .addTextArea((ta) => {
@@ -16940,21 +16928,21 @@ function azurMakeSettingTab(plugin) {
           ta.inputEl.addEventListener("change", apply);
           ta.inputEl.addEventListener("blur", apply);
         });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Private properties")
         .setDesc("Properties that an export leaves out of every note, such as gm_notes. Separate with commas. Empty for none.")
         .addText((text) => text.setPlaceholder("gm_notes, plot_hooks").setValue((plugin.settings.privateProperties || []).join(", ")).onChange(async (raw) => {
           plugin.settings.privateProperties = lbSplitList(raw);
           await plugin.saveSettings();
         }));
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Export for a group")
         .setDesc("Makes a vault folder for your players, outside this vault, with only the notes they may see. Last folder: " + (plugin.settings.exportFolder || "none yet") + ".")
         .addButton((b) => b.setButtonText("Export…").onClick(() => plugin.hubCommands.get("export-for-group")?.callback()));
 
       // Radio
-      new obsidian.Setting(containerEl).setName("Radio").setHeading();
-      new obsidian.Setting(containerEl)
+      const radioFields = section("Radio");
+      new obsidian.Setting(radioFields)
         .setName("Open the radio at start")
         .setDesc("A docked player that plays the Spotify songs from the notes' Theme song sections, shuffled and looping. You can also open it from the Radio item in the status bar.")
         .addToggle((t) =>
@@ -16964,7 +16952,7 @@ function azurMakeSettingTab(plugin) {
             new obsidian.Notice("Reload Obsidian to apply");
           })
         );
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(radioFields)
         .setName("Spotify app (full tracks)")
         .setDesc("Obsidian cannot play full Spotify tracks itself, so the radio can control your Spotify app instead. This needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add this redirect address to it: obsidian://lorebook-spotify , then paste its Client ID here and press Connect.")
         .addText((text) =>
@@ -16986,7 +16974,7 @@ function azurMakeSettingTab(plugin) {
             this.display();
           })
         );
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(radioFields)
         .setName("Spotify login (Preview only)")
         .setDesc("Sign in to Spotify in the radio panel. The login is kept in the player's own storage. Full tracks also need an Obsidian build with audio decryption support; without it Spotify plays previews.")
         .addButton((b) =>
@@ -16996,8 +16984,8 @@ function azurMakeSettingTab(plugin) {
         );
 
       // Vault setup
-      new obsidian.Setting(containerEl).setName("Vault setup").setHeading();
-      new obsidian.Setting(containerEl)
+      const vaultsetupFields = section("Vault setup");
+      new obsidian.Setting(vaultsetupFields)
         .setName("Create folders and default bases")
         .setDesc("Creates the standard folders and the Encyclopedia, Atlas, Timeline and Here bases. Anything that already exists is left as it is.")
         .addButton((b) =>
@@ -17600,13 +17588,14 @@ function azurTies(plugin) {
     el.querySelectorAll("." + NODE_CLASS).forEach((n) => n.remove());
   }
 
-  // Put one panel after each properties block. Reading view falls back to the top of the sizer.
+  // Keep the panel outside the source editor, where CodeMirror manages text geometry.
   function ties_renderView(view) {
     const el = view.containerEl;
     if (!el) return;
     const file = view.file;
 
-    if (!plugin.azurTiesVisible || !(file instanceof TFile) || file.extension !== "md") {
+    const preview = el.querySelector(".markdown-preview-view");
+    if (!plugin.azurTiesVisible || view.getMode() !== "preview" || !preview || !(file instanceof TFile) || file.extension !== "md") {
       ties_removeAll(el);
       return;
     }
@@ -17624,9 +17613,9 @@ function azurTies(plugin) {
 
     const sig = ties_signature(file, groups);
     const targets = [];
-    el.querySelectorAll(".metadata-container").forEach((c) => targets.push({ after: c }));
+    preview.querySelectorAll(".metadata-container").forEach((c) => targets.push({ after: c }));
     if (!targets.length) {
-      const sizer = el.querySelector(".markdown-preview-sizer");
+      const sizer = preview.querySelector(".markdown-preview-sizer");
       if (sizer) targets.push({ first: sizer });
     }
 
@@ -17717,7 +17706,7 @@ module.exports = {
 
 const { azurCalendar, azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
-const { azurFilterToggle, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope } = require("./world-scope");
 
@@ -17827,6 +17816,17 @@ function assignLanes(entries, mode) {
   const out = Array.from(lanes.values()).sort((a, b) => b.items.length - a.items.length || a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   if (other.length) out.push({ label: OTHER_LANE, items: other });
   return out;
+}
+
+function timelineYear(value) {
+  if (value == null || String(value).trim() === "") return "";
+  const year = Number(value);
+  return Number.isSafeInteger(year) && year < Number.MAX_SAFE_INTEGER ? year : "";
+}
+
+function timelineOverlapsYears(item, from, to) {
+  const lastYear = item.end?.year ?? (item.open ? Infinity : item.start.year);
+  return (from === "" || lastYear >= from) && (to === "" || item.start.year <= to);
 }
 
 function categoryRank(c) {
@@ -17967,6 +17967,12 @@ function makeView(obsidian, plugin) {
       this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
       this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.state.from = timelineYear(this.state.from);
+      this.state.to = timelineYear(this.state.to);
+      if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
+        [this.state.from, this.state.to] = [this.state.to, this.state.from];
+      }
+      this.yearOpen = this.state.from !== "" || this.state.to !== "";
       if (!LANE_MODES.includes(this.state.lanes)) this.state.lanes = "none";
       this.saveSoon = debounce(() => {
         try { plugin.settings.timelineState = this.state; plugin.saveSettings(); } catch (e) { console.error("Lorebook Timeline: save failed", e); }
@@ -18035,7 +18041,8 @@ function makeView(obsidian, plugin) {
 
     buildHeader(root) {
       const h = root.createDiv({ cls: "azur-timeline-head" });
-      // Sorting, grouping and every filter sit in one panel that stays folded until the Filters button is pressed.
+      // Keep the year window alongside the main controls and other filters in their own panel.
+      const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
       const f = root.createDiv({ cls: "azur-timeline-filters" });
       h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
@@ -18051,6 +18058,36 @@ function makeView(obsidian, plugin) {
       const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
       s.value = this.state.text || "";
       s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      this.yearBtn = btn(h, "Year", () => {
+        this.yearOpen = !this.yearOpen;
+        this.syncYearRange();
+      }, "azur-timeline-yearbtn");
+      this.yearRow = yearRow;
+      const { lo, hi, nFrom, nTo, sync } = azurYearInputs(yearRow);
+      const clear = btn(yearRow, "Clear", () => {
+        this.state.from = this.state.to = "";
+        this.applyYearRange();
+        nFrom.focus();
+      });
+      clear.setAttribute("aria-label", "Clear year range");
+      this.yearUi = { lo, hi, nFrom, nTo, sync, clear };
+      const enterYear = (key, otherKey, input) => {
+        this.state[key] = timelineYear(input.value);
+        const year = this.state[key], other = this.state[otherKey];
+        if (year !== "" && other !== "" && (key === "from" ? year > other : year < other)) this.state[otherKey] = year;
+        this.applyYearRange();
+      };
+      nFrom.addEventListener("change", () => enterYear("from", "to", nFrom));
+      nTo.addEventListener("change", () => enterYear("to", "from", nTo));
+      lo.addEventListener("input", () => {
+        this.state.from = Math.min(Number(lo.value), Number(hi.value));
+        this.applyYearRange(true);
+      });
+      hi.addEventListener("input", () => {
+        this.state.to = Math.max(Number(hi.value), Number(lo.value));
+        this.applyYearRange(true);
+      });
+      this.syncYearRange();
       this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
       this.probBtn = btn(h, "Problems (0)", () => {
         this.showProblems = !this.showProblems;
@@ -18082,15 +18119,6 @@ function makeView(obsidian, plugin) {
       this.syncLanes();
       this.controls.type = select("Type", "type", [["", "All types"]]);
       this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
-      const year = (label, key) => {
-        const w = field(label);
-        const el = w.createEl("input", { cls: "azur-timeline-year", type: "number", attr: { placeholder: "year" } });
-        el.value = this.state[key] === "" || this.state[key] == null ? "" : String(this.state[key]);
-        el.addEventListener("input", () => { this.state[key] = el.value === "" ? "" : Number(el.value); this.afterFilterSoon(); });
-        return el;
-      };
-      this.controls.from = year("From year", "from");
-      this.controls.to = year("To year", "to");
       const rw = field("Linked to");
       this.relatedInput = rw.createEl("input", { cls: "azur-timeline-related", type: "text", attr: { placeholder: "entry name", list: "azur-timeline-names" } });
       this.relatedInput.value = this.state.related || "";
@@ -18101,10 +18129,38 @@ function makeView(obsidian, plugin) {
       this.countFilters();
     }
 
+    syncYearRange() {
+      const { from, to } = this.state;
+      const hasRange = from !== "" || to !== "";
+      this.yearBtn.setText(hasRange ? `Year · ${from === "" ? "…" : from}–${to === "" ? "…" : to}` : "Year");
+      this.yearBtn.setAttribute("aria-label", hasRange ? `Year range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Year range");
+      this.yearBtn.setAttribute("aria-expanded", String(this.yearOpen));
+      this.yearBtn.toggleClass("is-on", this.yearOpen || hasRange);
+      this.yearRow.toggleClass("is-on", this.yearOpen);
+      const { lo, hi, nFrom, nTo, sync, clear } = this.yearUi;
+      nFrom.value = String(from);
+      nTo.value = String(to);
+      const years = [this.yearBounds?.min, this.yearBounds?.max, from, to].filter(Number.isFinite);
+      const min = years.length ? Math.min(...years) : 0;
+      const max = years.length ? Math.max(...years) : 0;
+      nFrom.placeholder = nTo.placeholder = "Any";
+      sync({ min, max }, from === "" ? min : from, to === "" ? max : to);
+      lo.disabled = hi.disabled = min === max;
+      clear.disabled = !hasRange;
+    }
+
+    applyYearRange(dragging = false) {
+      this.syncYearRange();
+      this.state.ppy = 0;
+      this.body.scrollLeft = 0;
+      if (dragging) this.afterFilterSoon();
+      else this.afterFilter();
+    }
+
     // how many filters are switched on, for the badge on the Filters button
     countFilters() {
-      const s = this.state, set = (v) => v !== "" && v !== null && v !== undefined;
-      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
+      const s = this.state;
+      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
       if (this.filterUi) this.filterUi.setCount(n);
     }
 
@@ -18118,7 +18174,8 @@ function makeView(obsidian, plugin) {
       Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" });
       for (const k of ["sort", "group", "lanes", "type", "show"]) this.controls[k].value = this.state[k];
       this.syncLanes();
-      this.controls.from.value = ""; this.controls.to.value = ""; this.relatedInput.value = "";
+      this.relatedInput.value = "";
+      this.syncYearRange();
       const search = this.contentEl.querySelector(".azur-timeline-search");
       if (search) search.value = "";
       this.updateChips();
@@ -18145,6 +18202,13 @@ function makeView(obsidian, plugin) {
       this.safe(() => {
         this.model = buildTimeline(this.collect(), (target, sourcePath) =>
           this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
+        this.yearBounds = null;
+        for (const { start, end } of this.model.items) {
+          const bounds = this.yearBounds ??= { min: start.year, max: start.year };
+          bounds.min = Math.min(bounds.min, start.year);
+          bounds.max = Math.max(bounds.max, end?.year ?? start.year);
+        }
+        this.syncYearRange();
         this.updateChips();
         this.updateExtra();
         this.updateProblems();
@@ -18222,8 +18286,6 @@ function makeView(obsidian, plugin) {
       const st = this.state, m = this.model;
       const text = (st.text || "").trim().toLowerCase();
       const cats = st.cats || [], sts = st.statuses || [];
-      const from = st.from === "" || st.from == null ? null : Number(st.from);
-      const to = st.to === "" || st.to == null ? null : Number(st.to);
       const rel = (st.related || "").trim();
       const relatedPath = rel && this.app.metadataCache.getFirstLinkpathDest(rel, this.app.workspace.getActiveFile()?.path || "")?.path;
       const relItem = relatedPath && m.items.find((x) => x.path === relatedPath);
@@ -18234,9 +18296,7 @@ function makeView(obsidian, plugin) {
         if (st.type && it.type !== st.type) return false;
         if (st.show === "ongoing" && it.end) return false;
         if (st.show === "ended" && !it.end) return false;
-        const last = it.end ? it.end.t : it.open ? Infinity : it.start.t;
-        if (from !== null && last < from) return false;
-        if (to !== null && it.start.t > to + 1) return false;
+        if (!timelineOverlapsYears(it, st.from, st.to)) return false;
         if (rel) {
           const self = it.path === relatedPath;
           const linked = it.links.has(relatedPath || rel.toLowerCase()) || relItem?.links.has(it.path);
@@ -18279,9 +18339,12 @@ function makeView(obsidian, plugin) {
         lo = Math.min(...shown.map((i) => i.start.t));
         hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
       }
-      if (st.from !== "" && st.from != null) lo = Number(st.from);
-      if (st.to !== "" && st.to != null) hi = Number(st.to) + 1;
-      if (!(hi > lo)) hi = lo + 1;
+      if (st.from !== "") lo = st.from;
+      if (st.to !== "") hi = st.to + 1;
+      if (hi <= lo) {
+        if (st.from === "" && st.to !== "") lo = hi - 1;
+        else hi = lo + 1;
+      }
       const pad = Math.max((hi - lo) * 0.03, 1);
       this.dMin = lo - pad; this.dMax = hi + pad;
       const span = this.dMax - this.dMin;
@@ -18316,15 +18379,17 @@ function makeView(obsidian, plugin) {
           st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
         bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
+      const clipStart = st.from === "" ? -Infinity : st.from;
+      const clipEnd = st.to === "" ? Infinity : st.to + 1;
       const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
       for (const { key, items: band } of bands) {
         const list = this.sortItems(band);
         const entries = list.map((it) => {
-          const x = this.sx(it.start.t);
+          const x = this.sx(clamp(it.start.t, clipStart, clipEnd));
           const bar = !!it.end || it.open;
           let w = POINT;
-          if (it.end) w = Math.max(this.sx(it.end.t) - x, 6);
-          else if (it.open) w = Math.max(contentW - x, POINT);
+          if (it.end) w = Math.max(this.sx(Math.min(it.end.t, clipEnd)) - x, 6);
+          else if (it.open) w = Math.max(this.sx(Math.min(this.dMax, clipEnd)) - x, POINT);
           const lab = Math.ceil(it.name.length * 6.8) + 4;
           const inside = bar && w >= lab + 12;
           return { it, x, w, bar, inside, hi: inside ? x + w : x + w + 8 + lab };
@@ -18496,7 +18561,7 @@ function azurTimeline(plugin) {
     console.error("Lorebook Timeline: setup failed", e);
   }
 }
-azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES };
+azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES, timelineOverlapsYears };
 return azurTimeline;
 })();
 
@@ -18527,7 +18592,7 @@ views:
     name: Ency
     filters:
       and:
-        - file.folder.endsWith("04 - Encyclopedia")
+        - file.inFolder("04 - Encyclopedia")
     order:
       - file.name
     cardSize: 220
@@ -18537,7 +18602,7 @@ views:
     name: View
     filters:
       and:
-        - file.folder.endsWith("04 - Encyclopedia")
+        - file.inFolder("04 - Encyclopedia")
 `,
     "Atlas.base": `views:
   - type: cards
@@ -18739,6 +18804,37 @@ function azurFilterToggle(parent, panel, cls) {
   };
 }
 
+// A numeric field and a slider thumb for each end of a year window.
+function azurYearInputs(parent) {
+  const number = (label) => {
+    const field = parent.createEl("label", { cls: "azur-wg-yearfield" });
+    field.createSpan({ cls: "azur-wg-chiplabel", text: label });
+    return field.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } });
+  };
+  const nFrom = number("From");
+  const dual = parent.createDiv({ cls: "azur-wg-dual" });
+  dual.createDiv({ cls: "azur-wg-dualtrack" });
+  const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
+  const thumb = (label) => dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": label + " year slider" } });
+  const lo = thumb("From"), hi = thumb("To");
+  const nTo = number("To");
+  const sync = ({ min, max }, from, to) => {
+    const span = Math.max(1, max - min);
+    for (const slider of [lo, hi]) {
+      slider.min = String(min);
+      slider.max = String(max);
+    }
+    lo.value = String(from);
+    hi.value = String(to);
+    fill.style.left = ((from - min) / span) * 100 + "%";
+    fill.style.width = ((to - from) / span) * 100 + "%";
+    // When the thumbs overlap, keep the thumb that can move towards the middle on top.
+    hi.style.zIndex = "2";
+    lo.style.zIndex = from > min + span / 2 ? "3" : "1";
+  };
+  return { lo, hi, nFrom, nTo, sync };
+}
+
 // ---------- touch helpers ----------
 // A phone has no hover and no wheel: pictures and charts are zoomed by pinching.
 function azurIsTouch() {
@@ -18763,6 +18859,7 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurFilterToggle,
+  azurYearInputs,
   azurIsTouch,
   azurPinch,
 };
@@ -18886,7 +18983,10 @@ function azurWantedSetup(plugin) {
       this.choices = plugin.azurEntryForm ? plugin.azurEntryForm.choices() : [];
       this.render();
     }
-    onClose() { this.contentEl.empty(); }
+    onClose() {
+      clearTimeout(this.confirmStubs);
+      this.contentEl.empty();
+    }
 
     render() {
       const el = this.contentEl;
@@ -18894,28 +18994,59 @@ function azurWantedSetup(plugin) {
       const list = collect();
       this.rows = [];
       const summary = el.createDiv({ cls: "azur-audit-summary" });
-      summary.createSpan({ cls: "azur-audit-count", text: list.length ? list.length + (list.length === 1 ? " name is" : " names are") + " linked but " + (list.length === 1 ? "has" : "have") + " no note yet" : "Every linked name has a note" });
+      const count = summary.createSpan({ cls: "azur-audit-count", text: list.length ? list.length + (list.length === 1 ? " name is" : " names are") + " linked but " + (list.length === 1 ? "has" : "have") + " no note yet" : "Every linked name has a note" });
       if (!list.length) return;
       if (!this.choices.length) { el.createDiv({ cls: "azur-audit-empty", text: "The entry form is not available, so nothing can be written from here." }); return; }
 
       const bar = el.createDiv({ cls: "azur-wanted-bar" });
-      const all = bar.createEl("button", { cls: "azur-audit-button", text: "Write them all as stubs", attr: { type: "button" } });
-      bar.createSpan({ cls: "azur-audit-message", text: "A stub has the type, the category and empty properties, and is not marked finished. Pick a type for each name first if you like." });
-      let armed = 0;
-      all.addEventListener("click", async () => {
-        if (!armed) {
-          armed = setTimeout(() => { armed = 0; all.setText("Write them all as stubs"); }, 4000);
-          all.setText("Write " + this.rows.filter((r) => !r.done).length + " stubs? Click again");
-          return;
-        }
-        clearTimeout(armed); armed = 0;
-        all.disabled = true;
-        for (const row of this.rows) if (!row.done) await this.stub(row);
-        all.setText("Written");
+      const search = bar.createEl("input", {
+        cls: "azur-wanted-search", type: "search",
+        attr: { placeholder: "Search names…", "aria-label": "Search names without a note" },
       });
-
+      const all = bar.createEl("button", { cls: "azur-audit-button", attr: { type: "button" } });
       const ul = el.createEl("ul", { cls: "azur-audit-list" });
       for (const item of list) this.row(ul, item);
+      const empty = el.createDiv({ cls: "azur-audit-empty", text: "No matching names.", attr: { role: "status" } });
+
+      const pending = () => this.rows.filter((row) => !row.li.hidden && !row.done && !row.writing);
+      this.updateBulk = () => {
+        clearTimeout(this.confirmStubs);
+        this.confirmStubs = null;
+        all.disabled = this.writingAll || !pending().length;
+        all.setText(this.writingAll ? "Writing stubs…" : search.value.trim() ? "Write matching stubs" : "Write them all as stubs");
+      };
+      const filter = () => {
+        const query = search.value.trim().toLowerCase();
+        let matches = 0;
+        for (const row of this.rows) {
+          row.li.hidden = !row.item.name.toLowerCase().includes(query);
+          if (!row.li.hidden) matches++;
+        }
+        empty.hidden = matches > 0;
+        count.setText(query
+          ? `${matches} of ${list.length} names`
+          : list.length + (list.length === 1 ? " linked name has" : " linked names have") + " no note yet");
+        this.updateBulk();
+      };
+      search.addEventListener("input", filter);
+      all.addEventListener("click", async () => {
+        const rows = pending();
+        if (!rows.length || this.writingAll) return;
+        if (!this.confirmStubs) {
+          this.confirmStubs = setTimeout(this.updateBulk, 4000);
+          all.setText(`Write ${rows.length} ${rows.length === 1 ? "stub" : "stubs"}? Click again`);
+          return;
+        }
+        this.writingAll = true;
+        this.updateBulk();
+        try {
+          for (const row of rows) await this.stub(row);
+        } finally {
+          this.writingAll = false;
+          this.updateBulk();
+        }
+      });
+      filter();
     }
 
     row(ul, item) {
@@ -18930,7 +19061,7 @@ function azurWantedSetup(plugin) {
       const quick = head.createEl("button", { cls: "azur-audit-button", text: "Quick stub", attr: { type: "button", title: "Write the note now and keep this list open" } });
       const refs = li.createDiv({ cls: "azur-audit-refs" });
       refs.createSpan({ cls: "azur-audit-message", text: "Linked from " + item.notes.slice(0, 4).map((n) => n.name).join(", ") + (item.notes.length > 4 ? " and " + (item.notes.length - 4) + " more" : "") + " (" + item.keys.map((k) => (k === "text" ? "in the text" : k.replace(/_/g, " "))).join(", ") + ")" });
-      const row = { item, li, sel, done: false };
+      const row = { item, li, sel, quick, done: false, writing: false };
       this.rows.push(row);
       write.addEventListener("click", () => {
         const c = this.choices[Number(sel.value)];
@@ -19827,7 +19958,7 @@ const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./hous
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurFilterToggle, azurPinch } = require("./view-controls");
+const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 const { tidyLayout } = require("./world-graph-layout");
 const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
@@ -20070,7 +20201,8 @@ function defineView(plugin) {
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
       btn("+", () => this.zoomStep(1.25), "azur-wg-zoom", "Zoom in", zg);
 
-      root.appendChild(this.chipsEl);
+      this.chipsEl.setAttribute("role", "region");
+      this.chipsEl.setAttribute("aria-label", "Graph filters");
       this.chipsBody = this.chipsEl.appendChild(document.createElement("div"));
       this.chipsBody.className = "azur-wg-chipsbody";
       const view = this.chipsEl.appendChild(document.createElement("div"));
@@ -20110,6 +20242,7 @@ function defineView(plugin) {
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
       const workspace = root.createDiv({ cls: "azur-wg-workspace" });
+      workspace.appendChild(this.chipsEl);
       this.stageEl = workspace.createDiv({ cls: "azur-wg-stage" });
       this.dossierEl = workspace.createEl("aside", { cls: "azur-wg-dossier", attr: { "aria-label": "Diplomacy dossier" } });
       this.dossierEl.hidden = true;
@@ -20643,15 +20776,9 @@ function defineView(plugin) {
       if (!this.yearUi || !el.contains(this.yearUi.lo)) {
         el.empty();
         const mk = (text, fn, label) => { const b = el.createEl("button", { cls: "azur-wg-btn azur-wg-zoom", text, attr: { type: "button", "aria-label": label } }); b.addEventListener("click", fn); return b; };
-        const num = (label) => { const w = el.createEl("label", { cls: "azur-wg-yearfield" }); w.createSpan({ cls: "azur-wg-chiplabel", text: label }); return w.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } }); };
         mk("◀", () => this.shift(-1), "Move the window one year earlier");
-        const nFrom = num("From");
-        const dual = el.createDiv({ cls: "azur-wg-dual" });
-        dual.createDiv({ cls: "azur-wg-dualtrack" });
-        const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
-        const lo = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "From year" } });
-        const hi = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "To year" } });
-        const nTo = num("To");
+        const inputs = azurYearInputs(el);
+        const { lo, hi, nFrom, nTo } = inputs;
         mk("▶", () => this.shift(1), "Move the window one year later");
         const play = mk("Play", () => this.togglePlay(), "Slide the window forward through the years");
         const note = el.createSpan({ cls: "azur-wg-yearnote" });
@@ -20661,15 +20788,13 @@ function defineView(plugin) {
         hi.addEventListener("input", () => { const y = Number(hi.value); later(() => this.setRange(this.range.from, Math.max(y, this.range.from))); });
         nFrom.addEventListener("change", () => { if (nFrom.value !== "") this.setRange(Number(nFrom.value), Math.max(Number(nFrom.value), this.range.to)); });
         nTo.addEventListener("change", () => { if (nTo.value !== "") this.setRange(Math.min(Number(nTo.value), this.range.from), Number(nTo.value)); });
-        this.yearUi = { lo, hi, nFrom, nTo, fill, play, note };
+        this.yearUi = { ...inputs, play, note };
       }
-      const u = this.yearUi, r = this.range, len = Math.max(1, span.max - span.min);
-      for (const i of [u.lo, u.hi, u.nFrom, u.nTo]) { i.min = String(span.min); i.max = String(span.max); }
-      u.lo.value = String(r.from); u.hi.value = String(r.to); u.nFrom.value = String(r.from); u.nTo.value = String(r.to);
-      u.fill.style.left = ((r.from - span.min) / len) * 100 + "%";
-      u.fill.style.width = ((r.to - r.from) / len) * 100 + "%";
-      // the thumb that sits on top is the one that can still move towards the middle
-      u.lo.style.zIndex = r.from > span.min + len / 2 ? "3" : "2";
+      const u = this.yearUi, r = this.range;
+      u.sync(span, r.from, r.to);
+      for (const input of [u.nFrom, u.nTo]) { input.min = String(span.min); input.max = String(span.max); }
+      u.nFrom.value = String(r.from);
+      u.nTo.value = String(r.to);
       u.play.setText(this.playTimer ? "Pause" : "Play");
       const undated = Array.from(this.graph.nodes.values()).filter((n) => n.born === null && this.shown.nodes.has(n.id)).length;
       u.note.setText(this.shown.nodes.size + " shown" + (undated ? ", " + undated + " without a start date always appear" : ""));

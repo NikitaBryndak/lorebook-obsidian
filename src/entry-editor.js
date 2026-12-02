@@ -599,12 +599,12 @@ function azurNewEntry(plugin) {
       }
 
       // 2. The properties of this category
-      const props = this.makeSection(scroll, "Properties", true);
+      const props = this.makeSection(scroll, "Properties", !!this.temporaryFactionSource);
       this.fieldsEl = props.body;
       this.renderFields();
 
       // 3. Optional extras, folded until needed (open when they already hold something)
-      const picSec = this.makeSection(scroll, "Images", !!this.cover || this.datedImages.length > 0 || this.inspirationImages.length > 0);
+      const picSec = this.makeSection(scroll, "Images", false);
       const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
       const pic = new obsidian.Setting(picBody)
@@ -707,7 +707,7 @@ function azurNewEntry(plugin) {
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and, optionally, the years it represents." });
       this.renderImageCollection(gallery);
 
-      const textSec = this.makeSection(scroll, "Summary and songs", !!(this.argument || this.songs));
+      const textSec = this.makeSection(scroll, "Summary and songs", false);
       const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
       const argSetting = new obsidian.Setting(textBody)
@@ -1016,9 +1016,10 @@ function azurNewEntry(plugin) {
         this.renderFields();
         this.updatePath();
       };
-      if (cats.length <= 8) { this.chipRow(this.categoryEl, "Category", cats, this.category, pick); return; }
+
       new obsidian.Setting(this.categoryEl).setName("Category").addDropdown((dd) => {
         for (const c of cats) dd.addOption(c, c);
+        dd.selectEl.setAttribute("aria-label", "Category");
         dd.setValue(this.category).onChange(pick);
       });
     }
@@ -1165,7 +1166,7 @@ function azurNewEntry(plugin) {
       head.createSpan({ cls: "azur-entry-badge", text: filled ? `${filled} filled` : "" });
       const body = group.createDiv({ cls: "azur-entry-group-body" });
       const set = (on) => { group.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
-      set(filled > 0);
+      set(!!this.temporaryFactionSource && members.some((field) => field.key === "members"));
       head.addEventListener("click", () => set(group.hasClass("is-collapsed")));
       return body;
     }
@@ -1176,8 +1177,9 @@ function azurNewEntry(plugin) {
       const { common, own } = this.fieldsFor();
       // Era, start, end and associated locations come before the first section (Relations)
       const firstSection = own.findIndex((field) => field.section);
-      const ordered = firstSection < 0 ? [...own, ...common]
-        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)];
+      const shared = common.map((field) => ({ ...field, section: field.section || "Dates and places" }));
+      const ordered = firstSection < 0 ? [...own, ...shared]
+        : [...own.slice(0, firstSection), ...shared, ...own.slice(firstSection)];
       let lastSection = "";
       let body = this.fieldsEl;
       for (let i = 0; i < ordered.length; i++) {

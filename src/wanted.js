@@ -116,7 +116,10 @@ function azurWantedSetup(plugin) {
       this.choices = plugin.azurEntryForm ? plugin.azurEntryForm.choices() : [];
       this.render();
     }
-    onClose() { this.contentEl.empty(); }
+    onClose() {
+      clearTimeout(this.confirmStubs);
+      this.contentEl.empty();
+    }
 
     render() {
       const el = this.contentEl;
@@ -124,28 +127,59 @@ function azurWantedSetup(plugin) {
       const list = collect();
       this.rows = [];
       const summary = el.createDiv({ cls: "azur-audit-summary" });
-      summary.createSpan({ cls: "azur-audit-count", text: list.length ? list.length + (list.length === 1 ? " name is" : " names are") + " linked but " + (list.length === 1 ? "has" : "have") + " no note yet" : "Every linked name has a note" });
+      const count = summary.createSpan({ cls: "azur-audit-count", text: list.length ? list.length + (list.length === 1 ? " name is" : " names are") + " linked but " + (list.length === 1 ? "has" : "have") + " no note yet" : "Every linked name has a note" });
       if (!list.length) return;
       if (!this.choices.length) { el.createDiv({ cls: "azur-audit-empty", text: "The entry form is not available, so nothing can be written from here." }); return; }
 
       const bar = el.createDiv({ cls: "azur-wanted-bar" });
-      const all = bar.createEl("button", { cls: "azur-audit-button", text: "Write them all as stubs", attr: { type: "button" } });
-      bar.createSpan({ cls: "azur-audit-message", text: "A stub has the type, the category and empty properties, and is not marked finished. Pick a type for each name first if you like." });
-      let armed = 0;
-      all.addEventListener("click", async () => {
-        if (!armed) {
-          armed = setTimeout(() => { armed = 0; all.setText("Write them all as stubs"); }, 4000);
-          all.setText("Write " + this.rows.filter((r) => !r.done).length + " stubs? Click again");
-          return;
-        }
-        clearTimeout(armed); armed = 0;
-        all.disabled = true;
-        for (const row of this.rows) if (!row.done) await this.stub(row);
-        all.setText("Written");
+      const search = bar.createEl("input", {
+        cls: "azur-wanted-search", type: "search",
+        attr: { placeholder: "Search names…", "aria-label": "Search names without a note" },
       });
-
+      const all = bar.createEl("button", { cls: "azur-audit-button", attr: { type: "button" } });
       const ul = el.createEl("ul", { cls: "azur-audit-list" });
       for (const item of list) this.row(ul, item);
+      const empty = el.createDiv({ cls: "azur-audit-empty", text: "No matching names.", attr: { role: "status" } });
+
+      const pending = () => this.rows.filter((row) => !row.li.hidden && !row.done && !row.writing);
+      this.updateBulk = () => {
+        clearTimeout(this.confirmStubs);
+        this.confirmStubs = null;
+        all.disabled = this.writingAll || !pending().length;
+        all.setText(this.writingAll ? "Writing stubs…" : search.value.trim() ? "Write matching stubs" : "Write them all as stubs");
+      };
+      const filter = () => {
+        const query = search.value.trim().toLowerCase();
+        let matches = 0;
+        for (const row of this.rows) {
+          row.li.hidden = !row.item.name.toLowerCase().includes(query);
+          if (!row.li.hidden) matches++;
+        }
+        empty.hidden = matches > 0;
+        count.setText(query
+          ? `${matches} of ${list.length} names`
+          : list.length + (list.length === 1 ? " linked name has" : " linked names have") + " no note yet");
+        this.updateBulk();
+      };
+      search.addEventListener("input", filter);
+      all.addEventListener("click", async () => {
+        const rows = pending();
+        if (!rows.length || this.writingAll) return;
+        if (!this.confirmStubs) {
+          this.confirmStubs = setTimeout(this.updateBulk, 4000);
+          all.setText(`Write ${rows.length} ${rows.length === 1 ? "stub" : "stubs"}? Click again`);
+          return;
+        }
+        this.writingAll = true;
+        this.updateBulk();
+        try {
+          for (const row of rows) await this.stub(row);
+        } finally {
+          this.writingAll = false;
+          this.updateBulk();
+        }
+      });
+      filter();
     }
 
     row(ul, item) {
@@ -160,7 +194,7 @@ function azurWantedSetup(plugin) {
       const quick = head.createEl("button", { cls: "azur-audit-button", text: "Quick stub", attr: { type: "button", title: "Write the note now and keep this list open" } });
       const refs = li.createDiv({ cls: "azur-audit-refs" });
       refs.createSpan({ cls: "azur-audit-message", text: "Linked from " + item.notes.slice(0, 4).map((n) => n.name).join(", ") + (item.notes.length > 4 ? " and " + (item.notes.length - 4) + " more" : "") + " (" + item.keys.map((k) => (k === "text" ? "in the text" : k.replace(/_/g, " "))).join(", ") + ")" });
-      const row = { item, li, sel, done: false };
+      const row = { item, li, sel, quick, done: false, writing: false };
       this.rows.push(row);
       write.addEventListener("click", () => {
         const c = this.choices[Number(sel.value)];

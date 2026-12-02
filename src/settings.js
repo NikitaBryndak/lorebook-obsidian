@@ -174,16 +174,27 @@ function azurMakeSettingTab(plugin) {
     display() {
       const containerEl = this.containerEl;
       containerEl.empty();
+      const openSections = this.openSections ??= new Set(["Theme"]);
+      const section = (name) => {
+        const group = containerEl.createEl("details", { cls: "azur-settings-section" });
+        group.open = openSections.has(name);
+        group.createEl("summary", { text: name });
+        group.addEventListener("toggle", () => {
+          if (group.open) openSections.add(name);
+          else openSections.delete(name);
+        });
+        return group.createDiv({ cls: "azur-settings-fields" });
+      };
 
       // Theme presets
-      new obsidian.Setting(containerEl).setName("Theme").setHeading();
+      const themeFields = section("Theme");
       const lookOn = plugin.settings.lookEnabled !== false;
-      const banner = containerEl.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
+      const banner = themeFields.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
       banner.createEl("strong", { text: lookOn ? "Recommended: keep the Lorebook look on." : "The Lorebook look is off." });
       banner.createDiv({ text: lookOn
         ? "The selected look styles Obsidian and Lorebook together. Choose a palette or switch to the full Cyberpunk reskin below."
         : "The panels borrow your theme's colours and fonts. Everything still works, but Lorebook is at its best with the look on." });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(themeFields)
         .setName("Use the Lorebook look")
         .setDesc("On by default and highly recommended. Off keeps every feature and uses your own theme.")
         .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
@@ -194,7 +205,7 @@ function azurMakeSettingTab(plugin) {
         }));
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
       if (lookOn) {
-      const themeSetting = new obsidian.Setting(containerEl)
+      const themeSetting = new obsidian.Setting(themeFields)
         .setName("Look")
         .setDesc(AZUR_PRESETS[presetNow].desc)
         .addDropdown((dd) => {
@@ -228,14 +239,14 @@ function azurMakeSettingTab(plugin) {
 
       if (lookOn) {
       // Colours
-      new obsidian.Setting(containerEl).setName("Colours").setHeading();
+      const coloursFields = section("Colours");
 
       for (const row of COLOUR_ROWS) {
         const saved = plugin.settings[row.key];
         const preset = AZUR_PRESETS[presetNow];
         const current = azurIsHex(saved) ? saved : (preset && preset[row.key]) || AZUR_THEME_COLOURS[row.key];
 
-        new obsidian.Setting(containerEl)
+        new obsidian.Setting(coloursFields)
           .setName(presetNow === "cyberpunk" ? row.name.replace("Paper", "Background") : row.name)
           .setDesc("Pick a colour or reset to the selected look’s default.")
           .addColorPicker((picker) =>
@@ -257,10 +268,10 @@ function azurMakeSettingTab(plugin) {
       }
 
       // Features
-      new obsidian.Setting(containerEl).setName("Features").setHeading();
+      const featuresFields = section("Features");
 
       for (const toggle of TOGGLES) {
-        const setting = new obsidian.Setting(containerEl).setName(toggle.name);
+        const setting = new obsidian.Setting(featuresFields).setName(toggle.name);
         if (toggle.desc) setting.setDesc(toggle.desc);
         setting.addToggle((t) =>
           t.setValue(plugin.settings[toggle.key] !== false).onChange(async (value) => {
@@ -272,7 +283,7 @@ function azurMakeSettingTab(plugin) {
         );
       }
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(featuresFields)
         .setName("Show every command in the command palette")
         .setDesc("Off by default: the palette lists the common actions, including Living Atlas. Everything else is in the Lorebook menu. Turn on to list every command and ribbon icon; reload to apply.")
         .addToggle((t) =>
@@ -284,7 +295,7 @@ function azurMakeSettingTab(plugin) {
         );
 
       // New entries
-      new obsidian.Setting(containerEl).setName("New entries").setHeading();
+      const newentriesFields = section("New entries");
 
       if (!plugin.settings.entryFolders || typeof plugin.settings.entryFolders !== "object") {
         plugin.settings.entryFolders = { ...LOREBOOK_DEFAULT_SETTINGS.entryFolders };
@@ -293,7 +304,7 @@ function azurMakeSettingTab(plugin) {
       // One folder per entry type of the guided form. Created when missing.
       const types = new Set([...Object.keys(AZUR_DEFAULT_SCHEMA.types), ...Object.keys(plugin.settings.schema?.types || {})]);
       for (const typeName of types) {
-        new obsidian.Setting(containerEl)
+        new obsidian.Setting(newentriesFields)
           .setName(`Folder for ${typeName} entries`)
           .setDesc("Where the guided command saves new notes of this type. The folder is created if it does not exist.")
           .addText((text) =>
@@ -307,7 +318,7 @@ function azurMakeSettingTab(plugin) {
           );
       }
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Files folder")
         .setDesc("Pictures imported from your device go in an Images folder under this one, boards in Boards and folios in Folios.")
         .addText((text) =>
@@ -320,7 +331,7 @@ function azurMakeSettingTab(plugin) {
             })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Keep the cover picture in step with the property")
         .setDesc("When cover_image is set or changed, the picture under the note title is added or swapped to match. A note with no cover_image is left alone.")
         .addToggle((t) =>
@@ -331,7 +342,7 @@ function azurMakeSettingTab(plugin) {
           })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(newentriesFields)
         .setName("Custom entry templates")
         .setDesc("Choose the category, fields, folder and starter Markdown for a new kind of entry.")
         .addButton((button) => button.setButtonText("Manage").onClick(() =>
@@ -339,12 +350,12 @@ function azurMakeSettingTab(plugin) {
         ));
 
       // World
-      new obsidian.Setting(containerEl).setName("World").setHeading();
+      const worldFields = section("World");
 
       // A comma separated text field. A valid value is saved as you type; an invalid one is
       // not saved, and when you leave the field it is replaced by the last good value with a notice.
       const addListSetting = ({ key, name, desc, placeholder, problemFor }) => {
-        new obsidian.Setting(containerEl).setName(name).setDesc(desc).addText((text) => {
+        new obsidian.Setting(worldFields).setName(name).setDesc(desc).addText((text) => {
           const shown = () => (plugin.settings[key] || []).join(", ");
           const problem = (raw) => (problemFor ? problemFor(lbSplitList(raw)) : "");
           text.setPlaceholder(placeholder).setValue(shown()).onChange(async (raw) => {
@@ -377,7 +388,7 @@ function azurMakeSettingTab(plugin) {
         placeholder: "Templates, Drafts",
       });
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("World name")
         .setDesc("Optional. Added to the Record sentence for locations, as in \"X is a city location in <name>\". Run the refresh command to rewrite existing Record blocks.")
         .addText((text) =>
@@ -388,7 +399,7 @@ function azurMakeSettingTab(plugin) {
           })
         );
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("Use month names for in-world dates")
         .setDesc("When on, a date such as 1204-03-15 is shown beside the property as 15 Month (03), 1204. When off, no extra text is added and dates appear as written.")
         .addToggle((t) =>
@@ -422,7 +433,7 @@ function azurMakeSettingTab(plugin) {
         if (!trimmed) return {};
         try { return lbCleanRelations(JSON.parse(trimmed)); } catch (e) { return null; }
       };
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(worldFields)
         .setName("Extra relations")
         .setDesc("Add your own relation properties as a JSON object, from property name to the phrase used in the Record sentence, for example {\"patrons\": \"is supported by\"}. They also appear in the Ties panel. Leave empty for none.")
         .addTextArea((ta) => {
@@ -444,8 +455,8 @@ function azurMakeSettingTab(plugin) {
         });
 
       // Calendar: weekdays, days per month, a leap rule, eras. Every field is optional; empty = dates as they are today.
-      new obsidian.Setting(containerEl).setName("Calendar").setHeading();
-      containerEl.createDiv({
+      const calendarFields = section("Calendar");
+      calendarFields.createDiv({
         cls: "setting-item-description azur-cal-intro",
         text: "Optional. Give your world weekdays, month lengths, leap years and eras. Leave everything empty and dates look and behave exactly as before. A change applies at once; an entry that is not valid is not saved.",
       });
@@ -472,7 +483,7 @@ function azurMakeSettingTab(plugin) {
         dd.selectEl.disabled = !cal.weekdays.length;
       };
 
-      const weekdaysSetting = new obsidian.Setting(containerEl)
+      const weekdaysSetting = new obsidian.Setting(calendarFields)
         .setName("Weekday names")
         .setDesc("Separated by commas, in order. Empty for no weekdays.");
       const weekdaysHint = hintFor(weekdaysSetting);
@@ -490,7 +501,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(calendarFields)
         .setName("First weekday")
         .setDesc("The weekday of day 1 of month 1 in year 1.")
         .addDropdown((dd) => {
@@ -501,7 +512,7 @@ function azurMakeSettingTab(plugin) {
           });
         });
 
-      const monthDaysSetting = new obsidian.Setting(containerEl)
+      const monthDaysSetting = new obsidian.Setting(calendarFields)
         .setName("Days in each month")
         .setDesc("Twelve numbers, one per month, separated by commas. Empty for no limits: any day from 1 to 31 is accepted, and the date calculator counts 30 days to a month.");
       const monthDaysHint = hintFor(monthDaysSetting);
@@ -518,7 +529,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      const leapSetting = new obsidian.Setting(containerEl)
+      const leapSetting = new obsidian.Setting(calendarFields)
         .setName("Leap years")
         .setDesc("Every N years (a year divisible by N, from year 1) the chosen month gets extra days. N = 0 for none.");
       const leapHint = hintFor(leapSetting);
@@ -559,7 +570,7 @@ function azurMakeSettingTab(plugin) {
         });
       });
 
-      const erasSetting = new obsidian.Setting(containerEl)
+      const erasSetting = new obsidian.Setting(calendarFields)
         .setName("Eras")
         .setDesc("One per line: Name | short | start year. The short form labels the year (853 AS). The first year of an era is year 1 of it; a year before the first era shows as a plain number.");
       const erasHint = hintFor(erasSetting);
@@ -582,15 +593,15 @@ function azurMakeSettingTab(plugin) {
       });
 
       // Privacy
-      new obsidian.Setting(containerEl).setName("Privacy").setHeading();
-      const privacyLine = containerEl.createDiv({ cls: "azur-privacy-line" });
+      const privacyFields = section("Privacy");
+      const privacyLine = privacyFields.createDiv({ cls: "azur-privacy-line" });
       const showPrivacy = () => {
         privacyLine.empty();
         privacyLine.toggleClass("is-off", !azurViewer());
         privacyLine.setText(azurViewer() ? "Privacy is on. Private notes of other people are hidden from you." : "Privacy is off: no name set on this device");
       };
       showPrivacy();
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Your name (this device only)")
         .setDesc("Each person sets their own name on their own device. It is kept on this device, not in the vault, so it never syncs. New notes get it as their author. Leave it empty to turn privacy off on this device: every note and secret is then visible. This is trust based: files can still be opened directly.")
         .addText((text) => {
@@ -605,7 +616,7 @@ function azurMakeSettingTab(plugin) {
           text.inputEl.addEventListener("blur", apply);
           text.inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") apply(); });
         });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Groups")
         .setDesc("Shared with everyone who uses this vault. One group per line, like Players: Alex, Mira. A note's visible_to property can name groups and people.")
         .addTextArea((ta) => {
@@ -625,21 +636,21 @@ function azurMakeSettingTab(plugin) {
           ta.inputEl.addEventListener("change", apply);
           ta.inputEl.addEventListener("blur", apply);
         });
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Private properties")
         .setDesc("Properties that an export leaves out of every note, such as gm_notes. Separate with commas. Empty for none.")
         .addText((text) => text.setPlaceholder("gm_notes, plot_hooks").setValue((plugin.settings.privateProperties || []).join(", ")).onChange(async (raw) => {
           plugin.settings.privateProperties = lbSplitList(raw);
           await plugin.saveSettings();
         }));
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(privacyFields)
         .setName("Export for a group")
         .setDesc("Makes a vault folder for your players, outside this vault, with only the notes they may see. Last folder: " + (plugin.settings.exportFolder || "none yet") + ".")
         .addButton((b) => b.setButtonText("Export…").onClick(() => plugin.hubCommands.get("export-for-group")?.callback()));
 
       // Radio
-      new obsidian.Setting(containerEl).setName("Radio").setHeading();
-      new obsidian.Setting(containerEl)
+      const radioFields = section("Radio");
+      new obsidian.Setting(radioFields)
         .setName("Open the radio at start")
         .setDesc("A docked player that plays the Spotify songs from the notes' Theme song sections, shuffled and looping. You can also open it from the Radio item in the status bar.")
         .addToggle((t) =>
@@ -649,7 +660,7 @@ function azurMakeSettingTab(plugin) {
             new obsidian.Notice("Reload Obsidian to apply");
           })
         );
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(radioFields)
         .setName("Spotify app (full tracks)")
         .setDesc("Obsidian cannot play full Spotify tracks itself, so the radio can control your Spotify app instead. This needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add this redirect address to it: obsidian://lorebook-spotify , then paste its Client ID here and press Connect.")
         .addText((text) =>
@@ -671,7 +682,7 @@ function azurMakeSettingTab(plugin) {
             this.display();
           })
         );
-      new obsidian.Setting(containerEl)
+      new obsidian.Setting(radioFields)
         .setName("Spotify login (Preview only)")
         .setDesc("Sign in to Spotify in the radio panel. The login is kept in the player's own storage. Full tracks also need an Obsidian build with audio decryption support; without it Spotify plays previews.")
         .addButton((b) =>
@@ -681,8 +692,8 @@ function azurMakeSettingTab(plugin) {
         );
 
       // Vault setup
-      new obsidian.Setting(containerEl).setName("Vault setup").setHeading();
-      new obsidian.Setting(containerEl)
+      const vaultsetupFields = section("Vault setup");
+      new obsidian.Setting(vaultsetupFields)
         .setName("Create folders and default bases")
         .setDesc("Creates the standard folders and the Encyclopedia, Atlas, Timeline and Here bases. Anything that already exists is left as it is.")
         .addButton((b) =>

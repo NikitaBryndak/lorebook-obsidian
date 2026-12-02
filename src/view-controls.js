@@ -16,6 +16,37 @@ function azurFilterToggle(parent, panel, cls) {
   };
 }
 
+// A numeric field and a slider thumb for each end of a year window.
+function azurYearInputs(parent) {
+  const number = (label) => {
+    const field = parent.createEl("label", { cls: "azur-wg-yearfield" });
+    field.createSpan({ cls: "azur-wg-chiplabel", text: label });
+    return field.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } });
+  };
+  const nFrom = number("From");
+  const dual = parent.createDiv({ cls: "azur-wg-dual" });
+  dual.createDiv({ cls: "azur-wg-dualtrack" });
+  const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
+  const thumb = (label) => dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": label + " year slider" } });
+  const lo = thumb("From"), hi = thumb("To");
+  const nTo = number("To");
+  const sync = ({ min, max }, from, to) => {
+    const span = Math.max(1, max - min);
+    for (const slider of [lo, hi]) {
+      slider.min = String(min);
+      slider.max = String(max);
+    }
+    lo.value = String(from);
+    hi.value = String(to);
+    fill.style.left = ((from - min) / span) * 100 + "%";
+    fill.style.width = ((to - from) / span) * 100 + "%";
+    // When the thumbs overlap, keep the thumb that can move towards the middle on top.
+    hi.style.zIndex = "2";
+    lo.style.zIndex = from > min + span / 2 ? "3" : "1";
+  };
+  return { lo, hi, nFrom, nTo, sync };
+}
+
 // ---------- touch helpers ----------
 // A phone has no hover and no wheel: pictures and charts are zoomed by pinching.
 function azurIsTouch() {
@@ -40,6 +71,7 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurFilterToggle,
+  azurYearInputs,
   azurIsTouch,
   azurPinch,
 };

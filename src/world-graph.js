@@ -12,7 +12,7 @@ const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./hous
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurFilterToggle, azurPinch } = require("./view-controls");
+const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 const { tidyLayout } = require("./world-graph-layout");
 const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
@@ -255,7 +255,8 @@ function defineView(plugin) {
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
       btn("+", () => this.zoomStep(1.25), "azur-wg-zoom", "Zoom in", zg);
 
-      root.appendChild(this.chipsEl);
+      this.chipsEl.setAttribute("role", "region");
+      this.chipsEl.setAttribute("aria-label", "Graph filters");
       this.chipsBody = this.chipsEl.appendChild(document.createElement("div"));
       this.chipsBody.className = "azur-wg-chipsbody";
       const view = this.chipsEl.appendChild(document.createElement("div"));
@@ -295,6 +296,7 @@ function defineView(plugin) {
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
       const workspace = root.createDiv({ cls: "azur-wg-workspace" });
+      workspace.appendChild(this.chipsEl);
       this.stageEl = workspace.createDiv({ cls: "azur-wg-stage" });
       this.dossierEl = workspace.createEl("aside", { cls: "azur-wg-dossier", attr: { "aria-label": "Diplomacy dossier" } });
       this.dossierEl.hidden = true;
@@ -828,15 +830,9 @@ function defineView(plugin) {
       if (!this.yearUi || !el.contains(this.yearUi.lo)) {
         el.empty();
         const mk = (text, fn, label) => { const b = el.createEl("button", { cls: "azur-wg-btn azur-wg-zoom", text, attr: { type: "button", "aria-label": label } }); b.addEventListener("click", fn); return b; };
-        const num = (label) => { const w = el.createEl("label", { cls: "azur-wg-yearfield" }); w.createSpan({ cls: "azur-wg-chiplabel", text: label }); return w.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } }); };
         mk("◀", () => this.shift(-1), "Move the window one year earlier");
-        const nFrom = num("From");
-        const dual = el.createDiv({ cls: "azur-wg-dual" });
-        dual.createDiv({ cls: "azur-wg-dualtrack" });
-        const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
-        const lo = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "From year" } });
-        const hi = dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": "To year" } });
-        const nTo = num("To");
+        const inputs = azurYearInputs(el);
+        const { lo, hi, nFrom, nTo } = inputs;
         mk("▶", () => this.shift(1), "Move the window one year later");
         const play = mk("Play", () => this.togglePlay(), "Slide the window forward through the years");
         const note = el.createSpan({ cls: "azur-wg-yearnote" });
@@ -846,15 +842,13 @@ function defineView(plugin) {
         hi.addEventListener("input", () => { const y = Number(hi.value); later(() => this.setRange(this.range.from, Math.max(y, this.range.from))); });
         nFrom.addEventListener("change", () => { if (nFrom.value !== "") this.setRange(Number(nFrom.value), Math.max(Number(nFrom.value), this.range.to)); });
         nTo.addEventListener("change", () => { if (nTo.value !== "") this.setRange(Math.min(Number(nTo.value), this.range.from), Number(nTo.value)); });
-        this.yearUi = { lo, hi, nFrom, nTo, fill, play, note };
+        this.yearUi = { ...inputs, play, note };
       }
-      const u = this.yearUi, r = this.range, len = Math.max(1, span.max - span.min);
-      for (const i of [u.lo, u.hi, u.nFrom, u.nTo]) { i.min = String(span.min); i.max = String(span.max); }
-      u.lo.value = String(r.from); u.hi.value = String(r.to); u.nFrom.value = String(r.from); u.nTo.value = String(r.to);
-      u.fill.style.left = ((r.from - span.min) / len) * 100 + "%";
-      u.fill.style.width = ((r.to - r.from) / len) * 100 + "%";
-      // the thumb that sits on top is the one that can still move towards the middle
-      u.lo.style.zIndex = r.from > span.min + len / 2 ? "3" : "2";
+      const u = this.yearUi, r = this.range;
+      u.sync(span, r.from, r.to);
+      for (const input of [u.nFrom, u.nTo]) { input.min = String(span.min); input.max = String(span.max); }
+      u.nFrom.value = String(r.from);
+      u.nTo.value = String(r.to);
       u.play.setText(this.playTimer ? "Pause" : "Play");
       const undated = Array.from(this.graph.nodes.values()).filter((n) => n.born === null && this.shown.nodes.has(n.id)).length;
       u.note.setText(this.shown.nodes.size + " shown" + (undated ? ", " + undated + " without a start date always appear" : ""));

@@ -312,13 +312,14 @@ function azurTies(plugin) {
     el.querySelectorAll("." + NODE_CLASS).forEach((n) => n.remove());
   }
 
-  // Put one panel after each properties block. Reading view falls back to the top of the sizer.
+  // Keep the panel outside the source editor, where CodeMirror manages text geometry.
   function ties_renderView(view) {
     const el = view.containerEl;
     if (!el) return;
     const file = view.file;
 
-    if (!plugin.azurTiesVisible || !(file instanceof TFile) || file.extension !== "md") {
+    const preview = el.querySelector(".markdown-preview-view");
+    if (!plugin.azurTiesVisible || view.getMode() !== "preview" || !preview || !(file instanceof TFile) || file.extension !== "md") {
       ties_removeAll(el);
       return;
     }
@@ -336,9 +337,9 @@ function azurTies(plugin) {
 
     const sig = ties_signature(file, groups);
     const targets = [];
-    el.querySelectorAll(".metadata-container").forEach((c) => targets.push({ after: c }));
+    preview.querySelectorAll(".metadata-container").forEach((c) => targets.push({ after: c }));
     if (!targets.length) {
-      const sizer = el.querySelector(".markdown-preview-sizer");
+      const sizer = preview.querySelector(".markdown-preview-sizer");
       if (sizer) targets.push({ first: sizer });
     }
 

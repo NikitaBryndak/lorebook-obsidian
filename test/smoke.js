@@ -1600,6 +1600,21 @@ function makeApp(files) {
     assert.deepStrictEqual(PR.basesVerdicts(undefined, "Mira", pathOf, may), []);
   });
 
+  check("timeline year range includes overlapping entries and excludes the next year", () => {
+    const { buildTimeline, timelineOverlapsYears } = Lorebook.timelineHelpers;
+    const { items } = buildTimeline([
+      { name: "Earlier", fm: { start: "0249-12-31" } },
+      { name: "Ongoing", fm: { start: "0249-12-31", status: "Active" } },
+      { name: "Spans the window", fm: { start: "0249-12-31", end: "0251-01-01" } },
+      { name: "Last day", fm: { start: "0250-12-31" } },
+      { name: "Next year", fm: { start: "0251-01-01" } },
+    ]);
+    assert.deepStrictEqual(items.filter((item) => timelineOverlapsYears(item, 250, 250)).map((item) => item.name),
+      ["Ongoing", "Spans the window", "Last day"]);
+    assert.strictEqual(items.filter((item) => timelineOverlapsYears(item, "", 250)).length, 4);
+    assert.strictEqual(items.filter((item) => timelineOverlapsYears(item, 250, "")).length, 4);
+  });
+
   // The timeline's lanes: the chart split into bands by category, place or faction.
   check("timeline lanes: assignLanes splits entries by category, place or faction", () => {
     const TL = Lorebook.timelineHelpers;

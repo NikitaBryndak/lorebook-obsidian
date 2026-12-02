@@ -2,7 +2,7 @@
 
 const { azurCalendar, azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
-const { azurFilterToggle, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope } = require("./world-scope");
 
@@ -112,6 +112,17 @@ function assignLanes(entries, mode) {
   const out = Array.from(lanes.values()).sort((a, b) => b.items.length - a.items.length || a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   if (other.length) out.push({ label: OTHER_LANE, items: other });
   return out;
+}
+
+function timelineYear(value) {
+  if (value == null || String(value).trim() === "") return "";
+  const year = Number(value);
+  return Number.isSafeInteger(year) && year < Number.MAX_SAFE_INTEGER ? year : "";
+}
+
+function timelineOverlapsYears(item, from, to) {
+  const lastYear = item.end?.year ?? (item.open ? Infinity : item.start.year);
+  return (from === "" || lastYear >= from) && (to === "" || item.start.year <= to);
 }
 
 function categoryRank(c) {
@@ -252,6 +263,12 @@ function makeView(obsidian, plugin) {
       this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
       this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.state.from = timelineYear(this.state.from);
+      this.state.to = timelineYear(this.state.to);
+      if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
+        [this.state.from, this.state.to] = [this.state.to, this.state.from];
+      }
+      this.yearOpen = this.state.from !== "" || this.state.to !== "";
       if (!LANE_MODES.includes(this.state.lanes)) this.state.lanes = "none";
       this.saveSoon = debounce(() => {
         try { plugin.settings.timelineState = this.state; plugin.saveSettings(); } catch (e) { console.error("Lorebook Timeline: save failed", e); }
@@ -320,7 +337,8 @@ function makeView(obsidian, plugin) {
 
     buildHeader(root) {
       const h = root.createDiv({ cls: "azur-timeline-head" });
-      // Sorting, grouping and every filter sit in one panel that stays folded until the Filters button is pressed.
+      // Keep the year window alongside the main controls and other filters in their own panel.
+      const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
       const f = root.createDiv({ cls: "azur-timeline-filters" });
       h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
@@ -336,6 +354,36 @@ function makeView(obsidian, plugin) {
       const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
       s.value = this.state.text || "";
       s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      this.yearBtn = btn(h, "Year", () => {
+        this.yearOpen = !this.yearOpen;
+        this.syncYearRange();
+      }, "azur-timeline-yearbtn");
+      this.yearRow = yearRow;
+      const { lo, hi, nFrom, nTo, sync } = azurYearInputs(yearRow);
+      const clear = btn(yearRow, "Clear", () => {
+        this.state.from = this.state.to = "";
+        this.applyYearRange();
+        nFrom.focus();
+      });
+      clear.setAttribute("aria-label", "Clear year range");
+      this.yearUi = { lo, hi, nFrom, nTo, sync, clear };
+      const enterYear = (key, otherKey, input) => {
+        this.state[key] = timelineYear(input.value);
+        const year = this.state[key], other = this.state[otherKey];
+        if (year !== "" && other !== "" && (key === "from" ? year > other : year < other)) this.state[otherKey] = year;
+        this.applyYearRange();
+      };
+      nFrom.addEventListener("change", () => enterYear("from", "to", nFrom));
+      nTo.addEventListener("change", () => enterYear("to", "from", nTo));
+      lo.addEventListener("input", () => {
+        this.state.from = Math.min(Number(lo.value), Number(hi.value));
+        this.applyYearRange(true);
+      });
+      hi.addEventListener("input", () => {
+        this.state.to = Math.max(Number(hi.value), Number(lo.value));
+        this.applyYearRange(true);
+      });
+      this.syncYearRange();
       this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
       this.probBtn = btn(h, "Problems (0)", () => {
         this.showProblems = !this.showProblems;
@@ -367,15 +415,6 @@ function makeView(obsidian, plugin) {
       this.syncLanes();
       this.controls.type = select("Type", "type", [["", "All types"]]);
       this.controls.show = select("Show", "show", [["", "All entries"], ["ongoing", "No end date"], ["ended", "With end date"]]);
-      const year = (label, key) => {
-        const w = field(label);
-        const el = w.createEl("input", { cls: "azur-timeline-year", type: "number", attr: { placeholder: "year" } });
-        el.value = this.state[key] === "" || this.state[key] == null ? "" : String(this.state[key]);
-        el.addEventListener("input", () => { this.state[key] = el.value === "" ? "" : Number(el.value); this.afterFilterSoon(); });
-        return el;
-      };
-      this.controls.from = year("From year", "from");
-      this.controls.to = year("To year", "to");
       const rw = field("Linked to");
       this.relatedInput = rw.createEl("input", { cls: "azur-timeline-related", type: "text", attr: { placeholder: "entry name", list: "azur-timeline-names" } });
       this.relatedInput.value = this.state.related || "";
@@ -386,10 +425,38 @@ function makeView(obsidian, plugin) {
       this.countFilters();
     }
 
+    syncYearRange() {
+      const { from, to } = this.state;
+      const hasRange = from !== "" || to !== "";
+      this.yearBtn.setText(hasRange ? `Year · ${from === "" ? "…" : from}–${to === "" ? "…" : to}` : "Year");
+      this.yearBtn.setAttribute("aria-label", hasRange ? `Year range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Year range");
+      this.yearBtn.setAttribute("aria-expanded", String(this.yearOpen));
+      this.yearBtn.toggleClass("is-on", this.yearOpen || hasRange);
+      this.yearRow.toggleClass("is-on", this.yearOpen);
+      const { lo, hi, nFrom, nTo, sync, clear } = this.yearUi;
+      nFrom.value = String(from);
+      nTo.value = String(to);
+      const years = [this.yearBounds?.min, this.yearBounds?.max, from, to].filter(Number.isFinite);
+      const min = years.length ? Math.min(...years) : 0;
+      const max = years.length ? Math.max(...years) : 0;
+      nFrom.placeholder = nTo.placeholder = "Any";
+      sync({ min, max }, from === "" ? min : from, to === "" ? max : to);
+      lo.disabled = hi.disabled = min === max;
+      clear.disabled = !hasRange;
+    }
+
+    applyYearRange(dragging = false) {
+      this.syncYearRange();
+      this.state.ppy = 0;
+      this.body.scrollLeft = 0;
+      if (dragging) this.afterFilterSoon();
+      else this.afterFilter();
+    }
+
     // how many filters are switched on, for the badge on the Filters button
     countFilters() {
-      const s = this.state, set = (v) => v !== "" && v !== null && v !== undefined;
-      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (set(s.from) ? 1 : 0) + (set(s.to) ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
+      const s = this.state;
+      const n = s.cats.length + s.statuses.length + (s.type ? 1 : 0) + (s.show ? 1 : 0) + (s.related ? 1 : 0) + (s.sort !== "packed" ? 1 : 0) + (s.group !== "category" ? 1 : 0) + (s.lanes && s.lanes !== "none" ? 1 : 0);
       if (this.filterUi) this.filterUi.setCount(n);
     }
 
@@ -403,7 +470,8 @@ function makeView(obsidian, plugin) {
       Object.assign(this.state, { cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" });
       for (const k of ["sort", "group", "lanes", "type", "show"]) this.controls[k].value = this.state[k];
       this.syncLanes();
-      this.controls.from.value = ""; this.controls.to.value = ""; this.relatedInput.value = "";
+      this.relatedInput.value = "";
+      this.syncYearRange();
       const search = this.contentEl.querySelector(".azur-timeline-search");
       if (search) search.value = "";
       this.updateChips();
@@ -430,6 +498,13 @@ function makeView(obsidian, plugin) {
       this.safe(() => {
         this.model = buildTimeline(this.collect(), (target, sourcePath) =>
           this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path);
+        this.yearBounds = null;
+        for (const { start, end } of this.model.items) {
+          const bounds = this.yearBounds ??= { min: start.year, max: start.year };
+          bounds.min = Math.min(bounds.min, start.year);
+          bounds.max = Math.max(bounds.max, end?.year ?? start.year);
+        }
+        this.syncYearRange();
         this.updateChips();
         this.updateExtra();
         this.updateProblems();
@@ -507,8 +582,6 @@ function makeView(obsidian, plugin) {
       const st = this.state, m = this.model;
       const text = (st.text || "").trim().toLowerCase();
       const cats = st.cats || [], sts = st.statuses || [];
-      const from = st.from === "" || st.from == null ? null : Number(st.from);
-      const to = st.to === "" || st.to == null ? null : Number(st.to);
       const rel = (st.related || "").trim();
       const relatedPath = rel && this.app.metadataCache.getFirstLinkpathDest(rel, this.app.workspace.getActiveFile()?.path || "")?.path;
       const relItem = relatedPath && m.items.find((x) => x.path === relatedPath);
@@ -519,9 +592,7 @@ function makeView(obsidian, plugin) {
         if (st.type && it.type !== st.type) return false;
         if (st.show === "ongoing" && it.end) return false;
         if (st.show === "ended" && !it.end) return false;
-        const last = it.end ? it.end.t : it.open ? Infinity : it.start.t;
-        if (from !== null && last < from) return false;
-        if (to !== null && it.start.t > to + 1) return false;
+        if (!timelineOverlapsYears(it, st.from, st.to)) return false;
         if (rel) {
           const self = it.path === relatedPath;
           const linked = it.links.has(relatedPath || rel.toLowerCase()) || relItem?.links.has(it.path);
@@ -564,9 +635,12 @@ function makeView(obsidian, plugin) {
         lo = Math.min(...shown.map((i) => i.start.t));
         hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
       }
-      if (st.from !== "" && st.from != null) lo = Number(st.from);
-      if (st.to !== "" && st.to != null) hi = Number(st.to) + 1;
-      if (!(hi > lo)) hi = lo + 1;
+      if (st.from !== "") lo = st.from;
+      if (st.to !== "") hi = st.to + 1;
+      if (hi <= lo) {
+        if (st.from === "" && st.to !== "") lo = hi - 1;
+        else hi = lo + 1;
+      }
       const pad = Math.max((hi - lo) * 0.03, 1);
       this.dMin = lo - pad; this.dMax = hi + pad;
       const span = this.dMax - this.dMin;
@@ -601,15 +675,17 @@ function makeView(obsidian, plugin) {
           st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
         bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
+      const clipStart = st.from === "" ? -Infinity : st.from;
+      const clipEnd = st.to === "" ? Infinity : st.to + 1;
       const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
       for (const { key, items: band } of bands) {
         const list = this.sortItems(band);
         const entries = list.map((it) => {
-          const x = this.sx(it.start.t);
+          const x = this.sx(clamp(it.start.t, clipStart, clipEnd));
           const bar = !!it.end || it.open;
           let w = POINT;
-          if (it.end) w = Math.max(this.sx(it.end.t) - x, 6);
-          else if (it.open) w = Math.max(contentW - x, POINT);
+          if (it.end) w = Math.max(this.sx(Math.min(it.end.t, clipEnd)) - x, 6);
+          else if (it.open) w = Math.max(this.sx(Math.min(this.dMax, clipEnd)) - x, POINT);
           const lab = Math.ceil(it.name.length * 6.8) + 4;
           const inside = bar && w >= lab + 12;
           return { it, x, w, bar, inside, hi: inside ? x + w : x + w + 8 + lab };
@@ -781,7 +857,7 @@ function azurTimeline(plugin) {
     console.error("Lorebook Timeline: setup failed", e);
   }
 }
-azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES };
+azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES, timelineOverlapsYears };
 return azurTimeline;
 })();
 

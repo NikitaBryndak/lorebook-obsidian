@@ -5151,13 +5151,12 @@ settings:
 .azur-timeline-fieldlabel {
   font-family: var(--az-label); font-size: 0.7em; letter-spacing: 0.1em; text-transform: uppercase; color: var(--az-faint);
 }
-.azur-timeline-select, .azur-timeline-year, .azur-timeline-related {
+.azur-timeline-select, .azur-timeline-related {
   background: var(--az-paper); color: var(--az-ink); border: 1px solid var(--az-line); border-radius: 0;
   font-family: var(--az-label); font-size: 0.85em; padding: 3px 8px; height: auto; box-shadow: none;
 }
-.azur-timeline-year { width: 6.5em; }
 .azur-timeline-related { width: 11em; }
-.azur-timeline-select:focus-visible, .azur-timeline-year:focus-visible, .azur-timeline-related:focus-visible {
+.azur-timeline-select:focus-visible, .azur-timeline-related:focus-visible {
   outline: 1px solid var(--az-rubric); outline-offset: 1px;
 }
 .azur-timeline-statuschip { --azt-c: var(--az-gold); }
@@ -5175,41 +5174,6 @@ settings:
 /* ==========================================================================
    35  LOREBOOK MENU (Azur Record plugin)
    ========================================================================== */
-/* the dialog is wide enough for two columns of cards, and never wider than the window */
-.modal:has(.azur-hub) { width: min(640px, 94vw); max-width: 94vw; }
-.azur-hub { min-width: 0; max-width: 100%; box-sizing: border-box; }
-.azur-hub-title { font-family: var(--az-display); color: var(--az-rubric); letter-spacing: 0.06em; margin: 0 0 8px; }
-.azur-hub-search {
-  width: 100%; margin: 0 0 12px; padding: 6px 10px; border-radius: 0;
-  background: var(--az-paper); color: var(--az-ink); border: 1px solid var(--az-line);
-  font-family: var(--az-label); box-shadow: none; height: auto;
-}
-.azur-hub-search:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 1px; }
-.azur-hub-body { display: flex; flex-direction: column; gap: 14px; max-height: 65vh; overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
-.azur-hub-section.is-hidden, .azur-hub-item.is-hidden { display: none; }
-.azur-hub-heading {
-  font-family: var(--az-label); font-size: 0.75em; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--az-faint); border-bottom: 1px solid var(--az-hair); padding-bottom: 3px; margin-bottom: 8px;
-}
-.azur-hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 8px; min-width: 0; }
-.azur-hub-item {
-  font-family: var(--az-body);
-  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%;
-  display: flex; align-items: flex-start; justify-content: flex-start; gap: 10px; text-align: left;
-  height: auto; padding: 8px 10px; border-radius: 0; cursor: pointer;
-  background: var(--az-card); color: var(--az-ink);
-  border: 1px solid var(--az-hair); box-shadow: none;
-  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent); outline-offset: -4px;
-}
-.azur-hub-item:hover:not(:disabled) { background: var(--az-card-2); border-color: var(--az-rubric); }
-.azur-hub-item:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 2px; }
-.azur-hub-item:disabled { opacity: 0.45; cursor: default; }
-.azur-hub-icon { display: inline-flex; color: var(--az-rubric); flex: none; padding-top: 2px; }
-.azur-hub-icon svg { width: 1.2em; height: 1.2em; }
-.azur-hub-text { display: flex; flex-direction: column; min-width: 0; }
-.azur-hub-label { font-family: var(--az-display); font-size: 0.95em; color: var(--az-ink); }
-.azur-hub-desc { font-size: 0.8em; color: var(--az-muted); line-height: 1.3; white-space: normal; }
-
 /* the Lorebook button in the status bar */
 .azur-hub-status { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .azur-hub-status:hover { color: var(--az-rubric); }
@@ -6453,7 +6417,6 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
   .azur-faction-chip,
   .azur-preset-chip { min-block-size: 2.5rem; min-inline-size: 2.5rem; }
   .azur-timeline-select,
-  .azur-timeline-year,
   .azur-timeline-related,
   .azur-timeline-search,
   .azur-locations-search { min-block-size: 2.5rem; font-size: 16px; } /* 16px stops iOS zooming into the field */
@@ -6512,42 +6475,6 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
 .azur-look-banner strong { display: block; margin-bottom: 2px; color: var(--text-normal); font-size: var(--font-ui-medium); }
 .azur-look-banner.is-off { border-inline-start-color: var(--text-faint); }
 
-
-/* the Lorebook menu, second version: context line, recent row, folding sections, radio strip */
-.azur-hub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.azur-hub-head .azur-hub-title { margin: 0; }
-.azur-hub-context { font-family: var(--az-label); font-size: .85em; color: var(--az-muted); min-width: 0; overflow-wrap: anywhere; }
-.azur-hub-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
-.azur-hub-recent:empty, .azur-hub-recent.is-hidden { display: none; }
-.azur-hub-recent-label { font-family: var(--az-label); font-size: .72em; letter-spacing: .12em; text-transform: uppercase; color: var(--az-faint); margin-right: 2px; }
-.azur-hub-chip {
-  display: inline-flex; align-items: center; gap: 6px; height: auto; padding: 4px 9px; border-radius: 0; cursor: pointer;
-  background: var(--az-card); color: var(--az-ink); border: 1px solid var(--az-hair); box-shadow: none;
-  font-family: var(--az-body); font-size: .85em;
-}
-.azur-hub-chip:hover:not(:disabled) { background: var(--az-card-2); border-color: var(--az-rubric); }
-.azur-hub-chip .azur-hub-icon { padding-top: 0; }
-.azur-hub-heading { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
-.azur-hub-heading:focus-visible { outline: 1px solid var(--az-rubric); outline-offset: 2px; }
-.azur-hub-chevron { display: inline-flex; color: var(--az-faint); transition: transform .15s; }
-.azur-hub-chevron svg { width: 1em; height: 1em; }
-.azur-hub-section.is-collapsed .azur-hub-chevron { transform: rotate(-90deg); }
-.azur-hub-section.is-collapsed .azur-hub-grid { display: none; }
-.azur-hub.is-searching .azur-hub-section.is-collapsed .azur-hub-grid { display: grid; }
-.azur-hub-section:first-child .azur-hub-heading { color: var(--az-rubric); }
-.azur-hub-card { display: flex; gap: 4px; min-width: 0; }
-.azur-hub-card.is-hidden { display: none; }
-.azur-hub-card .azur-hub-item { flex: 1 1 auto; width: auto; }
-.azur-hub-alt {
-  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 2.2em; height: auto; padding: 0; border-radius: 0; cursor: pointer;
-  background: var(--az-card); color: var(--az-muted); border: 1px solid var(--az-hair); box-shadow: none;
-}
-.azur-hub-alt:hover:not(:disabled) { background: var(--az-card-2); border-color: var(--az-rubric); color: var(--az-rubric); }
-.azur-hub-alt svg { width: 1.1em; height: 1.1em; }
-.azur-hub-strip { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
-.azur-hub-strip.is-hidden { display: none; }
-.azur-hub-strip .azur-hub-chip { width: auto; padding: 6px 10px; }
-@media (pointer: coarse) { .azur-hub-chip, .azur-hub-alt, .azur-hub-heading { min-block-size: 2.5rem; } }
 
 /* ==========================================================================
    40  NEW ENTRY AND EDIT ENTRY FORM
@@ -6841,6 +6768,8 @@ body.is-phone .azur-wg-card { display: none !important; }  /* no hover on a phon
    Uses the audit's modal; this adds the type picker and the bar above the list.
    ========================================================================== */
 .azur-wanted .azur-wanted-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 0 12px; border-bottom: 1px solid var(--az-hair); }
+.azur-wanted-search { flex: 1 1 10rem; min-width: 0; }
+.azur-wanted [hidden] { display: none !important; }
 .azur-wanted .azur-wanted-bar .azur-audit-button { margin-left: 0; }
 .azur-wanted .azur-audit-row-head { flex-wrap: wrap; gap: 6px 10px; }
 .azur-wanted .azur-audit-row-head .azur-audit-button { margin-left: 0; }
@@ -6969,16 +6898,15 @@ body.azur-privacy-on .callout[data-callout="secret"]:not([data-azur-secret]) { d
 /* with privacy on the secrets that are for you are plain to read; with it off the look keeps its blur */
 body.azur-privacy-on .callout[data-callout="secret"][data-azur-secret="show"] .callout-content { filter: none; opacity: 1; }
 
-.azur-hub-privacy, .azur-privacy-line {
+.azur-privacy-line {
   font-family: var(--az-label, var(--font-interface));
   font-size: .8em;
   letter-spacing: .04em;
   color: var(--az-muted, var(--text-muted));
 }
 .azur-privacy-line { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--az-line, var(--background-modifier-border)); }
-.azur-privacy-line.is-off, .azur-hub-privacy { color: var(--az-rubric, var(--text-accent)); }
+.azur-privacy-line.is-off { color: var(--az-rubric, var(--text-accent)); }
 .azur-privacy-line.is-off { border-left-color: var(--az-rubric, var(--text-accent)); }
-.azur-hub-privacy { flex-basis: 100%; }
 .azur-ties .azur-ties-plain { color: var(--az-muted, var(--text-muted)); }
 
 .azur-audience { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
@@ -6994,45 +6922,6 @@ body.azur-privacy-on .callout[data-callout="secret"][data-azur-secret="show"] .c
 .azur-privacy-modal .azur-privacy-row > input, .azur-privacy-modal .azur-privacy-row > select { flex: 1 1 auto; min-width: 0; }
 .azur-privacy-modal .azur-privacy-bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .azur-export-report { margin: 6px 0 10px 1.2em; }
-
-/* ==========================================================================
-   48  LOREBOOK MENU, COMPACT
-   One line per function (what it does shows under the list), the three privacy actions as one control,
-   the radio as one row, and the maintenance sections folded.
-   ========================================================================== */
-.modal:has(.azur-hub) { width: min(560px, 94vw); }
-.azur-hub-head { margin-bottom: 6px; }
-.azur-hub-search { margin: 0 0 8px; }
-.azur-hub-recent { margin: 0 0 8px; gap: 4px; }
-.azur-hub-recent-chip { padding: 2px 8px; font-size: .8em; }
-.azur-hub-privacy {
-  flex-basis: auto; margin-left: auto; padding: 0 8px; border: 1px solid var(--az-hair); font-size: .72em;
-  line-height: 1.7; color: var(--az-muted);
-}
-.azur-hub-privacy.is-off { color: var(--az-rubric); border-color: var(--az-rubric); }
-.azur-hub-body { gap: 4px; max-height: 62vh; }
-.azur-hub-heading { margin-bottom: 4px; padding-bottom: 2px; }
-.azur-hub-section { padding-bottom: 4px; }
-.azur-hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.azur-hub-item { align-items: center; gap: 8px; padding: 4px 9px; }
-.azur-hub-icon { padding-top: 0; }
-.azur-hub-icon svg { width: 1.05em; height: 1.05em; }
-.azur-hub-label { font-size: .9em; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.azur-hub-strip { gap: 4px; }
-.azur-hub-strip .azur-hub-chip { padding: 4px 9px; }
-.azur-hub-vis { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 2px 0 0; }
-.azur-hub-vis-label { font-family: var(--az-label); font-size: .8em; color: var(--az-muted); }
-.azur-hub-seg { display: inline-flex; }
-.azur-hub-segbtn { width: auto; padding: 3px 10px; margin-left: -1px; }
-.azur-hub-segbtn:first-child { margin-left: 0; }
-.azur-hub-seg .azur-hub-segbtn { width: auto; flex: 0 0 auto; }
-.azur-hub-seg .azur-hub-segbtn .azur-hub-label { overflow: visible; text-overflow: clip; flex: none; }
-.azur-hub-segbtn.is-current { background: var(--az-rubric); border-color: var(--az-rubric); color: var(--az-card); outline-color: color-mix(in srgb, var(--az-card) 45%, transparent); }
-.azur-hub-segbtn.is-current .azur-hub-icon, .azur-hub-segbtn.is-current .azur-hub-label { color: var(--az-card); }
-.azur-hub-vis-now { font-size: .8em; color: var(--az-muted); min-width: 0; overflow-wrap: anywhere; }
-.azur-hub-vis.is-hidden { display: none; }
-.azur-hub-hint { min-height: 1.5em; margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--az-hair); font-size: .82em; color: var(--az-muted); }
-@media (max-width: 480px) { .azur-hub-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ==========================================================================
    49  WORLD GRAPH, WHAT EACH THREAD IS
@@ -7946,7 +7835,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 }
 :where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk .azur-hub-item:not(:focus-visible) { outline: none; }
 :where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk .azur-hub-item:hover:not(:disabled) { border-color: var(--az-lapis); }
-:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(.azur-hub-heading, .azur-radio-head, .azur-entry-foot) {
+:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(.azur-radio-head, .azur-entry-foot) {
   background-image: var(--cyber-trace);
   background-repeat: no-repeat;
   background-position: bottom;
@@ -8015,3 +7904,101 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-leadership-actions { justify-content: flex-end; }
 .azur-leadership-actions [hidden] { display: none; }
 @media (max-width: 480px) { .azur-leadership-grid { grid-template-columns: 1fr; } .azur-leadership-row { align-items: flex-start; flex-direction: column; } }
+
+/* Lorebook navigation */
+.azur-settings-section { border-bottom: 1px solid var(--background-modifier-border); }
+.azur-settings-section > summary { cursor: pointer; padding: 12px 4px; font-weight: 600; }
+.azur-settings-fields { padding-inline: 12px; }
+.azur-entry-classification { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.azur-entry-classification .setting-item { border: 0; gap: 8px; padding-block: 4px; }
+.azur-entry-classification .azur-entry-row { align-items: center; padding: 4px 0; gap: 8px; }
+.azur-entry-classification .azur-entry-rowlabel { flex-basis: auto; }
+.azur-entry-body .setting-item { padding-block: 8px; }
+.azur-wg-workspace { position: relative; container-type: inline-size; }
+.azur-wg-workspace > .azur-wg-chips {
+  flex: 0 0 12rem; flex-flow: column nowrap; align-items: stretch;
+  justify-content: flex-start; overflow-y: auto; min-height: 0;
+  padding: 10px; gap: 14px; border-inline-end: 1px solid var(--background-modifier-border);
+}
+.azur-wg-chips .azur-wg-chipgroup { display: flex; flex-flow: column nowrap; align-items: stretch; }
+.azur-wg-chips .azur-wg-chip { justify-content: flex-start; text-align: start; width: 100%; }
+.azur-wg-chips .azur-wg-count { margin-inline-start: auto; }
+@container (max-width: 680px) {
+  .azur-wg-workspace > .azur-wg-chips { position: absolute; inset: 0 auto 0 0; width: min(13rem, 80%); background: var(--background-primary); z-index: 5; }
+}
+
+/* Lorebook command menu */
+.modal:has(.azur-hub) { width: min(640px, 94vw); max-width: 94vw; }
+.azur-hub {
+  --hub-line: var(--az-hair, var(--background-modifier-border));
+  --hub-ink: var(--az-ink, var(--text-normal));
+  --hub-muted: var(--az-muted, var(--text-muted));
+  --hub-accent: var(--az-rubric, var(--text-accent));
+  --hub-hover: var(--az-card-2, var(--background-modifier-hover));
+  color: var(--hub-ink);
+  min-width: 0;
+}
+.azur-hub [hidden] { display: none !important; }
+.azur-hub-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-inline-end: 16px; margin-bottom: 12px; }
+.azur-hub-head .azur-hub-title { margin: 0; font-family: var(--az-display, var(--font-interface)); color: var(--hub-accent); font-size: 1.25em; }
+.azur-hub-context, .azur-hub-meta, .azur-hub-privacy { color: var(--hub-muted); font-size: .85em; overflow-wrap: anywhere; }
+.azur-hub-privacy { margin-inline-start: auto; }
+.azur-hub-search-row {
+  display: flex; align-items: center; gap: 8px; padding-inline: 10px 4px; min-height: 42px;
+  border: 1px solid var(--hub-line); border-radius: 7px; background: var(--az-card, var(--background-primary));
+}
+.azur-hub-search-row:focus-within { border-color: var(--hub-accent); }
+.azur-hub .azur-hub-search-row input {
+  flex: 1; min-width: 0; height: 40px; border: 0; padding: 0;
+  outline: none; box-shadow: none; background: transparent; color: var(--hub-ink); font: inherit;
+}
+.azur-hub-layout { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 16px; margin-top: 14px; }
+.azur-hub-nav { display: flex; flex-direction: column; gap: 2px; padding-inline-end: 10px; border-inline-end: 1px solid var(--hub-line); }
+.azur-hub .azur-hub-nav button, .azur-hub .azur-hub-item, .azur-hub .azur-hub-icon-button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  height: auto; min-height: 36px; min-width: 0; padding: 6px 9px;
+  color: var(--hub-ink); background: transparent; border: 1px solid transparent;
+  border-radius: 6px; box-shadow: none; outline: none; text-align: start; font: inherit;
+  white-space: normal; cursor: pointer;
+}
+.azur-hub .azur-hub-item:hover, .azur-hub .azur-hub-icon-button:hover, .azur-hub .azur-hub-nav button:hover,
+.azur-hub .azur-hub-nav button[aria-pressed=true], .azur-hub .azur-hub-item[aria-pressed=true] {
+  background: var(--hub-hover); color: var(--hub-accent);
+}
+.azur-hub button:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: -2px; }
+.azur-hub .azur-hub-nav button[aria-pressed=true] { font-weight: 600; }
+.azur-hub-panel, .azur-hub-results { min-width: 0; max-height: min(50vh, 340px); overflow-y: auto; }
+.azur-hub-featured { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 6px; }
+.azur-hub .azur-hub-featured .azur-hub-item { border-color: var(--hub-line); min-height: 44px; }
+.azur-hub-shortcuts { display: flex; flex-wrap: wrap; gap: 4px; }
+.azur-hub-featured + .azur-hub-shortcuts, .azur-hub-audience { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hub-line); }
+.azur-hub-icon { display: inline-flex; position: relative; flex: none; color: var(--hub-accent); }
+.azur-hub-icon svg, .azur-hub-icon-button > svg { width: 16px; height: 16px; }
+.azur-hub .azur-hub-icon-button { justify-content: center; width: 38px; min-height: 38px; padding: 0; }
+.azur-hub .azur-hub-shortcuts .azur-hub-icon-button { border-color: var(--hub-line); }
+.azur-hub .azur-hub-side-action { width: 50px; }
+.azur-hub-side-action .azur-hub-icon { align-items: center; gap: 4px; }
+.azur-hub-side-marker { display: inline-flex; }
+.azur-hub-side-marker svg { width: 12px; height: 12px; }
+.azur-hub-results { display: grid; gap: 2px; margin-top: 10px; }
+.azur-hub-results .azur-hub-item { width: 100%; }
+.azur-hub-results .azur-hub-meta { margin-inline-start: auto; text-align: end; }
+.azur-hub-empty { color: var(--hub-muted); padding: 12px 8px; }
+.azur-hub-hint { min-height: 1lh; margin-top: 10px; color: var(--hub-muted); font-size: .85em; }
+@media (max-width: 520px) {
+  .azur-hub-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .azur-hub-nav { flex-direction: row; overflow-x: auto; padding: 0 0 4px; border: 0; }
+  .azur-hub-nav button { flex: none; }
+}
+@media (pointer: coarse) {
+  .azur-hub .azur-hub-icon-button { width: 44px; min-height: 44px; }
+}
+
+/* Timeline uses the same year fields and dual slider as World Graph. */
+.azur-timeline-yearbtn.is-on { color: var(--az-rubric); border-color: var(--az-rubric); }
+.azur-timeline-yearrange .azur-wg-dual { flex-basis: 10rem; min-width: 6rem; }
+.azur-timeline-yearrange .azur-wg-yearnum { width: 5em; }
+.azur-timeline-yearrange .azur-wg-range:disabled { opacity: .5; }
+@media (pointer: coarse) {
+  .azur-timeline-yearrange .azur-wg-yearnum { min-height: 2.5rem; font-size: 16px; }
+}

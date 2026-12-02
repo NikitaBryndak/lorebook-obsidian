@@ -20,7 +20,7 @@ views:
     name: Ency
     filters:
       and:
-        - file.folder.endsWith("04 - Encyclopedia")
+        - file.inFolder("04 - Encyclopedia")
     order:
       - file.name
     cardSize: 220
@@ -30,7 +30,7 @@ views:
     name: View
     filters:
       and:
-        - file.folder.endsWith("04 - Encyclopedia")
+        - file.inFolder("04 - Encyclopedia")
 `,
     "Atlas.base": `views:
   - type: cards
