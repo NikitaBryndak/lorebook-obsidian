@@ -145,14 +145,14 @@ function applySummary(text, summary) {
 }
 
 /** Remove the picture line directly under the title, when there is one. */
-function removeCover(text) {
+function removeCover(text, expectedCover) {
   const { head, lines, eol } = splitNote(text);
   const first = lines.findIndex((l) => l.trim() !== "");
   if (first < 0 || !/^#\s+\S/.test(lines[first])) return text;
   const next = lines.findIndex((l, i) => i > first && l.trim() !== "");
   if (next < 0) return text;
   const m = lines[next].match(/^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*$/);
-  if (!m || !COVER_IMAGE_RE.test(m[1].trim())) return text;
+  if (!m || !COVER_IMAGE_RE.test(m[1].trim()) || m[1].trim() !== expectedCover) return text;
   lines.splice(next, 1);
   return head + lines.join(eol);
 }

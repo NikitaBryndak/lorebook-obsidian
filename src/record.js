@@ -7,6 +7,7 @@ const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
+const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieSplit } = require("./note-text");
 const { azurIsEntryFm } = require("./world-scope");
 
@@ -209,7 +210,7 @@ function rebuildRecord(text, title, options) {
 function rebuild(text, title, options) {
   const fm = readFrontmatter(text);
   if (!azurIsEntryFm(fm)) return text;
-  return rebuildRecord(syncCover(text, fm), title, options);
+  return rebuildRecord(syncCover(removeGeneratedInspiration(text), fm), title, options);
 }
 
 function diplomacyRecordOptions(app, sourcePath) {

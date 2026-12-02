@@ -1,27 +1,29 @@
 "use strict";
 
-const { parseDatedImages } = require("./dated-images");
+// Match only legacy galleries whose contents still have the generated format.
+const GENERATED_GALLERY = /^<!-- lorebook:inspiration:start -->\r?\n## Inspiration\r?\n(?:\r?\n(?:\*(?:Years \d+-\d+|From year \d+|Until year \d+)\*\r?\n\r?\n)?!\[\[(?:(?!\]\])[^\r\n])+\]\]\r?\n)+<!-- lorebook:inspiration:end -->(?:\r?\n(?:\r?\n)?|$)/gm;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm;
 
-function inspirationBlock(text, value) {
-  const images = parseDatedImages(value);
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const block = images.length ? [
-    "<!-- lorebook:inspiration:start -->",
-    "## Inspiration",
-    ...images.flatMap(({ image, from, to }) => {
-      const when = from !== null && to !== null ? "Years " + from + "–" + to :
-        from !== null ? "From year " + from : to !== null ? "Until year " + to : "";
-      const path = String(image).replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0];
-      return ["", ...(when ? ["*" + when + "*", ""] : []), "![[" + path + "]]"];
-    }),
-    "<!-- lorebook:inspiration:end -->",
-  ].join(eol) : "";
-  const pattern = /<!-- lorebook:inspiration:start -->[\s\S]*?<!-- lorebook:inspiration:end -->/;
-  if (pattern.test(text)) return text.replace(pattern, () => block);
-  if (!block) return text;
-  const record = /^> \[!azur-auto\][^\r\n]*/m.exec(text);
-  if (record) return text.slice(0, record.index).replace(/\s*$/, "") + eol + eol + block + eol + eol + text.slice(record.index);
-  return text.replace(/\s*$/, "") + eol + eol + block + eol;
+function removeGeneratedInspiration(text) {
+  if (!text.includes("<!-- lorebook:inspiration:start -->")) return text;
+  const header = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] || "";
+  const body = text.slice(header.length);
+  const fences = body.matchAll(FENCE_LINE);
+  let next = fences.next(), fence = "";
+  let kept = header, start = 0;
+
+  for (const gallery of body.matchAll(GENERATED_GALLERY)) {
+    while (!next.done && next.value.index < gallery.index) {
+      const [, marker, rest] = next.value;
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && !rest.trim()) fence = "";
+      next = fences.next();
+    }
+    if (fence) continue;
+    kept += body.slice(start, gallery.index);
+    start = gallery.index + gallery[0].length;
+  }
+  return kept + body.slice(start);
 }
 
-module.exports = { inspirationBlock };
+module.exports = { removeGeneratedInspiration };

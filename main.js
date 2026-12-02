@@ -2687,7 +2687,8 @@ const { azurLoreDate } = require("./calendar");
 const { LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
 const { parseDatedImages } = require("./dated-images");
-const { inspirationBlock } = require("./inspiration-images");
+const { trashUnusedImages } = require("./image-attachments");
+const { removeGeneratedInspiration } = require("./inspiration-images");
 const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
@@ -3104,6 +3105,7 @@ function azurNewEntry(plugin) {
       this.initialDatedImages = JSON.stringify(this.datedImages);
       this.inspirationImages = parseDatedImages(init?.frontmatter?.inspiration_images).map((entry) => ({ ...entry }));
       this.initialInspirationImages = JSON.stringify(this.inspirationImages);
+      this.removedImages = new Set();
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
       this.details = new Map();
@@ -3121,7 +3123,8 @@ function azurNewEntry(plugin) {
         this.songs = init.songs || "";
         this.complete = !!init.complete;
         this.initial = { frontmatter: init.frontmatter || {}, argument: this.argument,
-          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
+          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category,
+          hasGeneratedInspiration: init.hasGeneratedInspiration };
         this.loadTies(init.frontmatter || {});
       }
       if (seed && !init) {
@@ -3307,7 +3310,12 @@ function azurNewEntry(plugin) {
         }).open();
       }));
       pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
-      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.importedCover = null; this.cover = ""; showCover(); }));
+      pic.addButton((b) => b.setButtonText("Clear").onClick(() => {
+        this.queueImageRemoval(this.cover, this.importedCover);
+        this.importedCover = null;
+        this.cover = "";
+        showCover();
+      }));
 
       // Face position: click on the face so small square crops (family tree, relations
       // wheel) centre on it. Left empty, the plugin finds the face by itself.
@@ -3386,7 +3394,7 @@ function azurNewEntry(plugin) {
 
       const gallery = picBody.createDiv({ cls: "azur-entry-gallery" });
       gallery.createEl("h3", { text: "Additional images" });
-      gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and, optionally, the years it represents." });
+      gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally the years it represents. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
 
       const textSec = this.makeSection(scroll, "Summary and songs", false);
@@ -3597,12 +3605,33 @@ function azurNewEntry(plugin) {
           up.disabled = index === 0;
           up.addEventListener("click", () => { [images[index - 1], images[index]] = [images[index], images[index - 1]]; render(); });
           actions.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": "Remove image " + (index + 1) } })
-            .addEventListener("click", () => { images.splice(index, 1); render(); });
+            .addEventListener("click", () => {
+              this.queueImageRemoval(entry.image, entry.imported);
+              images.splice(index, 1);
+              render();
+            });
         });
       };
       parent.createEl("button", { text: "+ Add image", cls: "azur-entry-gallery-add", attr: { type: "button" } })
         .addEventListener("click", () => { this.inspirationImages.push({ from: null, to: null, image: "" }); render(); });
       render();
+    }
+
+    queueImageRemoval(image, imported) {
+      if (!image) return;
+      const source = this.file?.path || this.targetPath("New entry");
+      const file = imported?.link === image ? imported.file : linkFile(image, source);
+      if (file instanceof obsidian.TFile && COVER_IMAGE_RE.test(file.name)) this.removedImages.add(file);
+    }
+
+    async trashRemovedImages() {
+      if (!this.removedImages.size) return false;
+      const { kept, failed, trashed } = await trashUnusedImages(this.app, this.removedImages);
+      this.removedImages.clear();
+      if (kept) new obsidian.Notice(kept === 1 ? "Kept an image that is still referenced." : `Kept ${kept} images that are still referenced.`);
+      if (failed) new obsidian.Notice(`Could not move ${failed === 1 ? "one removed image" : failed + " removed images"} to trash.`);
+      if (trashed) new obsidian.Notice(trashed === 1 ? "Moved one image to trash." : `Moved ${trashed} images to trash.`);
+      return Boolean(kept || failed || trashed);
     }
 
     // Copy a picture from the computer into the vault's image folder and choose it.
@@ -3675,12 +3704,6 @@ function azurNewEntry(plugin) {
       return images.length ? [key + ":", ...images.map(({ from, to, image }) =>
           "  - " + JSON.stringify((from === null ? "" : String(from).padStart(4, "0")) + ".." +
           (to === null ? "" : String(to).padStart(4, "0")) + " " + (image.startsWith("[[") ? image : "[[" + image + "]]")))] : null;
-    }
-
-    inspirationValues() {
-      return this.inspirationImages.map(({ from, to, image }) =>
-        (from === null ? "" : String(from).padStart(4, "0")) + ".." +
-        (to === null ? "" : String(to).padStart(4, "0")) + " " + image);
     }
 
     // Rebuild the category choices for the current type.
@@ -4046,20 +4069,20 @@ function azurNewEntry(plugin) {
       }
       const bodyChanged = this.argument.trim() !== init.argument.trim() ||
         this.songs.trim() !== init.songs.trim() || this.cover !== init.cover || this.focus !== init.focus;
-      if (!Object.keys(edits).length && !bodyChanged) {
+      if (!Object.keys(edits).length && !bodyChanged && !init.hasGeneratedInspiration) {
+        const handledImages = await this.trashRemovedImages();
         this.close();
-        new obsidian.Notice("Nothing to change");
+        if (!handledImages) new obsidian.Notice("Nothing to change");
         return;
       }
       edits.updated = [`updated: ${timestamp()}`];
 
       let changed = false;
       await this.app.vault.process(this.file, (text) => {
-        let next = text;
+        let next = removeGeneratedInspiration(text);
         if (Object.keys(edits).length) next = applyFrontmatter(next, edits);
-        if (Object.hasOwn(edits, "inspiration_images")) next = inspirationBlock(next, this.inspirationValues());
         if (this.cover !== init.cover) {
-          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next);
+          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next, init.cover);
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
@@ -4069,6 +4092,7 @@ function azurNewEntry(plugin) {
         changed = next !== text;
         return next;
       });
+      await this.trashRemovedImages();
       this.close();
       new obsidian.Notice(changed ? `Saved ${this.file.basename}` : "Nothing to change");
     }
@@ -4128,10 +4152,10 @@ function azurNewEntry(plugin) {
       const imageEdits = {};
       if (this.datedImages.length) imageEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) imageEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
-      let withImages = Object.keys(imageEdits).length ? applyFrontmatter(content, imageEdits) : content;
-      if (this.inspirationImages.length) withImages = inspirationBlock(withImages, this.inspirationValues());
+      const withImages = Object.keys(imageEdits).length ? applyFrontmatter(content, imageEdits) : content;
       const text = hasDiplomacy ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
+      await this.trashRemovedImages();
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
         plugin.settings.lastEntryCategory = this.category;
@@ -4181,6 +4205,7 @@ function azurNewEntry(plugin) {
     const category = fm.category ? String(fm.category) : Object.keys(t.categories)[0];
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
+      hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",
@@ -7332,34 +7357,85 @@ module.exports = {
   azurHoverCard,
 };
 },
+"image-attachments": function (require, module, exports) {
+"use strict";
+
+const { azurUsedTargets } = require("./privacy-model");
+
+// Read the saved files so a late metadata-cache update cannot hide a new reference
+// or report a reference that the editor has just removed.
+async function trashUnusedImages(app, images) {
+  const { vault, metadataCache } = app;
+  const candidates = new Set(images);
+  let kept = 0, failed = 0, trashed = 0;
+  const keep = (file) => { candidates.delete(file); kept++; };
+  try {
+    const sources = vault.getFiles().filter((file) => /^(?:md|canvas|base)$/i.test(file.extension));
+    for (const source of sources) {
+      if (!candidates.size) break;
+      const text = await vault.read(source);
+      const lower = text.toLowerCase();
+      // Bare filenames can also be references, such as a cover_image property or a Canvas file node.
+      for (const file of candidates) {
+        const name = file.name.toLowerCase();
+        if (lower.includes(name) || lower.includes(encodeURIComponent(name).toLowerCase())) keep(file);
+      }
+      if (!candidates.size) break;
+      for (const { target } of azurUsedTargets(text)) {
+        const file = metadataCache.getFirstLinkpathDest(target, source.path);
+        if (candidates.has(file)) keep(file);
+      }
+    }
+  } catch (error) {
+    console.error("Lorebook: could not check image references", error);
+    return { kept, failed: candidates.size, trashed };
+  }
+
+  for (const file of candidates) {
+    if (vault.getAbstractFileByPath(file.path) !== file) continue;
+    try {
+      await vault.trash(file, false);
+      trashed++;
+    } catch (error) {
+      failed++;
+      console.error("Lorebook: could not trash image", file.path, error);
+    }
+  }
+  return { kept, failed, trashed };
+}
+
+module.exports = { trashUnusedImages };
+},
 "inspiration-images": function (require, module, exports) {
 "use strict";
 
-const { parseDatedImages } = require("./dated-images");
+// Match only legacy galleries whose contents still have the generated format.
+const GENERATED_GALLERY = /^<!-- lorebook:inspiration:start -->\r?\n## Inspiration\r?\n(?:\r?\n(?:\*(?:Years \d+-\d+|From year \d+|Until year \d+)\*\r?\n\r?\n)?!\[\[(?:(?!\]\])[^\r\n])+\]\]\r?\n)+<!-- lorebook:inspiration:end -->(?:\r?\n(?:\r?\n)?|$)/gm;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm;
 
-function inspirationBlock(text, value) {
-  const images = parseDatedImages(value);
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const block = images.length ? [
-    "<!-- lorebook:inspiration:start -->",
-    "## Inspiration",
-    ...images.flatMap(({ image, from, to }) => {
-      const when = from !== null && to !== null ? "Years " + from + "–" + to :
-        from !== null ? "From year " + from : to !== null ? "Until year " + to : "";
-      const path = String(image).replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0];
-      return ["", ...(when ? ["*" + when + "*", ""] : []), "![[" + path + "]]"];
-    }),
-    "<!-- lorebook:inspiration:end -->",
-  ].join(eol) : "";
-  const pattern = /<!-- lorebook:inspiration:start -->[\s\S]*?<!-- lorebook:inspiration:end -->/;
-  if (pattern.test(text)) return text.replace(pattern, () => block);
-  if (!block) return text;
-  const record = /^> \[!azur-auto\][^\r\n]*/m.exec(text);
-  if (record) return text.slice(0, record.index).replace(/\s*$/, "") + eol + eol + block + eol + eol + text.slice(record.index);
-  return text.replace(/\s*$/, "") + eol + eol + block + eol;
+function removeGeneratedInspiration(text) {
+  if (!text.includes("<!-- lorebook:inspiration:start -->")) return text;
+  const header = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] || "";
+  const body = text.slice(header.length);
+  const fences = body.matchAll(FENCE_LINE);
+  let next = fences.next(), fence = "";
+  let kept = header, start = 0;
+
+  for (const gallery of body.matchAll(GENERATED_GALLERY)) {
+    while (!next.done && next.value.index < gallery.index) {
+      const [, marker, rest] = next.value;
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && !rest.trim()) fence = "";
+      next = fences.next();
+    }
+    if (fence) continue;
+    kept += body.slice(start, gallery.index);
+    start = gallery.index + gallery[0].length;
+  }
+  return kept + body.slice(start);
 }
 
-module.exports = { inspirationBlock };
+module.exports = { removeGeneratedInspiration };
 },
 "living-atlas": function (require, module, exports) {
 "use strict";
@@ -11370,14 +11446,14 @@ function applySummary(text, summary) {
 }
 
 /** Remove the picture line directly under the title, when there is one. */
-function removeCover(text) {
+function removeCover(text, expectedCover) {
   const { head, lines, eol } = splitNote(text);
   const first = lines.findIndex((l) => l.trim() !== "");
   if (first < 0 || !/^#\s+\S/.test(lines[first])) return text;
   const next = lines.findIndex((l, i) => i > first && l.trim() !== "");
   if (next < 0) return text;
   const m = lines[next].match(/^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*$/);
-  if (!m || !COVER_IMAGE_RE.test(m[1].trim())) return text;
+  if (!m || !COVER_IMAGE_RE.test(m[1].trim()) || m[1].trim() !== expectedCover) return text;
   lines.splice(next, 1);
   return head + lines.join(eol);
 }
@@ -15435,6 +15511,7 @@ const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
+const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieSplit } = require("./note-text");
 const { azurIsEntryFm } = require("./world-scope");
 
@@ -15637,7 +15714,7 @@ function rebuildRecord(text, title, options) {
 function rebuild(text, title, options) {
   const fm = readFrontmatter(text);
   if (!azurIsEntryFm(fm)) return text;
-  return rebuildRecord(syncCover(text, fm), title, options);
+  return rebuildRecord(syncCover(removeGeneratedInspiration(text), fm), title, options);
 }
 
 function diplomacyRecordOptions(app, sourcePath) {

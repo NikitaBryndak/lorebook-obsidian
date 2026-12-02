@@ -1,14 +1,22 @@
 "use strict";
 const assert = require("assert");
 const { datedImagesForYear } = require("../src/dated-images");
-const { inspirationBlock } = require("../src/inspiration-images");
-const note = "---\ntype: Encyclopedia\ncategory: Character\n---\n# Person\n\n> [!azur-auto]- Record (auto-generated)\n> - Person is a character.\n";
-const gallery = inspirationBlock(note, [".. [[Face.png]]", "0600..0650 [[Clothes.png]]"]);
-assert.ok(gallery.indexOf("## Inspiration") < gallery.indexOf("Record (auto-generated)"));
-assert.match(gallery, /!\[\[Face.png\]\]/);
-assert.match(gallery, /\*Years 600–650\*/);
-assert.strictEqual(inspirationBlock(gallery, [".. [[Face.png]]", "0600..0650 [[Clothes.png]]"]), gallery);
-assert.ok(!inspirationBlock(gallery, []).includes("lorebook:inspiration:start"));
+const { removeGeneratedInspiration } = require("../src/inspiration-images");
+const gallery = [
+  "<!-- lorebook:inspiration:start -->", "## Inspiration", "", "![[Face.png]]", "",
+  "*Years 600-650*", "", "![[Clothes.png]]", "<!-- lorebook:inspiration:end -->", "", "",
+].join("\n");
+const note = '---\ntype: Encyclopedia\ninspiration_images: [".. [[Face.png]]"]\n---\n# Person\n\n';
+const manual = "## Inspiration\n\n![[Hand-picked.png]]\n";
+const edited = gallery.replace("![[Face.png]]", "A handwritten caption.\n\n![[Face.png]]");
+assert.strictEqual(removeGeneratedInspiration(note + gallery + manual), note + manual);
+assert.strictEqual(removeGeneratedInspiration(note + gallery + gallery + manual), note + manual);
+assert.strictEqual(removeGeneratedInspiration(note + manual), note + manual);
+assert.strictEqual(removeGeneratedInspiration(note + edited + gallery + manual), note + edited + manual);
+const fenced = "~~~md\n" + gallery + "~~~\n\n";
+assert.strictEqual(removeGeneratedInspiration(note + fenced + gallery + manual), note + fenced + manual);
+const crlf = (text) => text.replace(/\n/g, "\r\n");
+assert.strictEqual(removeGeneratedInspiration(crlf(note + gallery + manual)), crlf(note + manual));
 assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0600..0650 [[Second.png]]", "0651.. [[Older.png]]"], 640).map((row) => row.image), ["[[First.png]]", "[[Second.png]]"]);
 assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0651.. [[Older.png]]"], 651).map((row) => row.image), ["[[Older.png]]"]);
 assert.deepStrictEqual(datedImagesForYear(["0651..0600 [[Invalid.png]]"], 640), []);

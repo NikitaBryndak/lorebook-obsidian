@@ -5,7 +5,8 @@ const { azurLoreDate } = require("./calendar");
 const { LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
 const { parseDatedImages } = require("./dated-images");
-const { inspirationBlock } = require("./inspiration-images");
+const { trashUnusedImages } = require("./image-attachments");
+const { removeGeneratedInspiration } = require("./inspiration-images");
 const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { AZUR_DEFAULT_SCHEMA, AZUR_TEMPLATE_KINDS, azurBaseEntrySchema, azurConfiguredTemplates, azurEntrySchema, azurTemplateProblem } = require("./entry-schema");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
@@ -422,6 +423,7 @@ function azurNewEntry(plugin) {
       this.initialDatedImages = JSON.stringify(this.datedImages);
       this.inspirationImages = parseDatedImages(init?.frontmatter?.inspiration_images).map((entry) => ({ ...entry }));
       this.initialInspirationImages = JSON.stringify(this.inspirationImages);
+      this.removedImages = new Set();
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
       this.details = new Map();
@@ -439,7 +441,8 @@ function azurNewEntry(plugin) {
         this.songs = init.songs || "";
         this.complete = !!init.complete;
         this.initial = { frontmatter: init.frontmatter || {}, argument: this.argument,
-          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category };
+          cover: this.cover, focus: this.focus, songs: this.songs, complete: this.complete, category: this.category,
+          hasGeneratedInspiration: init.hasGeneratedInspiration };
         this.loadTies(init.frontmatter || {});
       }
       if (seed && !init) {
@@ -625,7 +628,12 @@ function azurNewEntry(plugin) {
         }).open();
       }));
       pic.addButton((b) => b.setButtonText("Add from computer").onClick(() => this.addFromComputer(showCover)));
-      pic.addButton((b) => b.setButtonText("Clear").onClick(() => { this.importedCover = null; this.cover = ""; showCover(); }));
+      pic.addButton((b) => b.setButtonText("Clear").onClick(() => {
+        this.queueImageRemoval(this.cover, this.importedCover);
+        this.importedCover = null;
+        this.cover = "";
+        showCover();
+      }));
 
       // Face position: click on the face so small square crops (family tree, relations
       // wheel) centre on it. Left empty, the plugin finds the face by itself.
@@ -704,7 +712,7 @@ function azurNewEntry(plugin) {
 
       const gallery = picBody.createDiv({ cls: "azur-entry-gallery" });
       gallery.createEl("h3", { text: "Additional images" });
-      gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and, optionally, the years it represents." });
+      gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally the years it represents. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
 
       const textSec = this.makeSection(scroll, "Summary and songs", false);
@@ -915,12 +923,33 @@ function azurNewEntry(plugin) {
           up.disabled = index === 0;
           up.addEventListener("click", () => { [images[index - 1], images[index]] = [images[index], images[index - 1]]; render(); });
           actions.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": "Remove image " + (index + 1) } })
-            .addEventListener("click", () => { images.splice(index, 1); render(); });
+            .addEventListener("click", () => {
+              this.queueImageRemoval(entry.image, entry.imported);
+              images.splice(index, 1);
+              render();
+            });
         });
       };
       parent.createEl("button", { text: "+ Add image", cls: "azur-entry-gallery-add", attr: { type: "button" } })
         .addEventListener("click", () => { this.inspirationImages.push({ from: null, to: null, image: "" }); render(); });
       render();
+    }
+
+    queueImageRemoval(image, imported) {
+      if (!image) return;
+      const source = this.file?.path || this.targetPath("New entry");
+      const file = imported?.link === image ? imported.file : linkFile(image, source);
+      if (file instanceof obsidian.TFile && COVER_IMAGE_RE.test(file.name)) this.removedImages.add(file);
+    }
+
+    async trashRemovedImages() {
+      if (!this.removedImages.size) return false;
+      const { kept, failed, trashed } = await trashUnusedImages(this.app, this.removedImages);
+      this.removedImages.clear();
+      if (kept) new obsidian.Notice(kept === 1 ? "Kept an image that is still referenced." : `Kept ${kept} images that are still referenced.`);
+      if (failed) new obsidian.Notice(`Could not move ${failed === 1 ? "one removed image" : failed + " removed images"} to trash.`);
+      if (trashed) new obsidian.Notice(trashed === 1 ? "Moved one image to trash." : `Moved ${trashed} images to trash.`);
+      return Boolean(kept || failed || trashed);
     }
 
     // Copy a picture from the computer into the vault's image folder and choose it.
@@ -993,12 +1022,6 @@ function azurNewEntry(plugin) {
       return images.length ? [key + ":", ...images.map(({ from, to, image }) =>
           "  - " + JSON.stringify((from === null ? "" : String(from).padStart(4, "0")) + ".." +
           (to === null ? "" : String(to).padStart(4, "0")) + " " + (image.startsWith("[[") ? image : "[[" + image + "]]")))] : null;
-    }
-
-    inspirationValues() {
-      return this.inspirationImages.map(({ from, to, image }) =>
-        (from === null ? "" : String(from).padStart(4, "0")) + ".." +
-        (to === null ? "" : String(to).padStart(4, "0")) + " " + image);
     }
 
     // Rebuild the category choices for the current type.
@@ -1364,20 +1387,20 @@ function azurNewEntry(plugin) {
       }
       const bodyChanged = this.argument.trim() !== init.argument.trim() ||
         this.songs.trim() !== init.songs.trim() || this.cover !== init.cover || this.focus !== init.focus;
-      if (!Object.keys(edits).length && !bodyChanged) {
+      if (!Object.keys(edits).length && !bodyChanged && !init.hasGeneratedInspiration) {
+        const handledImages = await this.trashRemovedImages();
         this.close();
-        new obsidian.Notice("Nothing to change");
+        if (!handledImages) new obsidian.Notice("Nothing to change");
         return;
       }
       edits.updated = [`updated: ${timestamp()}`];
 
       let changed = false;
       await this.app.vault.process(this.file, (text) => {
-        let next = text;
+        let next = removeGeneratedInspiration(text);
         if (Object.keys(edits).length) next = applyFrontmatter(next, edits);
-        if (Object.hasOwn(edits, "inspiration_images")) next = inspirationBlock(next, this.inspirationValues());
         if (this.cover !== init.cover) {
-          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next);
+          next = this.cover ? syncCover(next, { cover_image: this.cover }) : removeCover(next, init.cover);
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
@@ -1387,6 +1410,7 @@ function azurNewEntry(plugin) {
         changed = next !== text;
         return next;
       });
+      await this.trashRemovedImages();
       this.close();
       new obsidian.Notice(changed ? `Saved ${this.file.basename}` : "Nothing to change");
     }
@@ -1446,10 +1470,10 @@ function azurNewEntry(plugin) {
       const imageEdits = {};
       if (this.datedImages.length) imageEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) imageEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
-      let withImages = Object.keys(imageEdits).length ? applyFrontmatter(content, imageEdits) : content;
-      if (this.inspirationImages.length) withImages = inspirationBlock(withImages, this.inspirationValues());
+      const withImages = Object.keys(imageEdits).length ? applyFrontmatter(content, imageEdits) : content;
       const text = hasDiplomacy ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
+      await this.trashRemovedImages();
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
         plugin.settings.lastEntryCategory = this.category;
@@ -1499,6 +1523,7 @@ function azurNewEntry(plugin) {
     const category = fm.category ? String(fm.category) : Object.keys(t.categories)[0];
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
+      hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",

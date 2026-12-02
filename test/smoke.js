@@ -1258,6 +1258,40 @@ function makeApp(files) {
       check("choosing another cover leaves the imported file untouched", () => {
         assert.strictEqual(imported.path, "Images/New Name 1.png");
       });
+
+      imported.name = "New Name 1.png";
+      const shared = new TFile("Images/Shared image.png");
+      Object.assign(shared, { name: "Shared image.png", extension: "png" });
+      app.tfiles[shared.path] = shared;
+      existingCover.extension = "png";
+      const resolve = app.metadataCache.getFirstLinkpathDest;
+      app.metadataCache.getFirstLinkpathDest = (path) => app.tfiles[path] || resolve(path);
+      const trashed = [];
+      app.vault.trash = async (file, system) => {
+        assert.strictEqual(system, false);
+        assert.doesNotMatch(app.files["Ada.md"], /New Name 1\.png/, "remove the note reference first");
+        trashed.push(file);
+      };
+      app.files["Ada.md"] = note("Ada", "Character", [
+        "cover_image: " + imported.path,
+        "inspiration_images:",
+        '  - ".. [[Images/Shared image.png]]"',
+      ]) + "![[Images/New Name 1.png|300]]\n";
+      app.files["Ben.md"] += "\n![Shared](Images/Shared%20image.png)\n";
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.queueImageRemoval(modal.cover, null);
+      modal.queueImageRemoval(modal.inspirationImages[0].image, null);
+      modal.cover = "";
+      modal.inspirationImages = [];
+      assert.deepStrictEqual(trashed, []);
+      const { own, common } = modal.fieldsFor();
+      await modal.saveNote(own, common);
+      check("guided save trashes an unused image and keeps an image linked from another note", () => {
+        assert.deepStrictEqual(trashed, [imported]);
+        assert.doesNotMatch(app.files["Ada.md"], /New Name 1\.png|Shared image\.png/);
+        assert.match(app.files["Ben.md"], /Shared%20image\.png/);
+      });
+
     } finally {
       Modal.prototype.open = open;
     }

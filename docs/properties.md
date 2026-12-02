@@ -131,7 +131,7 @@ The Record block puts the parties, dates, and related events in readable sentenc
 
 The guided entry form's **Images** section holds the cover and additional images. Choose **Year-specific portrait** for images with optional inclusive start and end years. Uploads use the entry name and a number when needed. In World graph and Diplomacy, the selected window's ending year chooses the portrait. Overlapping ranges are allowed and the first match is shown by default. Move an image up to make it the default. The selected faction or character dossier also offers a choice when several images match. Without a matching dated image, Lorebook uses the entry's cover. Other views use the normal cover image.
 
-Choose **Inspiration** for images to display in the entry's Inspiration section. Each image can have an optional year range, and Lorebook includes the image and range in its generated Record.
+Choose **Inspiration** for reference images you can manage in the entry editor. Each image can have an optional year range, and Lorebook includes the image and range in its generated Record. Removing an image in the entry editor moves the file to the vault trash when you save, provided it has no other references.
 
 The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
 
