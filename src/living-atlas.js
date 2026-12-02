@@ -102,7 +102,7 @@ function azurLivingAtlas(plugin) {
     onOpen() {
       this.setTitle("New map");
       const root = this.contentEl;
-      root.addClass("azur-atlas-create");
+      root.addClass("azur-atlas-create", "azur-dialog");
       root.createEl("p", { text: `Choose a map image. Your new map will be saved in ${LOREBOOK_ATLAS_FOLDER} and open in the Atlas.` });
       this.name = labelControl(root, "Map name", "input", { type: "text", placeholder: "e.g. Northern Coast" });
       this.name.addEventListener("input", () => this.updateForm());
@@ -356,8 +356,8 @@ function azurLivingAtlas(plugin) {
       this.rows = new Map();
 
       const shell = root.createDiv({ cls: "azur-atlas-shell" });
-      const header = shell.createDiv({ cls: "azur-atlas-header" });
-      header.createEl("h1", { text: "Living Atlas" });
+      const header = shell.createEl("header", { cls: "azur-atlas-header azur-view-bar azur-view-bar-stacked" });
+      header.createEl("h2", { cls: "azur-view-title", text: "Living Atlas" });
       if (this.sourceFile?.path.startsWith(LOREBOOK_DEMO_FOLDER + "/")) {
         const scope = header.createDiv({ cls: "azur-atlas-scope" });
         scope.createSpan({ text: "Demo atlas · separate from your vault maps" });
@@ -366,7 +366,7 @@ function azurLivingAtlas(plugin) {
       }
       const map = this.graph.byPath.get(this.mapPath);
       if (!map) {
-        const blank = shell.createDiv({ cls: "azur-atlas-empty" });
+        const blank = shell.createDiv({ cls: "azur-atlas-empty azur-ui-empty" });
         blank.createEl("h2", { text: this.pendingMap ? "Opening your map…" : "Create your first map" });
         if (!this.pendingMap) {
           blank.createEl("p", { text: "Start with an image from your vault or your device. Then add pins that link to your Location notes." });

@@ -339,7 +339,7 @@ function defineView(plugin) {
         root.addClass("azur-faction");
         this.buildToolbar(root, ents, file);
         if (!file) {
-          const e = root.createDiv({ cls: "azur-faction-empty" });
+          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No faction selected" });
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
           return;
@@ -367,7 +367,7 @@ function defineView(plugin) {
         if (meta.length) head.createDiv({ cls: "azur-faction-meta", text: meta.join("  /  ") });
 
         if (!ranks.length) {
-          const e = root.createDiv({ cls: "azur-faction-empty" });
+          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No ranks table found" });
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
@@ -414,9 +414,9 @@ function defineView(plugin) {
     }
 
     buildToolbar(root, ents, file) {
-      const bar = root.createDiv({ cls: "azur-faction-toolbar" });
-      bar.createSpan({ cls: "azur-faction-toolbar-label", text: "Faction" });
-      const sel = bar.createEl("select", { cls: "azur-faction-select dropdown" });
+      const bar = root.createEl("header", { cls: "azur-faction-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Faction chart" });
+      const sel = bar.createEl("select", { cls: "azur-faction-select dropdown", attr: { "aria-label": "Faction" } });
       sel.createEl("option", { text: "Choose a faction", attr: { value: "" } });
       ents.forEach((e) => sel.createEl("option", { text: e.name, attr: { value: e.path } }));
       if (file && !ents.some((e) => e.path === file.path)) sel.createEl("option", { text: file.basename, attr: { value: file.path } });

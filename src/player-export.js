@@ -5,6 +5,8 @@ const { coverName } = require("./cover");
 const { azurKnownPeople } = require("./privacy-controls");
 const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { isWorldPath } = require("./world-scope");
+const { readFrontmatter } = require("./frontmatter");
+const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
 
 // ===== player export =====
 // Writes an Obsidian vault folder, outside this vault, with only what an audience may see.
@@ -59,25 +61,39 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
 
   // which notes go
   const md = vault.getMarkdownFiles();
-  const notes = md.map((f) => ({ path: f.path, fm: (app.metadataCache.getFileCache(f) || {}).frontmatter || null }));
-  const plan = azurExportPlan(notes, audience, groups, { skip: (p) => !isWorldPath(p) });
+  const notes = [], originals = new Map(), plotNotes = new Set();
+  for (const file of md) {
+    if (!isWorldPath(file.path)) continue;
+    const raw = await vault.cachedRead(file);
+    const fm = readFrontmatter(raw);
+    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
+    notes.push({ path: file.path, fm });
+    originals.set(file.path, raw);
+  }
+  const plan = azurExportPlan(notes, audience, groups);
   const kept = new Set(plan.kept);
   const fmByPath = new Map(notes.map((n) => [n.path, n.fm]));
-  const privateKeys = lbStrings(plugin.settings.privateProperties);
-  const keptFor = (sourcePath) => (target2, embed) => {
-    void embed;
-    const dest = app.metadataCache.getFirstLinkpathDest(String(target2), sourcePath);
-    return !dest || dest.extension !== "md" || kept.has(dest.path);
+  const privateKeys = [...lbStrings(plugin.settings.privateProperties), ...PLOT_FIELDS];
+  const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(String(target), source) || vault.getAbstractFileByPath(`${String(target).replace(/\.md$/i, "")}.md`);
+  const redactFor = (source) => (target) => {
+    const dest = resolve(target, source);
+    return dest ? plotNotes.has(dest.path) || plotKind(app.metadataCache.getFileCache(dest)?.frontmatter) || (dest.extension !== "md" && plotFolderPath(dest.path)) : plotFolderPath(target);
+  };
+  const keptFor = (sourcePath, redact = redactFor(sourcePath)) => (target) => {
+    const dest = resolve(target, sourcePath);
+    return !redact(target) && (!dest || dest.extension !== "md" || kept.has(dest.path));
   };
   const out = new Map();           // relative path -> string or Buffer
   const attachments = new Map();   // path -> TFile
   let secrets = 0, links = 0;
-  const wantFile = (dest) => { if (dest && dest.extension !== "md") attachments.set(dest.path, dest); };
+  const wantFile = (dest) => { if (dest && dest.extension !== "md" && !plotFolderPath(dest.path)) attachments.set(dest.path, dest); };
 
   for (const file of md) {
     if (!kept.has(file.path)) continue;
-    const raw = await vault.cachedRead(file);
-    const res = azurCleanNote(raw, audience, groups, keptFor(file.path), privateKeys);
+    const raw = originals.get(file.path);
+    originals.delete(file.path);
+    const redact = redactFor(file.path);
+    const res = azurCleanNote(raw, audience, groups, keptFor(file.path, redact), privateKeys, redact);
     secrets += res.secrets;
     links += res.links;
     out.set(file.path, res.text);
@@ -90,9 +106,11 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
   // canvases lose the cards of left-out notes; bases are copied as they are
   let canvases = 0, bases = 0;
   for (const file of vault.getFiles()) {
+    if (plotFolderPath(file.path)) continue;
     if (file.extension === "canvas") {
       const isKeptFile = (p) => {
         const f = vault.getAbstractFileByPath(p);
+        if (plotFolderPath(p)) return false;
         if (!f) return true;
         if (f.extension === "md") return kept.has(f.path);
         wantFile(f);
@@ -101,7 +119,8 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
       const clean = (t) => {
         const s = azurStripSecrets(t, (aud) => azurExportCanSee(aud, undefined, audience, groups));
         secrets += s.removed;
-        return azurRewriteLinks(s.text, keptFor(file.path)).text;
+        const redact = redactFor(file.path);
+        return azurRewriteLinks(s.text, keptFor(file.path, redact), (target, label) => redact(target) ? "" : label).text;
       };
       const res = azurFilterCanvas(await vault.read(file), isKeptFile, clean);
       if (res) { out.set(file.path, res.text); canvases++; }
@@ -177,7 +196,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const r = this.report, el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Export done" });
       const ul = el.createEl("ul", { cls: "azur-export-report" });
       ul.createEl("li", { text: r.notes + (r.notes === 1 ? " note" : " notes") + " exported for " + r.audience });
@@ -199,7 +218,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "This folder is not empty" });
       el.createDiv({ cls: "azur-privacy-note", text: this.folder });
       el.createDiv({ text: "It was not made by an earlier Lorebook export. The export adds its files here and replaces files with the same names. Nothing else is deleted." });
@@ -217,7 +236,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Export for a group" });
       el.createDiv({ cls: "azur-privacy-note", text: "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
       const groups = AZUR_PRIVACY.groupsRaw || {};

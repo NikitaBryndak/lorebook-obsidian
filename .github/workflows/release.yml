@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Check main.js bundle
+      - name: Check generated plugin files
         run: node scripts/build.js --check
 
       - name: Smoke test
@@ -28,6 +28,7 @@ jobs:
           node test/diplomacy-migration.js
           node test/diplomacy-record.js
           node test/story-diplomacy.js
+          node test/plot-planner.js
 
       - name: Check styles.css
         run: |

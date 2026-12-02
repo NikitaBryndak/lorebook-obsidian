@@ -1,0 +1,146 @@
+/* Diplomacy workspace: a folio beside the map, with the roster always in view. */
+.azur-wg-workspace { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
+.azur-wg-workspace .azur-wg-stage { min-width: 0; }
+.azur-wg-dossier { flex: 0 1 28rem; width: min(28rem, 45%); min-width: 18rem; overflow: auto; background: var(--az-card); color: var(--az-ink); border-inline-start: 1px solid var(--az-line); padding: 1rem; }
+.azur-wg-dossier:empty { display: none; }
+.azur-wg-modes { display: inline-flex; gap: 0; border: 1px solid var(--az-line); }
+.azur-wg-modes .azur-wg-btn { border: 0; }
+.azur-wg-modes .azur-wg-btn + .azur-wg-btn { border-inline-start: 1px solid var(--az-line); }
+.azur-wg-toolbar .azur-wg-btn, .azur-wg-toolbar .azur-wg-search, .azur-wg-chips .azur-wg-chip {
+  font-family: var(--az-wg-control-font, var(--font-interface));
+  font-variant: normal;
+  font-size: .8125rem;
+  letter-spacing: normal;
+  min-height: 2rem;
+  line-height: 1.25;
+}
+.azur-wg-toolbar .azur-wg-btn:not(.is-on) { background: transparent; border-color: transparent; }
+.azur-wg-toolbar .azur-wg-btn:not(.is-on):hover { background: var(--az-card); }
+.azur-wg-toolbar .azur-wg-btn:focus-visible, .azur-wg-toolbar .azur-wg-search:focus-visible,
+.azur-wg-chip:focus-visible, .azur-wg-dossier button:focus-visible { outline: 2px solid var(--az-rubric); outline-offset: 2px; }
+.azur-wg-chip:disabled { opacity: .8; cursor: default; text-decoration: none; }
+.azur-wg-selection .azur-wg-frame, .azur-wg-node.is-selected .azur-wg-frame { stroke: var(--az-rubric); stroke-width: 4; }
+.azur-dossier-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; border-bottom: 1px solid var(--az-line); padding-bottom: .8rem; }
+.azur-dossier-heading { min-width: 0; }
+.azur-dossier-kicker, .azur-dossier-range, .azur-dossier-section-title, .azur-dossier-date, .azur-dossier-kind { font-family: var(--az-label); }
+.azur-dossier-kicker { color: var(--az-muted); font-size: .75em; letter-spacing: .1em; text-transform: uppercase; }
+.azur-dossier-title { margin: .2rem 0; color: var(--az-rubric); font-family: var(--az-display); font-size: 1.5em; line-height: 1.15; overflow-wrap: anywhere; }
+.azur-dossier-range { color: var(--az-muted); font-size: .85em; margin: .25rem 0 0; }
+.azur-dossier-close { flex: none; min-width: 2rem; min-height: 2rem; padding: 0; border: 1px solid var(--az-line); background: transparent; color: var(--az-ink); font-size: 1.3em; line-height: 1; box-shadow: none; }
+.azur-dossier-links, .azur-dossier-actions { display: flex; flex-wrap: wrap; gap: .4rem; padding: .75rem 0; }
+.azur-dossier-button { height: auto; min-height: 2rem; padding: .3rem .6rem; border: 1px solid var(--az-line); border-radius: 0; background: var(--az-card-2); color: var(--az-ink); font-family: var(--az-label); font-size: .86em; line-height: 1.25; box-shadow: none; }
+.azur-dossier-button:hover, .azur-dossier-close:hover { border-color: var(--az-rubric); color: var(--az-rubric); }
+.azur-dossier-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-block: 1px solid var(--az-line); }
+.azur-dossier-column { min-width: 0; padding: .8rem .65rem .8rem 0; }
+.azur-dossier-column + .azur-dossier-column { padding-inline: .8rem 0; border-inline-start: 1px solid var(--az-line); }
+.azur-dossier-section-title { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; margin: 0 0 .6rem; color: var(--az-rubric); font-size: .95em; letter-spacing: .04em; }
+.azur-dossier-count { color: var(--az-muted); font-size: .8em; font-weight: normal; }
+.azur-dossier-list, .azur-dossier-history-list { list-style: none; margin: 0; padding: 0; }
+.azur-dossier-person { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: .5rem; }
+.azur-dossier-person + .azur-dossier-person { margin-top: .55rem; }
+.azur-dossier-portrait { display: block; aspect-ratio: 1; border: 1px solid var(--wgc, var(--az-line)); background: var(--az-card-2); }
+.azur-dossier-portrait svg { display: block; width: 100%; height: 100%; }
+.azur-dossier-person .azur-dossier-person-link { max-width: 100%; white-space: normal; }
+.azur-dossier-person-link, .azur-dossier-via-link, .azur-dossier-edit { display: inline; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--az-ink); text-align: start; font: inherit; line-height: inherit; text-decoration: underline; text-decoration-color: var(--az-gold); text-underline-offset: .15em; overflow-wrap: anywhere; }
+.azur-dossier-person-link:hover, .azur-dossier-via-link:hover, .azur-dossier-edit:hover { color: var(--az-rubric); }
+.azur-dossier-via, .azur-dossier-empty, .azur-dossier-parties { color: var(--az-muted); font-size: .85em; line-height: 1.4; overflow-wrap: anywhere; }
+.azur-dossier-via-link { color: inherit; }
+.azur-dossier-empty { margin: 0; }
+.azur-dossier-history { padding-top: .8rem; border-top: 1px solid var(--az-line); }
+.azur-dossier-history-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: .25rem .5rem; padding: .55rem 0; border-bottom: 1px solid var(--az-hair); }
+.azur-dossier-date, .azur-dossier-kind { color: var(--az-muted); font-size: .8em; }
+.azur-dossier-parties { grid-column: 1 / -1; }
+.azur-dossier-edit { grid-column: 3; color: var(--az-rubric); font-size: .85em; }
+@container lorebook-graph (max-width: 50rem) {
+  .azur-wg-workspace { flex-direction: column; }
+  .azur-wg-dossier { flex: 0 1 45%; width: auto; min-width: 0; border-inline-start: 0; border-top: 1px solid var(--az-line); }
+}
+@media (pointer: coarse) { .azur-dossier-button, .azur-dossier-close { min-height: 2.75rem; } }
+.azur-wg { container: lorebook-graph / inline-size; }
+:where(:root:not(.lorebook-plain)) .azur-wg { --az-wg-control-font: system-ui, sans-serif; }
+.azur-dossier-inspect { display: inline; height: auto; margin-inline-start: .4rem; padding: 0; border: 0; background: none; box-shadow: none; color: var(--az-rubric); font: inherit; font-size: .8em; text-decoration: underline; text-underline-offset: .15em; }
+.azur-wg-saved-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.azur-wg-saved-row > span, .azur-wg-saved-row > input { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.azur-wg-saved-list { list-style: none; margin: 0; padding: 0; }
+.azur-wg-saved-list > li { padding-block: .5rem; border-block-start: 1px solid var(--background-modifier-border); }
+@media (prefers-reduced-motion: reduce) { .azur-wg-thread { transition: none; } }
+
+/* Expanded Diplomacy faction clusters */
+.azur-wg-expand[hidden] { display: none; }
+.azur-wg-transition-copy, .azur-wg-transition-copy * { pointer-events: none !important; }
+.azur-wg-cluster-content { transform-origin: 0 0; }
+.azur-wg-cluster-shape { fill: color-mix(in srgb, var(--az-card) 76%, var(--wgc)); stroke: var(--wgc); stroke-width: 2; }
+.azur-wg-svg.is-territory-map.has-hot:not(.has-match):not(.has-path) .azur-wg-cluster:not(.is-hot) { opacity: 1; }
+.azur-wg-cluster { cursor: grab; }
+.azur-wg-stage.is-dragging .azur-wg-cluster { cursor: grabbing; }
+.azur-wg-cluster.is-temporary-faction .azur-wg-cluster-shape { stroke-dasharray: 5 3; }
+.azur-wg-cluster.is-hot .azur-wg-cluster-shape,
+.azur-wg-cluster.is-path .azur-wg-cluster-shape,
+.azur-wg-cluster.is-match .azur-wg-cluster-shape,
+.azur-wg-cluster:focus-visible .azur-wg-cluster-shape,
+.azur-wg-selection .azur-wg-cluster-shape { stroke-width: 3.5; }
+.azur-wg-cluster-title { fill: var(--az-ink); font: 16px var(--az-display); }
+.azur-wg-cluster-rubric { display: none; pointer-events: none; }
+.azur-wg-cluster-caption { fill: var(--az-muted); font: 12px var(--font-interface); }
+.azur-wg-cluster-member { cursor: grab; outline: none; touch-action: none; }
+.azur-wg-cluster-member.is-dragging { cursor: grabbing; }
+.azur-wg-ally-badge { pointer-events: none; }
+.azur-wg-ally-badge rect { fill: var(--az-rubric); }
+.azur-wg-ally-badge text { fill: var(--az-card); font: 600 9px system-ui, sans-serif; }
+.azur-wg-cluster-member > rect:first-of-type { fill: transparent; stroke: transparent; }
+.azur-wg-cluster-member:hover > rect:first-of-type,
+.azur-wg-cluster-member:focus-visible > rect:first-of-type { fill: var(--az-card-2); stroke: var(--az-rubric); }
+.azur-wg-cluster-portrait-frame { fill: none; stroke: var(--az-line); pointer-events: none; }
+.azur-wg-cluster-member > text { fill: var(--az-ink); font: 11px var(--font-interface); pointer-events: none; }
+.azur-wg-cluster-member.is-unresolved > text { fill: var(--az-muted); }
+
+/* Chronicle territories use pigment washes and dry ink on the same paper as the notes. */
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster-shape {
+  fill: color-mix(in srgb, var(--az-paper) 84%, var(--wgc));
+  stroke: color-mix(in srgb, var(--wgc) 70%, var(--az-ink));
+  stroke-width: 2;
+  stroke-opacity: .83;
+  stroke-linejoin: round;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster:is(.is-hot, .is-path, .azur-wg-selection, :focus-visible) .azur-wg-cluster-shape {
+  stroke-width: 2.8;
+  stroke-opacity: 1;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-no-grain, .azur-theme-cyberpunk) .azur-wg-stage:has(> .is-territory-map)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--az-noise);
+  opacity: calc(var(--az-grain) * .45);
+  mix-blend-mode: var(--az-grain-blend);
+}
+.azur-wg-edge.is-inked .azur-wg-thread { stroke: color-mix(in srgb, var(--azr-c) 75%, var(--az-ink)); }
+.azur-wg-edge.is-inked .azur-wg-thread-inner { fill: none; }
+.azur-wg-edge.is-inked .azur-wg-elabel rect { display: none; }
+.azur-wg-edge.is-inked .azur-wg-elabel text {
+  font: italic 12px var(--az-body);
+  paint-order: stroke;
+  stroke: var(--az-paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster-title {
+  fill: var(--az-rubric);
+  font: 16px var(--az-display);
+  letter-spacing: .045em;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster-rubric {
+  display: inline;
+  fill: var(--az-rubric);
+  stroke: var(--az-rubric);
+  stroke-width: .8;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster-portrait-frame {
+  fill: var(--az-card);
+  stroke: var(--az-gold);
+  stroke-width: 1.3;
+}
+:where(:root:not(.lorebook-plain)) body:not(.azur-theme-cyberpunk) .azur-wg-cluster-member > text {
+  font: 12px var(--az-body);
+}

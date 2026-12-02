@@ -369,7 +369,7 @@ function azurPrivacySetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Show this note to…" });
       el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
       const fm = fmOf(this.file) || {};

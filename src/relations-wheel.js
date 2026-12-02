@@ -352,14 +352,15 @@ function makeViewClass() {
     }
 
     buildToolbar(root) {
-      const bar = root.createDiv({ cls: "azur-relations-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-relations-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Relations wheel" });
       this.backBtn = bar.createEl("button", { text: "Back", cls: "azur-relations-btn" });
       this.backBtn.addEventListener("click", () => this.back());
       const lbl = bar.createEl("label", { cls: "azur-relations-toggle" });
       const cb = lbl.createEl("input", { type: "checkbox" });
       lbl.createSpan({ text: "Show everyone" });
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
-      this.catSel = bar.createEl("select", { cls: "azur-relations-select" });
+      this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
       const year = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
         attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
@@ -419,7 +420,7 @@ function makeViewClass() {
         if (!this.centerPath || !byPath.has(this.centerPath)) {
           this.involved = new Set();
           this.boardEl.empty();
-          this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open a Lorebook entry to see its relations." });
+          this.boardEl.createDiv({ cls: "azur-relations-empty azur-ui-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
         const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: this.year,

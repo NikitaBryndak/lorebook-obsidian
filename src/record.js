@@ -11,6 +11,8 @@ const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
 const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
+const { plotKind } = require("./plot-model");
+const { plotRecord } = require("./plot-record");
 
 function asList(value) {
   if (value === null || value === undefined) return [];
@@ -237,9 +239,10 @@ function generate(fm, title, options = {}) {
 
 function rebuildRecord(text, title, options) {
   const fm = readFrontmatter(text);
-  if (!azurIsEntryFm(fm)) return text;
+  const kind = plotKind(fm);
+  if (!kind && !azurIsEntryFm(fm)) return text;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = generate(fm, title, options);
+  const lines = kind ? plotRecord(fm, kind, title, options) : generate(fm, title, options);
   if (!lines.length) return text;
   const block = ["> [!azur-auto]- " + TITLE, ...lines.map((l) => "> - " + l)].join(eol);
 
@@ -253,6 +256,7 @@ function rebuildRecord(text, title, options) {
 
 function rebuild(text, title, options) {
   const fm = readFrontmatter(text);
+  if (plotKind(fm)) return rebuildRecord(text, title, options);
   if (!azurIsEntryFm(fm)) return text;
   return rebuildRecord(syncCover(removeGeneratedInspiration(text), fm), title, options);
 }

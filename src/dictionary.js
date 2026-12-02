@@ -276,8 +276,8 @@ function defineView(plugin, api) {
       const root = this.contentEl;
       root.empty();
       root.addClass("azur-dict");
-      const bar = root.createDiv({ cls: "azur-dict-toolbar" });
-      bar.createDiv({ cls: "azur-dict-title", text: "Dictionary" });
+      const bar = root.createEl("header", { cls: "azur-dict-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-dict-title azur-view-title", text: "Dictionary" });
       this.selectEl = bar.createEl("select", { cls: "azur-dict-select", attr: { "aria-label": "Language" } });
       this.selectEl.addEventListener("change", () => { this.language = this.selectEl.value; this.draw(); });
       this.searchEl = bar.createEl("input", { cls: "azur-dict-search", attr: { type: "search", placeholder: "Search words, forms and meanings", "aria-label": "Search the dictionary" } });

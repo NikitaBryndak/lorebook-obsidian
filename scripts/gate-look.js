@@ -11,10 +11,10 @@
  * :where() adds no specificity, so the look renders exactly as before. The plugin adds the class
  * `lorebook-plain` to <html> when the look is switched off in the settings; the look then stops
  * applying and Obsidian's own theme shows through. The script is idempotent: selectors that already
- * carry the prefix are left alone, so after editing styles.css just run it again.
+ * carry the prefix are left alone. The plugin build applies this automatically.
  *
- *   node scripts/gate-look.js          rewrite styles.css
- *   node scripts/gate-look.js --check  exit 1 when styles.css is not up to date
+ *   node scripts/gate-look.js          normalize selectors in styles/chronicle.css
+ *   node scripts/gate-look.js --check  check selectors in styles/chronicle.css
  */
 const fs = require("fs");
 const path = require("path");
@@ -144,16 +144,16 @@ function transform(source) {
 module.exports = { transform, gateSelector, gateBlock, splitSelectors };
 
 if (require.main === module) {
-  const file = path.join(__dirname, "..", "styles.css");
+  const file = path.join(__dirname, "..", "styles", "chronicle.css");
   const eol = (s) => s.replace(/\r\n/g, "\n");
   const before = eol(fs.readFileSync(file, "utf8"));
   const after = transform(before);
   if (process.argv.includes("--check")) {
-    if (after !== before) { console.error("styles.css is not up to date: run node scripts/gate-look.js"); process.exit(1); }
-    console.log("styles.css: look is gated");
+    if (after !== before) { console.error("styles/chronicle.css has ungated selectors: run node scripts/gate-look.js"); process.exit(1); }
+    console.log("styles/chronicle.css: look is gated");
   } else if (after !== before) {
     const crlf = fs.readFileSync(file, "utf8").includes("\r\n");
     fs.writeFileSync(file, crlf ? after.replace(/\n/g, "\r\n") : after);
-    console.log("styles.css: look gated");
-  } else console.log("styles.css: already gated");
+    console.log("styles/chronicle.css: look gated");
+  } else console.log("styles/chronicle.css: already gated");
 }

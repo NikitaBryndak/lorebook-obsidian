@@ -169,6 +169,14 @@ To rename the words, or to define a kind such as a royal court, add `treeKinds` 
 
 **Story Threads.** Open an event and choose **Story Threads** in the Lorebook menu or the note's menu. It shows linked causes, consequences, participants, factions and locations. Open a character, faction or location for its dated event history. Existing Encyclopedia / Event notes work without migration; create new ones as History / Historical Event.
 
+**Chronicle Planner.** Run **Open Chronicle Planner** or choose **Explore → Chronicle Planner** in the Lorebook menu. Switch plans using the period picker, which shows the earliest and latest dated points. Use **Years** to narrow the graph, notes, or chronology to a range. **Leads to** and **Relates to** can connect notes from separate plans in the same world. Select a linked point and choose **Go to** its period to follow the connection. Select a thread and choose **New linked thread** to create a connected thread in the same arc. **References** reveals all supporting links, and **Focus** shows a note’s neighbours.
+
+Use **New note** to create an arc, thread, point, or possibility. To wire up two existing notes, select a plot note, click **Connect**, then select a graph node or choose **Find a note**. The relationship picker writes a wikilink to frontmatter. Use **Leads to** for a direct link between plot points or **Features character** for a cast link. The graph also reads other frontmatter links. Possibilities appear as branches and can link to a point where the story rejoins. Planning notes are kept out of player exports and manuscript compilation. The [Brinescript plan](examples/Lorebook%20showcase/Brinescript%20-%20Plot%20Plan.md) shows a shared point, a flashback, and two possible paths.
+
+Use a plan for a period of world history or a story. New plans live under the configured Chronicle folder, in `Lorebook Plots/<plan>`, with `Arcs`, `Threads`, `Points`, and `Possibilities` folders. Choose **Timeline** to see dated planner points alongside world history in the selected year range. Points linked to a dated Historical Event appear on that event’s card. The generated **Record** makes statuses, dates, links, and other planning properties readable as sentences in the note body. It describes proposed dates and hypothetical branches as such. Use **Refresh this note’s record block** to generate it for an older note.
+
+To remove a plan or a selected plot note, use **More → Delete** in the inspector or right-click its node. The confirmation lists how many related planning notes will go to the vault trash with it.
+
 **Living Atlas.** Run **Open Living Atlas** from the command palette or choose **Explore the map** in the showcase. Choose **New map**, select a vault image or import one, then **Create map**. Use **Add pin** to choose a Location note and place it on the image. Zoom, find a place by name, or follow its parent and sublocations without leaving the map. **Open location note** opens the entry separately. See [map properties](docs/properties.md#living-atlas).
 
 **Chronicle audit.** Its Continuity section compares linked events and characters with known dates, and follows `part_of` links to find location cycles. Reports link to the notes involved; neither missing dates nor warnings change your notes.
@@ -297,7 +305,7 @@ An optional docked player that plays the Spotify songs listed in the "Theme song
 - Shuffle and loop: the queue is shuffled by default and starts again when it ends. Turn shuffle off to play in note order.
 - Player: it uses the Lorebook look, with a progress bar, transport buttons and an up next list.
 - Two engines, switched with the headphones button in the panel:
-  - Spotify app (full tracks): the radio controls your own Spotify app through the Spotify Web API, so full tracks play. It needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add the redirect address `obsidian://lorebook-spotify` to it, paste its Client ID in the plugin settings ("Spotify app (full tracks)") and press Connect. The sign-in happens in your system browser. The tokens are kept in the plugin's `data.json`, so keep that file private. Disconnect removes them.
+  - Spotify app (full tracks): the radio controls your own Spotify app through the Spotify Web API, so full tracks play. It needs Spotify Premium and the Spotify app open on this computer. Create a free app at developer.spotify.com/dashboard, add the redirect address `obsidian://lorebook-spotify` to it, paste its Client ID in the plugin settings ("Spotify app (full tracks)") and press Connect. The sign-in happens in your system browser. The tokens are kept in the plugin's `spotify.json`. Disconnect removes them.
   - Preview: 30 second previews in an isolated web view. Obsidian has no support for protected audio, so full tracks cannot play inside Obsidian. This engine is used when you are not connected to Spotify. An optional "Log in" button signs you in to Spotify in that web view; the login is kept in the web view's own storage.
 - Mobile: the features that need a desktop webview (remote control, progress, auto advance) are not there. On mobile the radio falls back to a plain Spotify player.
 
@@ -377,7 +385,7 @@ Network use. The only network requests are for the Spotify song cards and the ra
 
 Writes. Lorebook writes to existing entries only in these ways:
 
-- the Record block at the end of entry notes, including the "Refresh record blocks in all notes" command;
+- the Record block at the end of entry and Chronicle Planner notes, including the **Refresh record blocks in all notes** command;
 - cover sync, which adds or swaps the picture line under the title to follow `cover_image`, unless you turn it off;
 - the guided editor, when you press Create or Save. Save writes only the parts you changed;
 - Missing names, when you press Write, Quick stub or Write them all as stubs: a new note, never over an existing one;
@@ -391,17 +399,39 @@ Writes. Lorebook writes to existing entries only in these ways:
 
 Vault setup creates folders and bases that do not yet exist, and never overwrites. The plugin does not read or write anything outside your vault, other than its own settings file and, only when you run Export for a group, the export folder you pick.
 
+## Plugin data files
+
+Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds three device-local files.
+
+| File | Contents |
+| --- | --- |
+| `workspace.json` | Recent commands, view options, graph positions and last-used folders. |
+| `spotify.json` | Spotify cards, radio preferences and Spotify sign-in. |
+| `cache.json` | Song details and automatic portrait crop measurements. |
+
+Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the three other files.
+
 ## Tests
 
 `test/smoke.js` loads the plugin against a small stand-in for the Obsidian API and checks that settings load, that the Record writer and cover sync work, that the editor's song and summary helpers work, and that the radio's song parser, shuffle and queue builder work. Run it with `node test/smoke.js`. It does not test anything that draws in the Obsidian window.
 
-The look in `styles.css` is wrapped so it can be switched off: every selector between the `[look-start]` and `[look-end]` comments carries a zero-specificity gate. After editing that part, run `node scripts/gate-look.js`; the smoke test fails when the file is out of date.
+## Repository layout
+
+| Path | What lives there |
+| --- | --- |
+| [`src/`](src/) | Plugin JavaScript modules. Start at `plugin.js` for commands and feature registration. |
+| [`styles/`](styles/) | Stylesheet sources for the themes, note UI and workspaces. |
+| [`scripts/`](scripts/) | Build tools and the dev vault installer. |
+| [`test/`](test/) | Smoke tests and feature regressions. |
+| [`docs/`](docs/) and [`examples/`](examples/) | Guides, sample notes and the showcase vault content. |
+| `lorebook-web/` | Companion web app with its own package and tests. |
+| `archives/` | Local release bundles and ZIPs, ignored by Git. |
+
+Run `node scripts/build.js` to regenerate `main.js` and `styles.css` at the repository root. The build preserves the stylesheet order listed in `scripts/build.js` and applies the optional Chronicle look's selector gate. Run `node scripts/build.js --check` to verify that both checked-in files match their sources.
 
 ### Trying a build in a vault that uses BRAT
 
-`node scripts/dev-plugin.js on` installs this repository as a second plugin, **Lorebook (dev)**, in the vault (give another vault with `--vault <path>`), turns it on and the released one off, so BRAT's updates cannot overwrite what you are testing. `on` and `sync` build the code in `src/` and copy the resulting `main.js` and `styles.css` into the dev plugin. `off` turns the released plugin back on and copies the settings you made while testing into it (the old ones stay as `data.json.before-dev`). Reload Obsidian after `on` and `off`; `status` says which one is on.
-
-Feature modules live in `src/`. The entry point is `src/plugin.js`, the guided form is `src/entry-editor.js`, and the graph uses `src/world-graph.js`, `src/world-graph-model.js` and `src/diplomacy-roster.js`. Run `node scripts/build.js` after editing the source and `node test/smoke.js` to check the generated plugin. The release workflow verifies that the checked-in `main.js` is up to date.
+`node scripts/dev-plugin.js on` installs this repository as a second plugin, **Lorebook (dev)**, and switches the vault over to it. It has a separate plugin ID, so BRAT updates the released copy independently. Use `--vault <path>` to select a vault. Both `on` and `sync` build and copy `main.js` and `styles.css` into the dev plugin. `off` re-enables the released plugin and copies back shared settings. Each copy keeps its own workspace, Spotify and cache data. The previous released settings are saved as `data.json.before-dev`. Reload Obsidian after switching or syncing. Use `status` to see which copy is enabled.
 
 ## Credits and license
 

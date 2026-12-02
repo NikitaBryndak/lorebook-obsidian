@@ -5,7 +5,7 @@
  *   node scripts/dev-plugin.js on        install "Lorebook (dev)" from this repo, turn it on and the released one off
  *   node scripts/dev-plugin.js sync      build the source and copy the plugin files into the dev copy
  *   node scripts/dev-plugin.js off       turn the dev copy off and the released one back on; the settings made while
- *                                        testing are copied back (the released ones are kept as data.json.before-dev)
+ *                                        testing are copied back (device data stays with its own installation)
  *   node scripts/dev-plugin.js status    say which one is on
  *
  * The dev copy has its own folder and id (lorebook-dev), so BRAT, which updates the released plugin at startup, never
@@ -16,6 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 const { build } = require("./build");
+const { splitSettings } = require("../src/settings-storage");
 
 const NATIVE = "lorebook";
 const DEV = "lorebook-dev";
@@ -28,10 +29,14 @@ const plugins = path.join(vault, ".obsidian", "plugins");
 const listFile = path.join(vault, ".obsidian", "community-plugins.json");
 const devDir = path.join(plugins, DEV);
 const nativeDir = path.join(plugins, NATIVE);
+const devData = path.join(devDir, "data.json");
+const nativeData = path.join(nativeDir, "data.json");
 
 const readList = () => JSON.parse(fs.readFileSync(listFile, "utf8"));
 const writeList = (l) => fs.writeFileSync(listFile, JSON.stringify(l, null, 2) + "\n");
 const copy = (name) => fs.copyFileSync(path.join(repo, name), path.join(devDir, name));
+const readSettings = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const writeSettings = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
 
 function install() {
   build();
@@ -56,8 +61,9 @@ if (!fs.existsSync(listFile)) { console.error("No community-plugins.json in " + 
 
 if (cmd === "on") {
   install();
-  const devData = path.join(devDir, "data.json");
-  if (!fs.existsSync(devData) && fs.existsSync(path.join(nativeDir, "data.json"))) fs.copyFileSync(path.join(nativeDir, "data.json"), devData);
+  if (!fs.existsSync(devData) && fs.existsSync(nativeData)) {
+    writeSettings(devData, splitSettings(readSettings(nativeData))["data.json"]);
+  }
   const l = readList().filter((id) => id !== NATIVE && id !== DEV);
   l.push(DEV);
   writeList(l);
@@ -69,15 +75,19 @@ if (cmd === "on") {
   copy("styles.css");
   console.log("Synced main.js and styles.css. Reload Obsidian.");
 } else if (cmd === "off") {
-  const devData = path.join(devDir, "data.json"), nativeData = path.join(nativeDir, "data.json");
   if (fs.existsSync(devData) && fs.existsSync(nativeDir)) {
+    const shared = splitSettings(readSettings(devData))["data.json"];
+    const native = fs.existsSync(nativeData) ? readSettings(nativeData) : {};
+    // Keep values that still belong to the released installation's local settings.
+    const local = splitSettings(native);
+    delete local["data.json"];
     if (fs.existsSync(nativeData)) fs.copyFileSync(nativeData, nativeData + ".before-dev");
-    fs.copyFileSync(devData, nativeData);
+    writeSettings(nativeData, Object.assign({}, ...Object.values(local), shared));
   }
   const l = readList().filter((id) => id !== DEV && id !== NATIVE);
   if (fs.existsSync(nativeDir)) l.push(NATIVE);
   writeList(l);
-  console.log("Dev copy off; the released one is on again with the settings from testing. Reload Obsidian.");
+  console.log("Dev copy off; the released one is on again with the shared settings from testing. Reload Obsidian.");
 } else if (cmd === "status") {
   status();
 } else {

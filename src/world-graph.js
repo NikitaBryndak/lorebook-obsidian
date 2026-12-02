@@ -14,7 +14,8 @@ const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-mod
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { tidyLayout } = require("./world-graph-layout");
+const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
+const { tidyLayout } = require("./graph-layout");
 const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
 const graphModel = require("./world-graph-model");
 const {
@@ -231,8 +232,8 @@ function defineView(plugin) {
       const saved = plugin.settings && plugin.settings.worldGraphPos;
       if (saved && typeof saved === "object") for (const p of Object.keys(saved)) if (Array.isArray(saved[p])) this.pinned.set(p, saved[p]);
 
-      const bar = root.createDiv({ cls: "azur-wg-toolbar" });
-      this.titleEl = bar.createDiv({ cls: "azur-wg-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
+      const bar = root.createEl("header", { cls: "azur-wg-toolbar azur-view-bar" });
+      this.titleEl = bar.createEl("h2", { cls: "azur-wg-title azur-view-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
       this.searchEl = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
       this.searchEl.value = this.query;
       this.searchEl.addEventListener("input", () => { this.query = this.searchEl.value; this.applyState(); });
@@ -663,7 +664,7 @@ function defineView(plugin) {
           if (!moved && Math.hypot(dx, dy) < 4) return;
           moved = true;
           member.classList.add("is-dragging");
-          next = { x: drag.position.x + dx / this.view.k, y: drag.position.y + dy / this.view.k };
+          next = graphDrag(drag.position, dx, dy, this.view.k);
           if (!frame) frame = requestAnimationFrame(applyPosition);
         });
         member.addEventListener("lostpointercapture", () => {
@@ -1115,11 +1116,7 @@ function defineView(plugin) {
       if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
       if (id === this.pathFrom) return;
       const nodes = new Map(Array.from(this.shown.nodes, (node) => [node, this.graph.nodes.get(node)]));
-      const adj = new Map(Array.from(nodes.keys(), (node) => [node, []]));
-      for (const edge of this.shown.edges) {
-        adj.get(edge.a).push({ to: edge.b, edge });
-        adj.get(edge.b).push({ to: edge.a, edge });
-      }
+      const adj = graphAdjacency(nodes, this.shown.edges);
       this.path = shortestPath({ nodes, adj }, this.pathFrom, id);
       this.pathTo = id;
       this.applyState();
@@ -1165,9 +1162,8 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("show-dipwords", dip && this.labelMode !== "off" && this.view.k >= DIP_WORD_ZOOM);
     }
     zoomAt(f, cx, cy) {
-      const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
-      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(MAX_ZOOM, v.k * f)), s = k / v.k;
-      v.x = px - (px - v.x) * s; v.y = py - (py - v.y) * s; v.k = k;
+      const r = this.svgEl.getBoundingClientRect();
+      this.view = graphZoom(this.view, f, cx - r.left, cy - r.top, this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, MAX_ZOOM);
       this.applyTransform();
     }
     zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
@@ -1181,9 +1177,7 @@ function defineView(plugin) {
           maxX: Math.max(extent.maxX, cluster.x + local.maxX), maxY: Math.max(extent.maxY, cluster.y + local.maxY),
         };
       }, { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }) : bounds(list);
-      const w = b.maxX - b.minX, h = b.maxY - b.minY;
-      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
-      this.view = { k, x: (r.width - w * k) / 2 - b.minX * k, y: (r.height - h * k) / 2 - b.minY * k };
+      this.view = graphFit(b, r, { paddingX: 40, min: this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, max: 1.2 });
       this.applyTransform();
       this.stageAt = this.stageOffset();
     }
@@ -1207,7 +1201,7 @@ function defineView(plugin) {
           const node = expanded ? this.clusterLayout?.get(id) : this.graph.nodes.get(id);
           const cur = this.nodeEls.get(id);
           if (!node) return;
-          node.x = p0.x + dx / this.view.k; node.y = p0.y + dy / this.view.k;
+          Object.assign(node, graphDrag(p0, dx, dy, this.view.k));
           if (expanded) {
             const anchor = this.graph.nodes.get(id);
             anchor.x = node.x / DIPLOMACY_EXPANSION_SCALE;
@@ -1216,7 +1210,7 @@ function defineView(plugin) {
           if (cur) cur.grp.setAttribute("transform", "translate(" + node.x + " " + node.y + ")");
           for (const { edge } of this.graph.adj.get(id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
         } else {
-          this.view.x = v0.x + dx; this.view.y = v0.y + dy;
+          Object.assign(this.view, graphDrag(v0, dx, dy));
           this.applyTransform();
         }
       };

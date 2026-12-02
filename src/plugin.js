@@ -61,6 +61,7 @@ const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radio
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
 const { azurColours, azurMakeSettingTab } = require("./settings");
+const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
 const { azurTies } = require("./ties");
 const { azurTimeline } = require("./timeline");
@@ -70,6 +71,7 @@ const { azurWorldGraph } = require("./world-graph");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
+const { azurPlotPlanner } = require("./plot-planner");
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
@@ -99,7 +101,8 @@ function lorebookApplyConfig(settings) {
 
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
-    const saved = (await this.loadData()) || {};
+    this.settingsStorage = createSettingsStorage(this);
+    const saved = await this.settingsStorage.readAll();
     const defaults = LOREBOOK_DEFAULT_SETTINGS;
     this.settings = Object.assign({}, defaults, saved);
     setCoverSync(this.settings.coverSync !== false);
@@ -132,7 +135,7 @@ module.exports = class LorebookPlugin extends Plugin {
   }
 
   async saveSettings() {
-    await this.saveData(this.settings);
+    await this.settingsStorage.writeAll(this.settings);
   }
 
   async onload() {
@@ -189,6 +192,7 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.dictionary !== false) try { azurDictionary(this); } catch (e) { console.error("Lorebook: azurDictionary failed to start", e); }
     if (this.settings.manuscripts !== false) try { azurManuscript(this); } catch (e) { console.error("Lorebook: azurManuscript failed to start", e); }
     if (this.settings.storyThreads !== false) azurStoryThreads(this);
+    if (this.settings.plotPlanner !== false) azurPlotPlanner(this);
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }

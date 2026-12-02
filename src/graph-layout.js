@@ -1,22 +1,17 @@
 "use strict";
 
-const { forceLayout, hash, radiusOf } = require("./world-graph-model");
+const { forceGraphLayout, hash, radiusOf } = require("./graph-core");
 
 const TURN = 2 * Math.PI;
 const GAP = 36;
 
-function card(node) {
+function defaultGeometry(node) {
   const frame = radiusOf(node) + 3;
   return {
-    id: node.id,
-    degree: node.degree,
-    x: node.x,
-    y: node.y,
     frame,
     halfWidth: Math.max(frame, Array.from(node.name).length * 3.5) + 5,
     top: frame + 5,
     bottom: frame + 21,
-    edges: [],
   };
 }
 
@@ -111,7 +106,7 @@ function arrange(nodes, edges) {
   // Exact crossing and obstruction counts are quadratic in the number of lines.
   // On large components, use the bounded force layout directly.
   if (nodes.length + edges.length > 2000) {
-    forceLayout(graph, { centre: new Map(), iterations: 30 });
+    forceGraphLayout(graph, { iterations: 30 });
     return;
   }
   const snapshot = () => nodes.map(({ x, y }) => [x, y]);
@@ -135,7 +130,7 @@ function arrange(nodes, edges) {
       node.y = attempt ? y + Math.sin(angle) * radius : original[i][1];
     });
     // Reuse the force solver with attraction to categories disabled.
-    if (attempt || passes === 0) forceLayout(graph, { centre, origin, iterations });
+    if (attempt || passes === 0) forceGraphLayout(graph, { centre, origin, iterations });
     refine(nodes, edges, passes);
     const next = score(nodes, edges);
     // Keep the old layout if a new candidate trades extra overlaps for fewer crossings, or vice versa.
@@ -181,8 +176,11 @@ function pack(groups) {
   }
 }
 
-function tidyLayout(graph, shown) {
-  const byId = new Map(Array.from(shown.nodes).sort().map((id) => [id, card(graph.nodes.get(id))]));
+function tidyLayout(graph, shown, geometry = defaultGeometry) {
+  const byId = new Map(Array.from(shown.nodes).sort().map((id) => {
+    const node = graph.nodes.get(id);
+    return [id, { id, degree: node.degree, x: node.x, y: node.y, ...geometry(node), edges: [] }];
+  }));
   for (const edge of shown.edges) {
     const a = byId.get(edge.a), b = byId.get(edge.b);
     const line = { a, b };

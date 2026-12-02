@@ -1673,8 +1673,8 @@ function defineView(plugin, api) {
       const root = this.contentEl;
       root.empty();
       root.addClass("azur-dict");
-      const bar = root.createDiv({ cls: "azur-dict-toolbar" });
-      bar.createDiv({ cls: "azur-dict-title", text: "Dictionary" });
+      const bar = root.createEl("header", { cls: "azur-dict-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-dict-title azur-view-title", text: "Dictionary" });
       this.selectEl = bar.createEl("select", { cls: "azur-dict-select", attr: { "aria-label": "Language" } });
       this.selectEl.addEventListener("change", () => { this.language = this.selectEl.value; this.draw(); });
       this.searchEl = bar.createEl("input", { cls: "azur-dict-search", attr: { type: "search", placeholder: "Search words, forms and meanings", "aria-label": "Search the dictionary" } });
@@ -2590,6 +2590,7 @@ async function applyPlan(plugin, plan) {
 function azurAllianceMigration(plugin) {
   class MigrationModal extends obsidian.Modal {
     async onOpen() {
+      this.contentEl.addClass("azur-dialog");
       this.contentEl.createEl("h2", { text: "Review alliance migration" });
       this.contentEl.createEl("p", { text: "Scanning visible character entries…" });
       try { this.plan = await scan(plugin); this.draw(); } catch (e) { this.contentEl.createEl("p", { text: `Could not scan: ${e.message}` }); }
@@ -2695,6 +2696,7 @@ module.exports = { factionRosters, isFactionNode, visibleRoster };
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurLoreDate } = require("./calendar");
 const { CFG, LOREBOOK_HISTORY_FOLDER } = require("./config");
+const { PLOT_FOLDER } = require("./plot-model");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
 const { parseDatedImages, datedImageLine } = require("./dated-images");
 const { trashUnusedImages } = require("./image-attachments");
@@ -2913,7 +2915,10 @@ function azurNewEntry(plugin) {
   }
 
   class EntryTemplatesModal extends obsidian.Modal {
-    onOpen() { this.renderList(); }
+    onOpen() {
+      this.contentEl.addClass("azur-dialog");
+      this.renderList();
+    }
     onClose() { this.contentEl.empty(); }
 
     heading(title) {
@@ -3096,6 +3101,7 @@ function azurNewEntry(plugin) {
       this.file = (init && init.file) || null;      // set when editing an existing note
       this.temporaryFactionSource = seed?.temporaryFactionSource || null;
       this.historySource = seed?.historySource || null;
+      this.afterCreate = seed?.onCreated || null;
       this.schema = init?.schema || azurEntrySchema(plugin.settings);
       this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
@@ -3175,9 +3181,12 @@ function azurNewEntry(plugin) {
       const categoryFolder = Object.hasOwn(CATEGORY_FOLDERS, this.type) && CATEGORY_FOLDERS[this.type][this.category];
       const folder = base && base !== "/" && categoryFolder && !this.template()?.folder
         ? obsidian.normalizePath(base + "/" + categoryFolder) : base;
-      const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
+      const source = this.temporaryFactionSource?.path || ((this.isDiplomacyEntry() || this.afterCreate) && this.historySource);
       if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
-        return source.split("/").slice(0, -1).join("/");
+        const parent = source.split("/").slice(0, -1).join("/");
+        const plotFolderAt = source.lastIndexOf(`/${PLOT_FOLDER}/`);
+        if (this.afterCreate && plotFolderAt >= 0) return source.slice(0, plotFolderAt) + "/Historical Events";
+        return this.afterCreate ? [parent, "History"].filter(Boolean).join("/") : parent;
       }
       return folder;
     }
@@ -3262,7 +3271,7 @@ function azurNewEntry(plugin) {
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
-      contentEl.addClass("azur-entry-form");
+      contentEl.addClass("azur-entry-form", "azur-dialog");
       const formTitle = this.temporaryFactionSource ? "New temporary faction" :
         this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
           this.file ? "Edit entry" : "New entry";
@@ -3496,7 +3505,7 @@ function azurNewEntry(plugin) {
       fin.createSpan({ text: "Finished" });
       const actions = foot.createDiv({ cls: "azur-entry-actions" });
       actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
-      if (!this.file && !this.temporaryFactionSource) {
+      if (!this.file && !this.temporaryFactionSource && !this.afterCreate) {
         const more = actions.createEl("button", { text: "Create and add another", attr: { type: "button" } });
         more.addEventListener("click", () => this.submit(true));
       }
@@ -4439,6 +4448,7 @@ function azurNewEntry(plugin) {
       const text = hasDiplomacy || this.relationshipDrafts?.length && this.managedRelationshipKeys().length
         ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
+      if (this.afterCreate) await this.afterCreate(file);
       await this.trashRemovedImages();
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
@@ -4536,6 +4546,7 @@ function azurNewEntry(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
+      el.addClass("azur-dialog");
       el.createEl("h2", { text: "Tidy family links" });
       el.createDiv({ text: `${this.count} ${this.count === 1 ? "entry has" : "entries have"} dates or adopted, step or foster words written after a family link. They will be moved into the tie_details property and the links left plain, so Obsidian can open them. Nothing else in the notes changes.` });
       const bar = el.createDiv({ cls: "azur-privacy-bar" });
@@ -5247,7 +5258,7 @@ function defineView(plugin) {
         root.addClass("azur-faction");
         this.buildToolbar(root, ents, file);
         if (!file) {
-          const e = root.createDiv({ cls: "azur-faction-empty" });
+          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No faction selected" });
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
           return;
@@ -5275,7 +5286,7 @@ function defineView(plugin) {
         if (meta.length) head.createDiv({ cls: "azur-faction-meta", text: meta.join("  /  ") });
 
         if (!ranks.length) {
-          const e = root.createDiv({ cls: "azur-faction-empty" });
+          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No ranks table found" });
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
@@ -5322,9 +5333,9 @@ function defineView(plugin) {
     }
 
     buildToolbar(root, ents, file) {
-      const bar = root.createDiv({ cls: "azur-faction-toolbar" });
-      bar.createSpan({ cls: "azur-faction-toolbar-label", text: "Faction" });
-      const sel = bar.createEl("select", { cls: "azur-faction-select dropdown" });
+      const bar = root.createEl("header", { cls: "azur-faction-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Faction chart" });
+      const sel = bar.createEl("select", { cls: "azur-faction-select dropdown", attr: { "aria-label": "Faction" } });
       sel.createEl("option", { text: "Choose a faction", attr: { value: "" } });
       ents.forEach((e) => sel.createEl("option", { text: e.name, attr: { value: e.path } }));
       if (file && !ents.some((e) => e.path === file.path)) sel.createEl("option", { text: file.basename, attr: { value: file.path } });
@@ -5437,10 +5448,11 @@ function openFactionMembershipForm(plugin, faction, action) {
   class MembershipModal extends Modal {
     onOpen() {
       const root = this.contentEl;
+      root.addClass("azur-dialog", "azur-membership-dialog");
       const group = metadata(faction);
       root.createEl("h2", { text: (action === "joined" ? "Joined " : "Left ") + faction.basename });
       const form = root.createEl("form");
-      const personLabel = form.createEl("label", { text: "Character " });
+      const personLabel = form.createEl("label", { text: "Character" });
       const person = personLabel.createEl("select", { attr: { required: "" } });
       person.createEl("option", { text: "Choose a character", value: "" });
       for (const file of [...app.vault.getMarkdownFiles()].sort((a, b) => a.basename.localeCompare(b.basename) || a.path.localeCompare(b.path))) {
@@ -5450,10 +5462,12 @@ function openFactionMembershipForm(plugin, faction, action) {
           person.createEl("option", { value: file.path, text: file.basename, attr: { title: file.path } });
         }
       }
-      const dateLabel = form.createEl("label", { text: " In-world date " });
+      const dateLabel = form.createEl("label", { text: "In-world date" });
       const date = dateLabel.createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
       const error = form.createEl("p", { attr: { role: "status" } });
-      const save = form.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
+      const actions = form.createDiv({ cls: "azur-dialog-actions" });
+      actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
+      const save = actions.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const day = azurLoreDate(date.value);
@@ -6667,10 +6681,10 @@ function defineView(plugin) {
     async onOpen() {
       const root = this.contentEl;
       root.addClass("azur-family");
-      const bar = root.createDiv({ cls: "azur-family-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-family-toolbar azur-view-bar" });
       const btn = (parent, text, fn) => { const b = parent.createEl("button", { cls: "azur-family-btn", text }); b.addEventListener("click", fn); return b; };
       this.backBtn = btn(bar, "Back", () => this.goBack());
-      this.titleEl = bar.createDiv({ cls: "azur-family-title" });
+      this.titleEl = bar.createEl("h2", { cls: "azur-family-title azur-view-title" });
       this.kindSel = bar.createEl("select", { cls: "azur-family-select" });
       this.kindSel.setAttribute("aria-label", "Kind of tree");
       this.kindSel.addEventListener("change", () => {
@@ -6953,7 +6967,7 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: legend failed", e); }
     }
     message(h, paras, example) {
-      const e = this.canvasEl.createDiv({ cls: "azur-family-empty" });
+      const e = this.canvasEl.createDiv({ cls: "azur-family-empty azur-ui-empty" });
       e.createEl("h3", { text: h });
       paras.forEach((t) => e.createEl("p", { text: t }));
       if (example) e.createEl("pre", { text: example });
@@ -7700,6 +7714,331 @@ module.exports = {
   readFrontmatter,
 };
 },
+"graph-core": function (require, module, exports) {
+"use strict";
+
+function graphAdjacency(nodes, edges) {
+  const adj = new Map(Array.from(nodes.keys(), (id) => [id, []]));
+  for (const edge of edges) {
+    adj.get(edge.a).push({ to: edge.b, edge });
+    adj.get(edge.b).push({ to: edge.a, edge });
+  }
+  return adj;
+}
+
+function graphZoom(camera, factor, x, y, min, max) {
+  const k = Math.max(min, Math.min(max, camera.k * factor));
+  const ratio = k / camera.k;
+  return { k, x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio };
+}
+
+function graphFit(bounds, viewport, { paddingX, paddingY = paddingX, min, max }) {
+  const width = bounds.maxX - bounds.minX, height = bounds.maxY - bounds.minY;
+  const k = Math.max(min, Math.min(max, (viewport.width - paddingX) / width, (viewport.height - paddingY) / height));
+  return { k, x: (viewport.width - width * k) / 2 - bounds.minX * k, y: (viewport.height - height * k) / 2 - bounds.minY * k };
+}
+
+function graphDrag(start, dx, dy, scale = 1) {
+  return { x: start.x + dx / scale, y: start.y + dy / scale };
+}
+
+function hash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+const radiusOf = (node) => 15 + Math.min(12, node.degree * 1.5);
+
+function forceGraphLayout(graph, opts = {}) {
+  const list = Array.from(graph.nodes.values());
+  const n = list.length;
+  if (!n) return;
+  const centre = opts.centre || new Map();
+  const radius = opts.radius || radiusOf;
+  const origin = opts.origin || { x: 0, y: 0 };
+  const k = opts.k || 110;
+  const iterations = opts.iterations || (n > 2000 ? 45 : n > 500 ? 90 : n > 250 ? 160 : 260);
+  const idx = new Map(list.map((x, i) => [x.id, i]));
+  const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
+  const dx = new Float64Array(n), dy = new Float64Array(n);
+  for (let it = 0; it < iterations; it++) {
+    const t = (opts.temp || k * 0.6) * (1 - it / iterations) + 0.5;
+    dx.fill(0); dy.fill(0);
+    // Repulsion has a finite range, so only nodes in neighboring grid cells can interact.
+    const cellSize = Math.max(k * 5, 76);
+    const cells = n > 500 ? new Map() : null;
+    if (cells) for (let i = 0; i < n; i++) {
+      const node = list[i], key = Math.floor(node.x / cellSize) + "," + Math.floor(node.y / cellSize);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(i);
+    }
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      let candidates;
+      if (cells) {
+        candidates = [];
+        const x = Math.floor(a.x / cellSize), y = Math.floor(a.y / cellSize);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const cell = cells.get((x + ox) + "," + (y + oy));
+          if (cell) for (const j of cell) if (j > i) candidates.push(j);
+        }
+      }
+      const count = candidates ? candidates.length : n - i - 1;
+      for (let p = 0; p < count; p++) {
+        const j = candidates ? candidates[p] : i + 1 + p;
+        const b = list[j];
+        let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
+        if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }
+        const d = Math.sqrt(d2), need = radius(a) + radius(b) + 22;
+        if (d > k * 5 && d > need) continue;
+        let f = (k * k) / d;
+        if (d < need) f += (need - d) * 3;
+        dx[i] += (ex / d) * f; dy[i] += (ey / d) * f;
+        dx[j] -= (ex / d) * f; dy[j] -= (ey / d) * f;
+      }
+    }
+    for (const [i, j] of pairs) {
+      const a = list[i], b = list[j];
+      const ex = a.x - b.x, ey = a.y - b.y, d = Math.sqrt(ex * ex + ey * ey) || 0.01;
+      const f = (d * d) / k * 0.85;
+      dx[i] -= (ex / d) * f; dy[i] -= (ey / d) * f;
+      dx[j] += (ex / d) * f; dy[j] += (ey / d) * f;
+    }
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      const c = centre.get(a.category);
+      if (c) { dx[i] += (c.x - a.x) * 0.9; dy[i] += (c.y - a.y) * 0.9; }
+      dx[i] += (origin.x - a.x) * 0.12; dy[i] += (origin.y - a.y) * 0.12; // keep the whole from drifting
+      if (a.fixed) continue;
+      const d = Math.sqrt(dx[i] * dx[i] + dy[i] * dy[i]) || 0.01, s = Math.min(d, t) / d;
+      a.x += dx[i] * s; a.y += dy[i] * s;
+    }
+  }
+}
+
+module.exports = { graphAdjacency, graphZoom, graphFit, graphDrag, hash, radiusOf, forceGraphLayout };
+},
+"graph-layout": function (require, module, exports) {
+"use strict";
+
+const { forceGraphLayout, hash, radiusOf } = require("./graph-core");
+
+const TURN = 2 * Math.PI;
+const GAP = 36;
+
+function defaultGeometry(node) {
+  const frame = radiusOf(node) + 3;
+  return {
+    frame,
+    halfWidth: Math.max(frame, Array.from(node.name).length * 3.5) + 5,
+    top: frame + 5,
+    bottom: frame + 21,
+  };
+}
+
+function overlap(a, b) {
+  return Math.abs(a.x - b.x) < a.halfWidth + b.halfWidth &&
+    a.y - a.top < b.y + b.bottom && b.y - b.top < a.y + a.bottom;
+}
+
+function side(a, b, p) {
+  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+function opposite(a, b) {
+  return (a > 1e-7 && b < -1e-7) || (b > 1e-7 && a < -1e-7);
+}
+
+function crosses({ a, b }, { a: c, b: d }) {
+  return a !== c && a !== d && b !== c && b !== d &&
+    opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b));
+}
+
+function obscures({ a, b }, node) {
+  if (node === a || node === b) return false;
+  const r = node.frame + 3;
+  if (Math.min(a.x, b.x) > node.x + r || Math.max(a.x, b.x) < node.x - r ||
+      Math.min(a.y, b.y) > node.y + r || Math.max(a.y, b.y) < node.y - r) return false;
+  return Math.abs(side(a, b, node)) <= r * (Math.abs(b.x - a.x) + Math.abs(b.y - a.y));
+}
+
+// Balance cleaner threads with enough room to read the cards they connect.
+const clutter = ([overlaps, crossings, obstructions]) => 8 * overlaps + 2 * crossings + obstructions;
+
+function better(a, b) {
+  const difference = clutter(a) - clutter(b);
+  if (difference) return difference < 0;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return a[3] < b[3] - 1e-5;
+}
+
+// When one card moves, only its overlaps, its incident edges and edges passing through it can change.
+function score(nodes, edges, moving = null) {
+  let overlaps = 0, crossings = 0, obstructions = 0, length = 0;
+  if (moving) {
+    for (const node of nodes) if (node !== moving && overlap(moving, node)) overlaps++;
+    for (const edge of edges) if (obscures(edge, moving)) obstructions++;
+  } else {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = 0; j < i; j++) if (overlap(nodes[i], nodes[j])) overlaps++;
+    }
+  }
+  const changed = moving ? moving.edges : edges;
+  for (let i = 0; i < changed.length; i++) {
+    const edge = changed[i];
+    const distance = Math.hypot(edge.a.x - edge.b.x, edge.a.y - edge.b.y);
+    // Leave room for the visible thread and its arrow outside the two frames.
+    length += (distance - edge.a.frame - edge.b.frame - 55) ** 2;
+    for (const node of nodes) if (obscures(edge, node)) obstructions++;
+    const limit = moving ? edges.length : i;
+    for (let j = 0; j < limit; j++) if (crosses(edge, edges[j])) crossings++;
+  }
+  return [overlaps, crossings, obstructions, length];
+}
+
+function refine(nodes, edges, passes) {
+  const directions = Array.from({ length: 8 }, (_, i) => [Math.cos(i * TURN / 8), Math.sin(i * TURN / 8)]);
+  for (const step of [96, 48, 24, 12].slice(0, passes)) {
+    for (const node of nodes) {
+      const { x, y } = node;
+      let best = score(nodes, edges, node), bestX = x, bestY = y;
+      for (const [dx, dy] of directions) {
+        node.x = x + step * dx;
+        node.y = y + step * dy;
+        const next = score(nodes, edges, node);
+        if (better(next, best)) {
+          best = next;
+          bestX = node.x;
+          bestY = node.y;
+        }
+      }
+      node.x = bestX;
+      node.y = bestY;
+    }
+  }
+}
+
+function arrange(nodes, edges) {
+  if (nodes.length < 2) return;
+  const graph = {
+    nodes: new Map(nodes.map((node) => [node.id, node])),
+    edges: edges.map(({ a, b }) => ({ a: a.id, b: b.id })),
+  };
+  // Exact crossing and obstruction counts are quadratic in the number of lines.
+  // On large components, use the bounded force layout directly.
+  if (nodes.length + edges.length > 2000) {
+    forceGraphLayout(graph, { iterations: 30 });
+    return;
+  }
+  const snapshot = () => nodes.map(({ x, y }) => [x, y]);
+  const original = snapshot();
+  const initial = score(nodes, edges);
+  let best = original, bestScore = initial;
+  const work = (nodes.length + edges.length) ** 2;
+  const attempts = work > 4e6 ? 1 : work > 180000 ? 2 : 4;
+  const passes = work > 4e6 ? 0 : work > 1e6 ? 1 : work > 180000 ? 2 : 4;
+  const iterations = Math.max(12, Math.min(140, Math.floor(2400000 / nodes.length ** 2)));
+  const x = nodes.reduce((sum, node) => sum + node.x, 0) / nodes.length;
+  const y = nodes.reduce((sum, node) => sum + node.y, 0) / nodes.length;
+  const centre = new Map();
+  const origin = { x, y };
+
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    nodes.forEach((node, i) => {
+      const angle = hash(node.id + "/" + attempt) * TURN;
+      const radius = 80 * Math.sqrt(nodes.length) * (0.35 + hash(attempt + "/" + node.id) * 0.65);
+      node.x = attempt ? x + Math.cos(angle) * radius : original[i][0];
+      node.y = attempt ? y + Math.sin(angle) * radius : original[i][1];
+    });
+    // Reuse the force solver with attraction to categories disabled.
+    if (attempt || passes === 0) forceGraphLayout(graph, { centre, origin, iterations });
+    refine(nodes, edges, passes);
+    const next = score(nodes, edges);
+    // Keep the old layout if a new candidate trades extra overlaps for fewer crossings, or vice versa.
+    if (next[0] <= initial[0] && next[1] <= initial[1] && better(next, bestScore)) {
+      best = snapshot();
+      bestScore = next;
+    }
+  }
+  nodes.forEach((node, i) => { [node.x, node.y] = best[i]; });
+}
+
+function extent(nodes) {
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (const n of nodes) {
+    box.left = Math.min(box.left, n.x - n.halfWidth);
+    box.right = Math.max(box.right, n.x + n.halfWidth);
+    box.top = Math.min(box.top, n.y - n.top);
+    box.bottom = Math.max(box.bottom, n.y + n.bottom);
+  }
+  return box;
+}
+
+function pack(groups) {
+  const boxes = groups.map((nodes) => ({ nodes, ...extent(nodes) }));
+  const width = (box) => box.right - box.left + GAP;
+  const height = (box) => box.bottom - box.top + GAP;
+  const area = boxes.reduce((sum, box) => sum + width(box) * height(box), 0);
+  boxes.sort((a, b) => height(b) - height(a));
+  const target = Math.sqrt(area * 1.5);
+  let x = 0, y = 0, row = 0;
+  for (const box of boxes) {
+    if (x && x + width(box) > target) {
+      x = 0;
+      y += row;
+      row = 0;
+    }
+    for (const node of box.nodes) {
+      node.x += x - box.left;
+      node.y += y - box.top;
+    }
+    x += width(box);
+    row = Math.max(row, height(box));
+  }
+}
+
+function tidyLayout(graph, shown, geometry = defaultGeometry) {
+  const byId = new Map(Array.from(shown.nodes).sort().map((id) => {
+    const node = graph.nodes.get(id);
+    return [id, { id, degree: node.degree, x: node.x, y: node.y, ...geometry(node), edges: [] }];
+  }));
+  for (const edge of shown.edges) {
+    const a = byId.get(edge.a), b = byId.get(edge.b);
+    const line = { a, b };
+    a.edges.push(line);
+    b.edges.push(line);
+  }
+  const groups = [], seen = new Set();
+  for (const node of byId.values()) {
+    if (seen.has(node)) continue;
+    const group = [node];
+    seen.add(node);
+    for (const member of group) {
+      for (const edge of member.edges) {
+        const next = edge.a === member ? edge.b : edge.a;
+        if (seen.has(next)) continue;
+        seen.add(next);
+        group.push(next);
+      }
+    }
+    groups.push(group);
+  }
+
+  for (const group of groups) {
+    const edges = group.flatMap((node) => node.edges.filter((edge) => edge.a === node));
+    arrange(group, edges);
+  }
+  if (groups.length > 1) pack(groups);
+  for (const node of byId.values()) {
+    const original = graph.nodes.get(node.id);
+    original.x = node.x;
+    original.y = node.y;
+  }
+}
+
+module.exports = { tidyLayout };
+},
 "house-leadership-form": function (require, module, exports) {
 "use strict";
 
@@ -7726,7 +8065,7 @@ function openHouseLeadership(plugin, house) {
     draw() {
       const root = this.contentEl; root.empty();
       const fm = app.metadataCache.getFileCache(house)?.frontmatter || {};
-      root.addClass("azur-leadership-modal");
+      root.addClass("azur-leadership-modal", "azur-dialog");
       root.createEl("p", { cls: "azur-leadership-kicker", text: "House chronicle" });
       root.createEl("h2", { text: house.basename + " · Leadership" });
       root.createEl("p", { cls: "azur-leadership-intro", text: "Keep a record of the heads and heirs of this house through the years." });
@@ -8190,7 +8529,7 @@ function azurLivingAtlas(plugin) {
     onOpen() {
       this.setTitle("New map");
       const root = this.contentEl;
-      root.addClass("azur-atlas-create");
+      root.addClass("azur-atlas-create", "azur-dialog");
       root.createEl("p", { text: `Choose a map image. Your new map will be saved in ${LOREBOOK_ATLAS_FOLDER} and open in the Atlas.` });
       this.name = labelControl(root, "Map name", "input", { type: "text", placeholder: "e.g. Northern Coast" });
       this.name.addEventListener("input", () => this.updateForm());
@@ -8444,8 +8783,8 @@ function azurLivingAtlas(plugin) {
       this.rows = new Map();
 
       const shell = root.createDiv({ cls: "azur-atlas-shell" });
-      const header = shell.createDiv({ cls: "azur-atlas-header" });
-      header.createEl("h1", { text: "Living Atlas" });
+      const header = shell.createEl("header", { cls: "azur-atlas-header azur-view-bar azur-view-bar-stacked" });
+      header.createEl("h2", { cls: "azur-view-title", text: "Living Atlas" });
       if (this.sourceFile?.path.startsWith(LOREBOOK_DEMO_FOLDER + "/")) {
         const scope = header.createDiv({ cls: "azur-atlas-scope" });
         scope.createSpan({ text: "Demo atlas · separate from your vault maps" });
@@ -8454,7 +8793,7 @@ function azurLivingAtlas(plugin) {
       }
       const map = this.graph.byPath.get(this.mapPath);
       if (!map) {
-        const blank = shell.createDiv({ cls: "azur-atlas-empty" });
+        const blank = shell.createDiv({ cls: "azur-atlas-empty azur-ui-empty" });
         blank.createEl("h2", { text: this.pendingMap ? "Opening your map…" : "Create your first map" });
         if (!this.pendingMap) {
           blank.createEl("p", { text: "Start with an image from your vault or your device. Then add pins that link to your Location notes." });
@@ -9225,7 +9564,8 @@ function defineView(plugin) {
     }
     buildToolbar(root) {
       const st = this.st;
-      const bar = root.createDiv({ cls: "azur-locations-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-locations-toolbar azur-view-bar azur-view-bar-stacked" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Location tree" });
       const r1 = bar.createDiv({ cls: "azur-locations-bar" });
       this.search = r1.createEl("input", { cls: "azur-locations-search", attr: { type: "search", placeholder: "Search places, categories, people", spellcheck: "false", "aria-label": "Search places" } });
       this.search.value = st.query;
@@ -9301,7 +9641,7 @@ function defineView(plugin) {
       const body = this.body, sc = body.scrollTop;
       body.empty(); this.itemEls.clear(); this.win = [-1, -1]; this.virtual = false;
       if (!this.tree.byPath.size) {
-        const e = body.createDiv({ cls: "azur-locations-empty" });
+        const e = body.createDiv({ cls: "azur-locations-empty azur-ui-empty" });
         e.createEl("h3", { text: "No locations yet" });
         e.createEl("p", { text: "Create notes with type: Location and a category such as Kingdom, Region, City or Landmark. Useful properties:" });
         const ul = e.createEl("ul");
@@ -9311,7 +9651,7 @@ function defineView(plugin) {
         return;
       }
       if (!this.rows.length) {
-        const e = body.createDiv({ cls: "azur-locations-empty" });
+        const e = body.createDiv({ cls: "azur-locations-empty azur-ui-empty" });
         e.createEl("h3", { text: "No place matches" });
         e.createEl("p", { text: "Clear the search, category or safety filter to see the whole tree." });
         return;
@@ -9468,9 +9808,12 @@ module.exports = {
 "manuscript": function (require, module, exports) {
 "use strict";
 
+const { readFrontmatter } = require("./frontmatter");
+const { plotFolderPath, plotKind } = require("./plot-model");
+
 const { coverName } = require("./cover");
 const { readSummary } = require("./note-text");
-const { AZUR_PRIVACY, AZUR_SECRET_HEAD, azurAudienceList, azurCanSee, azurFmVisible, azurLinkLabel, azurSplitMd, azurStripRecord, azurStripSecrets } = require("./privacy-model");
+const { AZUR_PRIVACY, AZUR_SECRET_HEAD, azurAudienceList, azurCanSee, azurFmVisible, azurLinkLabel, azurRewriteLinks, azurSplitMd, azurStripRecord, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { azurIsEntryFm, azurOutputFolder } = require("./world-scope");
 
 // ---------- Manuscript: chapter notes compiled into one book ----------
@@ -10317,23 +10660,44 @@ function azurManuscriptSetup(plugin) {
   const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
   const isManuscript = (fm) => !!fm && String(flat(fm.type)[0] || "").trim().toLowerCase() === "manuscript";
   const canSeeSecretFor = (fm) => (aud) => azurCanSee({ author: fm && fm.author, visibleTo: aud }, AZUR_PRIVACY.viewer, AZUR_PRIVACY.groups);
-  const mdOf = (path, from) => { const d = app.metadataCache.getFirstLinkpathDest(path, from || ""); return d && d.extension === "md" ? d : null; };
+  const mdOf = (path, from) => {
+    const d = app.metadataCache.getFirstLinkpathDest(path, from || "") || app.vault.getAbstractFileByPath(`${path.replace(/\.md$/i, "")}.md`);
+    return d && d.extension === "md" ? d : null;
+  };
 
   /** Read what the book is made of: the chapter notes the viewer may see, and the entries they name. */
   async function gather(file) {
     const fm = fmOf(file) || {};
-    const links = parseChapters(fm, (t) => mdOf(t, file.path));
+    const links = [];
     const entries = new Map();
-    for (const l of links) {
-      if (!l.ref) continue;
-      const f = l.ref, cfm = fmOf(f) || {};
-      l.ref = { path: f.path, basename: f.basename, fm: cfm, text: azurFmVisible(cfm) ? await app.vault.cachedRead(f) : "" };
+    const seenAsPlot = new Map();
+    async function redactPlotLinks(text, source) {
+      const hidden = new Set();
+      for (const { target } of azurUsedTargets(text)) {
+        const dest = mdOf(target, source);
+        if (dest && !seenAsPlot.has(dest.path)) {
+          const raw = await app.vault.cachedRead(dest);
+          seenAsPlot.set(dest.path, !!plotKind(readFrontmatter(raw) || fmOf(dest)));
+        }
+        if (dest ? seenAsPlot.get(dest.path) : plotFolderPath(target)) hidden.add(target);
+      }
+      return hidden.size ? azurRewriteLinks(text, (target) => !hidden.has(target), () => "").text : text;
+    }
+    for (const l of parseChapters(fm, (t) => mdOf(t, file.path))) {
+      if (!l.ref) { if (!plotFolderPath(l.target)) links.push(l); continue; }
+      const f = l.ref;
+      const raw = await app.vault.cachedRead(f);
+      const cfm = readFrontmatter(raw) || fmOf(f) || {};
+      seenAsPlot.set(f.path, !!plotKind(cfm));
+      if (plotKind(cfm)) continue;
+      l.ref = { path: f.path, basename: f.basename, fm: cfm, text: azurFmVisible(cfm) ? await redactPlotLinks(raw, f.path) : "" };
+      links.push(l);
       for (const t of flattenLinks(l.ref.text).targets) {
         const e = mdOf(t, f.path);
         if (!e || entries.has(e.path)) continue;
         const efm = fmOf(e);
         if (!azurIsEntryFm(efm) || !azurFmVisible(efm) || !entryKind({ fm: efm })) continue;
-        entries.set(e.path, { path: e.path, name: e.basename, fm: efm, text: await app.vault.cachedRead(e) });
+        entries.set(e.path, { path: e.path, name: e.basename, fm: efm, text: await redactPlotLinks(await app.vault.cachedRead(e), e.path) });
       }
     }
     return {
@@ -10413,7 +10777,7 @@ function azurManuscriptSetup(plugin) {
     async onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.addClass("azur-ms-modal");
       el.createEl("h2", { text: "Compile manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: "Reading " + this.file.basename + "…" });
@@ -10555,7 +10919,7 @@ function azurManuscriptSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "New manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: "A note that lists your chapter notes in order. Compile it into one book from the Lorebook menu." });
       const field = (label, attrs) => { const r = el.createDiv({ cls: "azur-privacy-row" }); r.createSpan({ text: label }); return r.createEl("input", { type: "text", attr: attrs || {} }); };
@@ -10880,7 +11244,7 @@ const { azurIsEntryFm } = require("./world-scope");
 // ---------- The Lorebook menu: one place for every function ----------
 // Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -10911,12 +11275,13 @@ function azurHubSetup(plugin) {
 const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "People & factions", "Radio", "Tools", "Set up"];
 const LOREBOOK_HUB_COLLAPSED = { "This note": true, "Explore": true, "People & factions": true, "Radio": true, "Tools": true, "Set up": true }; // folded until the reader opens them
 const LOREBOOK_QUICK_ACTIONS = ["new-entry", "edit-entry", "open-world-graph", "open-living-atlas"];
-const LOREBOOK_NAMED_ACTIONS = new Set([...LOREBOOK_QUICK_ACTIONS, "open-lorebook-settings", "toggle-radio", "radio-connect", "radio-disconnect"]);
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
   { sec: "Create", id: "edit-entry", ctx: true, icon: "pencil", label: "Edit this entry", desc: "Properties, summary, picture, songs and face position" },
   { sec: "Create", id: "make-folio", ctx: true, icon: "scroll-text", label: "Folio of this entry", desc: "One illuminated page as a picture, to share or print" },
   { sec: "Create", id: "new-manuscript", icon: "book-open", label: "New manuscript", desc: "A book made of your chapter notes" },
+  { sec: "Create", id: "new-plot-plan", icon: "route", label: "New Chronicle plan", desc: "Start a period of history, a campaign, or a story" },
+  { sec: "Create", id: "new-plot-point", icon: "milestone", label: "New Chronicle point", desc: "Capture an event or an idea" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
@@ -10929,6 +11294,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Explore", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
+  { sec: "Explore", id: "open-plot-planner", icon: "route", label: "Chronicle Planner", desc: "Connect events, people, and possibilities across periods of history" },
   { sec: "Explore", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Maps, and the lore behind each place" },
   { sec: "People & factions", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
   { sec: "People & factions", id: "open-character-diplomacy-history", ctx: true, icon: "history", label: "Faction history", desc: "Memberships, treaties and transfers for this character" },
@@ -11011,7 +11377,7 @@ function azurHub(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-hub");
+      el.addClass("azur-hub", "azur-dialog");
       const entry = openEntry();
       const head = el.createDiv({ cls: "azur-hub-head" });
       head.createEl("h2", { cls: "azur-hub-title", text: "Lorebook" });
@@ -11092,15 +11458,13 @@ function azurHub(plugin) {
         panel.scrollTop = 0;
         hint.setText("");
         const group = categories.get(section) || [];
-        const named = group.filter((action) => LOREBOOK_NAMED_ACTIONS.has(action.id));
-        const icons = group.filter((action) => !action.vis && !LOREBOOK_NAMED_ACTIONS.has(action.id));
-        if (named.length) {
-          const grid = panel.createDiv({ cls: "azur-hub-featured" });
-          for (const action of named) actionButton(grid, action);
-        }
-        if (icons.length) {
-          const row = panel.createDiv({ cls: "azur-hub-shortcuts", attr: { role: "group", "aria-label": section + " shortcuts" } });
-          for (const action of icons) actionButton(row, action, { named: false });
+        const list = panel.createDiv({ cls: "azur-hub-actions" });
+        for (const action of group) {
+          if (action.vis || action.side) continue;
+          const row = list.createDiv({ cls: "azur-hub-action-row" });
+          actionButton(row, action);
+          const alternate = group.find((candidate) => candidate.id === action.alt);
+          if (alternate) actionButton(row, alternate, { named: false });
         }
         const visibility = group.filter((action) => action.vis);
         if (visibility.length) {
@@ -12222,6 +12586,8 @@ const { coverName } = require("./cover");
 const { azurKnownPeople } = require("./privacy-controls");
 const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { isWorldPath } = require("./world-scope");
+const { readFrontmatter } = require("./frontmatter");
+const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
 
 // ===== player export =====
 // Writes an Obsidian vault folder, outside this vault, with only what an audience may see.
@@ -12276,25 +12642,39 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
 
   // which notes go
   const md = vault.getMarkdownFiles();
-  const notes = md.map((f) => ({ path: f.path, fm: (app.metadataCache.getFileCache(f) || {}).frontmatter || null }));
-  const plan = azurExportPlan(notes, audience, groups, { skip: (p) => !isWorldPath(p) });
+  const notes = [], originals = new Map(), plotNotes = new Set();
+  for (const file of md) {
+    if (!isWorldPath(file.path)) continue;
+    const raw = await vault.cachedRead(file);
+    const fm = readFrontmatter(raw);
+    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
+    notes.push({ path: file.path, fm });
+    originals.set(file.path, raw);
+  }
+  const plan = azurExportPlan(notes, audience, groups);
   const kept = new Set(plan.kept);
   const fmByPath = new Map(notes.map((n) => [n.path, n.fm]));
-  const privateKeys = lbStrings(plugin.settings.privateProperties);
-  const keptFor = (sourcePath) => (target2, embed) => {
-    void embed;
-    const dest = app.metadataCache.getFirstLinkpathDest(String(target2), sourcePath);
-    return !dest || dest.extension !== "md" || kept.has(dest.path);
+  const privateKeys = [...lbStrings(plugin.settings.privateProperties), ...PLOT_FIELDS];
+  const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(String(target), source) || vault.getAbstractFileByPath(`${String(target).replace(/\.md$/i, "")}.md`);
+  const redactFor = (source) => (target) => {
+    const dest = resolve(target, source);
+    return dest ? plotNotes.has(dest.path) || plotKind(app.metadataCache.getFileCache(dest)?.frontmatter) || (dest.extension !== "md" && plotFolderPath(dest.path)) : plotFolderPath(target);
+  };
+  const keptFor = (sourcePath, redact = redactFor(sourcePath)) => (target) => {
+    const dest = resolve(target, sourcePath);
+    return !redact(target) && (!dest || dest.extension !== "md" || kept.has(dest.path));
   };
   const out = new Map();           // relative path -> string or Buffer
   const attachments = new Map();   // path -> TFile
   let secrets = 0, links = 0;
-  const wantFile = (dest) => { if (dest && dest.extension !== "md") attachments.set(dest.path, dest); };
+  const wantFile = (dest) => { if (dest && dest.extension !== "md" && !plotFolderPath(dest.path)) attachments.set(dest.path, dest); };
 
   for (const file of md) {
     if (!kept.has(file.path)) continue;
-    const raw = await vault.cachedRead(file);
-    const res = azurCleanNote(raw, audience, groups, keptFor(file.path), privateKeys);
+    const raw = originals.get(file.path);
+    originals.delete(file.path);
+    const redact = redactFor(file.path);
+    const res = azurCleanNote(raw, audience, groups, keptFor(file.path, redact), privateKeys, redact);
     secrets += res.secrets;
     links += res.links;
     out.set(file.path, res.text);
@@ -12307,9 +12687,11 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
   // canvases lose the cards of left-out notes; bases are copied as they are
   let canvases = 0, bases = 0;
   for (const file of vault.getFiles()) {
+    if (plotFolderPath(file.path)) continue;
     if (file.extension === "canvas") {
       const isKeptFile = (p) => {
         const f = vault.getAbstractFileByPath(p);
+        if (plotFolderPath(p)) return false;
         if (!f) return true;
         if (f.extension === "md") return kept.has(f.path);
         wantFile(f);
@@ -12318,7 +12700,8 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
       const clean = (t) => {
         const s = azurStripSecrets(t, (aud) => azurExportCanSee(aud, undefined, audience, groups));
         secrets += s.removed;
-        return azurRewriteLinks(s.text, keptFor(file.path)).text;
+        const redact = redactFor(file.path);
+        return azurRewriteLinks(s.text, keptFor(file.path, redact), (target, label) => redact(target) ? "" : label).text;
       };
       const res = azurFilterCanvas(await vault.read(file), isKeptFile, clean);
       if (res) { out.set(file.path, res.text); canvases++; }
@@ -12394,7 +12777,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const r = this.report, el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Export done" });
       const ul = el.createEl("ul", { cls: "azur-export-report" });
       ul.createEl("li", { text: r.notes + (r.notes === 1 ? " note" : " notes") + " exported for " + r.audience });
@@ -12416,7 +12799,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "This folder is not empty" });
       el.createDiv({ cls: "azur-privacy-note", text: this.folder });
       el.createDiv({ text: "It was not made by an earlier Lorebook export. The export adds its files here and replaces files with the same names. Nothing else is deleted." });
@@ -12434,7 +12817,7 @@ function azurExportSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Export for a group" });
       el.createDiv({ cls: "azur-privacy-note", text: "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
       const groups = AZUR_PRIVACY.groupsRaw || {};
@@ -12494,6 +12877,2180 @@ function azurExportSetup(plugin) {
 module.exports = {
   azurExportSetup,
 };
+},
+"plot-canvas": function (require, module, exports) {
+"use strict";
+
+const { setIcon } = require("obsidian");
+const { NODE_TYPES } = require("./plot-graph");
+const { graphDrag, graphFit, graphZoom } = require("./graph-core");
+
+const NS = "http://www.w3.org/2000/svg";
+let canvases = 0;
+
+function svg(parent, tag, attrs = {}) {
+  const element = parent.ownerDocument.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  parent.appendChild(element);
+  return element;
+}
+
+function cardEdge(node, dx, dy) {
+  const scale = (node.size / 2 + 2) / (Math.max(Math.abs(dx), Math.abs(dy)) || 1);
+  return [node.x + dx * scale, node.y + dy * scale];
+}
+
+function edgePath(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const [x1, y1] = cardEdge(a, dx, dy), [x2, y2] = cardEdge(b, -dx, -dy);
+  return { d: `M ${x1} ${y1} L ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6 };
+}
+
+class PlotCanvas {
+  constructor(stage, handlers) {
+    this.stage = stage;
+    this.handlers = handlers;
+    this.camera = { x: 0, y: 0, k: 1 };
+    this.autoFit = true;
+    this.pointers = new Map();
+    this.layer = stage.createDiv({ cls: "azur-pg-world" });
+    this.lines = svg(this.layer, "svg", { class: "azur-pg-lines", "aria-hidden": "true" });
+    this.marker = `azur-pg-arrow-${++canvases}`;
+    const defs = svg(this.lines, "defs");
+    const marker = svg(defs, "marker", { id: this.marker, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+    svg(marker, "path", { d: "M 0 1 L 9 5 L 0 9 L 2.5 5 Z", class: "azur-pg-arrowhead" });
+    this.paths = svg(this.lines, "g");
+    this.cards = this.layer.createDiv({ cls: "azur-pg-cards" });
+    this.installInput();
+    if (typeof ResizeObserver !== "undefined") {
+      this.observer = new ResizeObserver(() => { if (this.autoFit) this.fit(); });
+      this.observer.observe(stage);
+    }
+  }
+
+  destroy() { this.observer?.disconnect(); }
+
+  draw(nodes, edges, fit = true) {
+    const focused = this.stage.ownerDocument.activeElement?.dataset?.plotPath;
+    this.nodes = nodes;
+    this.paths.replaceChildren();
+    this.nodeEls ||= new Map();
+    for (const [path, element] of this.nodeEls) if (!nodes.has(path)) { element.remove(); this.nodeEls.delete(path); }
+    this.hoverEdge = null;
+    this.edgeEls = [];
+    for (const pair of edges) {
+      const relation = pair.primary;
+      const group = svg(this.paths, "g", { class: `azur-pg-edge azur-pg-edge-${relation.tone}` });
+      const line = svg(group, "path", { class: "azur-pg-line", fill: "none" });
+      const hit = svg(group, "path", { class: "azur-pg-edge-hit", fill: "none" });
+      const arrows = pair.links.filter((link) => link.tone === relation.tone && link.arrow);
+      if (arrows.some((link) => link.from === pair.a)) line.setAttribute("marker-end", `url(#${this.marker})`);
+      if (arrows.some((link) => link.from === pair.b)) line.setAttribute("marker-start", `url(#${this.marker})`);
+      const label = svg(group, "text", { class: "azur-pg-edge-word", "text-anchor": "middle" });
+      label.textContent = relation.label;
+      svg(group, "title").textContent = [...new Set(pair.links.map((link) => link.label))].join(" · ");
+      hit.addEventListener("pointerenter", () => { this.hoverEdge = pair.id; this.highlight(); });
+      hit.addEventListener("pointerleave", () => { this.hoverEdge = null; this.highlight(); });
+      this.edgeEls.push({ pair, group, line, hit, label });
+    }
+    for (const node of nodes.values()) {
+      const design = NODE_TYPES[node.kind];
+      const image = this.handlers.portrait(node);
+      const label = `${node.name} · ${design.label}${node.order ? ` ${node.order} in story order` : ""}`;
+      const existing = this.nodeEls.get(node.path);
+      if (existing?.title === label && existing.dataset.portrait === image) continue;
+      existing?.remove();
+      const button = this.cards.createEl("button", { cls: `azur-pg-node azur-pg-${node.kind}`, attr: { type: "button", "aria-pressed": "false", "aria-label": label } });
+      button.dataset.plotPath = node.path;
+      button.dataset.portrait = image;
+      button.style.setProperty("--pg-node-color", design.color);
+      button.style.setProperty("--pg-node-size", `${node.size}px`);
+      button.style.setProperty("--pg-caption-width", `${node.width}px`);
+      button.title = label;
+      const sigil = button.createSpan({ cls: "azur-pg-node-icon", attr: { "aria-hidden": "true" } });
+      if (image) {
+        const imageEl = sigil.createEl("img", { attr: { alt: "", src: image } });
+        imageEl.addEventListener("error", () => { imageEl.remove(); setIcon(sigil, design.icon); }, { once: true });
+      } else if (node.order) sigil.createSpan({ cls: "azur-pg-node-order", text: String(node.order) });
+      else setIcon(sigil, design.icon);
+      button.createSpan({ cls: "azur-pg-node-name", text: node.name, attr: { "aria-hidden": "true" } });
+      const latest = () => this.nodes.get(node.path) || node;
+      button.addEventListener("click", (event) => {
+        if (this.dragged) { this.dragged = false; return; }
+        if (event.ctrlKey || event.metaKey) this.handlers.open(latest());
+        else this.handlers.select(latest());
+      });
+      button.addEventListener("dblclick", () => { if (!this.linking) this.handlers.open(latest()); });
+      button.addEventListener("contextmenu", (event) => { event.preventDefault(); this.handlers.menu(latest(), event); });
+      button.addEventListener("pointerenter", () => { this.hover = node.path; this.highlight(); });
+      button.addEventListener("pointerleave", () => { this.hover = ""; this.highlight(); });
+      button.addEventListener("focus", () => this.revealFocused(latest()));
+      this.nodeEls.set(node.path, button);
+    }
+    this.place();
+    this.highlight();
+    if (fit && this.autoFit) this.fit();
+    if (focused) this.nodeEls.get(focused)?.focus({ preventScroll: true });
+  }
+
+  place() {
+    for (const node of this.nodes.values()) {
+      this.nodeEls.get(node.path).style.transform = `translate(${node.x - node.size / 2}px, ${node.y - node.size / 2}px)`;
+    }
+    for (const { pair, line, hit, label } of this.edgeEls) {
+      const { d, x, y } = edgePath(this.nodes.get(pair.a), this.nodes.get(pair.b));
+      line.setAttribute("d", d);
+      hit.setAttribute("d", d);
+      label.setAttribute("x", x);
+      label.setAttribute("y", y);
+    }
+  }
+
+  options({ selected, query, labels, linking }) {
+    this.selected = selected;
+    this.query = query.trim().toLocaleLowerCase();
+    this.labels = labels;
+    this.linking = linking;
+    this.stage.classList.toggle("is-linking", linking);
+    this.highlight();
+  }
+
+  highlight() {
+    if (!this.nodeEls) return;
+    const linked = this.hover || this.selected;
+    const matches = new Set(Array.from(this.nodes.values()).filter((node) => !this.query || node.name.toLocaleLowerCase().includes(this.query)).map((node) => node.path));
+    for (const [path, el] of this.nodeEls) {
+      el.setAttribute("aria-pressed", String(this.selected === path));
+      el.classList.toggle("is-dim", !matches.has(path));
+      el.classList.toggle("is-match", !!this.query && matches.has(path));
+    }
+    const local = this.edgeEls.filter(({ pair }) => pair.a === linked || pair.b === linked).length;
+    for (const { pair, group } of this.edgeEls) {
+      const hovered = this.hoverEdge === pair.id;
+      const connected = pair.a === linked || pair.b === linked;
+      const active = hovered || connected;
+      group.classList.toggle("is-active", active);
+      group.classList.toggle("is-dim", !matches.has(pair.a) && !matches.has(pair.b));
+      group.classList.toggle("show-word", this.labels && (hovered || !this.hoverEdge && !!this.hover && connected && local <= 3));
+    }
+  }
+
+  apply() {
+    const { x, y, k } = this.camera;
+    this.layer.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    this.highlight();
+  }
+
+  fit() {
+    if (!this.nodes?.size || !this.stage.clientWidth || !this.stage.clientHeight) return;
+    let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+    for (const { x, y, width, height, size } of this.nodes.values()) {
+      x1 = Math.min(x1, x - width / 2); x2 = Math.max(x2, x + width / 2);
+      y1 = Math.min(y1, y - size / 2); y2 = Math.max(y2, y + height - size / 2);
+    }
+    const width = this.stage.clientWidth, height = this.stage.clientHeight;
+    this.autoFit = true;
+    this.camera = graphFit({ minX: x1, minY: y1, maxX: x2, maxY: y2 }, { width, height }, { paddingX: 68, paddingY: 86, min: .20, max: 1.15 });
+    this.apply();
+  }
+
+  revealFocused(node) {
+    const { x, y, k } = this.camera;
+    if (node.x * k + x < 25 || node.x * k + x > this.stage.clientWidth - 25 || node.y * k + y < 30 || node.y * k + y > this.stage.clientHeight - 30) {
+      this.centre(node, k);
+    }
+  }
+
+  centre(node, k = Math.max(.88, this.camera.k)) {
+    if (!node) return;
+    this.autoFit = false;
+    this.camera = { x: this.stage.clientWidth / 2 - node.x * k, y: this.stage.clientHeight / 2 - node.y * k, k };
+    this.apply();
+  }
+
+  zoom(factor, x = this.stage.clientWidth / 2, y = this.stage.clientHeight / 2) {
+    this.autoFit = false;
+    this.camera = graphZoom(this.camera, factor, x, y, .18, 2.8);
+    this.apply();
+  }
+
+  installInput() {
+    const { stage } = this;
+    stage.addEventListener("wheel", (event) => {
+      if (event.target.closest(".azur-pg-overlay")) return;
+      event.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      this.zoom(Math.exp(-event.deltaY * (event.ctrlKey ? .008 : .0019)), event.clientX - rect.left, event.clientY - rect.top);
+    }, { passive: false });
+    stage.addEventListener("keydown", (event) => {
+      if (event.target !== stage) return;
+      if (event.key === "+" || event.key === "=") this.zoom(1.22);
+      else if (event.key === "-") this.zoom(1 / 1.22);
+      else if (event.key === "0") this.fit();
+      else if (event.key.startsWith("Arrow")) {
+        this.autoFit = false;
+        this.camera.x += ({ ArrowLeft: 48, ArrowRight: -48 })[event.key] || 0;
+        this.camera.y += ({ ArrowUp: 48, ArrowDown: -48 })[event.key] || 0;
+        this.apply();
+      } else return;
+      event.preventDefault();
+    });
+    const coordinates = (event) => ({ x: event.clientX, y: event.clientY });
+    const pinch = () => {
+      const [a, b] = this.pointers.values();
+      const rect = stage.getBoundingClientRect();
+      return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top];
+    };
+    stage.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest(".azur-pg-overlay")) return;
+      this.dragged = false;
+      this.pointers.set(event.pointerId, coordinates(event));
+      if (this.pointers.size === 2) {
+        this.gesture = null;
+        this.pinch = pinch();
+        for (const id of this.pointers.keys()) stage.setPointerCapture(id);
+        return;
+      }
+      if (this.pointers.size > 1) return;
+      const id = event.target.closest(".azur-pg-node")?.dataset.plotPath;
+      if (this.linking && id) return;
+      const node = this.nodes?.get(id);
+      const { x, y } = node || this.camera;
+      this.gesture = { id: event.pointerId, node, x: event.clientX, y: event.clientY, start: { x, y } };
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!this.pointers.has(event.pointerId)) return;
+      this.pointers.set(event.pointerId, coordinates(event));
+      if (this.pointers.size === 2 && this.pinch) {
+        const next = pinch();
+        if (this.pinch[0] > 0) this.zoom(next[0] / this.pinch[0], next[1], next[2]);
+        this.pinch = next;
+        return;
+      }
+      const g = this.gesture;
+      if (!g || g.id !== event.pointerId) return;
+      const x = event.clientX - g.x, y = event.clientY - g.y;
+      if (!this.dragged && Math.hypot(x, y) < 5) return;
+      if (!this.dragged) stage.setPointerCapture(event.pointerId);
+      this.dragged = true;
+      this.autoFit = false;
+      if (g.node) { Object.assign(g.node, graphDrag(g.start, x, y, this.camera.k)); this.place(); }
+      else { Object.assign(this.camera, graphDrag(g.start, x, y)); this.apply(); }
+    });
+    const finish = (event) => {
+      this.pointers.delete(event.pointerId);
+      if (this.pointers.size < 2) this.pinch = null;
+      const g = this.gesture;
+      if (g?.id !== event.pointerId) return;
+      if (g.node && this.dragged) this.handlers.pin(g.node);
+      this.gesture = null;
+    };
+    stage.addEventListener("pointerup", finish);
+    stage.addEventListener("pointercancel", finish);
+    stage.addEventListener("pointerleave", (event) => { if (!stage.hasPointerCapture(event.pointerId)) finish(event); });
+  }
+}
+
+module.exports = { PlotCanvas, edgePath };
+},
+"plot-chronicle": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDateText } = require("./calendar");
+const { buildPlotIndex, plotTarget } = require("./plot-model");
+
+const PLOT_DATE_STATUS = { idea: "Plot idea", planned: "Planned plot point", realized: "Plot point happened" };
+
+function chronicleWithPlots(entries, records, resolve) {
+  const output = entries.map((entry) => ({ ...entry }));
+  const events = new Map(output.filter((entry) => /^(?:event|historical event)$/i.test(entry.category)).map((entry) => [entry.path, entry]));
+  const index = buildPlotIndex(records, resolve);
+  for (const project of index.plans.values()) for (const point of project.points) {
+    if (point.status === "dropped" || !point.date) continue;
+    const linked = point.fm.plot_event && resolve(plotTarget(point.fm.plot_event), point.path);
+    const event = linked && !linked.hidden && events.get(linked.file.path);
+    if (event) {
+      event.plotNotes ||= [];
+      event.plotNotes.push({ path: point.path, name: point.title, plan: project.plan.title });
+    } else output.push({ path: point.path, name: point.title, category: "Plot point", type: "plot point", plotOnly: true,
+      fm: { ...point.fm, start: azurLoreDateText(point.date), status: PLOT_DATE_STATUS[point.status] } });
+  }
+  return output;
+}
+
+module.exports = { chronicleWithPlots };
+},
+"plot-editor": function (require, module, exports) {
+"use strict";
+
+const { FuzzySuggestModal, Modal } = require("obsidian");
+const { AZUR_PRIVACY, azurMayChange } = require("./privacy-model");
+const { azurAudienceControl } = require("./privacy-controls");
+const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurLoreDate } = require("./calendar");
+const { PLOT_LABELS, PLOT_STATES, plotCompare, plotKind, plotLink, plotList, plotName, plotTarget } = require("./plot-model");
+
+const EDITOR_COPY = {
+  plan: { title: "Plan name", hint: "Start with a period of world history, a campaign, or a story.", example: "The Brinescript Inquiry" },
+  arc: { title: "Arc name", hint: "What larger change or question will this arc follow?", example: "Who opened Ternlock?" },
+  thread: { title: "Thread name", hint: "Track a subplot, character goal, or unresolved mystery.", example: "Keep the Wardens together" },
+  point: { title: "What happens?", hint: "A title is enough. Add the details whenever you’re ready.", example: "Ione finds the missing key" },
+  possibility: { title: "What might happen?", hint: "Capture a possible direction for this part of the story.", example: "Ione takes the evidence public" },
+};
+
+const TEXT_FIELDS = {
+  arc: [["plot_question", "Story question", "What will this arc answer?"], ["plot_stakes", "Stakes", "What stands to change or be lost?"]],
+  thread: [["plot_question", "Open question", "What still needs an answer?"]],
+  point: [["plot_change", "What changes?", "The result of this moment"]],
+  possibility: [["plot_condition", "When could this happen?", "If the Wardens suppress the evidence…"], ["plot_consequence", "What could follow?", "Who or what would be affected?"]],
+};
+
+const statusLabel = (status) => ({ realized: "Happened", idea: "Idea", planned: "Planned", dropped: "Dropped", open: "Open",
+  resolved: "Resolved", parked: "Parked", discarded: "Discarded", adopted: "Adopted" })[status] || "";
+const isHistorical = (fm) => /^(event|historical event)$/i.test(String(fm?.category ?? ""));
+
+function plotButton(parent, label, callback, cls = "") {
+  const button = parent.createEl("button", { text: label, cls, attr: { type: "button" } });
+  button.addEventListener("click", callback);
+  return button;
+}
+
+function labeled(parent, label, tag, options = {}) {
+  const field = parent.createEl("label", { cls: "azur-plot-field" });
+  field.createSpan({ text: label });
+  return field.createEl(tag, options);
+}
+
+function filePicker(app, files, picked, nameOf, label) {
+  class Picker extends FuzzySuggestModal {
+    getItems() { return files; }
+    getItemText(file) { return `${nameOf(file)}  ·  ${file.path}`; }
+    onChooseItem(file) { picked(file); }
+  }
+  const modal = new Picker(app);
+  modal.setPlaceholder(`Find ${label.toLowerCase()}…`);
+  modal.setInstructions?.([{ command: "↑↓", purpose: "navigate" }, { command: "↵", purpose: "select" }]);
+  modal.open();
+}
+
+function openPlotEditor(view, kind, { item, seed = {}, body = "", original, option, place = true, after } = {}) {
+  const { plugin, store, project, index, scopePath } = view;
+  const { app } = plugin;
+  const inScope = azurScope(plugin.settings, scopePath);
+  const inReferenceScope = store.referenceScope(scopePath);
+  const initial = item?.fm || seed;
+  const source = item?.path || project?.plan.path || scopePath || "";
+  const copy = EDITOR_COPY[kind];
+  const linkedThread = !item && kind === "thread" && seed.plot_connections?.length > 0;
+
+  class Editor extends Modal {
+    onOpen() {
+      this.modalEl.addClass("azur-plot-modal");
+      this.setTitle(item ? `Edit ${PLOT_LABELS[kind]}` : option ? "Adopt as plot point" : `New ${PLOT_LABELS[kind]}`);
+      const form = this.contentEl.createEl("form", { cls: "azur-plot-editor" });
+      form.createEl("p", { cls: "azur-plot-muted", text: option ? "The new point will link back to this possibility."
+        : linkedThread ? "The selected thread is already linked below." : copy.hint });
+      const title = labeled(form, copy.title, "input", { type: "text", placeholder: copy.example, attr: { required: "", maxlength: "160" } });
+      title.value = item?.title || initial.title || "";
+      const status = PLOT_STATES[kind] && labeled(form, "Status", "select");
+      if (status) {
+        for (const state of PLOT_STATES[kind]) status.createEl("option", { value: state, text: statusLabel(state) });
+        status.value = item?.status || initial.plot_status || PLOT_STATES[kind][0];
+        if (option) status.disabled = true;
+      }
+      const extra = form.createEl("details", { cls: "azur-plot-form-extra" });
+      extra.createEl("summary", { text: "Note details" });
+      extra.open = !!item || linkedThread || kind === "arc" || kind === "possibility";
+      const details = labeled(extra, "Description", "textarea", { placeholder: "Add a short description or Markdown notes…", attr: { rows: 3 } });
+      details.value = body.trim();
+      const detailsFields = new Map();
+      for (const [key, label, placeholder] of TEXT_FIELDS[kind] || []) {
+        const input = labeled(extra, label, "textarea", { placeholder, attr: { rows: 2 } });
+        input.value = initial[key] || "";
+        detailsFields.set(key, input);
+      }
+      if (kind === "point") {
+        const date = labeled(extra, "In-world date", "input", { type: "text", placeholder: "YYYY-MM-DD" });
+        date.value = initial.plot_date instanceof Date ? initial.plot_date.toISOString().slice(0, 10) : initial.plot_date || "";
+        detailsFields.set("plot_date", date);
+      }
+      const fields = new Map();
+      const nameOf = (file) => plotName(file, store.fmOf(file));
+      const plotFiles = (samePlan, kinds) => Array.from(index.byPath.values())
+        .filter((entry) => (!samePlan || entry.planPath === project?.plan.path) && kinds.includes(entry.kind) && entry.path !== item?.path)
+        .sort(plotCompare).map((entry) => entry.file);
+      const projectFiles = (...kinds) => plotFiles(true, kinds);
+      const vaultFiles = (accept, scope = inReferenceScope) => app.vault.getMarkdownFiles().filter((file) => scope(file.path) && accept(store.fmOf(file)));
+
+      function links(key, label, list, multiple = false) {
+        const group = extra.createDiv({ cls: "azur-plot-link-field" });
+        group.createDiv({ cls: "azur-plot-field-title", text: label });
+        const selected = group.createDiv({ cls: "azur-plot-chips" });
+        let values = plotList(initial[key]);
+        const render = () => {
+          selected.empty();
+          values.forEach((value, position) => {
+            const found = store.resolve(plotTarget(value), source, inReferenceScope);
+            const label = found && !found.hidden ? nameOf(found.file) : "Unavailable note";
+            const button = plotButton(selected, `${label} ×`, () => {
+              values = values.filter((_, i) => i !== position);
+              render();
+              group.querySelector(".azur-plot-pick")?.focus();
+            }, "azur-plot-chip");
+            button.setAttribute("aria-label", `Remove ${label}`);
+          });
+        };
+        render();
+        plotButton(group, multiple ? "Link a note" : "Choose note", () => {
+          const paths = new Set(values.map((link) => store.resolve(plotTarget(link), source, inReferenceScope)?.file.path));
+          const available = list().filter((file) => !paths.has(file.path));
+          if (!available.length) {
+            feedback.setText(`No available notes for ${label.toLowerCase()}.`);
+            return;
+          }
+          feedback.setText("");
+          filePicker(app, available, (file) => {
+            values = multiple ? [...values, plotLink(file.path)] : [plotLink(file.path)];
+            render();
+          }, nameOf, label);
+        }, "azur-plot-pick").setAttribute("aria-label", `Choose ${label.toLowerCase()}`);
+        fields.set(key, () => multiple ? values : values[0] || "");
+      }
+
+      if (kind === "plan") links("plot_manuscript", "Manuscript", () => vaultFiles((fm) => /^manuscript$/i.test(String(fm?.type || ""))));
+      if (kind === "thread") links("plot_arc", "Parent arc", () => projectFiles("arc"));
+      if (kind === "point") {
+        links("plot_threads", "Threads", () => projectFiles("thread"), true);
+        links("plot_event", "Historical event", () => vaultFiles(isHistorical));
+        links("plot_draft", "Draft chapters or scenes", () => vaultFiles((fm) => !plotKind(fm), inScope), true);
+        links("plot_depends_on", "Earlier setup or prerequisites", () => projectFiles("point"), true);
+        links("plot_leads_to", "Leads to", () => plotFiles(false, ["point"]), true);
+      }
+      links("plot_characters", "Characters", () => vaultFiles((fm) => /^character$/i.test(fm?.category || "")), true);
+      links("plot_lore", "Related lore", () => vaultFiles((fm) => azurIsEntryFm(fm) && !plotKind(fm)), true);
+      links("plot_connections", "Related notes", () => [...plotFiles(false, Object.keys(PLOT_LABELS)), ...vaultFiles((fm) => !plotKind(fm))], true);
+      let payoff;
+      if (kind === "point") {
+        const label = extra.createEl("label", { cls: "azur-plot-check" });
+        payoff = label.createEl("input", { type: "checkbox" });
+        payoff.checked = initial.plot_expect_payoff === true;
+        label.createSpan({ text: "This point sets up a later payoff" });
+      }
+      if (kind === "possibility") {
+        links("plot_anchor", "Attached to", () => projectFiles("arc", "thread", "point"));
+        links("plot_rejoin", "Possible rejoin point", () => projectFiles("point"));
+      }
+
+      let audience;
+      if (AZUR_PRIVACY.viewer) {
+        extra.createDiv({ cls: "azur-plot-field-title", text: "Visible to in this vault" });
+        audience = azurAudienceControl(plugin, extra, item ? initial.visible_to : []);
+      }
+      let placeAfterCreate;
+      if (kind === "point" && !item && !option && azurMayChange(project?.plan.fm)) {
+        const row = form.createEl("label", { cls: "azur-plot-check" });
+        placeAfterCreate = row.createEl("input", { type: "checkbox" });
+        placeAfterCreate.checked = place;
+        row.createSpan({ text: after ? "Place after the selected point" : "Add to the end of story order" });
+      }
+      const feedback = form.createDiv({ cls: "azur-plot-feedback", attr: { role: "status" } });
+      const actions = form.createDiv({ cls: "azur-plot-actions" });
+      plotButton(actions, "Cancel", () => this.close());
+      const save = actions.createEl("button", { cls: "mod-cta", text: item ? "Save changes" : option ? "Adopt point" : `Create ${PLOT_LABELS[kind]}`, attr: { type: "submit" } });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const name = title.value.trim();
+        if (!name) { feedback.setText("Enter a name to continue."); title.focus(); return; }
+        const date = detailsFields.get("plot_date");
+        if (date?.value.trim() && !azurLoreDate(date.value)) {
+          feedback.setText("Use an in-world date in YYYY-MM-DD format."); extra.open = true; date.focus(); return;
+        }
+        save.disabled = true;
+        feedback.setText("Saving…");
+        const values = { title: name };
+        if (status) values.plot_status = status.value;
+        if (kind === "possibility" && !fields.get("plot_anchor")()) {
+          extra.open = true;
+          feedback.setText("Choose the arc, thread, or point this possibility belongs to.");
+          save.disabled = false;
+          return;
+        }
+        if (audience) {
+          values.visible_to = audience.value();
+          if (!initial.author) values.author = AZUR_PRIVACY.viewer;
+        }
+        for (const [key, input] of detailsFields) values[key] = input.value.trim();
+        if (payoff && (payoff.checked || initial.plot_expect_payoff != null)) values.plot_expect_payoff = payoff.checked;
+        for (const [key, value] of fields) {
+          const next = value();
+          if (initial[key] != null || next.length) values[key] = next;
+        }
+        try {
+          let file;
+          if (item) { await store.edit(item, values, details.value, original); file = item.file; }
+          else if (option) file = await store.adopt(option, scopePath, values, details.value);
+          else file = await store.createInPlan(kind, values, details.value, kind === "plan" ? null : project.plan, scopePath);
+          this.close();
+          await view.afterSave(file, kind, !!placeAfterCreate?.checked, !!item, after);
+        } catch (error) {
+          feedback.setText(error.message || "Couldn’t save the plot note.");
+          save.disabled = false;
+        }
+      });
+      title.focus();
+      if (item) title.select();
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  new Editor(app).open();
+}
+
+module.exports = { openPlotEditor, plotButton, statusLabel, isHistorical, TEXT_FIELDS, filePicker };
+},
+"plot-graph": function (require, module, exports) {
+"use strict";
+
+const { graphAdjacency, forceGraphLayout, hash } = require("./graph-core");
+const { PLOT_PERIOD_LINKS, plotKind, plotList, plotName, plotTarget } = require("./plot-model");
+
+const NODE_TYPES = {
+  plan: { label: "Plan", icon: "route", color: "var(--text-accent)" },
+  arc: { label: "Arc", icon: "git-fork", color: "var(--az-faction, var(--color-purple))" },
+  thread: { label: "Thread", icon: "git-branch", color: "var(--az-house, var(--color-blue))" },
+  point: { label: "Plot point", icon: "milestone", color: "var(--interactive-accent)" },
+  possibility: { label: "Possibility", icon: "split", color: "var(--az-species, var(--color-purple))" },
+  character: { label: "Character", icon: "user-round", color: "var(--az-char, var(--color-orange))" },
+  lore: { label: "Lore", icon: "library-big", color: "var(--az-location, var(--color-green))" },
+  event: { label: "Historical event", icon: "calendar-days", color: "var(--az-event, var(--color-cyan))" },
+  manuscript: { label: "Manuscript", icon: "book-open", color: "var(--az-muted, var(--text-muted))" },
+  draft: { label: "Draft", icon: "file-pen-line", color: "var(--az-muted, var(--text-muted))" },
+};
+
+const PLOT_CONNECTIONS = {
+  plot_leads_to: { label: "Leads to", tone: "story", from: ["point"], to: ["point"], arrow: true },
+  plot_depends_on: { label: "Depends on", edge: "Sets up", tone: "story", from: ["point"], to: ["point"], arrow: true, reverse: true },
+  plot_rejoin: { label: "Rejoins at", tone: "branch", from: ["possibility"], to: ["point"], arrow: true, single: true },
+  plot_anchor: { label: "Branches from", edge: "Could lead to", tone: "branch", from: ["possibility"], to: ["arc", "thread", "point"], arrow: true, reverse: true, single: true, required: true },
+  plot_arc: { label: "Belongs to arc", edge: "Contains thread", tone: "structure", from: ["thread"], to: ["arc"], reverse: true, single: true },
+  plot_threads: { label: "Advances thread", edge: "Contains point", tone: "structure", from: ["point"], to: ["thread"], reverse: true },
+  plot_characters: { label: "Features character", tone: "cast", to: ["character"] },
+  plot_event: { label: "Records event", tone: "reference", from: ["point"], to: ["event"], single: true },
+  plot_draft: { label: "Appears in draft", tone: "reference", from: ["point"], to: ["draft"] },
+  plot_manuscript: { label: "Uses manuscript", tone: "reference", from: ["plan"], to: ["manuscript"], single: true },
+  plot_lore: { label: "References lore", tone: "reference", to: ["character", "lore", "event"] },
+  plot_connections: { label: "Relates to", tone: "reference" },
+};
+
+const AUTOMATIC = {
+  plot_origin: { label: "Adopted as", tone: "branch", arrow: true, reverse: true },
+  plot_plan: { label: "Contains", tone: "structure", reverse: true },
+  plot_order: { label: "Next in story", tone: "sequence", arrow: true },
+};
+
+const RELATION_TONES = { story: "Plot link", sequence: "Story order", branch: "Possible path", structure: "Membership", cast: "Character", related: "Related plot notes", reference: "Reference" };
+const TONE_PRIORITY = ["branch", "story", "structure", "cast", "related", "reference", "sequence"];
+
+function primaryPlotLink(links) {
+  return links.reduce((best, next) => TONE_PRIORITY.indexOf(next.tone) < TONE_PRIORITY.indexOf(best.tone) ? next : best);
+}
+
+function projectPlotScene(graph, { hidden = new Set(), selected, focused = false, references = false, sequence = true, include = () => true } = {}) {
+  const neighbors = focused && selected ? new Set([selected, ...(graph.adj.get(selected) || []).map(({ to }) => to)]) : null;
+  const allowed = (id) => !hidden.has(graph.nodes.get(id).kind) && (!neighbors || neighbors.has(id)) && include(graph.nodes.get(id));
+  const nodes = new Map(Array.from(graph.nodes).filter(([id, node]) => allowed(id) && (node.item || references || id === selected)));
+  const edges = [];
+  for (const pair of graph.edges) {
+    if (!allowed(pair.a) || !allowed(pair.b)) continue;
+    const nearby = pair.a === selected || pair.b === selected;
+    const crossPeriod = graph.nodes.get(pair.a).period || graph.nodes.get(pair.b).period;
+    if (crossPeriod && !references && !nearby) continue;
+    const showReferences = references || nearby && (crossPeriod || graph.nodes.get(selected)?.kind !== "plan");
+    let links = pair.links.filter((link) => (sequence || link.tone !== "sequence") && (showReferences || link.tone !== "reference"));
+    if (links.some((link) => link.tone === "story" || link.tone === "branch")) links = links.filter((link) => link.tone !== "sequence");
+    if (!links.length) continue;
+    for (const id of [pair.a, pair.b]) nodes.set(id, graph.nodes.get(id));
+    edges.push({ ...pair, links, primary: primaryPlotLink(links) });
+  }
+  return { nodes, edges };
+}
+
+function plotNodeKind(fm) {
+  return plotKind(fm) || (/^character$/i.test(fm?.category || "") ? "character"
+    : /^(historical event|event)$/i.test(fm?.category || "") ? "event" : fm?.category ? "lore" : /^manuscript$/i.test(fm?.type || "") ? "manuscript" : "draft");
+}
+
+function plotConnectionOptions(source, target) {
+  if (!plotKind(source.fm) || source.path === target.path) return [];
+  const acrossPlans = target.planPath && source.planPath && target.planPath !== source.planPath;
+  return Object.entries(PLOT_CONNECTIONS).filter(([key, spec]) => (!acrossPlans || PLOT_PERIOD_LINKS.has(key)) &&
+    (!spec.from || spec.from.includes(source.kind)) && (!spec.to || spec.to.includes(target.kind)));
+}
+
+const metadataLabel = (key) => key.replace(/[-_]+/g, " ").replace(/^./, (letter) => letter.toUpperCase());
+const isMetaLink = (value) => /^(?:!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]+\))$/.test(value.trim());
+const managed = new Set([...Object.keys(PLOT_CONNECTIONS), ...Object.keys(AUTOMATIC), "plot_id", "author", "visible_to", "cover_image", "aliases"]);
+
+function buildPlotGraph(project, resolve, index) {
+  const nodes = new Map(), pairs = new Map();
+  const owned = [project.plan, ...project.arcs, ...project.threads, ...project.order, ...project.unplaced, ...project.possibilities];
+  for (const item of owned) {
+    const position = project.positions.get(item);
+    nodes.set(item.path, { ...item, item, order: position == null ? null : position + 1, name: item.title, category: item.kind, id: item.path, degree: 0 });
+  }
+  const addPeriodNote = (item) => {
+    const period = index?.plans.get(item?.planPath)?.plan;
+    if (period && !nodes.has(item.path)) nodes.set(item.path, { ...item, name: item.title, id: item.path, degree: 0, period: period.title });
+  };
+  const edge = (owner, destination, key, spec) => {
+    if (!nodes.has(destination) || destination === owner) return;
+    const from = spec.reverse ? destination : owner, to = spec.reverse ? owner : destination;
+    const [a, b] = from < to ? [from, to] : [to, from];
+    const id = JSON.stringify([a, b]);
+    if (!pairs.has(id)) pairs.set(id, { id, a, b, links: [] });
+    const links = pairs.get(id).links;
+    if (!links.some((link) => link.key === key && link.owner === owner && link.destination === destination)) {
+      links.push({ owner, destination, from, to, key, label: spec.edge || spec.label, tone: spec.tone, arrow: !!spec.arrow });
+    }
+  };
+  const metadata = (node, addReferences) => {
+    for (const [key, values] of Object.entries(node.fm || {})) {
+      const known = Object.hasOwn(PLOT_CONNECTIONS, key) ? PLOT_CONNECTIONS[key] : key === "plot_origin" && AUTOMATIC[key];
+      if (!known && managed.has(key)) continue;
+      for (const value of plotList(values)) {
+        if (!known && !isMetaLink(value)) continue;
+        const reference = resolve(plotTarget(value), node.path);
+        if (!reference || reference.hidden) continue;
+        const destination = reference.file.path;
+        if (!nodes.has(destination) && addReferences && !plotKind(reference.fm)) {
+          const kind = plotNodeKind(reference.fm);
+          const chapter = kind === "draft" && typeof reference.fm?.chapter_title === "string" ? reference.fm.chapter_title.trim() : "";
+          const name = chapter || plotName(reference.file, reference.fm);
+          nodes.set(destination, { id: destination, path: destination, file: reference.file, fm: reference.fm, kind, category: kind, name, title: name, degree: 0 });
+        }
+        if (addReferences && PLOT_PERIOD_LINKS.has(key)) addPeriodNote(index?.byPath.get(destination));
+        const spec = known || { label: metadataLabel(key), tone: "reference" };
+        const plotToPlot = plotKind(node.fm) && nodes.get(destination)?.item && spec.tone === "reference";
+        edge(node.path, destination, key, plotToPlot ? { ...spec, tone: "related" } : spec);
+      }
+    }
+  };
+  for (const item of owned) {
+    if (item.kind === "arc" || item.kind === "thread" && !item.arc || item.kind === "point" && !item.threads.length && !item.origin) {
+      edge(item.path, project.plan.path, "plot_plan", AUTOMATIC.plot_plan);
+    }
+    metadata(item, true);
+  }
+  for (const node of nodes.values()) if (!node.item && !node.period) metadata(node, false);
+  for (const target of owned) for (const { item, key } of index?.incoming.get(target.path) || []) {
+    addPeriodNote(item);
+    edge(item.path, target.path, key, PLOT_CONNECTIONS[key]);
+  }
+  for (let i = 1; i < project.order.length; i++) edge(project.order[i - 1].path, project.order[i].path, "plot_order", AUTOMATIC.plot_order);
+  const edges = Array.from(pairs.values());
+  for (const pair of edges) {
+    nodes.get(pair.a).degree++;
+    nodes.get(pair.b).degree++;
+  }
+  return { nodes, edges, adj: graphAdjacency(nodes, edges) };
+}
+
+const CENTRES = {
+  plan: { x: -100, y: -290 }, arc: { x: -160, y: -185 }, thread: { x: -150, y: -95 },
+  point: { x: 0, y: 0 }, possibility: { x: 240, y: 190 }, character: { x: -245, y: 150 },
+  lore: { x: -275, y: 270 }, event: { x: 225, y: -210 }, manuscript: { x: 150, y: -260 }, draft: { x: 280, y: -135 },
+};
+
+function nodeSize(node) {
+  const size = node.kind === "plan" ? 60 : node.kind === "point" ? 43 : 49;
+  const width = Math.max(size, Math.min(142, 28 + Array.from(node.name).length * 4.9));
+  return { width, height: size + 57, size };
+}
+
+function layoutPlotGraph(graph, pinned = new Map()) {
+  const nodes = new Map(), centres = new Map(Object.entries(CENTRES)), counts = new Map();
+  const core = projectPlotScene(graph);
+  const primary = new Map();
+  for (const node of graph.nodes.values()) {
+    const centre = centres.get(node.kind);
+    const angle = hash(node.id) * Math.PI * 2;
+    const count = counts.get(node.kind) || 0;
+    counts.set(node.kind, count + 1);
+    const radius = 92 + Math.sqrt(count) * 48;
+    const point = pinned.get(node.path);
+    const placed = { ...node, ...nodeSize(node), x: point?.x ?? centre.x + radius * Math.cos(angle), y: point?.y ?? centre.y + radius * Math.sin(angle), fixed: !!point };
+    nodes.set(node.id, placed);
+    if (core.nodes.has(node.id)) primary.set(node.id, placed);
+  }
+  const primaryGraph = { nodes: primary, edges: core.edges };
+  forceGraphLayout(primaryGraph, { centre: centres, k: 134, iterations: primary.size > 160 ? 34 : 76 });
+  const referenceNodes = [...nodes.values()].filter((node) => !primary.has(node.id));
+  for (const node of referenceNodes) {
+    if (node.fixed) continue;
+    const sources = (graph.adj.get(node.id) || []).map(({ to }) => primary.get(to)).filter(Boolean);
+    if (!sources.length) continue;
+    const [x, y] = sources.reduce(([x, y], point) => [x + point.x, y + point.y], [0, 0]);
+    const angle = hash(node.id + "reference") * Math.PI * 2;
+    node.x = x / sources.length + Math.cos(angle) * 145;
+    node.y = y / sources.length + Math.sin(angle) * 130;
+  }
+  separate([...primary.values()]);
+  separate([...nodes.values()], primary);
+  return nodes;
+}
+
+function separate(points, primary = new Map()) {
+  for (let pass = 0; pass < 18; pass++) {
+    let moved = false;
+    points.sort((a, b) => a.x - b.x);
+    for (const [i, a] of points.entries()) {
+      for (let j = i + 1; j < points.length; j++) {
+        const b = points[j], dx = b.x - a.x, dy = b.y - a.y;
+        if (dx > 164) break;
+        const fixedA = a.fixed || primary.has(a.id), fixedB = b.fixed || primary.has(b.id);
+        if (fixedA && fixedB) continue;
+        const across = (a.width + b.width) / 2 + 16 - dx;
+        const down = (a.height + b.height) / 2 + 11 - Math.abs(dy);
+        if (across <= 0 || down <= 0) continue;
+        const [x, y] = across < down ? [across, 0] : [0, Math.sign(dy || 1) * down];
+        if (!fixedA) { a.x -= x / (fixedB ? 1 : 2); a.y -= y / (fixedB ? 1 : 2); }
+        if (!fixedB) { b.x += x / (fixedA ? 1 : 2); b.y += y / (fixedA ? 1 : 2); }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+module.exports = { NODE_TYPES, PLOT_CONNECTIONS, RELATION_TONES, plotNodeKind, plotConnectionOptions, buildPlotGraph, projectPlotScene, layoutPlotGraph };
+},
+"plot-model": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate } = require("./calendar");
+
+const PLOT_TYPES = { plan: "Plot Plan", arc: "Plot Arc", thread: "Plot Thread", point: "Plot Point", possibility: "Plot Possibility" };
+const PLOT_STATES = {
+  arc: ["open", "resolved", "parked"],
+  thread: ["open", "resolved", "parked"],
+  point: ["idea", "planned", "realized", "dropped"],
+  possibility: ["open", "parked", "discarded"],
+};
+const PLOT_LABELS = { plan: "plan", arc: "arc", thread: "thread", point: "plot point", possibility: "possibility" };
+const PLOT_FOLDER = "Lorebook Plots";
+const PLOT_PERIOD_LINKS = new Set(["plot_leads_to", "plot_connections"]);
+const PLOT_FIELDS = ["plot_id", "plot_plan", "plot_order", "plot_manuscript", "plot_arc", "plot_threads", "plot_status",
+  "plot_lore", "plot_event", "plot_draft", "plot_date", "plot_origin", "plot_anchor", "plot_rejoin", "plot_depends_on",
+  "plot_question", "plot_stakes", "plot_change", "plot_condition", "plot_consequence", "plot_expect_payoff", "plot_characters",
+  "plot_connections", "plot_leads_to"];
+
+function plotKind(fm) {
+  const type = String(fm?.type ?? "").trim().toLowerCase();
+  return Object.keys(PLOT_TYPES).find((kind) => PLOT_TYPES[kind].toLowerCase() === type) || "";
+}
+
+const plotList = (value) => (Array.isArray(value) ? value : [value]).filter((item) => typeof item === "string" && item.trim());
+const plotText = (value) => typeof value === "string" ? value.trim() : "";
+const plotLink = (path) => `[[${path.replace(/\.md$/i, "")}]]`;
+function plotTarget(value) {
+  const text = plotText(value);
+  const markdown = /^!?\[[^\]]*\]\(<([^>]+)>\)$|^!?\[[^\]]*\]\(([^)]+)\)$/.exec(text);
+  if (markdown) {
+    const target = (markdown[1] || markdown[2]).split("#", 1)[0];
+    try { return decodeURIComponent(target); } catch { return target; }
+  }
+  return text.replace(/^!?\[\[|\]\]$/g, "").split(/[|#]/, 1)[0].trim();
+}
+const plotFolderPath = (path) => String(path || "").split("/").slice(0, -1).includes(PLOT_FOLDER);
+const plotName = (file, fm) => plotText(fm?.title) || file.basename || file.path.split("/").pop().replace(/\.md$/i, "");
+const plotCompare = (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }) || a.path.localeCompare(b.path);
+
+function plotYears(project) {
+  let first, last;
+  for (const { date } of project.points) if (date) {
+    first = first == null ? date.year : Math.min(first, date.year);
+    last = last == null ? date.year : Math.max(last, date.year);
+  }
+  return { first, last };
+}
+
+function plotInYears(date, { from, to, undated }) {
+  return date ? (from == null || date.year >= from) && (to == null || date.year <= to) : undated !== false;
+}
+
+function buildPlotIndex(records, resolve) {
+  const byPath = new Map();
+  const byId = new Map();
+  const issues = [];
+  const plans = new Map();
+  const duplicates = new Map();
+  const incoming = new Map();
+  for (const { file, fm } of records) {
+    const kind = plotKind(fm);
+    if (!kind) continue;
+    const item = { file, path: file.path, id: plotText(fm.plot_id), kind, fm, title: plotName(file, fm),
+      status: PLOT_STATES[kind]?.includes(fm.plot_status) ? fm.plot_status : PLOT_STATES[kind]?.[0] };
+    byPath.set(item.path, item);
+    if (item.id) {
+      if (byId.has(item.id)) {
+        if (!duplicates.has(item.id)) duplicates.set(item.id, [byId.get(item.id)]);
+        duplicates.get(item.id).push(item);
+      } else byId.set(item.id, item);
+    }
+    if (kind === "plan") plans.set(item.path, { plan: item, arcs: [], threads: [], points: [], possibilities: [], order: [], unplaced: [],
+      byThread: new Map(), byAnchor: new Map(), adopted: new Map(), positions: new Map() });
+  }
+  const lookup = (item, key, kinds, samePlan = false) => {
+    const result = [];
+    for (const link of plotList(item.fm[key])) {
+      const dest = resolve(plotTarget(link), item.path);
+      if (dest?.hidden) continue;
+      const target = byPath.get(dest?.file?.path);
+      if (!target || !kinds.includes(target.kind) || (samePlan && target.planPath !== item.planPath)) {
+        issues.push({ item, key, reason: !dest ? "missing" : "wrong kind or plan" });
+      } else if (result.includes(target)) issues.push({ item, key, reason: "duplicate link" });
+      else result.push(target);
+    }
+    return result;
+  };
+  for (const item of byPath.values()) {
+    if (item.kind === "plan") item.planPath = item.path;
+    else if (item.kind !== "possibility") item.planPath = lookup(item, "plot_plan", ["plan"])[0]?.path;
+  }
+  for (const item of byPath.values()) {
+    if (item.kind !== "possibility") continue;
+    item.anchor = lookup(item, "plot_anchor", ["arc", "thread", "point"])[0];
+    item.planPath = item.anchor?.planPath;
+  }
+  for (const item of byPath.values()) {
+    const project = plans.get(item.planPath);
+    if (!project) continue;
+    const { fm } = item;
+    for (const key of PLOT_PERIOD_LINKS) for (const link of plotList(fm[key])) {
+      const dest = resolve(plotTarget(link), item.path);
+      const target = dest && !dest.hidden && byPath.get(dest.file.path);
+      if (!target?.planPath || target.planPath === item.planPath) continue;
+      if (!incoming.has(target.path)) incoming.set(target.path, []);
+      incoming.get(target.path).push({ item, key });
+    }
+    if (item.kind === "arc") project.arcs.push(item);
+    if (item.kind === "thread") {
+      item.arc = lookup(item, "plot_arc", ["arc"], true)[0];
+      project.threads.push(item);
+    }
+    if (item.kind === "point") {
+      item.threads = lookup(item, "plot_threads", ["thread"], true);
+      item.origin = lookup(item, "plot_origin", ["possibility"], true)[0];
+      item.depends = lookup(item, "plot_depends_on", ["point"], true).filter((point) => {
+        if (point !== item) return true;
+        issues.push({ item, key: "plot_depends_on", reason: "self link" });
+        return false;
+      });
+      const linked = resolve(plotTarget(fm.plot_event), item.path);
+      const event = linked && !linked.hidden && /^(event|historical event)$/i.test(String(linked.fm?.category ?? "")) ? linked : null;
+      if (fm.plot_event && !event && !linked?.hidden) issues.push({ item, key: "plot_event", reason: linked ? "wrong kind" : "missing" });
+      const ownDate = azurLoreDate(fm.plot_date);
+      const eventDate = azurLoreDate(event?.fm.start);
+      if (fm.plot_date && !ownDate) issues.push({ item, key: "plot_date", reason: "invalid date" });
+      if (ownDate && eventDate && ownDate.ordinal !== eventDate.ordinal) issues.push({ item, key: "plot_date", reason: "differs from linked event" });
+      item.date = eventDate || ownDate;
+      project.points.push(item);
+      for (const thread of item.threads) {
+        if (!project.byThread.has(thread)) project.byThread.set(thread, []);
+        project.byThread.get(thread).push(item);
+      }
+      if (item.origin) {
+        if (project.adopted.has(item.origin)) issues.push({ item, key: "plot_origin", reason: "adopted more than once" });
+        else project.adopted.set(item.origin, item);
+      }
+    }
+    if (item.kind === "possibility") {
+      item.rejoin = lookup(item, "plot_rejoin", ["point"], true)[0];
+      project.possibilities.push(item);
+      if (!project.byAnchor.has(item.anchor)) project.byAnchor.set(item.anchor, []);
+      project.byAnchor.get(item.anchor).push(item);
+    }
+  }
+  for (const project of plans.values()) {
+    project.order = lookup(project.plan, "plot_order", ["point"], true);
+    project.positions = new Map(project.order.map((point, position) => [point, position]));
+    project.unplaced = project.points.filter((point) => !project.positions.has(point)).sort(plotCompare);
+    const paidOff = new Set();
+    for (const point of project.points) {
+      if (point.status === "dropped") continue;
+      const position = project.positions.get(point);
+      for (const setup of point.depends) {
+        if (setup.status === "dropped") continue;
+        const setupPosition = project.positions.get(setup);
+        if (position != null && setupPosition != null && setupPosition >= position) {
+          issues.push({ item: point, key: "plot_depends_on", reason: "setup comes after the payoff in story order" });
+        } else paidOff.add(setup);
+      }
+    }
+    for (const point of project.points) if (point.fm.plot_expect_payoff === true && point.status !== "dropped" && !paidOff.has(point)) {
+      issues.push({ item: point, key: "plot_expect_payoff", reason: "no later payoff in this view" });
+    }
+    for (const key of ["arcs", "threads", "possibilities"]) project[key].sort(plotCompare);
+  }
+  for (const [id, items] of duplicates) {
+    byId.delete(id);
+    for (const item of items) issues.push({ item, key: "plot_id", reason: "duplicate ID" });
+  }
+  return { plans, byPath, byId, issues, incoming };
+}
+
+function plotPointsFor(project, item) {
+  if (item.kind === "point") return [item];
+  if (item.kind === "thread") return project.byThread.get(item) || [];
+  if (item.kind === "arc") return project.points.filter((point) => point.threads.some((thread) => thread.arc === item));
+  return project.points;
+}
+
+function openPlotPossibilities(project, item) {
+  const anchors = new Set([item]);
+  if (item.kind === "plan") for (const anchor of [...project.arcs, ...project.threads]) anchors.add(anchor);
+  if (item.kind === "arc") for (const thread of project.threads) if (thread.arc === item) anchors.add(thread);
+  if (item.kind !== "possibility") for (const point of plotPointsFor(project, item)) anchors.add(point);
+  return project.possibilities.filter((option) => anchors.has(option.anchor) && option.status === "open" && !project.adopted.has(option));
+}
+
+function plotOrderChange(values, point, action, resolve, neighbor) {
+  const next = plotList(values);
+  const at = next.findIndex((link) => resolve(link) === point);
+  if (action === "place" && at === -1) return [...next, plotLink(point)];
+  const neighborAt = neighbor ? next.findIndex((link) => resolve(link) === neighbor) : -1;
+  if (at === -1 && !neighbor) return next;
+  if (action === "unplace") return next.filter((link) => resolve(link) !== point);
+  if (neighborAt === -1 || at === neighborAt) return next;
+  const link = at === -1 ? plotLink(point) : next.splice(at, 1)[0];
+  const target = next.findIndex((value) => resolve(value) === neighbor);
+  next.splice(target + (action === "later" ? 1 : 0), 0, link);
+  return next;
+}
+
+module.exports = { PLOT_TYPES, PLOT_STATES, PLOT_LABELS, PLOT_FOLDER, PLOT_FIELDS, PLOT_PERIOD_LINKS, plotKind, plotList, plotText, plotLink,
+  plotTarget, plotFolderPath, plotName, plotCompare, buildPlotIndex, plotPointsFor, openPlotPossibilities, plotOrderChange, plotYears, plotInYears };
+},
+"plot-planner": function (require, module, exports) {
+"use strict";
+
+const { Component, ItemView, MarkdownRenderer, Menu, Modal, Notice, debounce, setIcon } = require("obsidian");
+const { azurHideSecretsFor, azurMayChange, azurRewriteLinks, azurSplitMd } = require("./privacy-model");
+const { azurCalendar, azurLoreDateText } = require("./calendar");
+const { BLOCK_RE, CFG } = require("./config");
+const { COVER_IMAGE_RE, coverName } = require("./cover");
+const { readFrontmatter } = require("./frontmatter");
+const { azurScope } = require("./world-scope");
+const { PLOT_LABELS, PLOT_STATES, plotInYears, plotKind, plotLink, plotName, plotText, plotYears } = require("./plot-model");
+const { PLOT_CONNECTIONS, NODE_TYPES, RELATION_TONES, buildPlotGraph, layoutPlotGraph, plotConnectionOptions, plotNodeKind, projectPlotScene } = require("./plot-graph");
+const { PlotCanvas } = require("./plot-canvas");
+const { tidyLayout } = require("./graph-layout");
+const { makePlotStore } = require("./plot-store");
+const { filePicker, openPlotEditor, plotButton, statusLabel, TEXT_FIELDS } = require("./plot-editor");
+
+const VIEW_TYPE = "azur-plot-planner";
+const MODES = [["graph", "Graph"], ["notes", "Notes"], ["chronology", "Chronology"]];
+const canEdit = (node) => !!node?.item && azurMayChange(node.fm);
+const plural = (n, noun, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`;
+const calendarDate = (date) => azurCalendar.formatDate(CFG.calendar, CFG.months, date, { weekday: false });
+
+function icon(parent, name) {
+  const element = parent.createSpan({ cls: "azur-pg-icon", attr: { "aria-hidden": "true" } });
+  setIcon(element, name);
+  return element;
+}
+
+function atButton(menu, button) {
+  const rect = button.getBoundingClientRect();
+  menu.showAtPosition({ x: rect.left, y: rect.bottom });
+}
+
+function makePlotView(plugin, store) {
+  return class PlotView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.plugin = plugin;
+      this.store = store;
+      this.mode = "graph";
+      this.scopePath = "";
+      this.query = "";
+      this.hidden = new Set();
+      this.pins = new Map();
+      this.labels = true;
+      this.sequence = true;
+      this.references = false;
+      this.years = {};
+      this.refreshSoon = debounce(() => this.refresh(), 170, true);
+    }
+
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Chronicle Planner"; }
+    getIcon() { return "route"; }
+
+    getState() {
+      return { scope: this.scopePath, plan: this.project?.plan.id, planPath: this.project?.plan.path, selectionPath: this.selected?.path,
+        selected: this.selected?.item?.id, mode: this.mode, years: this.years, pins: Array.from(this.pins, ([id, positions]) => [id, Array.from(positions)]) };
+    }
+
+    async setState(state, result) {
+      await super.setState(state, result);
+      this.scopePath = state?.scope || "";
+      this.planKey = state?.plan;
+      this.planPath = state?.planPath;
+      this.selectionPath = state?.selectionPath;
+      this.selectionId = state?.selected;
+      this.mode = MODES.some(([mode]) => mode === state?.mode) ? state.mode : "graph";
+      this.years = state?.years || {};
+      for (const [id, positions] of Array.isArray(state?.pins) ? state.pins : []) {
+        if (Array.isArray(positions)) this.pins.set(id, new Map(positions.filter(([, p]) => Number.isFinite(p?.x) && Number.isFinite(p?.y))));
+      }
+      this.refresh();
+    }
+
+    async onOpen() {
+      this.contentEl.addClass("azur-pg-content");
+      this.surface = this.contentEl.createEl("main", { cls: "azur-pg" });
+      this.registerEvent(this.app.metadataCache.on("changed", (file, data) => { store.changed(file, data); this.refreshSoon(); }));
+      this.registerEvent(this.app.metadataCache.on("resolved", () => this.refreshSoon()));
+      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+        store.forget(oldPath);
+        const moved = (path) => path === oldPath || path?.startsWith(`${oldPath}/`) ? file.path + path.slice(oldPath.length) : path;
+        this.scopePath = moved(this.scopePath);
+        this.planPath = moved(this.planPath);
+        this.selectionPath = moved(this.selectionPath);
+        for (const positions of this.pins.values()) for (const [path, point] of [...positions]) {
+          const next = moved(path);
+          if (next !== path) { positions.delete(path); positions.set(next, point); }
+        }
+        this.refreshSoon();
+      }));
+      this.registerEvent(this.app.vault.on("delete", (file) => { store.forget(file.path); this.refreshSoon(); }));
+      this.refresh();
+    }
+
+    async onClose() {
+      this.refreshSoon.cancel?.();
+      this.preview?.unload();
+      this.canvas?.destroy();
+      this.surface?.remove();
+      this.surface = null;
+    }
+
+    saveState() { this.app.workspace.requestSaveLayout?.(); }
+    scope() { return azurScope(plugin.settings, this.scopePath); }
+    referenceScope() { return store.referenceScope(this.scopePath); }
+    plans() { return Array.from(this.index.plans.values()).sort((a, b) => a.plan.title.localeCompare(b.plan.title)); }
+    makeGraph(project) {
+      const scope = this.referenceScope();
+      return buildPlotGraph(project, (target, source) => store.resolve(target, source, scope), this.index);
+    }
+
+    refresh() {
+      if (!this.surface) return;
+      this.index = store.snapshot(this.scopePath);
+      this.project = this.index.plans.get(this.index.byId.get(this.planKey)?.path || this.planPath) || this.plans()[0];
+      this.graph = this.project ? this.makeGraph(this.project) : null;
+      if (this.project) {
+        this.planKey = this.project.plan.id;
+        this.planPath = this.project.plan.path;
+        const path = this.index.byId.get(this.selectionId)?.path || this.selectionPath;
+        this.setSelected(this.graph.nodes.get(path) || this.graph.nodes.get(this.planPath));
+      } else this.setSelected(null);
+      if (this.linkSource && !this.graph?.nodes.has(this.linkSource)) this.linkSource = "";
+      this.draw();
+    }
+
+    setSelected(node) {
+      this.selected = node;
+      this.selectionPath = node?.path;
+      this.selectionId = node?.item?.id;
+      this.item = node?.item;
+    }
+
+    showFor(file) {
+      if (file?.extension !== "md") return;
+      this.scopePath = file.path;
+      this.pendingSource = null;
+      this.refresh();
+      if (!this.scope()(file.path)) return;
+      const owned = this.index.byPath.get(file.path);
+      const project = owned ? this.index.plans.get(owned.planPath) : this.graph?.nodes.has(file.path) ? this.project
+        : this.plans().find((plan) => plan !== this.project && this.makeGraph(plan).nodes.has(file.path));
+      if (project) this.choosePlan(project, file.path);
+      else if (!plotKind(store.fmOf(file))) { this.pendingSource = file; this.draw(); }
+      this.saveState();
+    }
+
+    choosePlan(project, path = project.plan.path) {
+      if (this.planPath !== project.plan.path) { this.years = {}; this.yearOpen = false; }
+      this.planKey = project.plan.id;
+      this.planPath = project.plan.path;
+      this.selectionId = undefined;
+      this.selectionPath = path;
+      this.query = "";
+      this.focused = false;
+      this.references = false;
+      this.linkSource = "";
+      this.hidden.clear();
+      this.resetCamera = true;
+      this.refresh();
+      this.saveState();
+    }
+
+    selectNode(node, connect = true) {
+      if (connect && this.linkSource) {
+        if (node.path !== this.linkSource) this.connectTo(node);
+        return;
+      }
+      const changed = this.selectionPath !== node.path;
+      this.setSelected(this.graph.nodes.get(node.path) || node);
+      if (changed && this.canvas) this.drawScene(false, false);
+      else this.highlight();
+      this.renderInspector();
+      if (!this.detailsClosed && this.surface.clientWidth < 720) this.details.scrollIntoView({ block: "nearest" });
+      this.saveState();
+    }
+
+    openFile(file) {
+      if (!file || !this.referenceScope()(file.path)) return;
+      this.app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
+    }
+
+    add(kind, seed = {}, options = {}) { openPlotEditor(this, kind, { seed, ...options }); }
+
+    newThread(node) {
+      const arc = node?.item?.kind === "arc" ? node.item : node?.item?.arc;
+      const seed = arc ? { plot_arc: plotLink(arc.path) } : {};
+      if (node?.kind === "thread") seed.plot_connections = [plotLink(node.path)];
+      this.add("thread", seed);
+    }
+
+    newPoint(node = this.selected) {
+      const kind = node?.kind;
+      const link = node && plotLink(node.path);
+      const fields = node?.period ? { plot_connections: [link] } : kind === "thread" ? { plot_threads: [link] } : kind === "point" ? { plot_depends_on: [link] }
+        : kind === "character" ? { plot_characters: [link] } : kind === "event" ? { plot_event: link }
+          : kind === "lore" ? { plot_lore: [link] } : kind === "draft" ? { plot_draft: [link] }
+            : ["arc", "possibility", "manuscript"].includes(kind) ? { plot_connections: [link] } : {};
+      if (node?.path === this.pendingSource?.path && kind !== "character") fields.title = node.title;
+      this.add("point", fields, { after: kind === "point" && this.project.positions.has(node.item) ? node.path : undefined });
+    }
+
+    captureSource() {
+      if (!this.pendingSource || !this.project) return;
+      const file = this.pendingSource, fm = store.fmOf(file);
+      this.newPoint({ file, path: file.path, kind: plotNodeKind(fm), title: plotName(file, fm) });
+    }
+
+    newMenu(button) {
+      const menu = new Menu();
+      const node = this.selected;
+      const anchored = node?.item && ["arc", "thread", "point"].includes(node.kind);
+      const threadAction = node?.kind === "thread" ? "New linked thread" : node?.item?.kind === "arc" ? "Thread in this arc" : "Thread";
+      const options = [
+        [node?.item?.kind === "point" ? "Point after this one" : "Chronicle point", "milestone", () => this.newPoint(node)],
+        ["Arc", "git-fork", () => this.add("arc")],
+        [threadAction, "git-branch", () => this.newThread(node)],
+        ["Possibility", "split", () => this.add("possibility", anchored ? { plot_anchor: plotLink(node.path) } : {})],
+        ["Chronicle plan", "route", () => this.add("plan")],
+      ];
+      for (const [name, glyph, action] of options) menu.addItem((item) => item.setTitle(name).setIcon(glyph).onClick(action));
+      atButton(menu, button);
+    }
+
+    nodeMenu(node, event) {
+      const menu = new Menu();
+      menu.addItem((item) => item.setTitle("Open note").setIcon("file-text").onClick(() => this.openFile(node.file)));
+      if (node.period) menu.addItem((item) => item.setTitle("Open linked period").setIcon("route").onClick(() => this.choosePlan(this.index.plans.get(node.planPath), node.path)));
+      menu.addItem((item) => item.setTitle("New linked plot point").setIcon("milestone").onClick(() => this.newPoint(node)));
+      if (node.kind === "thread") menu.addItem((item) => item.setTitle("New linked thread").setIcon("git-branch").onClick(() => this.newThread(node)));
+      if (canEdit(node)) {
+        menu.addItem((item) => item.setTitle("Connect to a note").setIcon("link-2").onClick(() => this.startLink(node)));
+        menu.addItem((item) => item.setTitle("Edit plot note").setIcon("pencil").onClick(() => this.edit(node)));
+        menu.addItem((item) => item.setTitle("Delete").setIcon("trash-2").onClick(() => this.confirmDelete(node.item)));
+      }
+      menu.showAtMouseEvent(event);
+    }
+
+    async edit(node) {
+      try {
+        const original = await this.app.vault.read(node.file), fm = readFrontmatter(original);
+        if (plotKind(fm) !== node.kind || !azurMayChange(fm)) throw new Error("This plot note is no longer available to edit.");
+        const item = { ...node.item, fm, title: plotName(node.file, fm), status: fm.plot_status };
+        this.add(node.kind, {}, { item, original, body: azurSplitMd(original).body.replace(BLOCK_RE, "") });
+      } catch (error) { new Notice(error.message); }
+    }
+
+    async afterSave(file, kind, place, editing, after) {
+      this.refresh();
+      const item = this.index.byPath.get(file.path);
+      const project = item && this.index.plans.get(item.planPath);
+      if (!project) return;
+      if (place) {
+        const previous = project.order.find((point) => point.path === after);
+        try { await store.move(project, item, previous ? "later" : "place", previous); }
+        catch (error) { new Notice(`The point was saved as unplaced. ${error.message}`); }
+      }
+      this.pendingSource = null;
+      if (project.plan.path !== this.planPath) this.choosePlan(project, item.path);
+      else {
+        this.selectionPath = item.path;
+        this.selectionId = item.id;
+        this.hidden.delete(item.kind);
+        if (!editing) this.query = "";
+        this.refresh();
+      }
+      this.saveState();
+      new Notice(editing ? "Changes saved" : `${NODE_TYPES[kind].label} created`);
+    }
+
+    async changeItem(item, update) {
+      try { await store.edit(item, update); }
+      catch (error) { new Notice(error.message); }
+      this.refresh();
+    }
+
+    async movePoint(item, direction, neighbor) {
+      try { await store.move(this.project, item, direction, neighbor); }
+      catch (error) { new Notice(error.message); }
+      this.refresh();
+    }
+
+    safeText(text, node) {
+      const scope = this.referenceScope();
+      return azurRewriteLinks(azurHideSecretsFor(text, node.fm), (target) => {
+        const link = store.resolve(target, node.path, scope);
+        return !link?.hidden && (!plotKind(link?.fm) || this.index.byPath.has(link.file.path));
+      }, () => "").text;
+    }
+
+    portrait(node) {
+      if (node.kind !== "character" && node.kind !== "lore") return "";
+      const name = coverName(node.fm?.cover_image);
+      if (!COVER_IMAGE_RE.test(name)) return "";
+      const file = this.app.metadataCache.getFirstLinkpathDest(name, node.path);
+      return file && azurScope(plugin.settings, node.path)(file.path) ? this.app.vault.getResourcePath(file) : "";
+    }
+
+    startLink(node = this.selected) {
+      if (!canEdit(node)) return;
+      this.setSelected(node);
+      this.linkSource = node.path;
+      this.focused = false;
+      if (this.mode !== "graph") this.setMode("graph");
+      else { this.renderConnectBar(); this.drawScene(); this.renderInspector(); }
+      this.connectBar.querySelector("button")?.focus({ preventScroll: true });
+    }
+
+    cancelLink() { this.linkSource = ""; this.renderConnectBar(); this.highlight(); }
+
+    findTarget() {
+      const source = this.graph.nodes.get(this.linkSource), scope = this.referenceScope();
+      if (!source) return;
+      const files = this.app.vault.getMarkdownFiles().filter((file) => file.path !== source.path && scope(file.path) &&
+        (!plotKind(store.fmOf(file)) || this.index.byPath.has(file.path)));
+      if (!files.length) { new Notice("There are no other notes in this scope yet."); return; }
+      filePicker(this.app, files, (file) => {
+        const fm = store.fmOf(file);
+        this.connectTo(this.graph.nodes.get(file.path) || { path: file.path, file, fm, title: plotName(file, fm), kind: plotNodeKind(fm),
+          planPath: this.index.byPath.get(file.path)?.planPath });
+      }, (file) => plotName(file, store.fmOf(file)), "a note or character");
+    }
+
+    connectTo(target) {
+      const view = this, source = this.graph.nodes.get(this.linkSource);
+      if (!source || target.path === source.path) return;
+      const direct = plotConnectionOptions(source, target).map(([key, spec]) => ({ key, spec, writer: source, dest: target, label: spec.label }));
+      const reverse = canEdit(target) ? plotConnectionOptions(target, source).filter(([key]) => ["plot_arc", "plot_threads", "plot_anchor"].includes(key))
+        .map(([key, spec]) => ({ key, spec, writer: target, dest: source, label: spec.edge })) : [];
+      const options = [...reverse, ...direct];
+      if (!options.length) return;
+      class Connect extends Modal {
+        onOpen() {
+          this.modalEl.addClass("azur-plot-modal");
+          this.setTitle("Connect notes");
+          this.contentEl.createEl("p", { text: `${source.title} → ${target.title}` });
+          const field = this.contentEl.createEl("label", { cls: "azur-plot-field" });
+          field.createSpan({ text: "Relationship" });
+          const choice = field.createEl("select");
+          options.forEach((option, i) => choice.createEl("option", { value: String(i), text: option.label }));
+          const hint = this.contentEl.createEl("p", { cls: "azur-plot-muted" });
+          const feedback = this.contentEl.createEl("p", { cls: "azur-plot-feedback", attr: { role: "status" } });
+          const render = () => {
+            const { key, spec, writer } = options[Number(choice.value)];
+            hint.empty();
+            hint.appendText(spec.single && writer.fm[key] ? "Replaces the existing link in " : "Saves a link in ");
+            hint.createEl("code", { text: key });
+            hint.appendText(` on ${writer.title}.`);
+          };
+          choice.addEventListener("change", render);
+          render();
+          const actions = this.contentEl.createDiv({ cls: "azur-plot-actions azur-plot-delete-actions" });
+          plotButton(actions, "Cancel", () => this.close());
+          const save = plotButton(actions, "Save connection", async () => {
+            const { key, writer, dest } = options[Number(choice.value)];
+            save.disabled = true;
+            try {
+              await store.connection(writer.item, key, dest.file, view.scopePath);
+              view.linkSource = "";
+              view.hidden.delete(target.kind);
+              view.refresh();
+              new Notice("Note connection saved");
+              this.close();
+            } catch (error) { feedback.setText(error.message); save.disabled = false; }
+          }, "mod-cta");
+          choice.focus();
+        }
+
+        onClose() { this.contentEl.empty(); }
+      }
+      new Connect(this.app).open();
+    }
+
+    renderConnectBar() {
+      const bar = this.connectBar;
+      if (!bar) return;
+      bar.empty();
+      const source = this.graph?.nodes.get(this.linkSource);
+      bar.hidden = !source;
+      if (!source) return;
+      icon(bar, "link-2");
+      bar.createSpan({ text: `Connecting from ${source.title}. Choose a node or find another note.` });
+      plotButton(bar, "Find a note", () => this.findTarget(), "mod-cta");
+      plotButton(bar, "Cancel", () => this.cancelLink());
+    }
+
+    setMode(mode) {
+      this.mode = mode;
+      if (mode !== "graph") this.linkSource = "";
+      this.draw();
+      this.surface.querySelector(`[data-plot-mode="${mode}"]`)?.focus({ preventScroll: true });
+      this.saveState();
+    }
+
+    draw() {
+      const active = this.surface.ownerDocument.activeElement;
+      const searchFocused = this.search === active;
+      const focusPath = this.surface.contains(active) && active?.dataset?.plotPath;
+      const caret = this.search?.selectionStart;
+      const camera = !this.resetCamera && this.canvas && this.canvasPlan === this.planPath ? { auto: this.canvas.autoFit, value: this.canvas.camera } : this.savedCamera;
+      this.savedCamera = this.resetCamera ? null : camera;
+      this.resetCamera = false;
+      this.canvas?.destroy();
+      this.canvas = null;
+      this.preview?.unload();
+      this.surface.empty();
+      this.connectBar = null;
+      this.search = null;
+      const header = this.surface.createEl("header", { cls: "azur-pg-header azur-view-bar" });
+      const brand = header.createDiv({ cls: "azur-pg-brand" });
+      icon(brand, "route");
+      brand.createEl("h2", { cls: "azur-view-title", text: "Chronicle Planner" });
+      if (!this.project) { this.welcome(); return; }
+
+      const select = header.createEl("select", { cls: "azur-pg-project", attr: { "aria-label": "Chronicle plan or period" } });
+      const plans = this.plans().map((project) => ({ ...plotYears(project), plan: project.plan })).sort((a, b) => (a.first ?? Infinity) - (b.first ?? Infinity));
+      for (const { plan, first, last } of plans) {
+        const duplicate = plans.some((other) => other.plan.path !== plan.path && other.plan.title === plan.title);
+        const years = first == null ? "" : ` · ${first === last ? first : `${first}–${last}`}`;
+        select.createEl("option", { value: plan.path, text: duplicate ? `${plan.title}${years} · ${plan.path.replace(/\.md$/, "")}` : plan.title + years });
+      }
+      select.value = this.planPath;
+      select.addEventListener("change", () => this.choosePlan(this.index.plans.get(select.value)));
+      const actions = header.createDiv({ cls: "azur-pg-header-actions" });
+      if (plugin.azurOpenTimeline) plotButton(actions, "Timeline", () => plugin.azurOpenTimeline(this.planPath, this.years));
+      const add = plotButton(actions, "New note", () => this.newMenu(add), "mod-cta");
+      if (this.pendingSource) plotButton(actions, "Plot around this note", () => this.captureSource());
+
+      const tools = this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
+      const modes = tools.createDiv({ cls: "azur-pg-modes" });
+      for (const [mode, label] of MODES) {
+        const button = plotButton(modes, label, () => this.setMode(mode));
+        button.dataset.plotMode = mode;
+        button.setAttribute("aria-pressed", String(this.mode === mode));
+      }
+      const search = tools.createEl("label", { cls: "azur-pg-search" });
+      icon(search, "search");
+      this.search = search.createEl("input", { type: "search", placeholder: "Find a note…", attr: { "aria-label": "Find a note" } });
+      this.search.value = this.query;
+      this.search.addEventListener("input", () => { this.query = this.search.value; this.mode === "graph" ? this.highlight() : this.drawList(); });
+      this.search.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || !this.query.trim()) return;
+        const node = [...this.graph.nodes.values()].find((entry) => !this.hidden.has(entry.kind) && this.inYears(entry) && this.matches(entry));
+        if (!node) return;
+        this.selectNode(node);
+        this.canvas?.centre(this.layout.get(node.path));
+      });
+      const viewTools = tools.createDiv({ cls: "azur-pg-tools" });
+      this.renderYears(viewTools);
+      if (this.mode === "graph") {
+        this.focusButton = plotButton(viewTools, "Focus", () => {
+          if (this.linkSource) this.cancelLink();
+          this.focused = !this.focused;
+          this.focusButton.setAttribute("aria-pressed", String(!!this.focused));
+          this.drawScene(true);
+        });
+        this.focusButton.setAttribute("aria-pressed", String(!!this.focused));
+        const references = plotButton(viewTools, "References", () => {
+          this.references = !this.references;
+          references.setAttribute("aria-pressed", String(this.references));
+          this.drawScene(true);
+        });
+        references.setAttribute("aria-pressed", String(this.references));
+        references.title = "Show every linked character, lore, event and draft reference";
+        this.filterButton = plotButton(viewTools, this.hidden.size ? `Filters (${this.hidden.size})` : "Filters", () => this.filters());
+      }
+      this.detailsButton = plotButton(viewTools, "Details", () => {
+        this.detailsClosed = !this.detailsClosed;
+        this.body.classList.toggle("hide-inspector", this.detailsClosed);
+        this.detailsButton.setAttribute("aria-pressed", String(!this.detailsClosed));
+      });
+      this.detailsButton.setAttribute("aria-pressed", String(!this.detailsClosed));
+      this.connectBar = this.surface.createDiv({ cls: "azur-pg-connectbar" });
+      this.renderConnectBar();
+
+      this.body = this.surface.createDiv({ cls: `azur-pg-body${this.detailsClosed ? " hide-inspector" : ""}` });
+      this.main = this.body.createEl("section", { cls: "azur-pg-main", attr: { "aria-label": this.mode === "graph" ? "Plot graph" : "Plot notes" } });
+      this.details = this.body.createEl("aside", { cls: "azur-pg-inspector", attr: { "aria-label": "Selected note" } });
+      if (this.mode === "graph") {
+        this.renderStage();
+        this.canvasPlan = this.planPath;
+        if (this.savedCamera?.auto === false) { this.canvas.autoFit = false; this.canvas.camera = this.savedCamera.value; }
+        this.drawScene();
+      } else this.drawList();
+      this.renderInspector();
+      if (searchFocused) { this.search.focus({ preventScroll: true }); if (caret != null) this.search.setSelectionRange(caret, caret); }
+      else if (focusPath) this.canvas?.nodeEls.get(focusPath)?.focus({ preventScroll: true });
+    }
+
+    welcome() {
+      const empty = this.surface.createDiv({ cls: "azur-pg-welcome azur-ui-empty" });
+      icon(empty, "route");
+      empty.createEl("h2", { text: "Start with a period or a story" });
+      empty.createEl("p", { text: "Create a plan and connect the events, people, and possibilities that shape it." });
+      plotButton(empty, "Create a plan", () => this.add("plan"), "mod-cta");
+    }
+
+    inYears(node) {
+      if (node.kind === "point") return plotInYears(node.date, this.years);
+      if (node.kind === "possibility" && node.anchor?.kind === "point") return plotInYears(node.anchor.date, this.years);
+      return true;
+    }
+
+    renderYears(tools) {
+      const button = plotButton(tools, "Years", () => { this.yearOpen = !this.yearOpen; sync(); });
+      const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle year range" } });
+      const inputs = {};
+      for (const [key, label] of [["from", "From year"], ["to", "To year"]]) {
+        inputs[key] = row.createEl("label", { text: label }).createEl("input", { type: "number", attr: { min: "0", max: "9999", step: "1" } });
+        inputs[key].addEventListener("change", () => {
+          const value = inputs[key].valueAsNumber;
+          this.years[key] = Number.isInteger(value) ? Math.max(0, Math.min(9999, value)) : undefined;
+          if (this.years.from > this.years.to) this.years[key === "from" ? "to" : "from"] = this.years[key];
+          apply();
+        });
+      }
+      const label = row.createEl("label");
+      const checkbox = label.createEl("input", { type: "checkbox" });
+      label.createSpan({ text: "Include undated" });
+      checkbox.addEventListener("change", () => { this.years.undated = checkbox.checked; apply(); });
+      plotButton(row, "Clear", () => { this.years = {}; apply(); });
+      const sync = () => {
+        const { from, to, undated } = this.years;
+        inputs.from.value = from ?? "";
+        inputs.to.value = to ?? "";
+        checkbox.checked = undated !== false;
+        button.setText(from == null && to == null ? "Years" : `Years ${from ?? "…"}–${to ?? "…"}`);
+        button.setAttribute("aria-expanded", String(!!this.yearOpen));
+        row.hidden = !this.yearOpen;
+      };
+      const apply = () => {
+        sync();
+        if (this.selected && !this.inYears(this.selected)) this.setSelected(this.graph.nodes.get(this.planPath));
+        this.mode === "graph" ? this.drawScene(true) : this.drawList();
+        this.renderInspector();
+        this.saveState();
+      };
+      sync();
+    }
+
+    renderStage() {
+      const stage = this.main.createDiv({ cls: "azur-pg-stage", attr: { tabindex: "0", "aria-label": "Plot graph canvas",
+        "aria-description": "Use the arrow keys to pan and plus or minus to zoom." } });
+      this.canvas = new PlotCanvas(stage, {
+        select: (node) => this.selectNode(node), open: (node) => this.openFile(node.file), menu: (node, event) => this.nodeMenu(node, event),
+        portrait: (node) => this.portrait(node), pin: (node) => { this.positions().set(node.path, { x: node.x, y: node.y }); this.saveState(); },
+      });
+      const controls = stage.createDiv({ cls: "azur-pg-controls azur-pg-overlay" });
+      plotButton(controls, "−", () => this.canvas.zoom(1 / 1.25)).setAttribute("aria-label", "Zoom out");
+      plotButton(controls, "+", () => this.canvas.zoom(1.25)).setAttribute("aria-label", "Zoom in");
+      plotButton(controls, "Fit", () => this.canvas.fit());
+      plotButton(controls, "Tidy layout", () => this.tidyScene()).title = "Rearrange visible notes to reduce crossed lines and crowding";
+      this.legend = stage.createDiv({ cls: "azur-pg-legend azur-pg-overlay", attr: { "aria-label": "Graph legend" } });
+      this.relationKey = stage.createDiv({ cls: "azur-pg-relation-key azur-pg-overlay", attr: { "aria-label": "Relationship line types" } });
+      this.stageState = stage.createDiv({ cls: "azur-pg-stage-state azur-pg-overlay" });
+    }
+
+    positions() {
+      const key = this.planKey || this.planPath;
+      if (!this.pins.has(key)) this.pins.set(key, new Map());
+      return this.pins.get(key);
+    }
+
+    tidyScene() {
+      const nodes = this.canvas.nodes;
+      if (!nodes?.size) return;
+      const edges = this.canvas.edgeEls.map(({ pair }) => pair);
+      tidyLayout({ nodes }, { nodes: nodes.keys(), edges }, (node) => ({
+        frame: node.size / 2 + 2, halfWidth: node.width / 2 + 4, top: node.size / 2 + 4, bottom: node.height - node.size / 2 + 4,
+      }));
+      const positions = this.positions();
+      for (const [id, { x, y }] of nodes) positions.set(id, { x, y });
+      this.canvas.place();
+      this.canvas.fit();
+      this.saveState();
+    }
+
+    drawScene(fit = false, automatic = true) {
+      if (!this.canvas) return;
+      const signature = JSON.stringify([this.planPath, [...this.graph.nodes.values()].map((node) => [node.id, node.name]),
+        this.graph.edges.map((pair) => [pair.id, ...pair.links.map((link) => link.key)])]);
+      if (signature !== this.layoutSignature) {
+        this.layout = layoutPlotGraph(this.graph, this.positions());
+        this.layoutSignature = signature;
+      }
+      const scene = projectPlotScene(this.graph, { hidden: this.hidden, selected: this.selectionPath, focused: this.focused,
+        references: this.references, sequence: this.sequence, include: (node) => this.inYears(node) });
+      const nodes = new Map([...scene.nodes].map(([path, node]) => {
+        const prior = this.layout.get(path);
+        Object.assign(prior, node);
+        return [path, prior];
+      }));
+      this.canvas.draw(nodes, scene.edges, automatic);
+      if (fit) this.canvas.fit();
+      else this.canvas.apply();
+      this.highlight();
+      this.renderLegend();
+      this.renderRelationKey(scene.edges);
+      this.stageState.empty();
+      this.stageState.hidden = nodes.size > 1;
+      if (nodes.size === 1 && !this.focused && this.graph.nodes.size === 1) {
+        this.stageState.createEl("strong", { text: "Make the first connection" });
+        this.stageState.createEl("p", { text: "Add a plot point or connect this plan to a note you already have." });
+        const actions = this.stageState.createDiv({ cls: "azur-plot-actions" });
+        plotButton(actions, "New plot point", () => this.newPoint(), "mod-cta");
+        if (canEdit(this.selected)) plotButton(actions, "Connect a note", () => this.startLink());
+      } else if (!nodes.size) {
+        this.stageState.createEl("p", { text: "No notes match these filters." });
+        plotButton(this.stageState, "Show all notes", () => { this.hidden.clear(); this.focused = false; this.years = {}; this.draw(); this.saveState(); });
+      } else this.stageState.hidden = true;
+    }
+
+    matches(node) { return node.title.toLocaleLowerCase().includes(this.query.trim().toLocaleLowerCase()); }
+
+    highlight() {
+      this.canvas?.options({ selected: this.selectionPath, query: this.query, labels: this.labels, linking: !!this.linkSource });
+    }
+
+    renderLegend() {
+      this.legend.empty();
+      const counts = new Map();
+      for (const node of this.graph.nodes.values()) counts.set(node.kind, (counts.get(node.kind) || 0) + 1);
+      for (const [kind, category] of Object.entries(NODE_TYPES)) {
+        if (!counts.has(kind)) continue;
+        const button = plotButton(this.legend, category.label, () => this.toggleType(kind), "azur-pg-legend-type");
+        button.style.setProperty("--pg-node-color", category.color);
+        button.dataset.plotLegend = kind;
+        button.setAttribute("aria-pressed", String(!this.hidden.has(kind)));
+        button.title = `${counts.get(kind)} · click to show or hide`;
+      }
+    }
+
+    renderRelationKey(edges) {
+      this.relationKey.empty();
+      const visible = new Set(edges.map((pair) => pair.primary.tone));
+      this.relationKey.hidden = !visible.size;
+      for (const [tone, label] of Object.entries(RELATION_TONES)) if (visible.has(tone)) {
+        const row = this.relationKey.createSpan({ cls: `azur-pg-edge-${tone}` });
+        row.createSpan({ cls: `azur-pg-key-line azur-pg-key-line-${tone}`, attr: { "aria-hidden": "true" } });
+        row.createSpan({ text: label });
+      }
+    }
+
+    toggleType(kind) {
+      if (!this.hidden.delete(kind)) this.hidden.add(kind);
+      this.filterButton?.setText(this.hidden.size ? `Filters (${this.hidden.size})` : "Filters");
+      this.drawScene();
+      this.legend.querySelector(`[data-plot-legend="${kind}"]`)?.focus({ preventScroll: true });
+    }
+
+    filters() {
+      const menu = new Menu();
+      menu.addItem((item) => item.setTitle("Show all note types").setIcon("layers").onClick(() => { this.hidden.clear(); this.filterButton.setText("Filters"); this.drawScene(true); }));
+      menu.addItem((item) => item.setTitle("Relationship labels").setChecked(this.labels).onClick(() => { this.labels = !this.labels; this.highlight(); }));
+      menu.addItem((item) => item.setTitle("Story order connections").setChecked(this.sequence).onClick(() => { this.sequence = !this.sequence; this.drawScene(); }));
+      atButton(menu, this.filterButton);
+    }
+
+    drawList() {
+      this.main.empty();
+      const items = [...this.project.order, ...this.project.unplaced];
+      if (this.mode === "chronology") {
+        this.listSection("World chronology", items.filter((item) => item.date).sort((a, b) => a.date.ordinal - b.date.ordinal), (item) => calendarDate(item.date));
+        this.listSection("Undated", items.filter((item) => !item.date));
+      } else {
+        this.listSection("Story order", this.project.order, (item) => String(this.project.positions.get(item) + 1));
+        this.listSection("Unplaced plot points", this.project.unplaced);
+        this.listSection("Arcs, threads and possibilities", [...this.project.arcs, ...this.project.threads, ...this.project.possibilities]);
+        this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item));
+      }
+      this.showChecks(this.main);
+    }
+
+    listSection(label, items, position) {
+      const matches = items.map((item) => this.graph.nodes.get(item.path)).filter((node) => this.inYears(node) && this.matches(node));
+      if (!matches.length && label !== "Story order" && label !== "World chronology") return;
+      const section = this.main.createEl("section", { cls: "azur-pg-list" });
+      section.createEl("h2", { text: label });
+      if (!matches.length) { section.createEl("p", { cls: "azur-plot-muted", text: "No matching plot points." }); return; }
+      for (const node of matches) {
+        const row = this.noteButton(section, node, "azur-pg-list-row");
+        if (position) row.createSpan({ cls: "azur-plot-muted", text: position(node.item) });
+        else row.createSpan({ cls: "azur-plot-muted", text: node.status ? statusLabel(node.status) : NODE_TYPES[node.kind].label });
+      }
+    }
+
+    noteButton(parent, node, cls) {
+      const button = plotButton(parent, "", () => this.selectNode(node), cls);
+      button.dataset.plotPath = node.path;
+      button.setAttribute("aria-pressed", String(node.path === this.selectionPath));
+      icon(button, NODE_TYPES[node.kind].icon);
+      button.createSpan({ text: node.title });
+      button.addEventListener("dblclick", () => { if (!this.linkSource) this.openFile(node.file); });
+      return button;
+    }
+
+    showChecks(parent) {
+      const issues = this.index.issues.filter(({ item }) => item.planPath === this.planPath && azurMayChange(item.fm));
+      if (!issues.length) return;
+      const checks = parent.createEl("details", { cls: "azur-pg-checks" });
+      checks.createEl("summary", { text: plural(issues.length, "item to review", "items to review") });
+      for (const { item, key, reason } of issues) {
+        const row = checks.createDiv();
+        this.noteButton(row, this.graph.nodes.get(item.path), "azur-pg-repair-link");
+        row.createSpan({ cls: "azur-plot-muted", text: `${key.replace(/^plot_/, "").replaceAll("_", " ")} · ${reason}` });
+      }
+    }
+
+    renderInspector() {
+      this.preview?.unload();
+      this.preview = null;
+      this.details.empty();
+      const node = this.selected;
+      if (!node) return;
+      for (const button of (this.mode === "graph" ? [] : this.main.querySelectorAll("[data-plot-path]"))) {
+        button.setAttribute("aria-pressed", String(button.dataset.plotPath === node.path));
+      }
+      const item = node.item;
+      const head = this.details.createDiv({ cls: "azur-pg-inspector-head" });
+      if (this.canvas) plotButton(head, "Back to graph", () => {
+        this.canvas.stage.focus({ preventScroll: true });
+        this.canvas.stage.scrollIntoView({ block: "start" });
+      }, "azur-pg-back");
+      const type = head.createDiv({ cls: "azur-pg-type" });
+      type.style.setProperty("--pg-node-color", NODE_TYPES[node.kind].color);
+      icon(type, NODE_TYPES[node.kind].icon);
+      type.createSpan({ text: NODE_TYPES[node.kind].label });
+      if (node.date) type.createSpan({ cls: "azur-plot-muted", text: calendarDate(node.date) });
+      head.createEl("h2", { text: node.title });
+      const actions = head.createDiv({ cls: "azur-plot-actions" });
+      plotButton(actions, "Open note", () => this.openFile(node.file));
+      if (node.kind === "thread") plotButton(actions, "New linked thread", () => this.newThread(node));
+      if (node.period) plotButton(actions, `Go to ${node.period}`, () => this.choosePlan(this.index.plans.get(node.planPath), node.path));
+      if (canEdit(node)) plotButton(actions, "Connect", () => this.startLink(node), "mod-cta");
+      else if (!item && !node.period) plotButton(actions, "New linked point", () => this.newPoint(node));
+      if (item && canEdit(node)) {
+        const more = plotButton(actions, "More", () => {
+          const menu = new Menu();
+          menu.addItem((entry) => entry.setTitle("Edit plot note").setIcon("pencil").onClick(() => this.edit(node)));
+          menu.addItem((entry) => entry.setTitle("Delete").setIcon("trash-2").onClick(() => this.confirmDelete(item)));
+          atButton(menu, more);
+        });
+        more.setAttribute("aria-label", "More note actions");
+      }
+      if (item?.status) this.noteStatus(item);
+      const body = this.details.createDiv({ cls: "azur-pg-inspector-body" });
+      this.connections(body, node);
+      if (item) for (const [key, label] of TEXT_FIELDS[item.kind] || []) {
+        const text = this.safeText(plotText(item.fm[key]), node).trim();
+        if (!text) continue;
+        const fact = body.createEl("section", { cls: "azur-pg-field" });
+        fact.createEl("h3", { text: label });
+        fact.createEl("p", { text });
+      }
+      const desc = body.createEl("section", { cls: "azur-pg-preview" });
+      const preview = this.preview = new Component();
+      preview.load();
+      this.app.vault.cachedRead(node.file).then((text) => {
+        if (this.preview !== preview) return;
+        const prose = this.safeText(azurSplitMd(text).body.replace(BLOCK_RE, ""), node).trim();
+        if (!prose) { desc.remove(); return; }
+        desc.createEl("h3", { text: item ? "Description" : "Note preview" });
+        return MarkdownRenderer.render(this.app, prose, desc.createDiv({ cls: "azur-pg-prose" }), node.path, preview);
+      }).catch(() => desc.remove());
+      if (item?.kind === "plan" && this.mode === "graph") this.showChecks(body);
+    }
+
+    noteStatus(item) {
+      const row = this.details.createDiv({ cls: "azur-pg-status" });
+      const label = row.createEl("label");
+      label.createSpan({ text: "Status" });
+      const adopted = this.project.adopted.get(item);
+      if (!azurMayChange(item.fm) || adopted) label.createSpan({ text: statusLabel(adopted ? "adopted" : item.status) });
+      else {
+        const input = label.createEl("select");
+        for (const status of PLOT_STATES[item.kind]) input.createEl("option", { value: status, text: statusLabel(status) });
+        input.value = item.status;
+        input.addEventListener("change", () => this.changeItem(item, { plot_status: input.value }));
+      }
+      if (item.kind === "point") {
+        const position = this.project.positions.get(item);
+        const sequence = row.createDiv({ cls: "azur-plot-actions" });
+        sequence.createSpan({ cls: "azur-plot-muted", text: position == null ? "Unplaced" : `Story position ${position + 1}` });
+        if (azurMayChange(this.project.plan.fm)) {
+          if (position == null) plotButton(sequence, "Place at end", () => this.movePoint(item, "place"));
+          else {
+            const order = this.project.order;
+            plotButton(sequence, "←", () => this.movePoint(item, "earlier", order[position - 1])).disabled = position === 0;
+            sequence.lastElementChild.setAttribute("aria-label", "Move earlier in story order");
+            plotButton(sequence, "→", () => this.movePoint(item, "later", order[position + 1])).disabled = position === order.length - 1;
+            sequence.lastElementChild.setAttribute("aria-label", "Move later in story order");
+            plotButton(sequence, "Unplace", () => this.movePoint(item, "unplace"));
+          }
+        }
+        if (azurMayChange(item.fm) && item.status === "realized" && !item.fm.plot_event && plugin.azurEntryForm) {
+          plotButton(row, "Record a historical event", () => plugin.azurEntryForm.open({ name: item.title, type: "History", category: "Historical Event", historySource: item.path,
+            values: item.date ? { start: azurLoreDateText(item.date) } : {}, onCreated: (file) => this.changeItem(item, { plot_event: plotLink(file.path) }) }));
+        }
+      }
+      if (item.kind === "possibility" && item.status === "open" && !adopted && azurMayChange(item.fm)) plotButton(row, "Adopt as plot point", () => this.adopt(item));
+      if (["arc", "thread", "point"].includes(item.kind)) plotButton(row, "Add possibility", () => this.add("possibility", { plot_anchor: plotLink(item.path) }));
+    }
+
+    connections(parent, node) {
+      const section = parent.createEl("section", { cls: "azur-pg-connections" });
+      const pairs = this.graph.adj.get(node.path) || [];
+      section.createEl("h3", { text: pairs.length ? `Connections · ${pairs.length}` : "Connections" });
+      if (!pairs.length) { section.createEl("p", { cls: "azur-plot-muted", text: "This note has no connections yet." }); return; }
+      for (const { edge: pair, to } of pairs) {
+        const other = this.graph.nodes.get(to);
+        const row = section.createDiv({ cls: "azur-pg-connection" });
+        this.noteButton(row, other, "azur-pg-connection-name");
+        for (const relation of pair.links) {
+          const rel = row.createDiv({ cls: `azur-pg-connection-kind azur-pg-relation-${relation.tone}` });
+          const spec = PLOT_CONNECTIONS[relation.key];
+          const label = relation.owner === node.path && spec ? spec.label : relation.label;
+          rel.createSpan({ text: `${relation.arrow ? relation.from === node.path ? "→ " : "← " : ""}${label}` });
+          const owner = this.graph.nodes.get(relation.owner);
+          if (spec && !spec.required && canEdit(owner)) {
+            const destination = this.graph.nodes.get(relation.destination);
+            const remove = plotButton(rel, "×", async () => {
+              remove.disabled = true;
+              try { await store.connection(owner.item, relation.key, destination.file, this.scopePath, true); }
+              catch (error) { new Notice(error.message); }
+              this.refresh();
+            });
+            remove.setAttribute("aria-label", `Remove ${spec.label} link to ${destination.title}`);
+          }
+        }
+      }
+    }
+
+    async adopt(option) {
+      const threads = option.anchor.kind === "thread" ? [option.anchor] : option.anchor.threads || [];
+      try {
+        const raw = await this.app.vault.cachedRead(option.file);
+        this.add("point", { title: option.title, plot_status: "planned", plot_threads: threads.map((thread) => plotLink(thread.path)),
+          plot_change: this.safeText(plotText(option.fm.plot_consequence), option) }, { option, place: false, body: this.safeText(azurSplitMd(raw).body, option) });
+      } catch (error) { new Notice(error.message); }
+    }
+
+    confirmDelete(item) {
+      let preview;
+      try { preview = store.previewTrash(item); }
+      catch (error) { new Notice(error.message); this.refresh(); return; }
+      const view = this, kind = PLOT_LABELS[item.kind], related = preview.targets.length - 1;
+      class Confirm extends Modal {
+        onOpen() {
+          this.modalEl.addClass("azur-plot-modal");
+          this.setTitle(`Delete ${kind}?`);
+          const scope = item.kind === "plan" ? plural(related, "other plot note") : plural(related, "attached possibility", "attached possibilities");
+          this.contentEl.createEl("p", { text: `Move “${preview.item.title}”${related ? ` and ${scope}` : ""} to the vault trash?` });
+          this.contentEl.createEl("p", { text: "Linked lore, historical events, and drafts stay in your vault." });
+          const actions = this.contentEl.createDiv({ cls: "azur-plot-actions azur-plot-delete-actions" });
+          const cancel = plotButton(actions, "Cancel", () => this.close());
+          const remove = plotButton(actions, "Move to trash", async () => {
+            remove.disabled = cancel.disabled = true;
+            try { await store.trash(preview); new Notice("Plot note moved to trash"); }
+            catch (error) { new Notice(error.message); }
+            this.close();
+            view.refresh();
+            view.saveState();
+          }, "mod-warning");
+          cancel.focus();
+        }
+        onClose() { this.contentEl.empty(); }
+      }
+      new Confirm(this.app).open();
+    }
+  };
+}
+
+function azurPlotPlanner(plugin) {
+  if (!ItemView) return;
+  const { workspace } = plugin.app;
+  const store = makePlotStore(plugin);
+  const View = makePlotView(plugin, store);
+  plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+  async function open(file, create) {
+    const leaf = workspace.getLeavesOfType(VIEW_TYPE)[0] || workspace.getLeaf("tab");
+    if (leaf.view.getViewType() !== VIEW_TYPE) await leaf.setViewState({ type: VIEW_TYPE, state: { scope: file?.path || "" }, active: true });
+    await leaf.loadIfDeferred?.();
+    await workspace.revealLeaf(leaf);
+    if (file) leaf.view.showFor(file);
+    if (create === "plan" || create === "point" && !leaf.view.project) leaf.view.add("plan");
+    else if (create === "point" && leaf.view.pendingSource) leaf.view.captureSource();
+    else if (create === "point") leaf.view.newPoint();
+  }
+  const start = (file, create) => open(file, create).catch((error) => new Notice(`Chronicle Planner couldn’t open. ${error.message}`));
+  plugin.azurOpenPlot = (path) => start(path ? plugin.app.vault.getAbstractFileByPath(path) : null);
+  plugin.register(() => { delete plugin.azurOpenPlot; });
+  plugin.addCommand({ id: "open-plot-planner", name: "Open Chronicle Planner", callback: () => start(workspace.getActiveFile()) });
+  plugin.addCommand({ id: "new-plot-plan", name: "New Chronicle plan", callback: () => start(workspace.getActiveFile(), "plan") });
+  plugin.addCommand({ id: "new-plot-point", name: "New Chronicle point", callback: () => start(workspace.getActiveFile(), "point") });
+  plugin.registerEvent(workspace.on("file-menu", (menu, file) => {
+    if (file?.extension !== "md" || !azurScope(plugin.settings, file.path)(file.path)) return;
+    menu.addItem((item) => item.setTitle(plotKind(store.fmOf(file)) ? "Open in Chronicle Planner" : "Show note in Chronicle Planner").setIcon("route").onClick(() => start(file)));
+  }));
+}
+
+module.exports = { azurPlotPlanner };
+},
+"plot-record": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { PLOT_STATES, plotList, plotTarget, plotText } = require("./plot-model");
+const { azurAudienceList } = require("./privacy-model");
+
+const kinds = { plan: "a Chronicle plan", arc: "an arc in a Chronicle plan", thread: "a thread in a Chronicle plan",
+  point: "a point in a Chronicle plan", possibility: "a possible branch in a Chronicle plan" };
+const pointStatuses = { idea: "an idea", planned: "planned", realized: "recorded as having happened", dropped: "dropped from the plan" };
+const relations = {
+  plot_plan: "belongs to the Chronicle plan", plot_arc: "belongs to the arc", plot_threads: "advances the thread",
+  plot_characters: "features", plot_lore: "references", plot_event: "is linked to the historical event",
+  plot_depends_on: "builds on", plot_leads_to: "is linked as leading to", plot_connections: "is related to",
+  plot_anchor: "is a possible branch from", plot_rejoin: "could rejoin the plan at", plot_origin: "was developed from the possibility",
+};
+const fields = { plot_question: "has this guiding question", plot_stakes: "has these stakes", plot_change: "has this change described in the plan",
+  plot_condition: "could happen under this condition", plot_consequence: "has this possible consequence" };
+const oneLine = (value) => plotText(value).replace(/\s*\r?\n\s*/g, " ");
+
+function labelLinks(value, { resolveNote, noteFrontmatter }) {
+  return value.replace(/!?\[\[([^|\]\r\n]+)(?:\|([^\]\r\n]*))?\]\]/g, (link, destination, alias) => {
+    if (alias?.trim()) return `[[${destination}|${alias}]]`;
+    const target = plotTarget(link);
+    const file = target && resolveNote?.(target);
+    const fm = file && noteFrontmatter?.(file);
+    const title = fm && azurAudienceList(fm.visible_to) === null ? oneLine(fm.title).replace(/[|\[\]]/g, " ").trim() : "";
+    const name = title || file?.basename || target.split(/[\\/]/).pop()?.replace(/\.md$/i, "");
+    return name ? `[[${destination}|${name}]]` : link;
+  });
+}
+
+function plotRecord(fm, kind, basename, options = {}) {
+  const title = oneLine(fm.title) || basename;
+  const choices = PLOT_STATES[kind];
+  const status = choices?.includes(fm.plot_status) ? fm.plot_status : choices?.[0];
+  const lines = [`${title} is ${kinds[kind]}.`];
+  if (kind === "point") {
+    lines.push(`In the Chronicle plan, ${title} is ${pointStatuses[status] || pointStatuses.idea}.`);
+    const date = azurLoreDate(fm.plot_date);
+    if (date) lines.push(`${title} has the ${status === "realized" ? "recorded" : "proposed"} in-world date ${azurLoreDateText(date)} in the plan.`);
+  } else if (kind === "possibility") {
+    lines.push(`${title} is ${status === "open" ? "an" : "a"} ${status} possibility. Details of the branch are hypothetical.`);
+  } else if (status) lines.push(`The Chronicle plan marks ${title} as ${status}.`);
+  for (const [key, phrase] of Object.entries(relations)) {
+    for (const link of plotList(fm[key])) lines.push(`${title} ${phrase} ${labelLinks(oneLine(link), options)}.`);
+  }
+  for (const [key, phrase] of Object.entries(fields)) {
+    const value = oneLine(fm[key]);
+    if (value) lines.push(`${title} ${phrase} “${labelLinks(value, options)}”.`);
+  }
+  return lines;
+}
+
+module.exports = { plotRecord };
+},
+"plot-store": function (require, module, exports) {
+"use strict";
+
+const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { BLOCK_RE, LOREBOOK_HISTORY_FOLDER } = require("./config");
+const { AZUR_PRIVACY, azurFmVisible, azurMayChange, azurPathVisible, azurSplitMd } = require("./privacy-model");
+const { rebuildRecord } = require("./record");
+const { azurScope } = require("./world-scope");
+const { PLOT_TYPES, PLOT_FOLDER, plotKind, plotLink, plotList, plotName, plotTarget, plotOrderChange, buildPlotIndex } = require("./plot-model");
+const { PLOT_CONNECTIONS, plotConnectionOptions, plotNodeKind } = require("./plot-graph");
+
+const PLOT_SUBFOLDERS = { arc: "Arcs", thread: "Threads", point: "Points", possibility: "Possibilities" };
+
+function plotField(key, value) {
+  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map((v) => `  - ${JSON.stringify(v)}`)] : [`${key}: []`];
+  return value === "" || value == null ? null : [`${key}: ${JSON.stringify(value)}`];
+}
+
+function plotNote(kind, fields, body, viewer) {
+  const meta = { type: PLOT_TYPES[kind], ...fields };
+  if (viewer) Object.assign(meta, { author: viewer, visible_to: Object.hasOwn(fields, "visible_to") ? fields.visible_to : [] });
+  return ["---", ...Object.entries(meta).flatMap(([key, value]) => plotField(key, value) || []), "---", "", body.trim(), ""].join("\n");
+}
+
+function plotFileName(title) {
+  const name = title.normalize("NFC").replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 96).replace(/[. ]+$/, "");
+  return name && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name) ? name : `Plot ${name || "note"}`;
+}
+
+function makePlotStore(plugin) {
+  const { vault, metadataCache } = plugin.app;
+  const written = new Map();
+  const adopting = new Map();
+  let trashing = false;
+  const resolveFile = (target, source) => target ? metadataCache.getFirstLinkpathDest(target, source) || vault.getAbstractFileByPath(`${target.replace(/\.md$/i, "")}.md`) : null;
+  const fmOf = (file) => written.get(file.path)?.fm || metadataCache.getFileCache(file)?.frontmatter;
+  const recordFor = (text, path, basename) => rebuildRecord(text, basename, { resolveNote: (target) => resolveFile(target, path), noteFrontmatter: fmOf });
+  const resolve = (target, source, inScope = azurPathVisible) => {
+    const file = resolveFile(target, source);
+    return file?.extension === "md" ? { file, hidden: !inScope(file.path), fm: fmOf(file) } : null;
+  };
+
+  function referenceScope(focus) {
+    const inScope = azurScope(plugin.settings, focus);
+    const inWorld = azurScope(plugin.settings, "");
+    const isolated = focus && inScope(focus) && !inWorld(focus);
+    return (path) => {
+      if (inScope(path)) return true;
+      if (!isolated || !inWorld(path)) return false;
+      const file = vault.getAbstractFileByPath(path);
+      return file?.extension === "md" && /^(Encyclopedia|Location)$/.test(fmOf(file)?.type || "");
+    };
+  }
+
+  function snapshot(focus) {
+    const inScope = azurScope(plugin.settings, focus);
+    const records = vault.getMarkdownFiles().filter((file) => inScope(file.path)).map((file) => ({ file, fm: fmOf(file) }));
+    const index = buildPlotIndex(records, (target, source) => resolve(target, source, inScope));
+    for (const [path, item] of index.byPath) if (!index.plans.has(item.planPath)) index.byPath.delete(path);
+    return index;
+  }
+
+  function planFolder(focus) {
+    const scope = azurScope(plugin.settings, focus);
+    const normalize = (path) => String(path || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const folders = (plugin.settings.excludedFolders || []).map(normalize);
+    const root = folders.find((f) => f && focus?.startsWith(`${f}/`));
+    const history = normalize(plugin.settings.entryFolders?.History) || LOREBOOK_HISTORY_FOLDER;
+    const normal = `${history}/${PLOT_FOLDER}`;
+    if (scope(`${normal}/Plan.md`)) return normal;
+    const fallback = [root, LOREBOOK_HISTORY_FOLDER, PLOT_FOLDER].filter(Boolean).join("/");
+    if (scope(`${fallback}/Plan.md`)) return fallback;
+    throw new Error("The Chronicle folder is outside this story’s scope. Check the History folder in Lorebook settings.");
+  }
+
+  async function ensureFolder(path) {
+    let current = "";
+    for (const segment of path.split("/").filter(Boolean)) {
+      current = current ? `${current}/${segment}` : segment;
+      if (vault.getAbstractFileByPath(current)) continue;
+      try { await vault.createFolder(current); }
+      catch (error) { if (!vault.getAbstractFileByPath(current)) throw error; }
+    }
+  }
+
+  async function create(kind, fields, body, folder) {
+    await ensureFolder(folder);
+    const base = plotFileName(fields.title);
+    const id = globalThis.crypto.randomUUID();
+    const contents = plotNote(kind, { plot_id: id, ...fields }, body, AZUR_PRIVACY.viewer);
+    for (let n = 1; n < 1000; n++) {
+      const path = `${folder ? `${folder}/` : ""}${base}${n > 1 ? ` ${n}` : ""}.md`;
+      if (vault.getAbstractFileByPath(path)) continue;
+      const text = recordFor(contents, path, base);
+      try {
+        const file = await vault.create(path, text);
+        if (!metadataCache.getFileCache(file)?.frontmatter) written.set(path, { fm: readFrontmatter(text), text });
+        return file;
+      } catch (error) { if (!vault.getAbstractFileByPath(path)) throw error; }
+    }
+    throw new Error("Too many notes have this name.");
+  }
+
+  async function createInPlan(kind, fields, body, plan, focus) {
+    if (!plan) {
+      const root = planFolder(focus);
+      await ensureFolder(root);
+      const base = plotFileName(fields.title);
+      for (let n = 1; n < 1000; n++) {
+        const folder = `${root}/${base}${n > 1 ? ` ${n}` : ""}`;
+        if (vault.getAbstractFileByPath(folder)) continue;
+        try { await vault.createFolder(folder); }
+        catch (error) { if (vault.getAbstractFileByPath(folder)) continue; throw error; }
+        return create(kind, { ...fields, plot_order: [] }, body, folder);
+      }
+      throw new Error("Too many plot plans have this name.");
+    }
+    if (!vault.getAbstractFileByPath(plan.path) || !azurPathVisible(plan.path)) throw new Error("This plot plan is no longer available.");
+    const parent = plan.path.includes("/") ? plan.path.slice(0, plan.path.lastIndexOf("/")) : planFolder(focus);
+    const folder = `${parent}/${PLOT_SUBFOLDERS[kind]}`;
+    return create(kind, kind === "possibility" ? fields : { ...fields, plot_plan: plotLink(plan.path) }, body, folder);
+  }
+
+  async function process(file, update) {
+    await vault.process(file, (text) => {
+      const fm = readFrontmatter(text);
+      if (!plotKind(fm)) throw new Error("This plot note is no longer available.");
+      if (!azurMayChange(fm)) throw new Error("Only the author can edit this plot note.");
+      const updated = update(text, fm);
+      const next = updated === text ? text : recordFor(updated, file.path, file.basename);
+      if (next !== text) written.set(file.path, { fm: readFrontmatter(next), previous: text });
+      return next;
+    }).catch((error) => { written.delete(file.path); throw error; });
+  }
+
+  async function edit(item, fields, body, original) {
+    await process(item.file, (text, fm) => {
+      if (original !== undefined && text.replace(BLOCK_RE, "").trimEnd() !== original.replace(BLOCK_RE, "").trimEnd()) {
+        throw new Error("This note changed while you were editing. Open it again to see the latest version.");
+      }
+      const edits = {};
+      for (const [key, value] of Object.entries(fields)) {
+        if (JSON.stringify(fm[key] ?? "") !== JSON.stringify(value ?? "")) edits[key] = plotField(key, value);
+      }
+      const next = Object.keys(edits).length ? applyFrontmatter(text, edits) : text;
+      if (body === undefined) return next;
+      const parts = azurSplitMd(next);
+      if (parts.body.replace(BLOCK_RE, "").trim() === body.trim()) return next;
+      const newline = /\r\n/.test(parts.head) ? "\r\n" : "\n";
+      return parts.head.trimEnd() + newline + newline + body.trim().replace(/\r?\n/g, newline) + newline;
+    });
+  }
+
+  async function move(project, point, action, neighbor) {
+    await process(project.plan.file, (text, fm) => {
+      if (JSON.stringify(fm.plot_order ?? []) !== JSON.stringify(project.plan.fm.plot_order ?? [])) {
+        throw new Error("Story order changed. The latest order has been loaded.");
+      }
+      const next = plotOrderChange(fm.plot_order, point.path, action, (link) => resolveFile(plotTarget(link), project.plan.path)?.path, neighbor?.path);
+      if (JSON.stringify(next) === JSON.stringify(fm.plot_order ?? [])) return text;
+      return applyFrontmatter(text, { plot_order: plotField("plot_order", next) });
+    });
+  }
+
+  async function connection(item, key, file, scope, remove = false) {
+    const index = snapshot(scope);
+    const source = index.byPath.get(item.path);
+    if (!source || vault.getAbstractFileByPath(file.path) !== file || !referenceScope(scope)(file.path)) throw new Error("This note is no longer available.");
+    const fm = fmOf(file);
+    const target = { path: file.path, kind: plotNodeKind(fm), fm, planPath: index.byPath.get(file.path)?.planPath };
+    if (plotKind(fm) && !target.planPath) throw new Error("Choose a plot note from an available plan.");
+    const spec = remove && Object.hasOwn(PLOT_CONNECTIONS, key) ? PLOT_CONNECTIONS[key] : plotConnectionOptions(source, target).find(([field]) => field === key)?.[1];
+    if (!spec || remove && spec.required) throw new Error("This kind of connection can’t be changed here.");
+    await process(source.file, (text, current) => {
+      const list = plotList(current[key]);
+      const matches = (value) => resolveFile(plotTarget(value), source.path)?.path === file.path;
+      const exists = list.some(matches);
+      if (remove ? !exists : exists) return text;
+      if (spec.single && JSON.stringify(current[key]) !== JSON.stringify(item.fm[key])) throw new Error("This connection changed. Review the link and try again.");
+      const next = remove ? list.filter((value) => !matches(value)) : [...list, plotLink(file.path)];
+      return applyFrontmatter(text, { [key]: plotField(key, spec.single ? next.at(-1) : next.length ? next : null) });
+    });
+  }
+
+  function adopt(option, scope, fields, body) {
+    if (adopting.has(option.path)) return adopting.get(option.path);
+    const operation = (async () => {
+      const index = snapshot(scope);
+      const fresh = index.byPath.get(option.path);
+      const project = fresh && index.plans.get(fresh.planPath);
+      if (!project) throw new Error("This possibility is no longer available.");
+      if (!azurMayChange(fresh.fm)) throw new Error("Only the author can adopt this possibility.");
+      const adopted = project.adopted.get(fresh);
+      if (adopted) return adopted.file;
+      return createInPlan("point", { ...fields, plot_origin: plotLink(fresh.path), plot_status: "planned" }, body, project.plan, scope);
+    })().finally(() => adopting.delete(option.path));
+    adopting.set(option.path, operation);
+    return operation;
+  }
+
+  function changed(file, data) {
+    const local = written.get(file.path);
+    if (local && (!data || local.previous !== data)) written.delete(file.path);
+  }
+
+  function previewTrash(item) {
+    const records = vault.getMarkdownFiles().map((file) => ({ file, fm: fmOf(file) })).filter(({ fm }) => plotKind(fm));
+    const index = buildPlotIndex(records, (target, source) => resolve(target, source, () => true));
+    const current = index.byPath.get(item.path);
+    if (!current || current.file !== item.file || current.kind !== item.kind || current.id !== item.id) {
+      throw new Error("This plot note has changed. Select it again to delete it.");
+    }
+    const project = index.plans.get(current.planPath);
+    const related = current.kind === "plan" ? [...project.possibilities, ...project.points, ...project.threads, ...project.arcs]
+      : project?.byAnchor.get(current) || [];
+    const targets = [...related, current];
+    if (targets.some(({ fm }) => !azurFmVisible(fm) || !azurMayChange(fm))) {
+      throw new Error("Deletion includes plot notes you don’t have permission to delete.");
+    }
+    return { item: current, targets };
+  }
+
+  async function trash(preview) {
+    if (trashing) throw new Error("Another deletion is already in progress.");
+    trashing = true;
+    let moved = 0;
+    try {
+      const current = previewTrash(preview.item);
+      const reviewed = new Map(preview.targets.map((target) => [target.path, target]));
+      const changed = "The plot notes changed while you were confirming. Open Delete again to review them.";
+      if (current.targets.length !== reviewed.size) throw new Error(changed);
+      for (const target of current.targets) {
+        const previous = reviewed.get(target.path);
+        const fm = readFrontmatter(await vault.read(target.file));
+        if (previous?.file !== target.file || !azurFmVisible(fm) || !azurMayChange(fm) || plotKind(fm) !== previous.kind ||
+          plotName(target.file, fm) !== previous.title || ["plot_id", "plot_plan", "plot_anchor"].some((key) => JSON.stringify(fm[key]) !== JSON.stringify(previous.fm[key]))) {
+          throw new Error(changed);
+        }
+      }
+      for (const { path, file } of current.targets) {
+        if (vault.getAbstractFileByPath(path) !== file) throw new Error(changed);
+        await vault.trash(file, false);
+        written.delete(path);
+        moved++;
+      }
+      return moved;
+    } catch (error) {
+      if (moved) throw new Error(`Moved ${moved} ${moved === 1 ? "note" : "notes"} to trash before stopping. ${error.message}`);
+      throw error;
+    } finally {
+      trashing = false;
+    }
+  }
+
+  return { snapshot, resolve, referenceScope, fmOf, createInPlan, edit, move, connection, adopt, previewTrash, trash, changed, forget: (path) => written.delete(path) };
+}
+
+module.exports = { makePlotStore, plotField, plotNote, plotFileName };
 },
 "plugin": function (require, module, exports) {
 /*
@@ -12559,6 +15116,7 @@ const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radio
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
 const { azurColours, azurMakeSettingTab } = require("./settings");
+const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
 const { azurTies } = require("./ties");
 const { azurTimeline } = require("./timeline");
@@ -12568,6 +15126,7 @@ const { azurWorldGraph } = require("./world-graph");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
+const { azurPlotPlanner } = require("./plot-planner");
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
@@ -12597,7 +15156,8 @@ function lorebookApplyConfig(settings) {
 
 module.exports = class LorebookPlugin extends Plugin {
   async loadSettings() {
-    const saved = (await this.loadData()) || {};
+    this.settingsStorage = createSettingsStorage(this);
+    const saved = await this.settingsStorage.readAll();
     const defaults = LOREBOOK_DEFAULT_SETTINGS;
     this.settings = Object.assign({}, defaults, saved);
     setCoverSync(this.settings.coverSync !== false);
@@ -12630,7 +15190,7 @@ module.exports = class LorebookPlugin extends Plugin {
   }
 
   async saveSettings() {
-    await this.saveData(this.settings);
+    await this.settingsStorage.writeAll(this.settings);
   }
 
   async onload() {
@@ -12687,6 +15247,7 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.dictionary !== false) try { azurDictionary(this); } catch (e) { console.error("Lorebook: azurDictionary failed to start", e); }
     if (this.settings.manuscripts !== false) try { azurManuscript(this); } catch (e) { console.error("Lorebook: azurManuscript failed to start", e); }
     if (this.settings.storyThreads !== false) azurStoryThreads(this);
+    if (this.settings.plotPlanner !== false) azurPlotPlanner(this);
     if (this.settings.livingAtlas !== false) azurLivingAtlas(this);
     if (this.settings.familyTree !== false) try { azurFamily(this); } catch (e) { console.error("Lorebook: azurFamily failed to start", e); }
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
@@ -13446,7 +16007,7 @@ function azurPrivacySetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "Show this note to…" });
       el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
       const fm = fmOf(this.file) || {};
@@ -13627,7 +16188,7 @@ function azurLinkLabel(target, alias, embed) {
  * between the brackets, without alias) stays a link. The frontmatter is not touched.
  * Returns { text, changed }.
  */
-function azurRewriteLinks(md, isKept) {
+function azurRewriteLinks(md, isKept, labelFor = (_target, label) => label) {
   const { head, body } = azurSplitMd(String(md));
   let changed = 0, fence = "";
   const plainWiki = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
@@ -13637,7 +16198,7 @@ function azurRewriteLinks(md, isKept) {
     const path = target.split("#")[0].trim();
     if (!path || path.startsWith("^") || isKept(path, !!bang)) return all;
     changed++;
-    return azurLinkLabel(target, alias, !!bang);
+    return labelFor(path, azurLinkLabel(target, alias, !!bang));
   }).replace(AZUR_MDLINK, (all, bang, label, href) => {
     let raw = href.trim().replace(/^<|>$/g, "").replace(/\s+"[^"]*"$/, "");
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) return all;
@@ -13645,7 +16206,7 @@ function azurRewriteLinks(md, isKept) {
     const path = raw.split("#")[0].trim();
     if (!path || isKept(path, !!bang)) return all;
     changed++;
-    return label.trim() || azurLinkLabel(path, "", false);
+    return labelFor(path, label.trim() || azurLinkLabel(path, "", false));
   });
   const lines = body.split("\n").map((line) => {
     const f = /^\s*(`{3,}|~{3,})/.exec(line);
@@ -13678,7 +16239,7 @@ function azurSplitFlow(s) {
  * becomes plain text; in a list it is dropped (a list left empty goes too). Other formatting stays as it was.
  * Returns { text, dropped } (dropped: the keys that were removed).
  */
-function azurRewriteFrontmatter(fmText, isKept, drop) {
+function azurRewriteFrontmatter(fmText, isKept, drop, redact) {
   const dropSet = new Set((drop || []).map(azurPrivNorm));
   const blocks = [];
   let cur = null;
@@ -13692,10 +16253,12 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     const t = inner.split("|")[0].split("#")[0].trim();
     return !!t && !t.startsWith("^") && !isKept(t, false);
   };
+  const hasRedacted = (text) => redact && azurUsedTargets(text).some(({ target }) => redact(target));
   const hasBad = (s) => { AZUR_WIKI.lastIndex = 0; let m; while ((m = AZUR_WIKI.exec(s))) if (bad(m[2])) return true; return false; };
   const plain = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
     if (!bad(inner)) return all;
     const bar = inner.indexOf("|");
+    if (redact?.(inner.split(/[|#]/, 1)[0].trim())) return "";
     return azurLinkLabel(bar < 0 ? inner : inner.slice(0, bar), bar < 0 ? "" : inner.slice(bar + 1), false);
   });
   const out = [], dropped = [];
@@ -13703,14 +16266,14 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     if (b.key === null) { out.push(...b.lines); continue; }
     if (dropSet.has(azurPrivNorm(b.key))) { dropped.push(b.key); continue; }
     const rest = b.lines[0].slice(b.head.length);
-    if (!hasBad(b.lines.join("\n"))) { out.push(...b.lines); continue; }
+    if (!hasBad(b.lines.join("\n")) && !hasRedacted(b.lines.join("\n"))) { out.push(...b.lines); continue; }
     if (rest.trim() === "" || rest.trim().startsWith("#")) {
       // a block list
       let gone = 0, left = 0;
       const keep = [b.lines[0]];
       for (const l of b.lines.slice(1)) {
         const item = /^\s*-\s+(.*)$/.exec(l);
-        if (item && hasBad(item[1])) { gone++; continue; }
+        if (item && (hasBad(item[1]) || hasRedacted(item[1]))) { gone++; continue; }
         if (item) left++;
         keep.push(l);
       }
@@ -13722,11 +16285,12 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     if (t.startsWith("[") && !t.startsWith("[[") && t.endsWith("]")) {
       // a list written on one line
       const items = azurSplitFlow(t.slice(1, -1));
-      const keep = items.filter((x) => !hasBad(x));
+      const keep = items.filter((x) => !hasBad(x) && !hasRedacted(x));
       if (!keep.length) { dropped.push(b.key); continue; }
       out.push(b.head + " [" + keep.join(", ") + "]", ...b.lines.slice(1));
       continue;
     }
+    if (hasRedacted(b.lines.join("\n"))) { dropped.push(b.key); continue; }
     const whole = /^(["']?)\[\[([^\]]*)\]\]\1\s*(#.*)?$/.exec(t);
     if (whole && bad(whole[2])) {
       const bar = whole[2].indexOf("|");
@@ -13820,18 +16384,18 @@ function azurStripRecord(md) {
  * Clean the text of one note for an audience: secrets out, properties dropped, links to left-out notes made plain.
  * isKept(target, isEmbed) as for azurRewriteLinks. Returns { text, secrets, links, dropped }.
  */
-function azurCleanNote(md, audience, groups, isKept, drop) {
+function azurCleanNote(md, audience, groups, isKept, drop, redact) {
   const text = String(md);
   const { fm } = azurSplitMd(text);
   let author;
   const a = fm == null ? null : /^author:[ \t]*(.*)$/m.exec(fm);
   if (a) author = a[1].trim().replace(/^["']|["']$/g, "");
   const stripped = azurStripSecrets(azurStripRecord(text), (aud) => azurExportCanSee(aud, author, audience, groups));
-  const linked = azurRewriteLinks(stripped.text, isKept);
+  const linked = azurRewriteLinks(stripped.text, isKept, (target, label) => redact?.(target) ? "" : label);
   const parts = azurSplitMd(linked.text);
   let out = linked.text, dropped = [];
   if (parts.fm != null) {
-    const r = azurRewriteFrontmatter(parts.fm, isKept, ["visible_to"].concat(drop || []));
+    const r = azurRewriteFrontmatter(parts.fm, isKept, ["visible_to"].concat(drop || []), redact);
     dropped = r.dropped;
     const eol = /\r\n/.test(parts.head) ? "\r\n" : "\n";
     const tail = /(\r?\n|)$/.exec(parts.head)[1];
@@ -16186,6 +18750,8 @@ const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
 const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
+const { plotKind } = require("./plot-model");
+const { plotRecord } = require("./plot-record");
 
 function asList(value) {
   if (value === null || value === undefined) return [];
@@ -16412,9 +18978,10 @@ function generate(fm, title, options = {}) {
 
 function rebuildRecord(text, title, options) {
   const fm = readFrontmatter(text);
-  if (!azurIsEntryFm(fm)) return text;
+  const kind = plotKind(fm);
+  if (!kind && !azurIsEntryFm(fm)) return text;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = generate(fm, title, options);
+  const lines = kind ? plotRecord(fm, kind, title, options) : generate(fm, title, options);
   if (!lines.length) return text;
   const block = ["> [!azur-auto]- " + TITLE, ...lines.map((l) => "> - " + l)].join(eol);
 
@@ -16428,6 +18995,7 @@ function rebuildRecord(text, title, options) {
 
 function rebuild(text, title, options) {
   const fm = readFrontmatter(text);
+  if (plotKind(fm)) return rebuildRecord(text, title, options);
   if (!azurIsEntryFm(fm)) return text;
   return rebuildRecord(syncCover(removeGeneratedInspiration(text), fm), title, options);
 }
@@ -16815,14 +19383,15 @@ function makeViewClass() {
     }
 
     buildToolbar(root) {
-      const bar = root.createDiv({ cls: "azur-relations-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-relations-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Relations wheel" });
       this.backBtn = bar.createEl("button", { text: "Back", cls: "azur-relations-btn" });
       this.backBtn.addEventListener("click", () => this.back());
       const lbl = bar.createEl("label", { cls: "azur-relations-toggle" });
       const cb = lbl.createEl("input", { type: "checkbox" });
       lbl.createSpan({ text: "Show everyone" });
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
-      this.catSel = bar.createEl("select", { cls: "azur-relations-select" });
+      this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
       const year = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
         attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
@@ -16882,7 +19451,7 @@ function makeViewClass() {
         if (!this.centerPath || !byPath.has(this.centerPath)) {
           this.involved = new Set();
           this.boardEl.empty();
-          this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open a Lorebook entry to see its relations." });
+          this.boardEl.createDiv({ cls: "azur-relations-empty azur-ui-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
         const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: this.year,
@@ -17530,6 +20099,87 @@ module.exports = {
   validateRelationshipPeriods,
 };
 },
+"settings-storage": function (require, module, exports) {
+"use strict";
+
+const localKeys = {
+  "workspace.json": [
+    "menuRecent", "menuCollapsed", "lastEntryType", "lastEntryCategory", "locationState",
+    "worldGraphPos", "worldGraphLabels", "worldGraphThreads", "timelineState", "manuscriptLast", "exportFolder",
+  ],
+  "spotify.json": [
+    "spotifyCards", "spotifyClientId", "spotifyAuth", "radio", "radioEngine",
+    "radioOpen", "radioStation", "radioShuffle", "radioMini", "radioPos",
+  ],
+  "cache.json": ["songCache", "focusCache"],
+};
+
+const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));
+const settingsFiles = ["data.json", ...Object.keys(localKeys)];
+
+function settingsFile(key) {
+  return fileForKey.get(key) || "data.json";
+}
+
+function splitSettings(settings) {
+  const files = Object.fromEntries(settingsFiles.map((file) => [file, []]));
+  for (const entry of Object.entries(settings)) files[settingsFile(entry[0])].push(entry);
+  return Object.fromEntries(settingsFiles.map((file) => [file, Object.fromEntries(files[file])]));
+}
+
+function createSettingsStorage(plugin) {
+  const { vault } = plugin.app;
+  const { adapter } = vault;
+  const folder = (plugin.manifest.dir || `${vault.configDir}/plugins/${plugin.manifest.id}`).replace(/\\/g, "/");
+  const lastSaved = new Map();
+  let writes = Promise.resolve();
+
+  async function read(file) {
+    const path = `${folder}/${file}`;
+    let data;
+    if (file === "data.json") {
+      data = await plugin.loadData();
+      if (data == null) return [];
+    } else {
+      if (!(await adapter.exists(path))) return [];
+      try { data = JSON.parse(await adapter.read(path)); }
+      catch (cause) { throw new Error(`Could not read Lorebook settings in ${file}.`, { cause }); }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error(`Lorebook settings in ${file} must be a JSON object.`);
+    }
+    const misplaced = Object.keys(data).filter((key) => settingsFile(key) !== file);
+    if (misplaced.length) {
+      throw new Error(`Move these Lorebook settings out of ${file} before loading: ${misplaced.map((key) => `${key} to ${settingsFile(key)}`).join(", ")}.`);
+    }
+    lastSaved.set(file, JSON.stringify(data, null, 2));
+    return Object.entries(data);
+  }
+
+  return {
+    async readAll() {
+      const entries = await Promise.all(settingsFiles.map(read));
+      return Object.fromEntries(entries.flat());
+    },
+
+    writeAll(settings) {
+      const snapshot = Object.entries(splitSettings(settings)).map(([file, data]) => [file, JSON.stringify(data, null, 2)]);
+      const write = writes.then(async () => {
+        for (const [file, json] of snapshot) {
+          if (lastSaved.get(file) === json) continue;
+          if (file === "data.json") await plugin.saveData(JSON.parse(json));
+          else await adapter.write(`${folder}/${file}`, json + "\n");
+          lastSaved.set(file, json);
+        }
+      });
+      writes = write.catch(() => {});
+      return write;
+    },
+  };
+}
+
+module.exports = { createSettingsStorage, splitSettings };
+},
 "settings": function (require, module, exports) {
 "use strict";
 
@@ -17662,6 +20312,7 @@ function azurMakeSettingTab(plugin) {
 
   const TOGGLES = [
     { key: "storyThreads", name: "Story Threads", desc: "Causes, consequences, participants and places behind an event." },
+    { key: "plotPlanner", name: "Chronicle Planner", desc: "Plan events, arcs, and possibilities across periods of world history." },
     { key: "livingAtlas", name: "Living Atlas", desc: "Offline maps with location pins and linked lore." },
     { key: "worldGraph", name: "World graph", desc: "The whole world as a network of portraits, with filters, hover dossiers and chains between two entries." },
     { key: "hoverCard", name: "Entry hover card", desc: "Hover a link to an entry for a small card with its portrait, summary and ties. Hold Ctrl (Cmd) for Obsidian's full page preview." },
@@ -17689,7 +20340,8 @@ function azurMakeSettingTab(plugin) {
     constructor(app, onConfirm) { super(app); this.onConfirm = onConfirm; }
     onOpen() {
       const { contentEl } = this;
-      contentEl.createEl("h3", { text: "Turn the Lorebook look off?" });
+      contentEl.addClass("azur-dialog");
+      contentEl.createEl("h2", { text: "Turn the Lorebook look off?" });
       contentEl.createEl("p", { text: "The selected Lorebook look styles Obsidian and every Lorebook view." });
       contentEl.createEl("p", { text: "Without it, the panels borrow the colours and fonts of your own theme. All features keep working, and you can turn the look back on at any time." });
       new obsidian.Setting(contentEl)
@@ -17707,6 +20359,7 @@ function azurMakeSettingTab(plugin) {
     display() {
       const containerEl = this.containerEl;
       containerEl.empty();
+      containerEl.addClass("azur-settings");
       const openSections = this.openSections ??= new Set(["Theme"]);
       const section = (name) => {
         const group = containerEl.createEl("details", { cls: "azur-settings-section" });
@@ -17756,6 +20409,7 @@ function azurMakeSettingTab(plugin) {
         const p = AZUR_PRESETS[id];
         const chip = swatches.createEl("button", { cls: "azur-preset-chip" + (id === presetNow ? " is-on" : "") });
         chip.setAttribute("aria-label", p.name);
+        chip.setAttribute("aria-pressed", String(id === presetNow));
         chip.setAttribute("title", p.name);
         chip.type = "button";
         for (const c of [p.paperLight, p.accentLight, p.paperDark, p.accentDark]) {
@@ -18981,7 +21635,8 @@ const { azurCalendar, azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
-const { azurIsEntryFm, azurLorePathInScope } = require("./world-scope");
+const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
+const { chronicleWithPlots } = require("./plot-chronicle");
 
 const azurTimeline = (function () {
 "use strict";
@@ -19130,7 +21785,7 @@ function buildTimeline(entries, resolvePath) {
     const item = {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
-      type: e.type || "", links: linkSet(fm, e.path, resolvePath),
+      type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
       places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
@@ -19227,10 +21882,11 @@ function extractSummary(md) {
 function dateWords(category) {
   if (category === "Character") return ["Born", "Died"];
   if (/^(Faction|House)$/i.test(category)) return ["Founded", "Ended"];
+  if (category === "Plot point") return ["Date", "End"];
   return ["Start", "End"];
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-function ckey(c) { return c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
+function ckey(c) { return c === "Plot point" ? "plot" : c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
 
 function makeView(obsidian, plugin) {
   const { ItemView, TFile, debounce } = obsidian;
@@ -19239,7 +21895,8 @@ function makeView(obsidian, plugin) {
       super(leaf);
       this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
-      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.scopePath = "";
+      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "", plotPoints: true }, plugin.settings.timelineState || {});
       this.state.from = timelineYear(this.state.from);
       this.state.to = timelineYear(this.state.to);
       if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
@@ -19258,13 +21915,19 @@ function makeView(obsidian, plugin) {
     getDisplayText() { return "Timeline"; }
     getIcon() { return "gantt-chart"; }
     // The lane mode is part of the view's state, so it comes back with the workspace and survives a redraw.
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes }); }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes, scopePath: this.scopePath }); }
     async setState(state, result) {
       if (state && LANE_MODES.includes(state.lanes) && state.lanes !== this.state.lanes) {
         this.state.lanes = state.lanes;
         if (this.controls && this.controls.lanes) { this.syncLanes(); this.afterFilter(); }
       }
+      this.scopeTo(state?.scopePath || "");
       if (super.setState) await super.setState(state, result);
+    }
+    scopeTo(path) {
+      if (this.scopePath === path) return;
+      this.scopePath = path;
+      if (this.body) this.refresh();
     }
     // the Lanes control and the Group control are two ways to split the chart: while lanes are on, Group rests
     syncLanes() {
@@ -19313,11 +21976,11 @@ function makeView(obsidian, plugin) {
     onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
 
     buildHeader(root) {
-      const h = root.createDiv({ cls: "azur-timeline-head" });
+      const h = root.createEl("header", { cls: "azur-timeline-head azur-view-bar" });
       // Keep the year window alongside the main controls and other filters in their own panel.
       const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
       const f = root.createDiv({ cls: "azur-timeline-filters" });
-      h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
+      h.createEl("h2", { cls: "azur-timeline-title azur-view-title", text: "Timeline" });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
       const btn = (parent, text, fn, cls) => {
         const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
@@ -19328,9 +21991,21 @@ function makeView(obsidian, plugin) {
       btn(z, "−", () => this.zoom(1 / 1.5)).setAttribute("aria-label", "Zoom out");
       btn(z, "+", () => this.zoom(1.5)).setAttribute("aria-label", "Zoom in");
       btn(z, "Fit", () => { this.state.ppy = 0; this.safe(() => { this.relayout(); this.body.scrollLeft = 0; this.renderVisible(); }); this.saveSoon(); });
-      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
+      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name", "aria-label": "Filter timeline by name" } });
       s.value = this.state.text || "";
       s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      if (plugin.settings.plotPlanner !== false) {
+        const plot = btn(h, "Plot points", () => {
+          this.state.plotPoints = !this.state.plotPoints;
+          plot.setAttribute("aria-pressed", String(this.state.plotPoints));
+          plot.toggleClass("is-on", this.state.plotPoints);
+          this.refresh();
+          this.saveSoon();
+        });
+        plot.setAttribute("aria-pressed", String(this.state.plotPoints));
+        plot.toggleClass("is-on", this.state.plotPoints);
+        btn(h, "Chronicle Planner", () => plugin.azurOpenPlot?.(this.scopePath));
+      }
       this.yearBtn = btn(h, "Year", () => {
         this.yearOpen = !this.yearOpen;
         this.syncYearRange();
@@ -19457,18 +22132,24 @@ function makeView(obsidian, plugin) {
     }
 
     collect() {
-      const app = plugin.app, out = [];
+      const app = plugin.app, out = [], records = [];
+      const scope = this.scopePath ? azurScope(plugin.settings, this.scopePath) : (path) => azurLorePathInScope(plugin, null, path);
+      const includePlots = plugin.settings.plotPlanner !== false && this.state.plotPoints;
       for (const f of app.vault.getMarkdownFiles()) {
-        if (!azurLorePathInScope(plugin, null, f.path)) continue;
+        if (!scope(f.path)) continue;
         const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
         if (!fm) continue;
+        if (includePlots) records.push({ file: f, fm });
         if (!azurIsEntryFm(fm)) continue;
         const type = String(fm.type).trim().toLowerCase();
         if (fm.start == null || fm.start === "") continue;
         const cat = flatList(fm.category)[0];
         out.push({ path: f.path, name: f.basename, category: cat ? String(cat) : (type === "location" ? "Location" : "Other"), type, fm });
       }
-      return out;
+      return includePlots ? chronicleWithPlots(out, records, (target, source) => {
+        const file = target && app.metadataCache.getFirstLinkpathDest(target, source);
+        return file?.extension === "md" ? { file, fm: app.metadataCache.getFileCache(file)?.frontmatter, hidden: !scope(file.path) } : null;
+      }) : out;
     }
 
     refresh() {
@@ -19510,6 +22191,7 @@ function makeView(obsidian, plugin) {
     updateExtra() {
       const items = this.model.items;
       const types = [...CFG.entryTypes].sort((a, b) => a.localeCompare(b));
+      if (items.some((item) => item.plotOnly)) types.push("Plot point");
       const typeSelect = this.controls.type;
       typeSelect.empty();
       typeSelect.createEl("option", { value: "", text: "All types" });
@@ -19724,6 +22406,8 @@ function makeView(obsidian, plugin) {
       const it = e.it;
       const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") });
       el.dataset.ck = ckey(it.category);
+      el.toggleClass("is-plot-point", it.plotOnly);
+      el.setAttribute("aria-label", it.name + (it.status ? `, ${it.status}` : ""));
       el.style.left = e.x + "px"; el.style.width = e.w + "px";
       el.style.top = LANE_PAD + e.row * ROW_H + "px";
       el.createDiv({ cls: "azur-timeline-mark" });
@@ -19779,6 +22463,7 @@ function makeView(obsidian, plugin) {
       const words = dateWords(it.category);
       c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo, CFG.calendar) });
       if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo, CFG.calendar) });
+      for (const note of it.plotNotes || []) c.createDiv({ cls: "azur-timeline-cardplot", text: `Plot: ${note.name} · ${note.plan}` });
       const sum = c.createDiv({ cls: "azur-timeline-cardsum" });
       this.cardPath = it.path;
       c.addClass("is-open");
@@ -19812,14 +22497,22 @@ function makeView(obsidian, plugin) {
   };
 }
 
-async function openTimeline(plugin) {
+async function openTimeline(plugin, scopePath = "", years) {
   const ws = plugin.app.workspace;
   let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
   if (!leaf) {
     leaf = ws.getLeaf("tab");
-    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { scopePath } });
   }
-  ws.revealLeaf(leaf);
+  await leaf.loadIfDeferred?.();
+  await ws.revealLeaf(leaf);
+  leaf.view.scopeTo?.(scopePath);
+  if (years) {
+    leaf.view.state.from = years.from ?? "";
+    leaf.view.state.to = years.to ?? "";
+    leaf.view.applyYearRange();
+    leaf.view.saveSoon();
+  }
 }
 
 function azurTimeline(plugin) {
@@ -19828,8 +22521,11 @@ function azurTimeline(plugin) {
     if (plugin.settings && plugin.settings.timeline === false) return;
     const View = makeView(obsidian, plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
-    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)) });
-    plugin.addRibbonIcon("gantt-chart", "Open timeline", () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)));
+    plugin.azurOpenTimeline = (path, years) => openTimeline(plugin, path, years).catch((e) => console.error("Lorebook Timeline: open failed", e));
+    plugin.register(() => { delete plugin.azurOpenTimeline; });
+    const show = () => plugin.azurOpenTimeline(plugin.app.workspace.getActiveFile()?.path);
+    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: show });
+    plugin.addRibbonIcon("gantt-chart", "Open timeline", show);
   } catch (e) {
     console.error("Lorebook Timeline: setup failed", e);
   }
@@ -20374,230 +23070,10 @@ module.exports = {
   azurWanted,
 };
 },
-"world-graph-layout": function (require, module, exports) {
-"use strict";
-
-const { forceLayout, hash, radiusOf } = require("./world-graph-model");
-
-const TURN = 2 * Math.PI;
-const GAP = 36;
-
-function card(node) {
-  const frame = radiusOf(node) + 3;
-  return {
-    id: node.id,
-    degree: node.degree,
-    x: node.x,
-    y: node.y,
-    frame,
-    halfWidth: Math.max(frame, Array.from(node.name).length * 3.5) + 5,
-    top: frame + 5,
-    bottom: frame + 21,
-    edges: [],
-  };
-}
-
-function overlap(a, b) {
-  return Math.abs(a.x - b.x) < a.halfWidth + b.halfWidth &&
-    a.y - a.top < b.y + b.bottom && b.y - b.top < a.y + a.bottom;
-}
-
-function side(a, b, p) {
-  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-}
-
-function opposite(a, b) {
-  return (a > 1e-7 && b < -1e-7) || (b > 1e-7 && a < -1e-7);
-}
-
-function crosses({ a, b }, { a: c, b: d }) {
-  return a !== c && a !== d && b !== c && b !== d &&
-    opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b));
-}
-
-function obscures({ a, b }, node) {
-  if (node === a || node === b) return false;
-  const r = node.frame + 3;
-  if (Math.min(a.x, b.x) > node.x + r || Math.max(a.x, b.x) < node.x - r ||
-      Math.min(a.y, b.y) > node.y + r || Math.max(a.y, b.y) < node.y - r) return false;
-  return Math.abs(side(a, b, node)) <= r * (Math.abs(b.x - a.x) + Math.abs(b.y - a.y));
-}
-
-// Balance cleaner threads with enough room to read the cards they connect.
-const clutter = ([overlaps, crossings, obstructions]) => 8 * overlaps + 2 * crossings + obstructions;
-
-function better(a, b) {
-  const difference = clutter(a) - clutter(b);
-  if (difference) return difference < 0;
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
-  return a[3] < b[3] - 1e-5;
-}
-
-// When one card moves, only its overlaps, its incident edges and edges passing through it can change.
-function score(nodes, edges, moving = null) {
-  let overlaps = 0, crossings = 0, obstructions = 0, length = 0;
-  if (moving) {
-    for (const node of nodes) if (node !== moving && overlap(moving, node)) overlaps++;
-    for (const edge of edges) if (obscures(edge, moving)) obstructions++;
-  } else {
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = 0; j < i; j++) if (overlap(nodes[i], nodes[j])) overlaps++;
-    }
-  }
-  const changed = moving ? moving.edges : edges;
-  for (let i = 0; i < changed.length; i++) {
-    const edge = changed[i];
-    const distance = Math.hypot(edge.a.x - edge.b.x, edge.a.y - edge.b.y);
-    // Leave room for the visible thread and its arrow outside the two frames.
-    length += (distance - edge.a.frame - edge.b.frame - 55) ** 2;
-    for (const node of nodes) if (obscures(edge, node)) obstructions++;
-    const limit = moving ? edges.length : i;
-    for (let j = 0; j < limit; j++) if (crosses(edge, edges[j])) crossings++;
-  }
-  return [overlaps, crossings, obstructions, length];
-}
-
-function refine(nodes, edges, passes) {
-  const directions = Array.from({ length: 8 }, (_, i) => [Math.cos(i * TURN / 8), Math.sin(i * TURN / 8)]);
-  for (const step of [96, 48, 24, 12].slice(0, passes)) {
-    for (const node of nodes) {
-      const { x, y } = node;
-      let best = score(nodes, edges, node), bestX = x, bestY = y;
-      for (const [dx, dy] of directions) {
-        node.x = x + step * dx;
-        node.y = y + step * dy;
-        const next = score(nodes, edges, node);
-        if (better(next, best)) {
-          best = next;
-          bestX = node.x;
-          bestY = node.y;
-        }
-      }
-      node.x = bestX;
-      node.y = bestY;
-    }
-  }
-}
-
-function arrange(nodes, edges) {
-  if (nodes.length < 2) return;
-  const graph = {
-    nodes: new Map(nodes.map((node) => [node.id, node])),
-    edges: edges.map(({ a, b }) => ({ a: a.id, b: b.id })),
-  };
-  // Exact crossing and obstruction counts are quadratic in the number of lines.
-  // On large components, use the bounded force layout directly.
-  if (nodes.length + edges.length > 2000) {
-    forceLayout(graph, { centre: new Map(), iterations: 30 });
-    return;
-  }
-  const snapshot = () => nodes.map(({ x, y }) => [x, y]);
-  const original = snapshot();
-  const initial = score(nodes, edges);
-  let best = original, bestScore = initial;
-  const work = (nodes.length + edges.length) ** 2;
-  const attempts = work > 4e6 ? 1 : work > 180000 ? 2 : 4;
-  const passes = work > 4e6 ? 0 : work > 1e6 ? 1 : work > 180000 ? 2 : 4;
-  const iterations = Math.max(12, Math.min(140, Math.floor(2400000 / nodes.length ** 2)));
-  const x = nodes.reduce((sum, node) => sum + node.x, 0) / nodes.length;
-  const y = nodes.reduce((sum, node) => sum + node.y, 0) / nodes.length;
-  const centre = new Map();
-  const origin = { x, y };
-
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    nodes.forEach((node, i) => {
-      const angle = hash(node.id + "/" + attempt) * TURN;
-      const radius = 80 * Math.sqrt(nodes.length) * (0.35 + hash(attempt + "/" + node.id) * 0.65);
-      node.x = attempt ? x + Math.cos(angle) * radius : original[i][0];
-      node.y = attempt ? y + Math.sin(angle) * radius : original[i][1];
-    });
-    // Reuse the force solver with attraction to categories disabled.
-    if (attempt || passes === 0) forceLayout(graph, { centre, origin, iterations });
-    refine(nodes, edges, passes);
-    const next = score(nodes, edges);
-    // Keep the old layout if a new candidate trades extra overlaps for fewer crossings, or vice versa.
-    if (next[0] <= initial[0] && next[1] <= initial[1] && better(next, bestScore)) {
-      best = snapshot();
-      bestScore = next;
-    }
-  }
-  nodes.forEach((node, i) => { [node.x, node.y] = best[i]; });
-}
-
-function extent(nodes) {
-  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
-  for (const n of nodes) {
-    box.left = Math.min(box.left, n.x - n.halfWidth);
-    box.right = Math.max(box.right, n.x + n.halfWidth);
-    box.top = Math.min(box.top, n.y - n.top);
-    box.bottom = Math.max(box.bottom, n.y + n.bottom);
-  }
-  return box;
-}
-
-function pack(groups) {
-  const boxes = groups.map((nodes) => ({ nodes, ...extent(nodes) }));
-  const width = (box) => box.right - box.left + GAP;
-  const height = (box) => box.bottom - box.top + GAP;
-  const area = boxes.reduce((sum, box) => sum + width(box) * height(box), 0);
-  boxes.sort((a, b) => height(b) - height(a));
-  const target = Math.sqrt(area * 1.5);
-  let x = 0, y = 0, row = 0;
-  for (const box of boxes) {
-    if (x && x + width(box) > target) {
-      x = 0;
-      y += row;
-      row = 0;
-    }
-    for (const node of box.nodes) {
-      node.x += x - box.left;
-      node.y += y - box.top;
-    }
-    x += width(box);
-    row = Math.max(row, height(box));
-  }
-}
-
-function tidyLayout(graph, shown) {
-  const byId = new Map(Array.from(shown.nodes).sort().map((id) => [id, card(graph.nodes.get(id))]));
-  for (const edge of shown.edges) {
-    const a = byId.get(edge.a), b = byId.get(edge.b);
-    const line = { a, b };
-    a.edges.push(line);
-    b.edges.push(line);
-  }
-  const groups = [], seen = new Set();
-  for (const node of byId.values()) {
-    if (seen.has(node)) continue;
-    const group = [node];
-    seen.add(node);
-    for (const member of group) {
-      for (const edge of member.edges) {
-        const next = edge.a === member ? edge.b : edge.a;
-        if (seen.has(next)) continue;
-        seen.add(next);
-        group.push(next);
-      }
-    }
-    groups.push(group);
-  }
-
-  for (const group of groups) {
-    const edges = group.flatMap((node) => node.edges.filter((edge) => edge.a === node));
-    arrange(group, edges);
-  }
-  if (groups.length > 1) pack(groups);
-  for (const node of byId.values()) {
-    const original = graph.nodes.get(node.id);
-    original.x = node.x;
-    original.y = node.y;
-  }
-}
-
-module.exports = { tidyLayout };
-},
 "world-graph-model": function (require, module, exports) {
 "use strict";
+
+const { graphAdjacency, forceGraphLayout, hash, radiusOf } = require("./graph-core");
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
@@ -20814,18 +23290,9 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
     nodes.get(ed.b).degree++;
   }
   edges.sort((x, y) => (x.id < y.id ? -1 : 1));
-  const adj = new Map();
-  for (const id of nodes.keys()) adj.set(id, []);
-  for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
+  const adj = graphAdjacency(nodes, edges);
   return { nodes, edges, adj, diplomacyHistory: history.byNode };
 }
-
-function hash(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return (h >>> 0) / 4294967296;
-}
-const radiusOf = (n) => 15 + Math.min(12, n.degree * 1.5); // half the side of a medallion
 
 // Each category gets a place on a ring.
 function categoryCentres(graph) {
@@ -20850,72 +23317,9 @@ function seedPositions(graph) {
 }
 
 // A Fruchterman-Reingold layout with a pull towards each category's place. Deterministic. Pinned nodes stay put.
-function forceLayout(graph, opts) {
-  opts = opts || {};
-  const list = Array.from(graph.nodes.values());
-  const n = list.length;
-  if (!n) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-  const centre = opts.centre || categoryCentres(graph);
-  const origin = opts.origin || { x: 0, y: 0 };
-  const k = opts.k || 110;
-  const iterations = opts.iterations || (n > 2000 ? 45 : n > 500 ? 90 : n > 250 ? 160 : 260);
-  const idx = new Map(list.map((x, i) => [x.id, i]));
-  const pairs = graph.edges.map((e) => [idx.get(e.a), idx.get(e.b)]);
-  const dx = new Float64Array(n), dy = new Float64Array(n);
-  for (let it = 0; it < iterations; it++) {
-    const t = (opts.temp || k * 0.6) * (1 - it / iterations) + 0.5;
-    dx.fill(0); dy.fill(0);
-    // Repulsion has a finite range, so only nodes in neighboring grid cells can interact.
-    const cellSize = Math.max(k * 5, 76);
-    const cells = n > 500 ? new Map() : null;
-    if (cells) for (let i = 0; i < n; i++) {
-      const node = list[i], key = Math.floor(node.x / cellSize) + "," + Math.floor(node.y / cellSize);
-      if (!cells.has(key)) cells.set(key, []);
-      cells.get(key).push(i);
-    }
-    for (let i = 0; i < n; i++) {
-      const a = list[i];
-      let candidates;
-      if (cells) {
-        candidates = [];
-        const x = Math.floor(a.x / cellSize), y = Math.floor(a.y / cellSize);
-        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-          const cell = cells.get((x + ox) + "," + (y + oy));
-          if (cell) for (const j of cell) if (j > i) candidates.push(j);
-        }
-      }
-      const count = candidates ? candidates.length : n - i - 1;
-      for (let p = 0; p < count; p++) {
-        const j = candidates ? candidates[p] : i + 1 + p;
-        const b = list[j];
-        let ex = a.x - b.x, ey = a.y - b.y, d2 = ex * ex + ey * ey;
-        if (d2 < 0.01) { ex = (hash(a.id + j) - 0.5); ey = (hash(b.id + i) - 0.5); d2 = ex * ex + ey * ey + 0.01; }
-        const d = Math.sqrt(d2), need = radiusOf(a) + radiusOf(b) + 22;
-        if (d > k * 5 && d > need) continue;
-        let f = (k * k) / d;
-        if (d < need) f += (need - d) * 3;
-        dx[i] += (ex / d) * f; dy[i] += (ey / d) * f;
-        dx[j] -= (ex / d) * f; dy[j] -= (ey / d) * f;
-      }
-    }
-    for (const [i, j] of pairs) {
-      const a = list[i], b = list[j];
-      const ex = a.x - b.x, ey = a.y - b.y, d = Math.sqrt(ex * ex + ey * ey) || 0.01;
-      const f = (d * d) / k * 0.85;
-      dx[i] -= (ex / d) * f; dy[i] -= (ey / d) * f;
-      dx[j] += (ex / d) * f; dy[j] += (ey / d) * f;
-    }
-    for (let i = 0; i < n; i++) {
-      const a = list[i];
-      const c = centre.get(a.category);
-      if (c) { dx[i] += (c.x - a.x) * 0.9; dy[i] += (c.y - a.y) * 0.9; }
-      dx[i] += (origin.x - a.x) * 0.12; dy[i] += (origin.y - a.y) * 0.12; // keep the whole from drifting
-      if (a.fixed) continue;
-      const d = Math.sqrt(dx[i] * dx[i] + dy[i] * dy[i]) || 0.01, s = Math.min(d, t) / d;
-      a.x += dx[i] * s; a.y += dy[i] * s;
-    }
-  }
-  return bounds(list);
+function forceLayout(graph, opts = {}) {
+  forceGraphLayout(graph, { ...opts, centre: opts.centre || categoryCentres(graph) });
+  return bounds(Array.from(graph.nodes.values()));
 }
 function bounds(list) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -21110,9 +23514,7 @@ function diplomacyFilter(graph) {
     nodes.get(e.b).degree++;
   }
   edges.sort((x, y) => cmpStr(x.id, y.id));
-  const adj = new Map();
-  for (const id of nodes.keys()) adj.set(id, []);
-  for (const e of edges) { adj.get(e.a).push({ to: e.b, edge: e }); adj.get(e.b).push({ to: e.a, edge: e }); }
+  const adj = graphAdjacency(nodes, edges);
   return { nodes, edges, adj, diplomacyHistory: graph.diplomacyHistory };
 }
 
@@ -21220,7 +23622,7 @@ function openSavedGraphViews(app, snapshot, restore) {
     show() {
       const root = this.contentEl;
       root.replaceChildren();
-      root.addClass("azur-wg-saved");
+      root.addClass("azur-wg-saved", "azur-dialog");
       root.createEl("h2", { text: "Saved graph views" });
       const saveRow = root.createDiv({ cls: "azur-wg-saved-row" });
       const name = saveRow.createEl("input", { type: "text", attr: { placeholder: "View name", "aria-label": "View name", maxlength: "100" } });
@@ -21293,7 +23695,8 @@ const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-mod
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { tidyLayout } = require("./world-graph-layout");
+const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
+const { tidyLayout } = require("./graph-layout");
 const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
 const graphModel = require("./world-graph-model");
 const {
@@ -21510,8 +23913,8 @@ function defineView(plugin) {
       const saved = plugin.settings && plugin.settings.worldGraphPos;
       if (saved && typeof saved === "object") for (const p of Object.keys(saved)) if (Array.isArray(saved[p])) this.pinned.set(p, saved[p]);
 
-      const bar = root.createDiv({ cls: "azur-wg-toolbar" });
-      this.titleEl = bar.createDiv({ cls: "azur-wg-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
+      const bar = root.createEl("header", { cls: "azur-wg-toolbar azur-view-bar" });
+      this.titleEl = bar.createEl("h2", { cls: "azur-wg-title azur-view-title", text: this.mode === "diplomacy" ? "Diplomacy web" : "World graph" });
       this.searchEl = bar.createEl("input", { cls: "azur-wg-search", type: "search", attr: { placeholder: "Find a name", "aria-label": "Find a name" } });
       this.searchEl.value = this.query;
       this.searchEl.addEventListener("input", () => { this.query = this.searchEl.value; this.applyState(); });
@@ -21942,7 +24345,7 @@ function defineView(plugin) {
           if (!moved && Math.hypot(dx, dy) < 4) return;
           moved = true;
           member.classList.add("is-dragging");
-          next = { x: drag.position.x + dx / this.view.k, y: drag.position.y + dy / this.view.k };
+          next = graphDrag(drag.position, dx, dy, this.view.k);
           if (!frame) frame = requestAnimationFrame(applyPosition);
         });
         member.addEventListener("lostpointercapture", () => {
@@ -22394,11 +24797,7 @@ function defineView(plugin) {
       if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
       if (id === this.pathFrom) return;
       const nodes = new Map(Array.from(this.shown.nodes, (node) => [node, this.graph.nodes.get(node)]));
-      const adj = new Map(Array.from(nodes.keys(), (node) => [node, []]));
-      for (const edge of this.shown.edges) {
-        adj.get(edge.a).push({ to: edge.b, edge });
-        adj.get(edge.b).push({ to: edge.a, edge });
-      }
+      const adj = graphAdjacency(nodes, this.shown.edges);
       this.path = shortestPath({ nodes, adj }, this.pathFrom, id);
       this.pathTo = id;
       this.applyState();
@@ -22444,9 +24843,8 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("show-dipwords", dip && this.labelMode !== "off" && this.view.k >= DIP_WORD_ZOOM);
     }
     zoomAt(f, cx, cy) {
-      const r = this.svgEl.getBoundingClientRect(), px = cx - r.left, py = cy - r.top, v = this.view;
-      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(MAX_ZOOM, v.k * f)), s = k / v.k;
-      v.x = px - (px - v.x) * s; v.y = py - (py - v.y) * s; v.k = k;
+      const r = this.svgEl.getBoundingClientRect();
+      this.view = graphZoom(this.view, f, cx - r.left, cy - r.top, this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, MAX_ZOOM);
       this.applyTransform();
     }
     zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
@@ -22460,9 +24858,7 @@ function defineView(plugin) {
           maxX: Math.max(extent.maxX, cluster.x + local.maxX), maxY: Math.max(extent.maxY, cluster.y + local.maxY),
         };
       }, { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }) : bounds(list);
-      const w = b.maxX - b.minX, h = b.maxY - b.minY;
-      const k = Math.max(this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, Math.min(1.2, Math.min((r.width - 40) / w, (r.height - 40) / h)));
-      this.view = { k, x: (r.width - w * k) / 2 - b.minX * k, y: (r.height - h * k) / 2 - b.minY * k };
+      this.view = graphFit(b, r, { paddingX: 40, min: this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, max: 1.2 });
       this.applyTransform();
       this.stageAt = this.stageOffset();
     }
@@ -22486,7 +24882,7 @@ function defineView(plugin) {
           const node = expanded ? this.clusterLayout?.get(id) : this.graph.nodes.get(id);
           const cur = this.nodeEls.get(id);
           if (!node) return;
-          node.x = p0.x + dx / this.view.k; node.y = p0.y + dy / this.view.k;
+          Object.assign(node, graphDrag(p0, dx, dy, this.view.k));
           if (expanded) {
             const anchor = this.graph.nodes.get(id);
             anchor.x = node.x / DIPLOMACY_EXPANSION_SCALE;
@@ -22495,7 +24891,7 @@ function defineView(plugin) {
           if (cur) cur.grp.setAttribute("transform", "translate(" + node.x + " " + node.y + ")");
           for (const { edge } of this.graph.adj.get(id)) { const er = this.edgeEls.get(edge.id); if (er) this.placeEdge(er); }
         } else {
-          this.view.x = v0.x + dx; this.view.y = v0.y + dy;
+          Object.assign(this.view, graphDrag(v0, dx, dy));
           this.applyTransform();
         }
       };
@@ -22950,22 +25346,22 @@ function azurStoryThreads(plugin) {
       const active = root.ownerDocument.activeElement;
       const focused = root.contains(active) ? active.dataset : null;
       root.empty();
-      const header = root.createEl("header", { cls: "azur-story-head" });
+      const header = root.createEl("header", { cls: "azur-story-head azur-view-bar azur-view-bar-stacked" });
       if (!this.file) {
-        header.createEl("h2", { cls: "azur-story-title", text: "No note selected" });
-        root.createEl("p", { cls: "azur-story-empty", text: "Open a Lorebook note to see its story threads." });
+        header.createEl("h2", { cls: "azur-story-title azur-view-title", text: "No note selected" });
+        root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "Open a Lorebook note to see its story threads." });
         return;
       }
 
       const model = azurStoryModel(azurLoreGraphFor(plugin, this.file), this.file.path);
       const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
       header.createDiv({ cls: "azur-story-label", text: label });
-      header.createEl("h2", { cls: "azur-story-title", text: model.entry?.name ?? this.file.basename });
+      header.createEl("h2", { cls: "azur-story-title azur-view-title", text: model.entry?.name ?? this.file.basename });
       if (model.kind === "event") header.createDiv({ cls: "azur-story-date", text: eventDate(model.entry) });
 
       let focusTarget = null;
       if (model.kind === "unsupported") {
-        root.createEl("p", { cls: "azur-story-empty", text: "This note isn’t part of the Lorebook. Open an event or a related entry to see its story threads." });
+        root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "This note isn’t part of the Lorebook. Open an event or a related entry to see its story threads." });
       } else if (model.kind === "entry") {
         focusTarget = this.addGroup(root, "Related events", model.relatedEvents, focused, "No historical events link to this entry yet.");
       } else {
@@ -22980,7 +25376,7 @@ function azurStoryThreads(plugin) {
           const row = this.addGroup(root, title, records, focused);
           if (row) focusTarget = row;
         }
-        if (!hasThreads) root.createEl("p", { cls: "azur-story-empty", text: "No causes, consequences, cast, factions or locations are linked to this event yet." });
+        if (!hasThreads) root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "No causes, consequences, cast, factions or locations are linked to this event yet." });
       }
       focusTarget?.focus({ preventScroll: true });
     }
@@ -23324,8 +25720,8 @@ function defineView(plugin) {
     async onOpen() {
       const root = this.contentEl;
       root.addClass("azur-wstats");
-      const bar = root.createDiv({ cls: "azur-wstats-toolbar" });
-      this.titleEl2 = bar.createDiv({ cls: "azur-wstats-title", text: "World statistics" });
+      const bar = root.createEl("header", { cls: "azur-wstats-toolbar azur-view-bar" });
+      this.titleEl2 = bar.createEl("h2", { cls: "azur-wstats-title azur-view-title", text: "World statistics" });
       this.worldEl = bar.createDiv({ cls: "azur-wstats-world" });
       const btn = bar.createEl("button", { cls: "azur-wstats-btn", text: "Refresh" });
       btn.setAttribute("aria-label", "Count the world again");

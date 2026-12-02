@@ -1,0 +1,221 @@
+/* Shared plugin chrome. Each preset supplies the pigments and typefaces; views
+   keep their own content layouts, diagram colours and state labels. */
+body {
+  --az-ui-inset: 1rem;
+  --az-ui-gap: 0.5rem;
+  --az-ui-control-size: 2rem;
+  --az-ui-surface: var(--az-card, var(--background-secondary));
+  --az-ui-field: var(--az-paper, var(--background-primary));
+  --az-ui-line: var(--az-line, var(--background-modifier-border));
+  --az-ui-accent: var(--az-rubric, var(--interactive-accent));
+  --az-ui-hover: color-mix(in srgb, var(--az-ui-accent) 9%, var(--az-ui-surface));
+  --az-ui-selected: color-mix(in srgb, var(--az-ui-accent) 16%, var(--az-ui-surface));
+}
+
+.azur-view-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--az-ui-gap);
+  padding: 0.625rem var(--az-ui-inset);
+  background: var(--az-ui-surface);
+  border-block-end: 1px solid var(--az-ui-line);
+  box-shadow: none;
+}
+
+.azur-view-bar.azur-view-bar-stacked { display: block; }
+.azur-view-bar-stacked > .azur-view-title + div { margin-block-start: var(--az-ui-gap); }
+
+.azur-view-bar .azur-view-title,
+.azur-dialog > h2:first-of-type,
+:is(.modal:has(> .azur-dialog), .azur-plot-modal, .azur-audit-modal, .azur-datecalc-modal) .modal-title {
+  margin: 0;
+  color: var(--az-ui-accent);
+  font-family: var(--az-display, var(--font-interface));
+  font-size: var(--font-ui-large, 1.125rem);
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.25;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.azur-view-bar > .azur-view-title { margin-inline-end: var(--az-ui-gap); }
+.azur-view-bar > .azur-family-title { margin-inline-end: 0; }
+.azur-faction-toolbar { margin-block-end: var(--az-ui-inset); }
+.azur-locations-bar { gap: var(--az-ui-gap); }
+.azur-locations-filters.is-open { padding-block-start: var(--az-ui-gap); border-block-start: 1px solid var(--az-ui-line); }
+.azur-family-seg { flex-wrap: wrap; gap: 2px; max-inline-size: 100%; }
+.azur-family-seg .azur-family-btn + .azur-family-btn { margin-left: 0; }
+
+/* The controls live in wrapping rows. Keep the native checkbox, range and
+   dropdown affordances, and leave each view's CTA and category colours intact. */
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(button, select, input[type="search"], input[type="number"]) {
+  min-block-size: var(--az-ui-control-size);
+  max-inline-size: 100%;
+  font-family: var(--az-label, var(--font-interface));
+  font-size: var(--font-ui-small, 0.875rem);
+  font-variant: normal;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(button:not(.mod-cta), select, input[type="search"], input[type="number"]) {
+  border-radius: var(--radius-s, 4px);
+  border: 1px solid var(--az-ui-line);
+  color: var(--az-ink, var(--text-normal));
+  box-shadow: none;
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(select, input[type="search"], input[type="number"]) {
+  min-inline-size: 0;
+  background-color: var(--az-ui-field);
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  button:not(.mod-cta) {
+  padding-inline: 0.625rem;
+  background: var(--az-ui-surface);
+}
+
+@media (hover: hover) {
+  :is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+    button:not(.mod-cta, :disabled):hover {
+    border-color: var(--az-ui-accent);
+    background: var(--az-ui-hover);
+  }
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  button:not(.mod-cta):is(.is-on, [aria-pressed="true"], [aria-expanded="true"]) {
+  border-color: var(--az-ui-accent);
+  background: var(--az-ui-selected);
+  color: var(--az-ui-accent);
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar) button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.azur-wg-modes { border: 0; gap: 2px; }
+.azur-wg-toolbar .azur-wg-modes .azur-wg-btn { border-inline-start: 1px solid var(--az-ui-line); }
+.azur-wg-toolbar .azur-wg-btn:is(.is-on, [aria-pressed="true"]) .azur-filter-count {
+  background: var(--az-ui-accent);
+  color: var(--text-on-accent, var(--az-card));
+}
+.azur-timeline-search { flex: 1 1 9rem; max-inline-size: 18rem; }
+.azur-dict-search { min-inline-size: 0; }
+.azur-pg-toolbar .azur-pg-search input[type="search"] { background: transparent; border-color: transparent; }
+
+.azur-radio-head { gap: var(--az-ui-gap); border-color: var(--az-ui-line); }
+.azur-radio .azur-radio-select { min-block-size: var(--az-ui-control-size); }
+.azur-radio-mini-title,
+:is(.azur-hc-name, .azur-dossier-title) { color: var(--az-ui-accent); }
+:is(.azur-song, .azur-hc, .azur-dossier) { border-color: var(--az-ui-line); }
+
+/* Dialogs and settings use the same heading and rule as the workspace. */
+.azur-dialog,
+:is(.azur-audit-modal, .azur-datecalc-modal, .azur-plot-modal) > .modal-content {
+  color: var(--az-ink, var(--text-normal));
+}
+
+.azur-dialog > h2:first-of-type,
+:is(.modal:has(> .azur-dialog), .azur-plot-modal, .azur-audit-modal, .azur-datecalc-modal) .modal-title:not(:empty) {
+  margin-block-end: 0.75rem;
+  padding-block-end: 0.625rem;
+  padding-inline-end: 1.5rem;
+  border-block-end: 1px solid var(--az-ui-line);
+}
+
+.azur-hub .azur-hub-head .azur-hub-title {
+  color: var(--az-ui-accent);
+  font-size: var(--font-ui-large, 1.125rem);
+  line-height: 1.25;
+}
+
+.azur-hub-head {
+  border-block-end: 1px solid var(--az-ui-line);
+  padding-block-end: 0.625rem;
+}
+
+.azur-hub :is(.azur-hub-item, .azur-hub-nav button, .azur-hub-icon-button),
+.azur-hub-search-row { border-radius: var(--radius-s, 4px); }
+.azur-hub :is(.azur-hub-nav button, .azur-hub-item)[aria-pressed="true"] {
+  border-color: var(--az-ui-accent);
+  background: var(--az-ui-selected);
+}
+.azur-hub .azur-hub-icon-button { flex: none; }
+
+:is(.azur-dialog-actions, .azur-privacy-bar, .azur-atlas-create-actions, .azur-plot-modal .azur-plot-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--az-ui-gap);
+  margin-block-start: var(--az-ui-inset);
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--az-ui-line);
+}
+
+.azur-membership-dialog form { display: grid; gap: 0.75rem; }
+.azur-membership-dialog label { display: grid; gap: 0.25rem; color: var(--az-muted, var(--text-muted)); }
+.azur-membership-dialog :is(input, select) { width: 100%; }
+.azur-membership-dialog p[role="status"] { margin: 0; color: var(--text-error); }
+.azur-membership-dialog p[role="status"]:empty { display: none; }
+.azur-membership-dialog .azur-dialog-actions { margin-block-start: 0; }
+
+.azur-settings-section { border-color: var(--az-ui-line); }
+.azur-settings-section > summary {
+  padding: 0.75rem var(--az-ui-inset);
+  font-family: var(--az-display, var(--font-interface));
+  font-size: var(--font-ui-medium, 1rem);
+  color: var(--az-ink, var(--text-normal));
+}
+.azur-settings-section > summary:hover { background: var(--az-ui-hover); }
+.azur-settings-section[open] > summary {
+  background: var(--az-ui-surface);
+  color: var(--az-ui-accent);
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-settings-fields { padding: 0.75rem var(--az-ui-inset); }
+.azur-settings .setting-item-description { max-inline-size: 65ch; text-wrap: pretty; }
+
+/* Use the same quiet panel for top-level empty states. Inline messages stay
+   compact in lists, diagrams and inspectors. */
+.azur-ui-empty {
+  padding: var(--az-ui-inset);
+  background: var(--az-ui-surface);
+  border: 1px solid var(--az-ui-line);
+  color: var(--az-muted, var(--text-muted));
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.azur-ui-empty :is(h2, h3) {
+  margin-block: 0 0.375rem;
+  color: var(--az-ui-accent);
+  font-family: var(--az-display, var(--font-interface));
+}
+.azur-ui-empty p { max-inline-size: 65ch; }
+.azur-story-view > .azur-ui-empty { margin-block-start: 0.75rem; }
+
+/* Controls inside Lorebook only, including the note panels and radio. SVG
+   nodes and custom search fields retain their own focus treatments. */
+:is(.azur-view-bar, .azur-dialog, .azur-audit-modal, .azur-datecalc-modal, .azur-plot-modal, .azur-settings,
+    .azur-wg, .azur-timeline, .azur-family, .azur-relations-root, .azur-faction, .azur-locations,
+    .azur-story-view, .azur-atlas, .azur-dict, .azur-wstats, .azur-pg,
+    .azur-radio, .azur-ties, .azur-contents, .azur-song)
+  :is(button, a[href], input, select, textarea, summary):not(.azur-hub-search):focus-visible {
+  outline: 2px solid var(--az-ui-accent);
+  outline-offset: 2px;
+}
+.azur-hub :is(.azur-hub-nav button, .azur-hub-item, .azur-hub-icon-button):focus-visible { outline-offset: -2px; }
+
+@media (pointer: coarse) {
+  body { --az-ui-control-size: 2.5rem; }
+  .azur-settings-section > summary { min-block-size: 2.75rem; }
+}

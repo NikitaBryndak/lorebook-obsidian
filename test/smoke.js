@@ -14,6 +14,7 @@ const assert = require("assert");
 class Plugin {
   constructor(app) {
     this.app = app;
+    this.manifest = { id: "lorebook" };
     this._data = null;
     this.commands = [];
   }
@@ -89,10 +90,18 @@ function makeApp(files) {
   // files: { path: text }. Notes are rewritten in place by vault.process.
   const tfiles = {};
   for (const p of Object.keys(files)) tfiles[p] = new TFile(p);
+  const settingsFiles = new Map();
   return {
     tfiles,
     files,
+    settingsFiles,
     vault: {
+      configDir: ".obsidian",
+      adapter: {
+        exists: async (p) => settingsFiles.has(p),
+        read: async (p) => settingsFiles.get(p),
+        write: async (p, content) => { settingsFiles.set(p, content); },
+      },
       read: async (f) => files[f.path],
       process: async (f, fn) => { files[f.path] = fn(files[f.path]); },
       getMarkdownFiles: () => Object.values(tfiles),
@@ -226,6 +235,40 @@ function makeApp(files) {
     for (const k of ["entryTypes", "excludedFolders", "months", "monthsEnabled", "dateKeys", "extraRelations", "worldName"]) {
       assert.ok(k in p2._data, "missing " + k);
     }
+  });
+
+  const storageApp = makeApp({});
+  const storagePlugin = new Lorebook(storageApp);
+  const storagePath = ".other-config/plugins/lorebook-dev";
+  storagePlugin.manifest.dir = storagePath;
+  storagePlugin._data = { radioStation: "old", worldName: "Testland", treeKinds: [{ id: "court" }] };
+  storageApp.settingsFiles.set(`${storagePath}/spotify.json`, JSON.stringify({ spotifyClientId: "test-client" }));
+  await assert.rejects(storagePlugin.loadSettings(), /radioStation to spotify\.json/);
+  assert.strictEqual(storagePlugin._data.radioStation, "old");
+  delete storagePlugin._data.radioStation;
+  await storagePlugin.loadSettings();
+  check("settings load exclusively from their assigned files", () => {
+    assert.strictEqual(storagePlugin.settings.radioStation, "all");
+    assert.strictEqual(storagePlugin.settings.spotifyClientId, "test-client");
+    assert.strictEqual(storagePlugin.settings.worldName, "Testland");
+  });
+  storagePlugin.settings.worldGraphPos = { Town: { x: 1, y: 2 } };
+  storagePlugin.settings.songCache = { track: { title: "Example" } };
+  storagePlugin.settings.radioStation = "first";
+  const firstSave = storagePlugin.saveSettings();
+  storagePlugin.settings.radioStation = "latest";
+  await Promise.all([firstSave, storagePlugin.saveSettings()]);
+  const reloaded = new Lorebook(storageApp);
+  reloaded.manifest.dir = storagePath;
+  reloaded._data = storagePlugin._data;
+  await reloaded.loadSettings();
+  check("split data survives reload and overlapping saves", () => {
+    const read = (file) => JSON.parse(storageApp.settingsFiles.get(`${storagePath}/${file}`));
+    assert.strictEqual(read("spotify.json").radioStation, "latest");
+    assert.deepStrictEqual(read("workspace.json").worldGraphPos, reloaded.settings.worldGraphPos);
+    assert.deepStrictEqual(read("cache.json").songCache, reloaded.settings.songCache);
+    for (const key of ["radioStation", "worldGraphPos", "songCache"]) assert.ok(!Object.hasOwn(reloaded._data, key));
+    assert.deepStrictEqual(reloaded.settings.treeKinds, [{ id: "court" }]);
   });
 
   // cover picture sync
@@ -3206,7 +3249,7 @@ function makeApp(files) {
     const once = G.gateSelector(".foo");
     assert.strictEqual(G.gateSelector(once), once, "idempotent");
     const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
-    assert.strictEqual(G.transform(css), css, "styles.css is out of date: run node scripts/gate-look.js");
+    assert.strictEqual(G.transform(css), css, "styles.css is out of date: run node scripts/build.js");
   });
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));

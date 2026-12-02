@@ -3,6 +3,7 @@
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurLoreDate } = require("./calendar");
 const { CFG, LOREBOOK_HISTORY_FOLDER } = require("./config");
+const { PLOT_FOLDER } = require("./plot-model");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
 const { parseDatedImages, datedImageLine } = require("./dated-images");
 const { trashUnusedImages } = require("./image-attachments");
@@ -221,7 +222,10 @@ function azurNewEntry(plugin) {
   }
 
   class EntryTemplatesModal extends obsidian.Modal {
-    onOpen() { this.renderList(); }
+    onOpen() {
+      this.contentEl.addClass("azur-dialog");
+      this.renderList();
+    }
     onClose() { this.contentEl.empty(); }
 
     heading(title) {
@@ -404,6 +408,7 @@ function azurNewEntry(plugin) {
       this.file = (init && init.file) || null;      // set when editing an existing note
       this.temporaryFactionSource = seed?.temporaryFactionSource || null;
       this.historySource = seed?.historySource || null;
+      this.afterCreate = seed?.onCreated || null;
       this.schema = init?.schema || azurEntrySchema(plugin.settings);
       this.typeNames = Object.keys(this.schema.types).filter((type) => this.categoriesFor(type).length || type === init?.type);
       this.type = this.typeNames[0];
@@ -483,9 +488,12 @@ function azurNewEntry(plugin) {
       const categoryFolder = Object.hasOwn(CATEGORY_FOLDERS, this.type) && CATEGORY_FOLDERS[this.type][this.category];
       const folder = base && base !== "/" && categoryFolder && !this.template()?.folder
         ? obsidian.normalizePath(base + "/" + categoryFolder) : base;
-      const source = this.temporaryFactionSource?.path || (this.isDiplomacyEntry() && this.historySource);
+      const source = this.temporaryFactionSource?.path || ((this.isDiplomacyEntry() || this.afterCreate) && this.historySource);
       if (source && !azurScope(plugin.settings, source)([folder === "/" ? "" : folder, "New entry.md"].filter(Boolean).join("/"))) {
-        return source.split("/").slice(0, -1).join("/");
+        const parent = source.split("/").slice(0, -1).join("/");
+        const plotFolderAt = source.lastIndexOf(`/${PLOT_FOLDER}/`);
+        if (this.afterCreate && plotFolderAt >= 0) return source.slice(0, plotFolderAt) + "/Historical Events";
+        return this.afterCreate ? [parent, "History"].filter(Boolean).join("/") : parent;
       }
       return folder;
     }
@@ -570,7 +578,7 @@ function azurNewEntry(plugin) {
     onOpen() {
       const { contentEl } = this;
       contentEl.empty();
-      contentEl.addClass("azur-entry-form");
+      contentEl.addClass("azur-entry-form", "azur-dialog");
       const formTitle = this.temporaryFactionSource ? "New temporary faction" :
         this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
           this.file ? "Edit entry" : "New entry";
@@ -804,7 +812,7 @@ function azurNewEntry(plugin) {
       fin.createSpan({ text: "Finished" });
       const actions = foot.createDiv({ cls: "azur-entry-actions" });
       actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
-      if (!this.file && !this.temporaryFactionSource) {
+      if (!this.file && !this.temporaryFactionSource && !this.afterCreate) {
         const more = actions.createEl("button", { text: "Create and add another", attr: { type: "button" } });
         more.addEventListener("click", () => this.submit(true));
       }
@@ -1747,6 +1755,7 @@ function azurNewEntry(plugin) {
       const text = hasDiplomacy || this.relationshipDrafts?.length && this.managedRelationshipKeys().length
         ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
+      if (this.afterCreate) await this.afterCreate(file);
       await this.trashRemovedImages();
       if (plugin.settings) {
         plugin.settings.lastEntryType = this.type;
@@ -1844,6 +1853,7 @@ function azurNewEntry(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
+      el.addClass("azur-dialog");
       el.createEl("h2", { text: "Tidy family links" });
       el.createDiv({ text: `${this.count} ${this.count === 1 ? "entry has" : "entries have"} dates or adopted, step or foster words written after a family link. They will be moved into the tie_details property and the links left plain, so Obsidian can open them. Nothing else in the notes changes.` });
       const bar = el.createDiv({ cls: "azur-privacy-bar" });

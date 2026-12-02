@@ -6,7 +6,7 @@ const { azurIsEntryFm } = require("./world-scope");
 // ---------- The Lorebook menu: one place for every function ----------
 // Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -37,12 +37,13 @@ function azurHubSetup(plugin) {
 const LOREBOOK_HUB_SECTIONS = ["This note", "Create", "Explore", "People & factions", "Radio", "Tools", "Set up"];
 const LOREBOOK_HUB_COLLAPSED = { "This note": true, "Explore": true, "People & factions": true, "Radio": true, "Tools": true, "Set up": true }; // folded until the reader opens them
 const LOREBOOK_QUICK_ACTIONS = ["new-entry", "edit-entry", "open-world-graph", "open-living-atlas"];
-const LOREBOOK_NAMED_ACTIONS = new Set([...LOREBOOK_QUICK_ACTIONS, "open-lorebook-settings", "toggle-radio", "radio-connect", "radio-disconnect"]);
 const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-entry", icon: "feather", label: "New entry", desc: "A note with the right properties, in the right folder" },
   { sec: "Create", id: "edit-entry", ctx: true, icon: "pencil", label: "Edit this entry", desc: "Properties, summary, picture, songs and face position" },
   { sec: "Create", id: "make-folio", ctx: true, icon: "scroll-text", label: "Folio of this entry", desc: "One illuminated page as a picture, to share or print" },
   { sec: "Create", id: "new-manuscript", icon: "book-open", label: "New manuscript", desc: "A book made of your chapter notes" },
+  { sec: "Create", id: "new-plot-plan", icon: "route", label: "New Chronicle plan", desc: "Start a period of history, a campaign, or a story" },
+  { sec: "Create", id: "new-plot-point", icon: "milestone", label: "New Chronicle point", desc: "Capture an event or an idea" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
@@ -55,6 +56,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Explore", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
+  { sec: "Explore", id: "open-plot-planner", icon: "route", label: "Chronicle Planner", desc: "Connect events, people, and possibilities across periods of history" },
   { sec: "Explore", id: "open-living-atlas", icon: "map-pin", label: "Living Atlas", desc: "Maps, and the lore behind each place" },
   { sec: "People & factions", id: "open-diplomacy-web", icon: "swords", label: "Diplomacy web", desc: "How the factions stand to each other" },
   { sec: "People & factions", id: "open-character-diplomacy-history", ctx: true, icon: "history", label: "Faction history", desc: "Memberships, treaties and transfers for this character" },
@@ -137,7 +139,7 @@ function azurHub(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-hub");
+      el.addClass("azur-hub", "azur-dialog");
       const entry = openEntry();
       const head = el.createDiv({ cls: "azur-hub-head" });
       head.createEl("h2", { cls: "azur-hub-title", text: "Lorebook" });
@@ -218,15 +220,13 @@ function azurHub(plugin) {
         panel.scrollTop = 0;
         hint.setText("");
         const group = categories.get(section) || [];
-        const named = group.filter((action) => LOREBOOK_NAMED_ACTIONS.has(action.id));
-        const icons = group.filter((action) => !action.vis && !LOREBOOK_NAMED_ACTIONS.has(action.id));
-        if (named.length) {
-          const grid = panel.createDiv({ cls: "azur-hub-featured" });
-          for (const action of named) actionButton(grid, action);
-        }
-        if (icons.length) {
-          const row = panel.createDiv({ cls: "azur-hub-shortcuts", attr: { role: "group", "aria-label": section + " shortcuts" } });
-          for (const action of icons) actionButton(row, action, { named: false });
+        const list = panel.createDiv({ cls: "azur-hub-actions" });
+        for (const action of group) {
+          if (action.vis || action.side) continue;
+          const row = list.createDiv({ cls: "azur-hub-action-row" });
+          actionButton(row, action);
+          const alternate = group.find((candidate) => candidate.id === action.alt);
+          if (alternate) actionButton(row, alternate, { named: false });
         }
         const visibility = group.filter((action) => action.vis);
         if (visibility.length) {

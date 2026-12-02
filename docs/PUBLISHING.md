@@ -10,7 +10,7 @@ Obsidian's plugin directory and theme directory each expect a `manifest.json` at
 
 - `manifest.json` has `id` `lorebook`, the version you are about to release, and `minAppVersion`.
 - `versions.json` maps that version to the same `minAppVersion`.
-- Run `node scripts/build.js` to regenerate `main.js` from `src/`, then run `node test/smoke.js`.
+- Run `node scripts/build.js` to regenerate `main.js` and `styles.css` from `src/` and `styles/`. Then run `node test/smoke.js`.
 - `README.md` describes what the plugin does, its network use and what it writes to notes. Reviewers read it.
 
 ## Steps

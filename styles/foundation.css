@@ -1,0 +1,59 @@
+/* ==========================================================================
+   AZUR  -  a Kievan Rus' chronicle theme for Obsidian
+   Version 2.0.0   |   built against Obsidian 1.15.1 variables and selectors
+
+   Modelled on the Radziwill and Laurentian chronicles and the Ostromir
+   Gospels: warm tan vellum, iron-gall brown ink, cinnabar red rubrics,
+   azurite blue and verdigris green. No ornament: the look comes from the
+   colour, the letterforms, the page and the way pictures sit on it.
+
+   Light = vellum (the main design).   Dark = a chronicle read by candlelight.
+
+   TYPE
+     Titles and headings   Monomakh   (ustav / poluustav, Cyrillic + Latin)
+     Labels and small UI   Ponomar    (Church Slavonic, Cyrillic + Latin)
+     Text and interface    Alegreya   (calligraphic humanist, Cyrillic + Latin)
+
+   PICTURES
+     A note's cover is the first image under its title. Add one line to the
+     note's properties to say how it is shaped:
+         cssclasses: [azur-cover-landscape]   wide picture, full-width banner
+         cssclasses: [azur-cover-portrait]    tall picture beside the summary
+         cssclasses: [azur-cover-square]      smaller picture beside the summary
+     With no class, the cover is treated as portrait. The Templater template
+     sets this automatically for new notes.
+
+   CONTENTS
+     00  Fonts
+     01  Style Settings (optional plugin)
+     02  Palette                                 (per theme)
+     03  Design tokens
+     04  Obsidian variable mapping               (this is what themes the UI)
+     05  The page
+     06  Writing
+     07  Pictures
+     08  Entry furniture: summary, properties, callouts, the Record
+     09  Chrome
+     10  Overlays
+     11  Controls
+     12  Views
+     13  Live Preview and source mode
+     14  Mobile, reduced motion
+     15  Setting callouts: > [!secret], > [!rumour], > [!chronicle]
+     16  The dossier: properties as a character sheet
+     17  Style Settings options; 17b margin glosses (> [!gloss]) and footnotes
+     18  Print and Export to PDF
+     19  Old Cyrillic section numerals; epigraphs
+     20  Embedded entries as index cards
+     21  Canvas as an investigation board
+     22  Missing entries, category layouts (needs the Azur Record plugin)
+     23  Ties panel                    (needs the Azur Record plugin)
+     24  Chronicle audit               (needs the Azur Record plugin)
+     25  In-world dates                (needs the Azur Record plugin)
+     26  Category marks in the file list (needs the Azur Record plugin)
+     27  Margin contents               (needs the Azur Record plugin)
+     28  Link previews as index cards
+
+   The fonts are embedded in section 00 (Latin and Cyrillic). If one fails,
+   every stack falls back to Palatino / Book Antiqua / Georgia.
+   ========================================================================== */

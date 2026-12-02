@@ -58,7 +58,6 @@
    every stack falls back to Palatino / Book Antiqua / Georgia.
    ========================================================================== */
 
-
 /* [look-start] The Lorebook look. Selectors down to the end marker are gated by scripts/gate-look.js; run it after editing. */
 /* ==========================================================================
    00  FONTS
@@ -2924,6 +2923,7 @@ settings:
 
 
 /* [look-end] From here on: the plugin's own panels and views, which always apply. */
+
 /* ==========================================================================
    22  MISSING ENTRIES, CATEGORY LAYOUTS (classes from the Azur Record plugin)
    ========================================================================== */
@@ -4856,6 +4856,8 @@ settings:
   top: 6px; width: 10px; height: 10px; border-width: 1px;
   background: var(--azt-c);
 }
+.azur-timeline-item.is-plot-point.is-point .azur-timeline-mark { background: var(--az-card); border: 2px solid var(--az-lapis); transform: rotate(45deg); }
+.azur-timeline-btn[aria-pressed="true"] { color: var(--az-lapis); background: var(--az-ui-selected); }
 .azur-timeline-name {
   position: absolute; top: 0; line-height: 22px; white-space: nowrap;
   font-family: var(--az-label); font-size: 0.85em; color: var(--az-ink);
@@ -4876,6 +4878,7 @@ settings:
 .azur-timeline-cardname { font-family: var(--az-display); font-size: 1.15em; }
 .azur-timeline-cardcat { font-family: var(--az-label); font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--az-muted); margin-bottom: 4px; }
 .azur-timeline-carddate { font-size: 0.9em; color: var(--az-ink); }
+.azur-timeline-cardplot { margin-top: 0.35em; color: var(--az-lapis); font-size: 0.87em; }
 .azur-timeline-cardsum { margin-top: 6px; font-size: 0.88em; color: var(--az-muted); }
 .azur-timeline-cardsum:empty { display: none; }
 
@@ -6482,7 +6485,6 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
 .azur-look-banner strong { display: block; margin-bottom: 2px; color: var(--text-normal); font-size: var(--font-ui-medium); }
 .azur-look-banner.is-off { border-inline-start-color: var(--text-faint); }
 
-
 /* ==========================================================================
    40  NEW ENTRY AND EDIT ENTRY FORM
    Type and category as choices, the properties, then folded extras, with the
@@ -6558,7 +6560,6 @@ body.is-phone .azur-entry-actions { width: 100%; justify-content: flex-end; }
 /* lovers in the family tree: a dotted rose line with a small heart */
 .azur-family-edge.is-couple.is-lover { stroke: var(--az-madder); stroke-width: 1.8; stroke-dasharray: 1.5 4.5; stroke-linecap: round; }
 .azur-family-heart { fill: var(--az-madder); stroke: none; }
-
 
 /* ==========================================================================
    41  WORLD GRAPH
@@ -7957,7 +7958,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   display: flex; align-items: center; gap: 8px; padding-inline: 10px 4px; min-height: 42px;
   border: 1px solid var(--hub-line); border-radius: 7px; background: var(--az-card, var(--background-primary));
 }
-.azur-hub-search-row:focus-within { border-color: var(--hub-accent); }
+.azur-hub-search-row:focus-within { border-color: var(--hub-accent); outline: 2px solid var(--hub-accent); outline-offset: 2px; }
 .azur-hub .azur-hub-search-row input {
   flex: 1; min-width: 0; height: 40px; border: 0; padding: 0;
   outline: none; box-shadow: none; background: transparent; color: var(--hub-ink); font: inherit;
@@ -7978,14 +7979,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-hub button:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: -2px; }
 .azur-hub .azur-hub-nav button[aria-pressed=true] { font-weight: 600; }
 .azur-hub-panel, .azur-hub-results { min-width: 0; max-height: min(50vh, 340px); overflow-y: auto; }
-.azur-hub-featured { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 6px; }
-.azur-hub .azur-hub-featured .azur-hub-item { border-color: var(--hub-line); min-height: 44px; }
+.azur-hub-actions { display: grid; }
+.azur-hub-action-row { display: flex; align-items: center; gap: 4px; }
+.azur-hub-action-row + .azur-hub-action-row { border-block-start: 1px solid var(--hub-line); }
+.azur-hub-action-row > .azur-hub-item:not(.azur-hub-icon-button) { flex: 1 1 auto; }
 .azur-hub-shortcuts { display: flex; flex-wrap: wrap; gap: 4px; }
-.azur-hub-featured + .azur-hub-shortcuts, .azur-hub-audience { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hub-line); }
+.azur-hub-audience { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hub-line); }
 .azur-hub-icon { display: inline-flex; position: relative; flex: none; color: var(--hub-accent); }
 .azur-hub-icon svg, .azur-hub-icon-button > svg { width: 16px; height: 16px; }
 .azur-hub .azur-hub-icon-button { justify-content: center; width: 38px; min-height: 38px; padding: 0; }
-.azur-hub .azur-hub-shortcuts .azur-hub-icon-button { border-color: var(--hub-line); }
+.azur-hub .azur-hub-side-action { border-color: var(--hub-line); }
 .azur-hub .azur-hub-side-action { width: 50px; }
 .azur-hub-side-action .azur-hub-icon { align-items: center; gap: 4px; }
 .azur-hub-side-marker { display: inline-flex; }
@@ -8051,4 +8054,534 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   .azur-relationship-toolbar input[type="search"] { flex-basis: 100%; }
   .azur-relationship-detail { grid-template-columns: minmax(0, 1fr); }
   .azur-relationship-dates { grid-template-columns: minmax(0, 1fr) auto; }
+}
+
+/* Chronicle Planner workspace and graph. Measurements for the graph nodes are
+   supplied by the layout so the edge endpoints follow the actual cards. */
+.azur-pg-content.view-content { padding: 0; }
+.azur-pg {
+  container: lorebook-plot / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  height: 100%;
+  color: var(--az-ink);
+  background: var(--az-paper);
+  font-size: var(--font-ui-small);
+}
+
+.azur-pg :is(h2, h3, p) { margin-block: 0; }
+.azur-pg button { box-shadow: none; }
+.azur-pg [hidden] { display: none; }
+
+.azur-pg-brand, .azur-pg-header-actions, .azur-pg-modes, .azur-pg-tools,
+.azur-pg-controls, .azur-pg-legend, .azur-pg-connectbar, .azur-plot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+.azur-pg-brand { flex-wrap: nowrap; }
+.azur-pg-icon { display: inline-flex; flex: none; color: var(--az-ui-accent); }
+.azur-pg-icon svg { width: 1rem; height: 1rem; }
+.azur-pg-header .azur-pg-project { flex: 0 1 25rem; min-width: 0; }
+.azur-pg-header-actions { margin-inline-start: auto; }
+
+.azur-pg-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--az-ui-gap);
+  padding: 0.5rem var(--az-ui-inset);
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-pg-search {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-inline-size: 22rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline-start: 0.5rem;
+  border: 1px solid var(--az-ui-line);
+  border-radius: var(--radius-s);
+  background: var(--az-ui-field);
+}
+.azur-pg-search:focus-within { border-color: var(--az-ui-accent); }
+.azur-pg-search input { flex: 1 1 auto; width: 100%; }
+.azur-pg-tools { margin-inline-start: auto; }
+.azur-pg-connectbar {
+  padding: 0.5rem var(--az-ui-inset);
+  background: var(--az-ui-selected);
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-pg-connectbar:empty { display: none; }
+.azur-pg-years {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding: 0.4rem var(--az-ui-inset);
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-pg-years label { display: inline-flex; align-items: center; gap: 0.375rem; }
+.azur-pg-years input[type="number"] { width: 5rem; }
+
+.azur-pg-body {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 30%);
+}
+.azur-pg-body.hide-inspector,
+.azur-pg-body:has(.azur-pg-inspector:empty) { grid-template-columns: minmax(0, 1fr); }
+.azur-pg-body.hide-inspector .azur-pg-inspector,
+.azur-pg-inspector:empty { display: none; }
+.azur-pg-main, .azur-pg-inspector { min-width: 0; min-height: 0; overflow: auto; }
+.azur-pg-inspector {
+  background: var(--az-ui-surface);
+  border-inline-start: 1px solid var(--az-ui-line);
+}
+.azur-pg-inspector-head, .azur-pg-inspector-body, .azur-pg-status, .azur-pg-list, .azur-pg-checks {
+  display: grid;
+  gap: var(--az-ui-gap);
+  padding: var(--az-ui-inset);
+}
+.azur-pg-inspector-head h2 {
+  color: var(--az-ui-accent);
+  font: 600 var(--font-ui-large)/1.25 var(--az-display);
+  overflow-wrap: anywhere;
+}
+.azur-pg-inspector h3, .azur-pg-list h2 {
+  font: 600 var(--font-ui-medium)/1.3 var(--az-display);
+}
+.azur-pg-status { border-block: 1px solid var(--az-ui-line); }
+.azur-pg-status > button { justify-self: start; }
+.azur-pg-status label, .azur-pg-type {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  color: var(--az-muted);
+}
+.azur-pg-type .azur-pg-icon { color: var(--pg-node-color); }
+.azur-pg-field p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.azur-pg-preview :is(p, li) { line-height: 1.5; overflow-wrap: anywhere; }
+.azur-pg-connection {
+  padding-block: 0.375rem;
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-pg-connection-kind { display: flex; align-items: center; justify-content: space-between; gap: 0.375rem; color: var(--az-muted); }
+.azur-pg :is(.azur-pg-list-row, .azur-pg-connection-name, .azur-pg-repair-link) {
+  display: flex;
+  justify-content: start;
+  align-items: center;
+  gap: 0.5rem;
+  height: auto;
+  min-height: var(--az-ui-control-size);
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.azur-pg-list-row .azur-plot-muted { margin-inline-start: auto; flex-shrink: 0; }
+.azur-pg-list-row[aria-pressed="true"],
+.azur-pg-connection-name[aria-pressed="true"] { background: var(--az-ui-selected); color: var(--az-ui-accent); }
+
+.azur-pg-welcome {
+  align-self: center;
+  display: grid;
+  justify-items: start;
+  width: min(30rem, calc(100% - 2rem));
+  margin: min(3rem, 6cqi) 1rem;
+  gap: 0.75rem;
+}
+.azur-pg-back { display: none; }
+
+.azur-pg-stage {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  min-height: 17rem;
+  touch-action: none;
+  cursor: grab;
+  background: var(--az-paper, var(--background-primary));
+}
+.azur-pg-stage:active { cursor: grabbing; }
+.azur-pg-stage.is-linking .azur-pg-node { cursor: crosshair; }
+.azur-pg-world { position: absolute; inset: 0; transform-origin: 0 0; }
+.azur-pg-lines { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.azur-pg-line { stroke: var(--pg-edge, var(--az-muted)); stroke-width: 1.8; opacity: 0.76; pointer-events: none; }
+.azur-pg-edge-hit { stroke: transparent; stroke-width: 11; pointer-events: stroke; }
+.azur-pg-edge-story { --pg-edge: var(--az-ui-accent); }
+.azur-pg-edge-structure { --pg-edge: var(--az-lapis, var(--color-blue)); }
+.azur-pg-edge-branch { --pg-edge: var(--color-purple, #7b589a); }
+.azur-pg-edge-branch .azur-pg-line { stroke-dasharray: 5 3; }
+.azur-pg-edge-sequence .azur-pg-line { stroke-dasharray: 2 4; stroke-width: 1.35; }
+.azur-pg-edge-reference .azur-pg-line { opacity: 0.48; stroke-width: 1.35; }
+.azur-pg-edge-cast { --pg-edge: var(--az-char, var(--az-muted)); }
+.azur-pg-edge-related { --pg-edge: var(--color-green, var(--az-muted)); }
+.azur-pg-arrowhead { fill: context-stroke; }
+.azur-pg-edge-word {
+  display: none;
+  paint-order: stroke;
+  fill: var(--az-ink);
+  stroke: var(--az-ui-field);
+  stroke-width: 4px;
+  font: 12px var(--az-label);
+  pointer-events: none;
+}
+.azur-pg-edge.show-word .azur-pg-edge-word { display: block; }
+.azur-pg-edge.is-active .azur-pg-line { stroke-width: 2.25; opacity: 1; }
+.azur-pg-edge.is-dim { opacity: 0.25; }
+.azur-pg button.azur-pg-node {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  width: var(--pg-node-size);
+  height: var(--pg-node-size);
+  min-block-size: 0;
+  padding: 2px;
+  border: 2px solid var(--pg-node-color);
+  border-radius: 3px;
+  background: var(--az-ui-surface);
+  color: var(--az-ink);
+  cursor: grab;
+  overflow: visible;
+}
+.azur-pg button.azur-pg-node.azur-pg-plan { border-style: double; border-width: 4px; }
+.azur-pg button.azur-pg-node.azur-pg-possibility { border-style: dashed; }
+.azur-pg button.azur-pg-node:is(:hover, [aria-pressed="true"], .is-match) {
+  background: var(--az-ui-selected);
+  outline: 2px solid var(--az-ui-accent);
+  outline-offset: 2px;
+  z-index: 2;
+}
+.azur-pg button.azur-pg-node.is-dim:not([aria-pressed="true"], :focus-visible) { opacity: 0.35; }
+.azur-pg-node-icon { display: grid; place-items: center; width: 100%; height: 100%; overflow: hidden; color: var(--pg-node-color); }
+.azur-pg-node-icon svg { width: 54%; height: 54%; }
+.azur-pg-node-order { font-size: 1.08rem; line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums; }
+.azur-pg-node-icon img { width: 100%; height: 100%; object-fit: cover; }
+.azur-pg .azur-pg-node .azur-pg-node-name {
+  position: absolute;
+  inset: calc(100% + 5px) auto auto 50%;
+  transform: translateX(-50%);
+  width: var(--pg-caption-width);
+  display: block;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 14px;
+  line-height: 15px;
+  max-height: 45px;
+  font-weight: 600;
+  color: var(--az-ink);
+  text-shadow: 0 1px var(--az-paper), 0 -1px var(--az-paper), 1px 0 var(--az-paper), -1px 0 var(--az-paper);
+  pointer-events: none;
+}
+.azur-pg-stage:focus-visible { outline: 2px solid var(--az-ui-accent); outline-offset: -2px; }
+
+.azur-pg-overlay { position: absolute; cursor: default; }
+.azur-pg-controls { inset: 0.5rem 0.5rem auto auto; }
+.azur-pg-legend { inset: auto 0.5rem 0.5rem; }
+.azur-pg-relation-key {
+  inset: 0.65rem auto auto 0.7rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  max-width: calc(100% - 12rem);
+  padding: 0.25rem 0.45rem;
+  background: var(--az-paper, var(--background-primary));
+  color: var(--az-muted);
+  font-size: 0.75rem;
+}
+.azur-pg-relation-key > span { display: inline-flex; align-items: center; gap: 5px; }
+.azur-pg-key-line { width: 17px; border-block-start: 2px solid var(--pg-edge, var(--az-muted)); }
+.azur-pg-key-line-branch { border-block-start-style: dashed; }
+.azur-pg-key-line-sequence { border-block-start-style: dotted; }
+.azur-pg [hidden] { display: none !important; }
+.azur-pg-legend-type::before { content: ""; width: 0.5rem; height: 0.5rem; background: var(--pg-node-color); }
+.azur-pg-legend-type[aria-pressed="false"] { opacity: 0.6; text-decoration: line-through; }
+.azur-pg-stage-state {
+  inset: auto 0.75rem 3.5rem;
+  width: min(23rem, calc(100% - 1.5rem));
+  margin-inline: auto;
+  padding: 0.75rem;
+  background: var(--az-ui-surface);
+  border: 1px solid var(--az-ui-line);
+}
+.azur-pg-stage-state :is(p, .azur-plot-actions) { margin-block-start: 0.375rem; }
+
+@container lorebook-plot (width < 44rem) {
+  .azur-pg-body {
+    display: block;
+    overflow: auto;
+  }
+  .azur-pg-main { overflow: visible; }
+  .azur-pg-inspector { border-inline-start: 0; border-block-start: 1px solid var(--az-ui-line); }
+  .azur-pg-stage { height: clamp(20rem, 56vh, 34rem); }
+  .azur-pg-back { display: inline-flex; justify-self: start; }
+  .azur-pg-relation-key { inset-block-start: 3.4rem; max-width: calc(100% - 1rem); }
+}
+
+.azur-plot-muted { color: var(--az-muted, var(--text-muted)); }
+.azur-plot-modal button { box-shadow: none; }
+.azur-plot-modal .azur-plot-chip {
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.azur-plot-modal { width: min(580px, calc(100vw - 28px)); }
+.azur-plot-editor, .azur-plot-field, .azur-plot-link-field { display: grid; gap: 6px; }
+.azur-plot-editor { gap: 12px; }
+.azur-plot-editor > p { margin: 0 0 4px; }
+.azur-plot-field > span, .azur-plot-field-title { font-weight: 610; }
+.azur-plot-field :is(input, textarea, select) { width: 100%; font-size: var(--font-ui-medium); }
+.azur-plot-field input, .azur-plot-field select { min-height: 36px; }
+.azur-plot-field textarea { resize: vertical; }
+.azur-plot-form-extra { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 10px; }
+.azur-plot-form-extra > :not(summary) { margin-top: 10px; }
+.azur-plot-modal .azur-plot-pick { justify-self: start; }
+.azur-plot-check { display: flex; align-items: center; gap: 8px; }
+.azur-plot-feedback { color: var(--text-muted); }
+.azur-plot-feedback:empty { display: none; }
+.azur-plot-editor > .azur-plot-actions { justify-content: flex-end; }
+
+.azur-plot-delete-actions { justify-content: flex-end; padding-top: 8px; }
+
+@media (pointer: coarse) {
+  .azur-pg-overlay button, .azur-plot-modal :is(button, select, input:not([type="checkbox"])) { min-height: 2.75rem; }
+  .azur-plot-modal :is(input, textarea) { font-size: max(16px, var(--font-ui-medium)); }
+}
+
+/* Shared plugin chrome. Each preset supplies the pigments and typefaces; views
+   keep their own content layouts, diagram colours and state labels. */
+body {
+  --az-ui-inset: 1rem;
+  --az-ui-gap: 0.5rem;
+  --az-ui-control-size: 2rem;
+  --az-ui-surface: var(--az-card, var(--background-secondary));
+  --az-ui-field: var(--az-paper, var(--background-primary));
+  --az-ui-line: var(--az-line, var(--background-modifier-border));
+  --az-ui-accent: var(--az-rubric, var(--interactive-accent));
+  --az-ui-hover: color-mix(in srgb, var(--az-ui-accent) 9%, var(--az-ui-surface));
+  --az-ui-selected: color-mix(in srgb, var(--az-ui-accent) 16%, var(--az-ui-surface));
+}
+
+.azur-view-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--az-ui-gap);
+  padding: 0.625rem var(--az-ui-inset);
+  background: var(--az-ui-surface);
+  border-block-end: 1px solid var(--az-ui-line);
+  box-shadow: none;
+}
+
+.azur-view-bar.azur-view-bar-stacked { display: block; }
+.azur-view-bar-stacked > .azur-view-title + div { margin-block-start: var(--az-ui-gap); }
+
+.azur-view-bar .azur-view-title,
+.azur-dialog > h2:first-of-type,
+:is(.modal:has(> .azur-dialog), .azur-plot-modal, .azur-audit-modal, .azur-datecalc-modal) .modal-title {
+  margin: 0;
+  color: var(--az-ui-accent);
+  font-family: var(--az-display, var(--font-interface));
+  font-size: var(--font-ui-large, 1.125rem);
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.25;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.azur-view-bar > .azur-view-title { margin-inline-end: var(--az-ui-gap); }
+.azur-view-bar > .azur-family-title { margin-inline-end: 0; }
+.azur-faction-toolbar { margin-block-end: var(--az-ui-inset); }
+.azur-locations-bar { gap: var(--az-ui-gap); }
+.azur-locations-filters.is-open { padding-block-start: var(--az-ui-gap); border-block-start: 1px solid var(--az-ui-line); }
+.azur-family-seg { flex-wrap: wrap; gap: 2px; max-inline-size: 100%; }
+.azur-family-seg .azur-family-btn + .azur-family-btn { margin-left: 0; }
+
+/* The controls live in wrapping rows. Keep the native checkbox, range and
+   dropdown affordances, and leave each view's CTA and category colours intact. */
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(button, select, input[type="search"], input[type="number"]) {
+  min-block-size: var(--az-ui-control-size);
+  max-inline-size: 100%;
+  font-family: var(--az-label, var(--font-interface));
+  font-size: var(--font-ui-small, 0.875rem);
+  font-variant: normal;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(button:not(.mod-cta), select, input[type="search"], input[type="number"]) {
+  border-radius: var(--radius-s, 4px);
+  border: 1px solid var(--az-ui-line);
+  color: var(--az-ink, var(--text-normal));
+  box-shadow: none;
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  :is(select, input[type="search"], input[type="number"]) {
+  min-inline-size: 0;
+  background-color: var(--az-ui-field);
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  button:not(.mod-cta) {
+  padding-inline: 0.625rem;
+  background: var(--az-ui-surface);
+}
+
+@media (hover: hover) {
+  :is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+    button:not(.mod-cta, :disabled):hover {
+    border-color: var(--az-ui-accent);
+    background: var(--az-ui-hover);
+  }
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar)
+  button:not(.mod-cta):is(.is-on, [aria-pressed="true"], [aria-expanded="true"]) {
+  border-color: var(--az-ui-accent);
+  background: var(--az-ui-selected);
+  color: var(--az-ui-accent);
+}
+
+:is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar) button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.azur-wg-modes { border: 0; gap: 2px; }
+.azur-wg-toolbar .azur-wg-modes .azur-wg-btn { border-inline-start: 1px solid var(--az-ui-line); }
+.azur-wg-toolbar .azur-wg-btn:is(.is-on, [aria-pressed="true"]) .azur-filter-count {
+  background: var(--az-ui-accent);
+  color: var(--text-on-accent, var(--az-card));
+}
+.azur-timeline-search { flex: 1 1 9rem; max-inline-size: 18rem; }
+.azur-dict-search { min-inline-size: 0; }
+.azur-pg-toolbar .azur-pg-search input[type="search"] { background: transparent; border-color: transparent; }
+
+.azur-radio-head { gap: var(--az-ui-gap); border-color: var(--az-ui-line); }
+.azur-radio .azur-radio-select { min-block-size: var(--az-ui-control-size); }
+.azur-radio-mini-title,
+:is(.azur-hc-name, .azur-dossier-title) { color: var(--az-ui-accent); }
+:is(.azur-song, .azur-hc, .azur-dossier) { border-color: var(--az-ui-line); }
+
+/* Dialogs and settings use the same heading and rule as the workspace. */
+.azur-dialog,
+:is(.azur-audit-modal, .azur-datecalc-modal, .azur-plot-modal) > .modal-content {
+  color: var(--az-ink, var(--text-normal));
+}
+
+.azur-dialog > h2:first-of-type,
+:is(.modal:has(> .azur-dialog), .azur-plot-modal, .azur-audit-modal, .azur-datecalc-modal) .modal-title:not(:empty) {
+  margin-block-end: 0.75rem;
+  padding-block-end: 0.625rem;
+  padding-inline-end: 1.5rem;
+  border-block-end: 1px solid var(--az-ui-line);
+}
+
+.azur-hub .azur-hub-head .azur-hub-title {
+  color: var(--az-ui-accent);
+  font-size: var(--font-ui-large, 1.125rem);
+  line-height: 1.25;
+}
+
+.azur-hub-head {
+  border-block-end: 1px solid var(--az-ui-line);
+  padding-block-end: 0.625rem;
+}
+
+.azur-hub :is(.azur-hub-item, .azur-hub-nav button, .azur-hub-icon-button),
+.azur-hub-search-row { border-radius: var(--radius-s, 4px); }
+.azur-hub :is(.azur-hub-nav button, .azur-hub-item)[aria-pressed="true"] {
+  border-color: var(--az-ui-accent);
+  background: var(--az-ui-selected);
+}
+.azur-hub .azur-hub-icon-button { flex: none; }
+
+:is(.azur-dialog-actions, .azur-privacy-bar, .azur-atlas-create-actions, .azur-plot-modal .azur-plot-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--az-ui-gap);
+  margin-block-start: var(--az-ui-inset);
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--az-ui-line);
+}
+
+.azur-membership-dialog form { display: grid; gap: 0.75rem; }
+.azur-membership-dialog label { display: grid; gap: 0.25rem; color: var(--az-muted, var(--text-muted)); }
+.azur-membership-dialog :is(input, select) { width: 100%; }
+.azur-membership-dialog p[role="status"] { margin: 0; color: var(--text-error); }
+.azur-membership-dialog p[role="status"]:empty { display: none; }
+.azur-membership-dialog .azur-dialog-actions { margin-block-start: 0; }
+
+.azur-settings-section { border-color: var(--az-ui-line); }
+.azur-settings-section > summary {
+  padding: 0.75rem var(--az-ui-inset);
+  font-family: var(--az-display, var(--font-interface));
+  font-size: var(--font-ui-medium, 1rem);
+  color: var(--az-ink, var(--text-normal));
+}
+.azur-settings-section > summary:hover { background: var(--az-ui-hover); }
+.azur-settings-section[open] > summary {
+  background: var(--az-ui-surface);
+  color: var(--az-ui-accent);
+  border-block-end: 1px solid var(--az-ui-line);
+}
+.azur-settings-fields { padding: 0.75rem var(--az-ui-inset); }
+.azur-settings .setting-item-description { max-inline-size: 65ch; text-wrap: pretty; }
+
+/* Use the same quiet panel for top-level empty states. Inline messages stay
+   compact in lists, diagrams and inspectors. */
+.azur-ui-empty {
+  padding: var(--az-ui-inset);
+  background: var(--az-ui-surface);
+  border: 1px solid var(--az-ui-line);
+  color: var(--az-muted, var(--text-muted));
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.azur-ui-empty :is(h2, h3) {
+  margin-block: 0 0.375rem;
+  color: var(--az-ui-accent);
+  font-family: var(--az-display, var(--font-interface));
+}
+.azur-ui-empty p { max-inline-size: 65ch; }
+.azur-story-view > .azur-ui-empty { margin-block-start: 0.75rem; }
+
+/* Controls inside Lorebook only, including the note panels and radio. SVG
+   nodes and custom search fields retain their own focus treatments. */
+:is(.azur-view-bar, .azur-dialog, .azur-audit-modal, .azur-datecalc-modal, .azur-plot-modal, .azur-settings,
+    .azur-wg, .azur-timeline, .azur-family, .azur-relations-root, .azur-faction, .azur-locations,
+    .azur-story-view, .azur-atlas, .azur-dict, .azur-wstats, .azur-pg,
+    .azur-radio, .azur-ties, .azur-contents, .azur-song)
+  :is(button, a[href], input, select, textarea, summary):not(.azur-hub-search):focus-visible {
+  outline: 2px solid var(--az-ui-accent);
+  outline-offset: 2px;
+}
+.azur-hub :is(.azur-hub-nav button, .azur-hub-item, .azur-hub-icon-button):focus-visible { outline-offset: -2px; }
+
+@media (pointer: coarse) {
+  body { --az-ui-control-size: 2.5rem; }
+  .azur-settings-section > summary { min-block-size: 2.75rem; }
 }

@@ -1,0 +1,625 @@
+/* ==========================================================================
+   32  RELATIONS WHEEL (Azur Record plugin)
+   ========================================================================== */
+/* Azur relations wheel. Hard edges only: nothing here is rounded. */
+
+.theme-light {
+  --azr-enemies: #b03a2e;
+  --azr-deep_hatred: #1b1b1b;
+  --azr-respect: #b8860b;
+  --azr-family: #7b3f8f;
+  --azr-friends: #3f7a3f;
+  --azr-afraid_of: #c8742a;
+  --azr-romantic: #c2557f;
+  --azr-ownership: #21747a;
+  --azr-complicated: #3d5a9a;
+}
+.theme-dark {
+  --azr-enemies: #e0654a;
+  --azr-deep_hatred: #e8dcc0;
+  --azr-respect: #d4a94a;
+  --azr-family: #b58ad6;
+  --azr-friends: #75b895;
+  --azr-afraid_of: #e0a060;
+  --azr-romantic: #e08a9a;
+  --azr-ownership: #6dbbc0;
+  --azr-complicated: #86a6e0;
+}
+
+.azur-relations-k-enemies { --azr-c: var(--azr-enemies); }
+.azur-relations-k-deep_hatred { --azr-c: var(--azr-deep_hatred); }
+.azur-relations-k-respect { --azr-c: var(--azr-respect); }
+.azur-relations-k-family { --azr-c: var(--azr-family); }
+.azur-relations-k-friends { --azr-c: var(--azr-friends); }
+.azur-relations-k-afraid_of { --azr-c: var(--azr-afraid_of); }
+.azur-relations-k-romantic { --azr-c: var(--azr-romantic); }
+.azur-relations-k-ownership { --azr-c: var(--azr-ownership); }
+.azur-relations-k-complicated { --azr-c: var(--azr-complicated); }
+
+.azur-relations-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  background: var(--az-paper);
+}
+
+/* Toolbar */
+.azur-relations-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  background: var(--az-card-2);
+  border-bottom: 1px solid var(--az-line);
+  font-family: var(--az-label);
+  color: var(--az-ink);
+}
+.azur-relations-btn,
+.azur-relations-select {
+  border-radius: 0;
+  border: 1px solid var(--az-line);
+  background: var(--az-card);
+  color: var(--az-ink);
+  font-family: var(--az-label);
+  box-shadow: none;
+  padding: 3px 12px;
+}
+.azur-relations-btn:hover:not(:disabled),
+.azur-relations-select:hover {
+  border-color: var(--az-gold);
+  background: var(--az-card-2);
+}
+.azur-relations-btn:disabled { color: var(--az-faint); cursor: default; }
+.azur-relations-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--az-muted);
+  cursor: pointer;
+}
+.azur-relations-toggle input { border-radius: 0; }
+
+/* Board */
+.azur-relations-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+.azur-relations-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  filter: drop-shadow(var(--az-shadow));
+}
+.azur-relations-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--az-muted);
+  font-family: var(--az-display);
+}
+
+.azur-relations-bg { fill: var(--az-paper); }
+.azur-relations-rule { fill: none; stroke: var(--az-gold); stroke-width: 1.5; }
+.azur-relations-title {
+  font-family: var(--az-display);
+  font-size: 30px;
+  fill: var(--az-rubric);
+}
+.azur-relations-leaf { fill: var(--az-gold); opacity: 0.8; }
+
+/* Arrows */
+.azur-relations-line {
+  stroke: var(--azr-c);
+  stroke-width: 2.4;
+  fill: none;
+}
+.azur-relations-k-afraid_of.azur-relations-line { stroke-dasharray: 7 4; }
+.azur-relations-k-complicated.azur-relations-line { stroke-dasharray: 2 3; }
+.azur-relations-arrowhead { fill: var(--azr-c); stroke: none; }
+
+/* Medallions */
+.azur-relations-node { cursor: pointer; outline: none; }
+.azur-relations-frame-outer { fill: var(--az-card); stroke: var(--az-gold); stroke-width: 1.5; }
+.azur-relations-frame-inner { fill: none; stroke: var(--az-gold); stroke-width: 1; }
+.azur-relations-plain { fill: var(--az-card-2); }
+.azur-relations-initial { font-family: var(--az-display); fill: var(--az-muted); }
+.azur-relations-node:hover .azur-relations-frame-outer,
+.azur-relations-node:focus-visible .azur-relations-frame-outer,
+.azur-relations-bubble:hover .azur-relations-bubble-box,
+.azur-relations-bubble:focus-visible .azur-relations-bubble-box {
+  stroke: var(--az-rubric);
+  stroke-width: 3;
+}
+.azur-relations-bubble { cursor: pointer; outline: none; }
+.azur-relations-label {
+  font-family: var(--az-label);
+  font-size: 11px;
+  fill: var(--az-ink);
+}
+.azur-relations-plate { fill: var(--az-rubric); stroke: var(--az-gold); stroke-width: 1; }
+.azur-relations-plate-text {
+  font-family: var(--az-display);
+  font-size: 14px;
+  fill: var(--az-paper);
+}
+
+/* Bubbles */
+.azur-relations-bubble-box {
+  fill: var(--az-card);
+  stroke: var(--azr-c);
+  stroke-width: 2;
+}
+.azur-relations-bubble-name {
+  font-family: var(--az-display);
+  font-size: 14px;
+  fill: var(--az-ink);
+}
+.azur-relations-bubble-kind {
+  font-family: var(--az-label);
+  font-size: 11px;
+  fill: var(--azr-c);
+}
+.azur-relations-quote {
+  font-size: 12px;
+  font-style: italic;
+  fill: var(--az-ink);
+}
+
+/* Legend */
+.azur-relations-legend-title {
+  font-family: var(--az-display);
+  font-size: 15px;
+  fill: var(--az-rubric);
+}
+.azur-relations-legend-text {
+  font-family: var(--az-label);
+  font-size: 13px;
+  fill: var(--az-ink);
+}
+
+/* ==========================================================================
+   33  TIMELINE (Azur Record plugin)
+   ========================================================================== */
+/* Azur Timeline. Hard edges, theme variables only. */
+.azur-timeline {
+  --azt-faction: #7a2331;
+  --azt-character: #a8741a;
+  --azt-kingdom: #3f7f6e;
+  --azt-other: #3d5a8a;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+  background: var(--az-paper);
+  color: var(--az-ink);
+}
+.theme-dark .azur-timeline {
+  --azt-faction: #c8606d;
+  --azt-character: #d9a441;
+  --azt-kingdom: #6fb5a0;
+  --azt-other: #7f9fd0;
+}
+.azur-timeline *,
+.azur-timeline *::before,
+.azur-timeline *::after { border-radius: 0 !important; box-sizing: border-box; }
+
+[data-ck="faction"] { --azt-c: var(--azt-faction); }
+[data-ck="character"] { --azt-c: var(--azt-character); }
+[data-ck="kingdom"] { --azt-c: var(--azt-kingdom); }
+[data-ck="other"] { --azt-c: var(--azt-other); }
+
+/* Header */
+.azur-timeline-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  padding: 8px 12px;
+  background: var(--az-card);
+  border-bottom: 2px solid var(--az-line);
+}
+.azur-timeline-title {
+  font-family: var(--az-display); font-size: 1.35em; letter-spacing: 0.04em; color: var(--az-ink);
+}
+.azur-timeline-zoom { display: flex; gap: 4px; }
+.azur-timeline-btn, .azur-timeline-chip {
+  font-family: var(--az-label); font-size: 0.8em; letter-spacing: 0.06em; text-transform: uppercase;
+  background: var(--az-card-2); color: var(--az-ink);
+  border: 1px solid var(--az-line); box-shadow: none; padding: 3px 10px; height: auto; cursor: pointer;
+}
+.azur-timeline-btn:hover, .azur-timeline-chip:hover { background: var(--az-paper); border-color: var(--az-gold); }
+.azur-timeline-probbtn { color: var(--az-rubric); border-color: var(--az-rubric); margin-left: auto; }
+.azur-timeline-search {
+  background: var(--az-paper); color: var(--az-ink); border: 1px solid var(--az-line);
+  font-family: var(--az-label); padding: 3px 8px; height: auto; width: 180px; box-shadow: none;
+}
+.azur-timeline-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.azur-timeline-chip { border-left: 4px solid var(--azt-c); }
+.azur-timeline-chip.is-on {
+  background: color-mix(in srgb, var(--azt-c) 30%, var(--az-card));
+  border-color: var(--azt-c);
+}
+
+/* Problems */
+.azur-timeline-problems {
+  display: none; max-height: 170px; overflow: auto; padding: 6px 12px;
+  background: var(--az-card-2); border-bottom: 1px solid var(--az-line);
+}
+.azur-timeline-problems.is-open { display: block; }
+.azur-timeline-problem { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--az-hair); font-size: 0.9em; }
+.azur-timeline-kind { font-family: var(--az-label); text-transform: uppercase; font-size: 0.75em; letter-spacing: 0.06em; color: var(--az-rubric); min-width: 150px; }
+.azur-timeline-link { color: var(--az-rubric); cursor: pointer; margin-left: auto; text-decoration: underline; }
+.azur-timeline-empty { padding: 16px; color: var(--az-muted); font-style: italic; }
+
+/* Body */
+.azur-timeline-body { flex: 1 1 auto; overflow: auto; position: relative; cursor: grab; user-select: none; }
+.azur-timeline-body.is-dragging { cursor: grabbing; }
+.azur-timeline-inner { position: relative; min-width: 100%; }
+
+.azur-timeline-axis {
+  position: sticky; top: 0; z-index: 4; display: flex;
+  background: var(--az-card); border-bottom: 2px solid var(--az-line);
+}
+.azur-timeline-corner {
+  position: sticky; left: 0; z-index: 5; flex: none; background: var(--az-card);
+  border-right: 2px solid var(--az-line); padding: 6px 10px;
+  font-family: var(--az-label); font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--az-muted);
+}
+.azur-timeline-axistrack { position: relative; flex: none; }
+.azur-timeline-tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--az-line); }
+.azur-timeline-tick span {
+  position: absolute; left: 4px; top: 5px; white-space: nowrap;
+  font-family: var(--az-display); font-size: 0.95em; color: var(--az-ink);
+}
+.azur-timeline-grid { position: absolute; top: 30px; bottom: 0; pointer-events: none; z-index: 0; }
+.azur-timeline-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--az-hair); }
+
+/* Lanes */
+.azur-timeline-lane { position: relative; z-index: 1; display: flex; border-bottom: 1px solid var(--az-line); }
+.azur-timeline-label {
+  position: sticky; left: 0; z-index: 3; flex: none; padding: 6px 10px;
+  background: var(--az-card-2); border-right: 2px solid var(--az-line); border-left: 5px solid var(--azt-c);
+}
+.azur-timeline-labelname { font-family: var(--az-display); font-size: 1.05em; color: var(--az-ink); }
+.azur-timeline-labelcount { font-family: var(--az-label); font-size: 0.75em; color: var(--az-faint); }
+.azur-timeline-track { position: relative; flex: none; }
+
+/* Items */
+.azur-timeline-item { position: absolute; height: 22px; cursor: pointer; }
+.azur-timeline-mark {
+  position: absolute; left: 0; top: 0; width: 100%; height: 22px;
+  background: color-mix(in srgb, var(--azt-c) 32%, var(--az-card));
+  border: 1px solid var(--azt-c);
+  border-left-width: 4px;
+}
+.azur-timeline-item:hover .azur-timeline-mark {
+  background: color-mix(in srgb, var(--azt-c) 52%, var(--az-card));
+  outline: 1px solid var(--az-gold);
+}
+.azur-timeline-item.is-point .azur-timeline-mark {
+  top: 6px; width: 10px; height: 10px; border-width: 1px;
+  background: var(--azt-c);
+}
+.azur-timeline-item.is-plot-point.is-point .azur-timeline-mark { background: var(--az-card); border: 2px solid var(--az-lapis); transform: rotate(45deg); }
+.azur-timeline-btn[aria-pressed="true"] { color: var(--az-lapis); background: var(--az-ui-selected); }
+.azur-timeline-name {
+  position: absolute; top: 0; line-height: 22px; white-space: nowrap;
+  font-family: var(--az-label); font-size: 0.85em; color: var(--az-ink);
+}
+.azur-timeline-item.is-bar.is-inside .azur-timeline-name {
+  left: 8px; right: 4px; overflow: hidden; text-overflow: ellipsis;
+}
+.azur-timeline-item.is-bar:not(.is-inside) .azur-timeline-name { left: 100%; margin-left: 6px; }
+.azur-timeline-item.is-point .azur-timeline-name { left: 16px; }
+
+/* Hover card */
+.azur-timeline-card {
+  display: none; position: absolute; z-index: 20; max-width: 320px; pointer-events: none;
+  padding: 8px 12px; background: var(--az-card); color: var(--az-ink);
+  border: 1px solid var(--az-line); border-top: 3px solid var(--az-rubric); box-shadow: var(--az-shadow);
+}
+.azur-timeline-card.is-open { display: block; }
+.azur-timeline-cardname { font-family: var(--az-display); font-size: 1.15em; }
+.azur-timeline-cardcat { font-family: var(--az-label); font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--az-muted); margin-bottom: 4px; }
+.azur-timeline-carddate { font-size: 0.9em; color: var(--az-ink); }
+.azur-timeline-cardplot { margin-top: 0.35em; color: var(--az-lapis); font-size: 0.87em; }
+.azur-timeline-cardsum { margin-top: 6px; font-size: 0.88em; color: var(--az-muted); }
+.azur-timeline-cardsum:empty { display: none; }
+
+/* ==========================================================================
+   34  FACTION CHART (Azur Record plugin)
+   ========================================================================== */
+/* Azur faction chart: parchment chronicle, hard edges, no rounding. */
+
+.azur-faction {
+  background: var(--az-paper);
+  color: var(--az-ink);
+  padding: 14px 18px 40px;
+  overflow-y: auto;
+}
+.azur-faction > * { max-width: 60rem; margin-left: auto; margin-right: auto; }
+
+/* toolbar */
+.azur-faction-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--az-hair);
+}
+.azur-faction-toolbar-label {
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  color: var(--az-muted);
+}
+.azur-faction-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 0;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  font-family: var(--az-label);
+}
+
+/* header */
+.azur-faction-head { text-align: center; margin-bottom: 20px; }
+.azur-faction-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.azur-faction-crumb {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0 4px;
+  height: auto;
+  cursor: pointer;
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  color: var(--az-muted);
+}
+.azur-faction-crumb::after { content: "/"; margin-left: 8px; color: var(--az-faint); }
+.azur-faction-crumb:hover { color: var(--az-rubric); text-decoration: underline; }
+.azur-faction-title {
+  margin: 0;
+  font-family: var(--az-display);
+  font-weight: 700;
+  font-size: 1.9em;
+  line-height: 1.15;
+  color: var(--az-rubric);
+  cursor: pointer;
+}
+.azur-faction-title:hover { text-decoration: underline; }
+.azur-faction-meta {
+  margin-top: 4px;
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: 0.12em;
+  color: var(--az-muted);
+}
+
+/* pyramid */
+.azur-faction-pyramid { display: flex; flex-direction: column; align-items: stretch; }
+.azur-faction-tier { display: flex; justify-content: center; }
+.azur-faction-link {
+  width: 1px;
+  height: 14px;
+  margin: 0 auto;
+  background: var(--az-gold);
+}
+.azur-faction-bar {
+  box-sizing: border-box;
+  min-width: min(100%, 15rem);
+  padding: 10px 14px 12px;
+  background: var(--az-card);
+  border: 1px solid var(--az-gold);
+  border-radius: 0;
+  box-shadow: inset 0 0 0 3px var(--az-card), inset 0 0 0 4px var(--az-hair), var(--az-shadow);
+  text-align: center;
+}
+.azur-faction-bar.is-alt {
+  background: var(--az-card-2);
+  box-shadow: inset 0 0 0 3px var(--az-card-2), inset 0 0 0 4px var(--az-hair), var(--az-shadow);
+}
+.azur-faction-bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 6px;
+}
+.azur-faction-rank {
+  font-family: var(--az-display);
+  font-weight: 700;
+  font-size: 1.15em;
+  color: var(--az-ink);
+}
+.azur-faction-count {
+  font-family: var(--az-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--az-rubric);
+  padding-left: 12px;
+  border-left: 1px solid var(--az-line);
+}
+.azur-faction-extra {
+  margin-top: 2px;
+  font-size: 0.85em;
+  color: var(--az-muted);
+}
+
+/* chips */
+.azur-faction-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 8px;
+  margin-top: 10px;
+}
+.azur-faction-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 64px;
+  padding: 0;
+  height: auto;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  color: var(--az-ink);
+}
+.azur-faction-portrait {
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--az-paper);
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  font-family: var(--az-display);
+  font-size: 1.2em;
+  color: var(--az-rubric);
+}
+.azur-faction-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+  display: block;
+}
+.azur-faction-chip:hover .azur-faction-portrait { border-color: var(--az-gold); }
+.azur-faction-cname {
+  width: 100%;
+  margin-top: 3px;
+  font-family: var(--az-label);
+  font-size: 0.78em;
+  line-height: 1.2;
+  color: var(--az-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.azur-faction-chip:hover .azur-faction-cname { color: var(--az-rubric); }
+.azur-faction-more {
+  align-self: flex-start;
+  box-sizing: border-box;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px dashed var(--az-line);
+  border-radius: 0;
+  font-family: var(--az-label);
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+  color: var(--az-muted);
+}
+
+/* sections */
+.azur-faction-section {
+  margin-top: 26px;
+  padding-top: 8px;
+  border-top: 1px solid var(--az-hair);
+}
+.azur-faction-section h3 {
+  margin: 0 0 6px;
+  text-align: center;
+  font-family: var(--az-display);
+  font-weight: 700;
+  color: var(--az-rubric);
+}
+.azur-faction-subs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.azur-faction-sub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: auto;
+  padding: 6px 14px;
+  background: var(--az-card);
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  color: var(--az-ink);
+}
+.azur-faction-sub:hover { border-color: var(--az-gold); }
+.azur-faction-subname { font-family: var(--az-display); font-weight: 700; }
+.azur-faction-subtype {
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  font-size: 0.8em;
+  color: var(--az-faint);
+}
+
+/* empty state */
+.azur-faction-empty {
+  padding: 18px 20px;
+  background: var(--az-card);
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  box-shadow: inset 0 0 0 3px var(--az-card), inset 0 0 0 4px var(--az-hair);
+  text-align: center;
+  color: var(--az-muted);
+}
+.azur-faction-empty h3 {
+  margin: 0 0 6px;
+  font-family: var(--az-display);
+  color: var(--az-rubric);
+}
+.azur-faction-empty pre {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 8px 14px;
+  text-align: left;
+  background: var(--az-card-2);
+  border: 1px solid var(--az-hair);
+  border-radius: 0;
+  color: var(--az-ink);
+}
+
+/* Timeline: sorting and filtering row */
+.azur-timeline-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px;
+  padding: 8px 12px;
+  background: var(--az-card-2);
+  border-bottom: 1px solid var(--az-line);
+}
+.azur-timeline-field { display: flex; flex-direction: column; gap: 2px; }
+.azur-timeline-fieldlabel {
+  font-family: var(--az-label); font-size: 0.7em; letter-spacing: 0.1em; text-transform: uppercase; color: var(--az-faint);
+}
+.azur-timeline-select, .azur-timeline-related {
+  background: var(--az-paper); color: var(--az-ink); border: 1px solid var(--az-line); border-radius: 0;
+  font-family: var(--az-label); font-size: 0.85em; padding: 3px 8px; height: auto; box-shadow: none;
+}
+.azur-timeline-related { width: 11em; }
+.azur-timeline-select:focus-visible, .azur-timeline-related:focus-visible {
+  outline: 1px solid var(--az-rubric); outline-offset: 1px;
+}
+.azur-timeline-statuschip { --azt-c: var(--az-gold); }
+.azur-timeline-statuses { align-self: flex-end; }
+.azur-timeline-reset { margin-left: auto; }
+.azur-timeline-kind { min-width: 230px; }
+
+/* Radio: nine buttons do not fit one row at 360px, so the row wraps and the
+   right-hand group drops to its own line instead of running off the panel. */
+.azur-radio-transport { flex-wrap: wrap; row-gap: 6px; }
+.azur-radio-tgroup { flex-wrap: wrap; row-gap: 6px; }
+.azur-radio .azur-radio-tright { gap: 4px; }
+.azur-radio .azur-radio-tright button { min-width: 30px; }

@@ -129,6 +129,7 @@ function azurMakeSettingTab(plugin) {
 
   const TOGGLES = [
     { key: "storyThreads", name: "Story Threads", desc: "Causes, consequences, participants and places behind an event." },
+    { key: "plotPlanner", name: "Chronicle Planner", desc: "Plan events, arcs, and possibilities across periods of world history." },
     { key: "livingAtlas", name: "Living Atlas", desc: "Offline maps with location pins and linked lore." },
     { key: "worldGraph", name: "World graph", desc: "The whole world as a network of portraits, with filters, hover dossiers and chains between two entries." },
     { key: "hoverCard", name: "Entry hover card", desc: "Hover a link to an entry for a small card with its portrait, summary and ties. Hold Ctrl (Cmd) for Obsidian's full page preview." },
@@ -156,7 +157,8 @@ function azurMakeSettingTab(plugin) {
     constructor(app, onConfirm) { super(app); this.onConfirm = onConfirm; }
     onOpen() {
       const { contentEl } = this;
-      contentEl.createEl("h3", { text: "Turn the Lorebook look off?" });
+      contentEl.addClass("azur-dialog");
+      contentEl.createEl("h2", { text: "Turn the Lorebook look off?" });
       contentEl.createEl("p", { text: "The selected Lorebook look styles Obsidian and every Lorebook view." });
       contentEl.createEl("p", { text: "Without it, the panels borrow the colours and fonts of your own theme. All features keep working, and you can turn the look back on at any time." });
       new obsidian.Setting(contentEl)
@@ -174,6 +176,7 @@ function azurMakeSettingTab(plugin) {
     display() {
       const containerEl = this.containerEl;
       containerEl.empty();
+      containerEl.addClass("azur-settings");
       const openSections = this.openSections ??= new Set(["Theme"]);
       const section = (name) => {
         const group = containerEl.createEl("details", { cls: "azur-settings-section" });
@@ -223,6 +226,7 @@ function azurMakeSettingTab(plugin) {
         const p = AZUR_PRESETS[id];
         const chip = swatches.createEl("button", { cls: "azur-preset-chip" + (id === presetNow ? " is-on" : "") });
         chip.setAttribute("aria-label", p.name);
+        chip.setAttribute("aria-pressed", String(id === presetNow));
         chip.setAttribute("title", p.name);
         chip.type = "button";
         for (const c of [p.paperLight, p.accentLight, p.paperDark, p.accentDark]) {

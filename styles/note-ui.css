@@ -1,0 +1,850 @@
+/* ==========================================================================
+   22  MISSING ENTRIES, CATEGORY LAYOUTS (classes from the Azur Record plugin)
+   ========================================================================== */
+/* ----- B. missing or unknown ----- */
+
+/* missing or unknown: the cover fades a little and softens, the name goes muted */
+.workspace-leaf-content.azur-status-missing .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
+.workspace-leaf-content.azur-status-unknown .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
+  opacity: .7;
+  filter: var(--az-img-filter) blur(.5px);
+}
+.workspace-leaf-content.azur-status-missing .markdown-source-view.mod-cm6 .cm-content .image-embed img,
+.workspace-leaf-content.azur-status-unknown .markdown-source-view.mod-cm6 .cm-content .image-embed img {
+  opacity: .7;
+  filter: var(--az-img-filter) blur(.5px);
+}
+.workspace-leaf-content.azur-status-missing .markdown-rendered h1:not(.markdown-embed h1),
+.workspace-leaf-content.azur-status-unknown .markdown-rendered h1:not(.markdown-embed h1),
+.workspace-leaf-content.azur-status-missing .markdown-source-view.mod-cm6 .HyperMD-header-1,
+.workspace-leaf-content.azur-status-unknown .markdown-source-view.mod-cm6 .HyperMD-header-1,
+.workspace-leaf-content.azur-status-missing .markdown-source-view.mod-cm6 .inline-title,
+.workspace-leaf-content.azur-status-unknown .markdown-source-view.mod-cm6 .inline-title {
+  color: var(--az-muted);
+}
+
+
+/* ----- C. category layouts ----- */
+
+/* faction: a heraldic banner behind the title, with a double gold rule under it */
+.workspace-leaf-content.azur-category-faction .markdown-rendered div:has(> h1) {
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--az-rubric) 12%, transparent),
+    transparent);
+}
+.workspace-leaf-content.azur-category-faction .markdown-rendered h1:not(.markdown-embed h1) {
+  padding: .4em 0 .6em;
+}
+.workspace-leaf-content.azur-category-faction .markdown-rendered div:has(> h1)::after {
+  content: "";
+  display: block;
+  width: 60%;
+  margin: 0 auto;
+  border-bottom: 3px double var(--az-gold);
+}
+
+/* character: the portrait keeps its frame and gets a thin gold line just inside its edge */
+.workspace-leaf-content.azur-category-character .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent);
+  outline-offset: -7px;
+}
+.workspace-leaf-content.azur-category-character .markdown-source-view.mod-cm6 .cm-content .image-embed img {
+  outline: 1px solid color-mix(in srgb, var(--az-gold) 30%, transparent);
+  outline-offset: -7px;
+}
+
+/* location, place, region, city: a full-width map in a gold double frame, no fade */
+.workspace-leaf-content.azur-category-location .markdown-rendered div:has(> h1) + div > p:has(> .image-embed),
+.workspace-leaf-content.azur-category-place .markdown-rendered div:has(> h1) + div > p:has(> .image-embed),
+.workspace-leaf-content.azur-category-region .markdown-rendered div:has(> h1) + div > p:has(> .image-embed),
+.workspace-leaf-content.azur-category-city .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) {
+  float: none;
+  box-sizing: border-box;
+  width: 100%;
+  margin: .2em 0 1.4em;
+  padding: 4px;
+  border: 3px double var(--az-gold);
+  background: var(--az-paper-2);
+}
+.workspace-leaf-content.azur-category-location .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
+.workspace-leaf-content.azur-category-place .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
+.workspace-leaf-content.azur-category-region .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img,
+.workspace-leaf-content.azur-category-city .markdown-rendered div:has(> h1) + div > p:has(> .image-embed) img {
+  width: 100%;
+  max-height: 360px;
+  object-fit: cover;
+  -webkit-mask-image: none;
+  mask-image: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.workspace-leaf-content.azur-category-location .markdown-source-view.mod-cm6 .cm-content .image-embed img,
+.workspace-leaf-content.azur-category-place .markdown-source-view.mod-cm6 .cm-content .image-embed img,
+.workspace-leaf-content.azur-category-region .markdown-source-view.mod-cm6 .cm-content .image-embed img,
+.workspace-leaf-content.azur-category-city .markdown-source-view.mod-cm6 .cm-content .image-embed img {
+  max-height: 360px;
+  object-fit: cover;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* nothing above animates, so reduced motion needs no rule of its own */
+
+/* ==========================================================================
+   23  TIES PANEL (Azur Record plugin)
+   ========================================================================== */
+/* Ties panel: relations in both directions, under the properties block. */
+
+/* The panel box. It sits directly under the properties panel and reads as the
+   second half of the same sheet: same paper, same heading, no gap. */
+.metadata-container:has(+ .azur-ties) { margin-bottom: 0; margin-inline: 0; padding-block: 0; }
+.metadata-container:has(+ .azur-ties) .metadata-properties-heading {
+  display: flex;
+  align-items: center;
+  min-height: 2.7rem;
+  padding-block: 0;
+}
+.azur-ties {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 1.2em;
+  translate: -3.5px 0;   /* lines the edges up with the properties box */
+  padding: 0 var(--size-4-2, 8px) 0 0;
+  background: var(--az-card);
+  border: 0;
+  border-top: 1px solid var(--az-hair);
+  border-radius: 0;
+  box-shadow: var(--az-shadow);
+  color: var(--az-ink);
+}
+/* a note with no properties panel gets no hairline on top */
+.azur-ties:first-child { border-top: 0; }
+
+/* The heading matches the Properties heading. */
+.azur-ties .azur-ties-heading {
+  font-family: var(--az-display);
+  font-size: var(--az-ties-heading-size, 1.05em);
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: none;
+  color: var(--az-rubric);
+  margin-bottom: 0.2em;
+  min-height: 2.7rem;
+  padding-left: 4px;
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  cursor: pointer;
+  user-select: none;
+}
+/* the fold chevron, turned sideways when the panel is folded (as Properties does) */
+.azur-ties .azur-ties-chevron {
+  display: inline-flex;
+  color: var(--az-rubric);
+  transition: rotate .15s ease;
+}
+.azur-ties .azur-ties-chevron svg { width: 1em; height: 1em; }
+.azur-ties.is-collapsed .azur-ties-chevron { rotate: -90deg; }
+.azur-ties.is-collapsed .azur-ties-heading { margin-bottom: 0; }
+.azur-ties:not(.is-collapsed) { padding-bottom: var(--size-4-2, 8px); }
+.azur-ties.is-collapsed .azur-ties-row { display: none; }
+.azur-ties .azur-ties-heading:focus-visible { outline: 1px solid var(--az-gold); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .azur-ties .azur-ties-chevron { transition: none; }
+}
+
+/* One row per relation label. */
+.azur-ties .azur-ties-row {
+  display: grid;
+  grid-template-columns: minmax(6.5em, max-content) 1fr;
+  gap: 0.2em 0.8em;
+  align-items: baseline;
+  padding: 0.25em 0 0.25em 4px;
+}
+
+.azur-ties .azur-ties-row + .azur-ties-row {
+  border-top: 1px solid var(--az-line);
+}
+
+/* The relation label, muted small caps. */
+.azur-ties .azur-ties-label {
+  font-family: var(--az-label);
+  font-size: 0.82em;
+  font-variant: small-caps;
+  letter-spacing: 0.03em;
+  color: var(--az-muted);
+}
+
+/* The linked names, comma separated. */
+.azur-ties .azur-ties-links {
+  font-family: var(--az-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Resolved links use the lapis link colour. */
+.azur-ties a.internal-link {
+  color: var(--az-lapis);
+  text-decoration: none;
+}
+
+.azur-ties a.internal-link:hover {
+  text-decoration: underline;
+  background: var(--az-gold-soft);
+}
+
+/* Missing targets are muted and not clickable. */
+.azur-ties a.internal-link.is-unresolved {
+  color: var(--az-muted);
+  font-style: italic;
+  text-decoration: underline dotted;
+  cursor: default;
+}
+
+.azur-ties a.internal-link.is-unresolved:hover {
+  background: none;
+}
+
+/* Colour fades only when motion is allowed. */
+@media (prefers-reduced-motion: no-preference) {
+  .azur-ties a.internal-link {
+    transition: background-color 0.15s ease;
+  }
+}
+
+/* ==========================================================================
+   24  CHRONICLE AUDIT (Azur Record plugin)
+   ========================================================================== */
+/* Chronicle audit report: a read-only modal listing gaps in the chronicle. */
+
+/* The modal frame: square corners, a little narrower than the default. */
+.azur-audit-modal {
+  border-radius: 2px;
+  max-width: 640px;
+}
+
+/* Summary line under the title. */
+.azur-audit .azur-audit-summary {
+  font-family: var(--az-label);
+  color: var(--az-muted);
+  letter-spacing: .04em;
+  margin-bottom: 1em;
+}
+
+/* Counts sit in the small label face, muted. */
+.azur-audit .azur-audit-count {
+  font-family: var(--az-label);
+  color: var(--az-muted);
+  font-size: .85em;
+  letter-spacing: .04em;
+}
+
+/* Section headings: rubricated capitals with the fading gold hairline, like H2s. */
+.azur-audit .azur-audit-heading {
+  display: flex;
+  align-items: center;
+  gap: .8em;
+  font-family: var(--az-display);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--az-rubric);
+  font-size: 1.05em;
+  margin: 1.4em 0 .5em;
+}
+.azur-audit .azur-audit-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--az-gold) 70%, transparent), transparent);
+}
+.azur-audit .azur-audit-heading .azur-audit-count {
+  font-family: var(--az-label);
+  color: var(--az-muted);
+}
+
+/* Lists: plain rows with a hairline between them. */
+.azur-audit .azur-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.azur-audit .azur-audit-row {
+  font-family: var(--az-body);
+  color: var(--az-ink);
+  padding: .5em 0;
+  border-bottom: 1px solid var(--az-hair);
+}
+.azur-audit .azur-audit-row:last-child {
+  border-bottom: 0;
+}
+.azur-audit .azur-audit-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .6em;
+}
+.azur-audit .azur-audit-name {
+  font-weight: 600;
+  color: var(--az-ink);
+}
+.azur-audit .azur-audit-severity {
+  font-family: var(--az-label);
+  font-size: .8em;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--az-muted);
+}
+.azur-audit .azur-audit-message,
+.azur-audit .azur-audit-refs {
+  font-family: var(--az-body);
+  font-size: .95em;
+  color: var(--az-ink);
+  margin-top: .25em;
+  line-height: 1.5;
+}
+.azur-audit .azur-audit-refs .azur-audit-message {
+  display: inline;
+  margin: 0;
+  color: var(--az-muted);
+}
+
+/* Note links: lapis, with a faint underline like the theme's internal links. */
+.azur-audit .azur-audit-link {
+  color: var(--az-lapis);
+  border-bottom: 1px solid color-mix(in srgb, var(--az-lapis) 35%, transparent);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color .15s, border-color .15s;
+}
+.azur-audit .azur-audit-link:hover {
+  border-bottom-color: var(--az-lapis);
+  background-color: var(--az-gold-soft);
+}
+
+/* Square action buttons. */
+.azur-audit .azur-audit-button {
+  border-radius: 2px;
+  font-family: var(--az-label);
+  letter-spacing: .06em;
+  padding: 2px 10px;
+  margin-left: auto;
+  color: var(--az-rubric);
+  background-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--az-rubric) 50%, transparent);
+  cursor: pointer;
+}
+.azur-audit .azur-audit-button:hover:not(:disabled) {
+  background-color: var(--az-gold-soft);
+  border-color: var(--az-rubric);
+}
+.azur-audit .azur-audit-button:disabled {
+  color: var(--az-muted);
+  border-color: var(--az-hair);
+  cursor: default;
+}
+
+/* Shown when the audit finds nothing. */
+.azur-audit .azur-audit-empty {
+  font-family: var(--az-display);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--az-rubric);
+  padding: 1em 0;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .azur-audit .azur-audit-link {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   25  IN-WORLD DATES (Azur Record plugin)
+   ========================================================================== */
+/* In-world date shown beside start and end properties. */
+/* The span is added by the azurWorldDates script. */
+
+.metadata-property-value .azur-world-date {
+  /* Small label face, muted ink, set off from the value. */
+  font-family: var(--az-label);
+  font-size: 0.85em;
+  color: var(--az-muted);
+  margin-left: 0.8em;
+  white-space: nowrap;
+}
+
+/* The (MM) part is fainter than the rest of the date. */
+.metadata-property-value .azur-world-date .azur-world-date-num {
+  color: var(--az-faint);
+}
+
+/* ==========================================================================
+   26  CATEGORY MARKS IN THE FILE LIST (Azur Record plugin)
+   ========================================================================== */
+/* Category marks in the File Explorer. The mark is drawn from a data attribute, so the file names stay as Obsidian wrote them. */
+
+/* Default mark: a small square box with the letter, in muted ink. */
+.nav-file-title[data-azur-mark]::before,
+.tree-item-self[data-azur-mark]::before {
+  --azur-mark: var(--az-muted);
+  content: attr(data-azur-mark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 1.3em;
+  height: 1.3em;
+  margin-right: 0.45em;
+  font-family: var(--az-label);
+  font-size: 0.75em;
+  line-height: 1;
+  color: var(--azur-mark);
+  border: 1px solid var(--azur-mark);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--azur-mark) 10%, transparent);
+  transition: background-color 0.15s ease;
+}
+
+/* Colour by category. These come after the default, so they win at the same specificity. */
+.nav-file-title[data-azur-category="character"],
+.tree-item-self[data-azur-category="character"] {
+  --azur-mark: var(--az-rubric);
+}
+
+.nav-file-title[data-azur-category="faction"],
+.tree-item-self[data-azur-category="faction"] {
+  --azur-mark: var(--az-lapis);
+}
+
+.nav-file-title[data-azur-category="location"],
+.tree-item-self[data-azur-category="location"] {
+  --azur-mark: var(--az-verdigris);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-file-title[data-azur-mark]::before,
+  .tree-item-self[data-azur-mark]::before {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   27  MARGIN CONTENTS (Azur Record plugin)
+   ========================================================================== */
+/* ==========================================================================
+   MARGIN CONTENTS
+   A list of the note's sections in the left margin of reading view.
+   Only shown on wide panes; the script adds and removes the nav.
+   ========================================================================== */
+
+/* The nav floats over the margin. It does not scroll with the note. */
+.azur-contents {
+  position: absolute;
+  top: 120px;
+  left: 24px;
+  width: 12rem;
+  z-index: 2;
+  max-height: calc(100% - 160px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  font-family: var(--az-label);
+  font-size: .82em;
+  line-height: 1.35;
+  color: var(--az-muted);
+}
+
+/* A small caps heading over the list. */
+.azur-contents .azur-contents-title {
+  font-family: var(--az-label);
+  font-size: .8em;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--az-faint);
+  margin: 0 0 .6em;
+}
+
+/* The list has no bullets and no indent. */
+.azur-contents .azur-contents-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.azur-contents .azur-contents-list li {
+  margin: 0;
+  padding: 0;
+}
+
+/* Each entry is a plain button with no box. The left rule is always there,
+   transparent when idle, so the text does not move when it turns on. */
+.azur-contents .azur-contents-item {
+  display: flex;
+  justify-content: flex-start;   /* Obsidian centres button contents */
+  height: auto;
+  white-space: normal;
+  align-items: baseline;
+  gap: .5em;
+  width: 100%;
+  margin: 0;
+  padding: .25em 0 .25em .6em;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-left: 1px solid transparent;
+  border-radius: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--az-muted);
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+
+.azur-contents .azur-contents-item:hover {
+  color: var(--az-ink);
+}
+
+.azur-contents .azur-contents-item:focus-visible {
+  outline: 1px solid var(--az-rubric);
+  outline-offset: 2px;
+}
+
+/* The old Cyrillic numeral, in the display face and cinnabar. */
+.azur-contents .azur-contents-num {
+  flex: none;
+  font-family: var(--az-display);
+  font-size: 1.15em;
+  line-height: 1;
+  color: var(--az-rubric);
+}
+
+/* Long headings wrap inside the column. */
+.azur-contents .azur-contents-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The section being read: cinnabar text and a 1px cinnabar rule on the left. */
+.azur-contents .azur-contents-item.azur-contents-current {
+  color: var(--az-rubric);
+  border-left-color: var(--az-rubric);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .azur-contents .azur-contents-item {
+    transition: none;
+  }
+}
+
+/* Narrow panes: the list is a small drop-down at the top right of the note. */
+.azur-contents.is-compact {
+  top: 44px;
+  left: auto;
+  right: 22px;
+  width: auto;
+  min-width: 11rem;
+  max-width: min(18rem, 70%);
+  background: var(--az-card);
+  box-shadow: var(--az-shadow);
+  padding: .4em .7em;
+}
+.azur-contents.is-compact .azur-contents-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: .2em 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--az-rubric);
+}
+.azur-contents.is-compact .azur-contents-title::after {
+  content: "";
+  display: inline-block;
+  margin-left: .55em;
+  vertical-align: middle;
+  border: .3em solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+}
+.azur-contents.is-compact.is-open .azur-contents-title::after { rotate: 180deg; }
+.azur-contents.is-compact .azur-contents-list { display: none; margin-top: .4em; }
+.azur-contents.is-compact.is-open .azur-contents-list { display: block; }
+
+/* Printed pages carry no margin list. */
+@media print {
+  .azur-contents {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   28  LINK PREVIEWS AS INDEX CARDS
+   ========================================================================== */
+/* ==========================================================================
+   HOVER CARDS  (hover preview of a note, shown as an index card)
+   Hovering a link to an entry opens Obsidian's page preview popover
+   (.popover.hover-popover). When that popover shows a reading-view note
+   with an H1 title, it gets the same compact card as an embedded entry
+   (theme.css section 20). Heading and block previews, notes without a
+   title, and popovers that hold an editor are left alone.
+   ========================================================================== */
+
+/* ----- names used below -----
+   CARD:    the note embed inside the popover. It has an H1 and no editor.
+   POPOVER: the popover that wraps a CARD.
+   Keep these in step with the selectors in section 20 of theme.css. */
+
+
+/* ----- the popover itself: a square raised card, 26rem wide ----- */
+.popover.hover-popover:has(> .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view))) {
+  width: 26rem;
+  max-width: calc(100vw - 32px);   /* keeps the card inside a phone screen */
+  max-height: none;
+  height: auto;
+  overflow: visible;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  background: var(--az-card);
+  background-image: none;
+  border: 1px solid var(--az-hair);
+  border-radius: 0;
+  box-shadow: var(--az-shadow-l);
+}
+
+
+/* ----- the note embed inside the popover: no box of its own ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) {
+  position: relative;               /* anchors the open arrow to the card */
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+/* the embed's content clips its own overflow, so the card never scrolls */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content {
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  background: none;
+}
+
+/* the reading view sizes to its text, with no height or padding of its own */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view {
+  height: auto;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  overflow: visible;
+}
+
+
+/* ----- the layout: a grid with a cover column and a text column -----
+   Column 1 holds the cover. Column 2 holds the title above the summary. */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 0;
+  align-items: start;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0 !important;   /* the sizer's scroll padding is not wanted on a card */
+}
+
+
+/* ----- hide everything in the card, then show the title, cover and summary ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > * {
+  display: none;
+}
+
+/* show the title block, the first cover picture (the one straight after the title) and the summary */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+  display: block;
+}
+
+/* title block: column 2, row 1 */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  padding-right: 24px;             /* room for the open arrow in the corner */
+}
+
+/* summary block: column 2, row 2 */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="summary"]),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="abstract"]),
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> .callout[data-callout="tldr"]) {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+
+/* cover block: column 1, spanning both rows. Undoes the theme's right-floated cover. */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  float: none;
+  width: 110px;
+  margin: 0;
+  padding: 0;
+}
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) > p {
+  float: none;
+  width: 110px;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+}
+
+/* the picture: a fixed 110 by 140 crop, faces kept near the top */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) .image-embed {
+  display: block;
+  width: 110px;
+  max-width: 110px;
+  margin: 0;
+}
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) + div:has(> p > .image-embed) img {
+  display: block;
+  width: 110px;
+  height: 140px;
+  max-width: 100%;
+  max-height: 140px;
+  margin: 0;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--az-hair);
+  filter: var(--az-img-filter);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+
+/* ----- title: left aligned, cinnabar, in the ustav letters ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1 {
+  font-family: var(--az-ustav);
+  font-size: 1.5em;
+  font-weight: normal;
+  line-height: 1.15;
+  color: var(--az-rubric);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  text-wrap: balance;
+  margin: 0 0 .3em;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::before,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-content > .markdown-preview-view > .markdown-preview-sizer > div:has(> h1) > h1::after {
+  content: none;
+  display: none;
+}
+
+
+/* ----- summary: plain text, no box, no label, no drop cap, six lines at most ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="summary"],
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="abstract"],
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="tldr"] {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  color: var(--az-ink);
+  text-align: left;
+}
+
+/* no "Argumentum" label: the theme draws it in the title row, so the row goes */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="summary"] .callout-title,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="abstract"] .callout-title,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="tldr"] .callout-title {
+  display: none;
+}
+
+/* the body is clamped to six lines and left aligned */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="summary"] .callout-content,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="abstract"] .callout-content,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="tldr"] .callout-content {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  font-size: 1em;
+  line-height: 1.5;
+  text-align: left;
+}
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="summary"] .callout-content > p,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="abstract"] .callout-content > p,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="tldr"] .callout-content > p {
+  margin: 0;
+  text-align: left;
+}
+
+/* no drop cap: the first letter sits in the text like the rest */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="summary"] .callout-content > p:first-child::first-letter,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="abstract"] .callout-content > p:first-child::first-letter,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="tldr"] .callout-content > p:first-child::first-letter {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  float: none;
+  padding: 0;
+  color: inherit;
+}
+
+
+/* ----- hide the clutter a card has no room for ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .metadata-container,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .inline-title,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .callout[data-callout="azur-auto"],
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) .footnotes,
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) section.footnotes {
+  display: none;
+}
+/* the title bar only repeats the h1, so it goes; the open arrow stays */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-title {
+  display: none;
+}
+
+
+/* ----- the open arrow sits in the top-right corner of the card ----- */
+.popover.hover-popover > .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view)) > .markdown-embed-link {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+
+/* ----- motion: none of the card rules animate, but keep the rule for any later transition ----- */
+@media (prefers-reduced-motion: reduce) {
+  .popover.hover-popover:has(> .markdown-embed:has(.markdown-preview-sizer > div > h1):not(:has(.markdown-source-view))) {
+    transition: none;
+  }
+}

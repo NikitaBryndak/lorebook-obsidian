@@ -1,0 +1,108 @@
+/* ==========================================================================
+   55  CALENDAR AND DATE CALCULATOR
+   The Calendar section of the settings, and the three small tools of the date calculator (text results only).
+   ========================================================================== */
+.azur-cal-intro { margin: 0 0 8px; }
+.azur-cal-hint { margin-top: 4px; color: var(--az-rubric, var(--text-error)); font-size: 0.9em; }
+.azur-cal-hint:empty { display: none; }
+.azur-datecalc-modal { max-width: 34rem; }
+.azur-datecalc .azur-datecalc-note { margin: 0 0 12px; font-family: var(--az-label); font-size: 0.9em; color: var(--az-muted); }
+.azur-datecalc .azur-datecalc-tool { padding: 10px 0 12px; border-top: 1px solid var(--az-hair); }
+.azur-datecalc .azur-datecalc-tool:first-of-type { border-top: 0; }
+.azur-datecalc .azur-datecalc-title { margin: 0 0 8px; font-family: var(--az-display); font-size: 1em; letter-spacing: .04em; color: var(--az-ink); }
+.azur-datecalc .azur-datecalc-field { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.azur-datecalc .azur-datecalc-field label { flex: 0 0 4.5em; font-family: var(--az-label); font-size: 0.9em; color: var(--az-muted); }
+.azur-datecalc .azur-datecalc-input { flex: 1 1 auto; min-width: 0; max-width: 16rem; }
+.azur-datecalc .azur-datecalc-pick { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.azur-datecalc .azur-datecalc-result { min-height: 1.4em; margin-top: 6px; font-family: var(--az-body); line-height: 1.5; color: var(--az-ink); }
+.azur-datecalc .azur-datecalc-result > div:first-child:not(:only-child) { color: var(--az-muted); font-size: 0.9em; }
+.azur-datecalc .azur-datecalc-result.is-error { color: var(--az-rubric, var(--text-error)); }
+
+/* ==========================================================================
+   56  DICTIONARY
+   Words of invented languages: marked in Reading view with a small card on hover, and a tab that lists them.
+   The tab is built with flex; the reading sizer is never touched.
+   ========================================================================== */
+.azur-word { border-bottom: 1px dotted var(--az-gold); cursor: help; }
+.azur-word:hover { background: color-mix(in srgb, var(--az-gold) 18%, transparent); border-bottom-style: solid; }
+.azur-hc.azur-hc-word { width: 17rem; }
+body.is-phone .azur-hc.azur-hc-word { display: block; }
+.azur-hc-wordblock + .azur-hc-wordblock { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--az-hair); }
+.azur-hc-pron { font-family: var(--az-body); font-size: .8em; font-style: italic; color: var(--az-muted); white-space: nowrap; }
+.azur-dict {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  background: var(--az-paper);
+  color: var(--az-ink);
+}
+.azur-dict-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--az-hair);
+}
+.azur-dict-title { font-family: var(--az-display); font-weight: 700; font-size: 1.15em; color: var(--az-rubric); }
+.azur-dict-select, .azur-dict-search {
+  height: auto;
+  padding: 4px 8px;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  box-shadow: none;
+  font-family: var(--az-label);
+}
+.azur-dict-search { flex: 1 1 12rem; min-width: 8rem; max-width: 24rem; }
+.azur-dict-select:focus-visible, .azur-dict-search:focus-visible { outline: 2px solid var(--az-gold); outline-offset: 1px; }
+.azur-dict-btn {
+  height: auto;
+  padding: 4px 11px;
+  background: var(--az-card);
+  color: var(--az-ink);
+  border: 1px solid var(--az-line);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  font-family: var(--az-label);
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+}
+.azur-dict-btn:hover { border-color: var(--az-gold); color: var(--az-rubric); }
+.azur-dict-btn:focus-visible { outline: 2px solid var(--az-gold); outline-offset: 1px; }
+.azur-dict-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px 40px; }
+.azur-dict-lang { max-width: 52rem; margin: 0 auto 22px; }
+.azur-dict-lang-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-bottom: 4px; border-bottom: 2px solid var(--az-gold); }
+.azur-dict-lang-name { font-family: var(--az-display); font-weight: 700; font-size: 1.25em; color: var(--az-rubric); }
+.azur-dict-lang-name.is-link { cursor: pointer; }
+.azur-dict-lang-name.is-link:hover { text-decoration: underline; text-decoration-color: var(--az-gold); }
+.azur-dict-lang-about { font-family: var(--az-label); font-size: .9em; color: var(--az-muted); }
+.azur-dict-count { margin-left: auto; font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.06em; color: var(--az-muted); }
+.azur-dict-letter { margin-top: 12px; padding-bottom: 1px; border-bottom: 1px solid var(--az-hair); font-family: var(--az-display); font-size: 1.05em; color: var(--az-gold); }
+.azur-dict-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 4px 6px; border-bottom: 1px dotted var(--az-hair); cursor: pointer; }
+.azur-dict-row:hover, .azur-dict-row:focus-visible { background: var(--az-card-2); outline: none; }
+.azur-dict-word { font-weight: 700; color: var(--az-ink); }
+.azur-dict-pron { font-style: italic; color: var(--az-muted); }
+.azur-dict-pos { font-family: var(--az-label); font-size: .85em; color: var(--az-muted); }
+.azur-dict-meaning { flex: 1 1 14rem; min-width: 0; }
+.azur-dict-sub { font-size: .85em; color: var(--az-muted); }
+.azur-dict-note { max-width: 36rem; margin: 24px auto; text-align: center; font-family: var(--az-label); font-size: 0.9em; color: var(--az-muted); }
+
+/* ---------- Manuscript compile ---------- */
+.azur-ms-modal { min-width: min(34rem, 92vw); }
+.azur-ms-chapters { max-height: 40vh; overflow-y: auto; margin: 8px 0 2px; border: 1px solid var(--az-hair, var(--background-modifier-border)); }
+.azur-ms-row { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--az-hair, var(--background-modifier-border)); }
+.azur-ms-row:last-child { border-bottom: 0; }
+.azur-ms-row.is-skipped { color: var(--text-faint); font-style: italic; }
+.azur-ms-num { min-width: 1.6rem; text-align: right; color: var(--az-muted, var(--text-muted)); }
+.azur-ms-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.azur-ms-kind, .azur-ms-words { font-size: .85em; color: var(--az-muted, var(--text-muted)); }
+.azur-ms-words { min-width: 4.5rem; text-align: right; }
+.azur-ms-total { margin: 4px 0 10px; }
+.azur-ms-group { margin: 8px 0; }
+.azur-ms-group-title { margin-bottom: 2px; font-size: .85em; color: var(--az-muted, var(--text-muted)); }
+.azur-ms-check { display: flex; align-items: center; gap: 8px; margin: 3px 0; cursor: pointer; }

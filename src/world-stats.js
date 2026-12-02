@@ -237,8 +237,8 @@ function defineView(plugin) {
     async onOpen() {
       const root = this.contentEl;
       root.addClass("azur-wstats");
-      const bar = root.createDiv({ cls: "azur-wstats-toolbar" });
-      this.titleEl2 = bar.createDiv({ cls: "azur-wstats-title", text: "World statistics" });
+      const bar = root.createEl("header", { cls: "azur-wstats-toolbar azur-view-bar" });
+      this.titleEl2 = bar.createEl("h2", { cls: "azur-wstats-title azur-view-title", text: "World statistics" });
       this.worldEl = bar.createDiv({ cls: "azur-wstats-world" });
       const btn = bar.createEl("button", { cls: "azur-wstats-btn", text: "Refresh" });
       btn.setAttribute("aria-label", "Count the world again");

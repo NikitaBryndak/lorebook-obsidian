@@ -123,6 +123,7 @@ async function applyPlan(plugin, plan) {
 function azurAllianceMigration(plugin) {
   class MigrationModal extends obsidian.Modal {
     async onOpen() {
+      this.contentEl.addClass("azur-dialog");
       this.contentEl.createEl("h2", { text: "Review alliance migration" });
       this.contentEl.createEl("p", { text: "Scanning visible character entries…" });
       try { this.plan = await scan(plugin); this.draw(); } catch (e) { this.contentEl.createEl("p", { text: `Could not scan: ${e.message}` }); }

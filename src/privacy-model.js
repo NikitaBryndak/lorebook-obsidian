@@ -147,7 +147,7 @@ function azurLinkLabel(target, alias, embed) {
  * between the brackets, without alias) stays a link. The frontmatter is not touched.
  * Returns { text, changed }.
  */
-function azurRewriteLinks(md, isKept) {
+function azurRewriteLinks(md, isKept, labelFor = (_target, label) => label) {
   const { head, body } = azurSplitMd(String(md));
   let changed = 0, fence = "";
   const plainWiki = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
@@ -157,7 +157,7 @@ function azurRewriteLinks(md, isKept) {
     const path = target.split("#")[0].trim();
     if (!path || path.startsWith("^") || isKept(path, !!bang)) return all;
     changed++;
-    return azurLinkLabel(target, alias, !!bang);
+    return labelFor(path, azurLinkLabel(target, alias, !!bang));
   }).replace(AZUR_MDLINK, (all, bang, label, href) => {
     let raw = href.trim().replace(/^<|>$/g, "").replace(/\s+"[^"]*"$/, "");
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) return all;
@@ -165,7 +165,7 @@ function azurRewriteLinks(md, isKept) {
     const path = raw.split("#")[0].trim();
     if (!path || isKept(path, !!bang)) return all;
     changed++;
-    return label.trim() || azurLinkLabel(path, "", false);
+    return labelFor(path, label.trim() || azurLinkLabel(path, "", false));
   });
   const lines = body.split("\n").map((line) => {
     const f = /^\s*(`{3,}|~{3,})/.exec(line);
@@ -198,7 +198,7 @@ function azurSplitFlow(s) {
  * becomes plain text; in a list it is dropped (a list left empty goes too). Other formatting stays as it was.
  * Returns { text, dropped } (dropped: the keys that were removed).
  */
-function azurRewriteFrontmatter(fmText, isKept, drop) {
+function azurRewriteFrontmatter(fmText, isKept, drop, redact) {
   const dropSet = new Set((drop || []).map(azurPrivNorm));
   const blocks = [];
   let cur = null;
@@ -212,10 +212,12 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     const t = inner.split("|")[0].split("#")[0].trim();
     return !!t && !t.startsWith("^") && !isKept(t, false);
   };
+  const hasRedacted = (text) => redact && azurUsedTargets(text).some(({ target }) => redact(target));
   const hasBad = (s) => { AZUR_WIKI.lastIndex = 0; let m; while ((m = AZUR_WIKI.exec(s))) if (bad(m[2])) return true; return false; };
   const plain = (s) => s.replace(AZUR_WIKI, (all, bang, inner) => {
     if (!bad(inner)) return all;
     const bar = inner.indexOf("|");
+    if (redact?.(inner.split(/[|#]/, 1)[0].trim())) return "";
     return azurLinkLabel(bar < 0 ? inner : inner.slice(0, bar), bar < 0 ? "" : inner.slice(bar + 1), false);
   });
   const out = [], dropped = [];
@@ -223,14 +225,14 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     if (b.key === null) { out.push(...b.lines); continue; }
     if (dropSet.has(azurPrivNorm(b.key))) { dropped.push(b.key); continue; }
     const rest = b.lines[0].slice(b.head.length);
-    if (!hasBad(b.lines.join("\n"))) { out.push(...b.lines); continue; }
+    if (!hasBad(b.lines.join("\n")) && !hasRedacted(b.lines.join("\n"))) { out.push(...b.lines); continue; }
     if (rest.trim() === "" || rest.trim().startsWith("#")) {
       // a block list
       let gone = 0, left = 0;
       const keep = [b.lines[0]];
       for (const l of b.lines.slice(1)) {
         const item = /^\s*-\s+(.*)$/.exec(l);
-        if (item && hasBad(item[1])) { gone++; continue; }
+        if (item && (hasBad(item[1]) || hasRedacted(item[1]))) { gone++; continue; }
         if (item) left++;
         keep.push(l);
       }
@@ -242,11 +244,12 @@ function azurRewriteFrontmatter(fmText, isKept, drop) {
     if (t.startsWith("[") && !t.startsWith("[[") && t.endsWith("]")) {
       // a list written on one line
       const items = azurSplitFlow(t.slice(1, -1));
-      const keep = items.filter((x) => !hasBad(x));
+      const keep = items.filter((x) => !hasBad(x) && !hasRedacted(x));
       if (!keep.length) { dropped.push(b.key); continue; }
       out.push(b.head + " [" + keep.join(", ") + "]", ...b.lines.slice(1));
       continue;
     }
+    if (hasRedacted(b.lines.join("\n"))) { dropped.push(b.key); continue; }
     const whole = /^(["']?)\[\[([^\]]*)\]\]\1\s*(#.*)?$/.exec(t);
     if (whole && bad(whole[2])) {
       const bar = whole[2].indexOf("|");
@@ -340,18 +343,18 @@ function azurStripRecord(md) {
  * Clean the text of one note for an audience: secrets out, properties dropped, links to left-out notes made plain.
  * isKept(target, isEmbed) as for azurRewriteLinks. Returns { text, secrets, links, dropped }.
  */
-function azurCleanNote(md, audience, groups, isKept, drop) {
+function azurCleanNote(md, audience, groups, isKept, drop, redact) {
   const text = String(md);
   const { fm } = azurSplitMd(text);
   let author;
   const a = fm == null ? null : /^author:[ \t]*(.*)$/m.exec(fm);
   if (a) author = a[1].trim().replace(/^["']|["']$/g, "");
   const stripped = azurStripSecrets(azurStripRecord(text), (aud) => azurExportCanSee(aud, author, audience, groups));
-  const linked = azurRewriteLinks(stripped.text, isKept);
+  const linked = azurRewriteLinks(stripped.text, isKept, (target, label) => redact?.(target) ? "" : label);
   const parts = azurSplitMd(linked.text);
   let out = linked.text, dropped = [];
   if (parts.fm != null) {
-    const r = azurRewriteFrontmatter(parts.fm, isKept, ["visible_to"].concat(drop || []));
+    const r = azurRewriteFrontmatter(parts.fm, isKept, ["visible_to"].concat(drop || []), redact);
     dropped = r.dropped;
     const eol = /\r\n/.test(parts.head) ? "\r\n" : "\n";
     const tail = /(\r?\n|)$/.exec(parts.head)[1];

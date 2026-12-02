@@ -4,7 +4,8 @@ const { azurCalendar, azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
-const { azurIsEntryFm, azurLorePathInScope } = require("./world-scope");
+const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
+const { chronicleWithPlots } = require("./plot-chronicle");
 
 const azurTimeline = (function () {
 "use strict";
@@ -153,7 +154,7 @@ function buildTimeline(entries, resolvePath) {
     const item = {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
-      type: e.type || "", links: linkSet(fm, e.path, resolvePath),
+      type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
       places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
@@ -250,10 +251,11 @@ function extractSummary(md) {
 function dateWords(category) {
   if (category === "Character") return ["Born", "Died"];
   if (/^(Faction|House)$/i.test(category)) return ["Founded", "Ended"];
+  if (category === "Plot point") return ["Date", "End"];
   return ["Start", "End"];
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-function ckey(c) { return c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
+function ckey(c) { return c === "Plot point" ? "plot" : c === "Faction" ? "faction" : c === "Character" ? "character" : c === "Kingdom" || c === "Location" ? "kingdom" : "other"; }
 
 function makeView(obsidian, plugin) {
   const { ItemView, TFile, debounce } = obsidian;
@@ -262,7 +264,8 @@ function makeView(obsidian, plugin) {
       super(leaf);
       this.model = null; this.lanes = null; this.raf = 0; this.zf = 1; this.dragged = false;
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
-      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "" }, plugin.settings.timelineState || {});
+      this.scopePath = "";
+      this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "", plotPoints: true }, plugin.settings.timelineState || {});
       this.state.from = timelineYear(this.state.from);
       this.state.to = timelineYear(this.state.to);
       if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
@@ -281,13 +284,19 @@ function makeView(obsidian, plugin) {
     getDisplayText() { return "Timeline"; }
     getIcon() { return "gantt-chart"; }
     // The lane mode is part of the view's state, so it comes back with the workspace and survives a redraw.
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes }); }
+    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { lanes: this.state.lanes, scopePath: this.scopePath }); }
     async setState(state, result) {
       if (state && LANE_MODES.includes(state.lanes) && state.lanes !== this.state.lanes) {
         this.state.lanes = state.lanes;
         if (this.controls && this.controls.lanes) { this.syncLanes(); this.afterFilter(); }
       }
+      this.scopeTo(state?.scopePath || "");
       if (super.setState) await super.setState(state, result);
+    }
+    scopeTo(path) {
+      if (this.scopePath === path) return;
+      this.scopePath = path;
+      if (this.body) this.refresh();
     }
     // the Lanes control and the Group control are two ways to split the chart: while lanes are on, Group rests
     syncLanes() {
@@ -336,11 +345,11 @@ function makeView(obsidian, plugin) {
     onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
 
     buildHeader(root) {
-      const h = root.createDiv({ cls: "azur-timeline-head" });
+      const h = root.createEl("header", { cls: "azur-timeline-head azur-view-bar" });
       // Keep the year window alongside the main controls and other filters in their own panel.
       const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
       const f = root.createDiv({ cls: "azur-timeline-filters" });
-      h.createDiv({ cls: "azur-timeline-title", text: "Timeline" });
+      h.createEl("h2", { cls: "azur-timeline-title azur-view-title", text: "Timeline" });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
       const btn = (parent, text, fn, cls) => {
         const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
@@ -351,9 +360,21 @@ function makeView(obsidian, plugin) {
       btn(z, "−", () => this.zoom(1 / 1.5)).setAttribute("aria-label", "Zoom out");
       btn(z, "+", () => this.zoom(1.5)).setAttribute("aria-label", "Zoom in");
       btn(z, "Fit", () => { this.state.ppy = 0; this.safe(() => { this.relayout(); this.body.scrollLeft = 0; this.renderVisible(); }); this.saveSoon(); });
-      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name" } });
+      const s = h.createEl("input", { cls: "azur-timeline-search", type: "search", attr: { placeholder: "Filter by name", "aria-label": "Filter timeline by name" } });
       s.value = this.state.text || "";
       s.addEventListener("input", () => { this.state.text = s.value; this.relayoutSoon(); this.saveSoon(); });
+      if (plugin.settings.plotPlanner !== false) {
+        const plot = btn(h, "Plot points", () => {
+          this.state.plotPoints = !this.state.plotPoints;
+          plot.setAttribute("aria-pressed", String(this.state.plotPoints));
+          plot.toggleClass("is-on", this.state.plotPoints);
+          this.refresh();
+          this.saveSoon();
+        });
+        plot.setAttribute("aria-pressed", String(this.state.plotPoints));
+        plot.toggleClass("is-on", this.state.plotPoints);
+        btn(h, "Chronicle Planner", () => plugin.azurOpenPlot?.(this.scopePath));
+      }
       this.yearBtn = btn(h, "Year", () => {
         this.yearOpen = !this.yearOpen;
         this.syncYearRange();
@@ -480,18 +501,24 @@ function makeView(obsidian, plugin) {
     }
 
     collect() {
-      const app = plugin.app, out = [];
+      const app = plugin.app, out = [], records = [];
+      const scope = this.scopePath ? azurScope(plugin.settings, this.scopePath) : (path) => azurLorePathInScope(plugin, null, path);
+      const includePlots = plugin.settings.plotPlanner !== false && this.state.plotPoints;
       for (const f of app.vault.getMarkdownFiles()) {
-        if (!azurLorePathInScope(plugin, null, f.path)) continue;
+        if (!scope(f.path)) continue;
         const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter;
         if (!fm) continue;
+        if (includePlots) records.push({ file: f, fm });
         if (!azurIsEntryFm(fm)) continue;
         const type = String(fm.type).trim().toLowerCase();
         if (fm.start == null || fm.start === "") continue;
         const cat = flatList(fm.category)[0];
         out.push({ path: f.path, name: f.basename, category: cat ? String(cat) : (type === "location" ? "Location" : "Other"), type, fm });
       }
-      return out;
+      return includePlots ? chronicleWithPlots(out, records, (target, source) => {
+        const file = target && app.metadataCache.getFirstLinkpathDest(target, source);
+        return file?.extension === "md" ? { file, fm: app.metadataCache.getFileCache(file)?.frontmatter, hidden: !scope(file.path) } : null;
+      }) : out;
     }
 
     refresh() {
@@ -533,6 +560,7 @@ function makeView(obsidian, plugin) {
     updateExtra() {
       const items = this.model.items;
       const types = [...CFG.entryTypes].sort((a, b) => a.localeCompare(b));
+      if (items.some((item) => item.plotOnly)) types.push("Plot point");
       const typeSelect = this.controls.type;
       typeSelect.empty();
       typeSelect.createEl("option", { value: "", text: "All types" });
@@ -747,6 +775,8 @@ function makeView(obsidian, plugin) {
       const it = e.it;
       const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") });
       el.dataset.ck = ckey(it.category);
+      el.toggleClass("is-plot-point", it.plotOnly);
+      el.setAttribute("aria-label", it.name + (it.status ? `, ${it.status}` : ""));
       el.style.left = e.x + "px"; el.style.width = e.w + "px";
       el.style.top = LANE_PAD + e.row * ROW_H + "px";
       el.createDiv({ cls: "azur-timeline-mark" });
@@ -802,6 +832,7 @@ function makeView(obsidian, plugin) {
       const words = dateWords(it.category);
       c.createDiv({ cls: "azur-timeline-carddate", text: words[0] + ": " + formatWorldDate(it.start, mo, CFG.calendar) });
       if (it.end) c.createDiv({ cls: "azur-timeline-carddate", text: words[1] + ": " + formatWorldDate(it.end, mo, CFG.calendar) });
+      for (const note of it.plotNotes || []) c.createDiv({ cls: "azur-timeline-cardplot", text: `Plot: ${note.name} · ${note.plan}` });
       const sum = c.createDiv({ cls: "azur-timeline-cardsum" });
       this.cardPath = it.path;
       c.addClass("is-open");
@@ -835,14 +866,22 @@ function makeView(obsidian, plugin) {
   };
 }
 
-async function openTimeline(plugin) {
+async function openTimeline(plugin, scopePath = "", years) {
   const ws = plugin.app.workspace;
   let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
   if (!leaf) {
     leaf = ws.getLeaf("tab");
-    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { scopePath } });
   }
-  ws.revealLeaf(leaf);
+  await leaf.loadIfDeferred?.();
+  await ws.revealLeaf(leaf);
+  leaf.view.scopeTo?.(scopePath);
+  if (years) {
+    leaf.view.state.from = years.from ?? "";
+    leaf.view.state.to = years.to ?? "";
+    leaf.view.applyYearRange();
+    leaf.view.saveSoon();
+  }
 }
 
 function azurTimeline(plugin) {
@@ -851,8 +890,11 @@ function azurTimeline(plugin) {
     if (plugin.settings && plugin.settings.timeline === false) return;
     const View = makeView(obsidian, plugin);
     plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
-    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)) });
-    plugin.addRibbonIcon("gantt-chart", "Open timeline", () => openTimeline(plugin).catch((e) => console.error("Lorebook Timeline: open failed", e)));
+    plugin.azurOpenTimeline = (path, years) => openTimeline(plugin, path, years).catch((e) => console.error("Lorebook Timeline: open failed", e));
+    plugin.register(() => { delete plugin.azurOpenTimeline; });
+    const show = () => plugin.azurOpenTimeline(plugin.app.workspace.getActiveFile()?.path);
+    plugin.addCommand({ id: "open-timeline", name: "Open timeline", callback: show });
+    plugin.addRibbonIcon("gantt-chart", "Open timeline", show);
   } catch (e) {
     console.error("Lorebook Timeline: setup failed", e);
   }

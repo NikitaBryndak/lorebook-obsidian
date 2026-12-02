@@ -1,8 +1,11 @@
 "use strict";
 
+const { readFrontmatter } = require("./frontmatter");
+const { plotFolderPath, plotKind } = require("./plot-model");
+
 const { coverName } = require("./cover");
 const { readSummary } = require("./note-text");
-const { AZUR_PRIVACY, AZUR_SECRET_HEAD, azurAudienceList, azurCanSee, azurFmVisible, azurLinkLabel, azurSplitMd, azurStripRecord, azurStripSecrets } = require("./privacy-model");
+const { AZUR_PRIVACY, AZUR_SECRET_HEAD, azurAudienceList, azurCanSee, azurFmVisible, azurLinkLabel, azurRewriteLinks, azurSplitMd, azurStripRecord, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { azurIsEntryFm, azurOutputFolder } = require("./world-scope");
 
 // ---------- Manuscript: chapter notes compiled into one book ----------
@@ -849,23 +852,44 @@ function azurManuscriptSetup(plugin) {
   const fmOf = (f) => { const c = app.metadataCache.getFileCache(f); return (c && c.frontmatter) || null; };
   const isManuscript = (fm) => !!fm && String(flat(fm.type)[0] || "").trim().toLowerCase() === "manuscript";
   const canSeeSecretFor = (fm) => (aud) => azurCanSee({ author: fm && fm.author, visibleTo: aud }, AZUR_PRIVACY.viewer, AZUR_PRIVACY.groups);
-  const mdOf = (path, from) => { const d = app.metadataCache.getFirstLinkpathDest(path, from || ""); return d && d.extension === "md" ? d : null; };
+  const mdOf = (path, from) => {
+    const d = app.metadataCache.getFirstLinkpathDest(path, from || "") || app.vault.getAbstractFileByPath(`${path.replace(/\.md$/i, "")}.md`);
+    return d && d.extension === "md" ? d : null;
+  };
 
   /** Read what the book is made of: the chapter notes the viewer may see, and the entries they name. */
   async function gather(file) {
     const fm = fmOf(file) || {};
-    const links = parseChapters(fm, (t) => mdOf(t, file.path));
+    const links = [];
     const entries = new Map();
-    for (const l of links) {
-      if (!l.ref) continue;
-      const f = l.ref, cfm = fmOf(f) || {};
-      l.ref = { path: f.path, basename: f.basename, fm: cfm, text: azurFmVisible(cfm) ? await app.vault.cachedRead(f) : "" };
+    const seenAsPlot = new Map();
+    async function redactPlotLinks(text, source) {
+      const hidden = new Set();
+      for (const { target } of azurUsedTargets(text)) {
+        const dest = mdOf(target, source);
+        if (dest && !seenAsPlot.has(dest.path)) {
+          const raw = await app.vault.cachedRead(dest);
+          seenAsPlot.set(dest.path, !!plotKind(readFrontmatter(raw) || fmOf(dest)));
+        }
+        if (dest ? seenAsPlot.get(dest.path) : plotFolderPath(target)) hidden.add(target);
+      }
+      return hidden.size ? azurRewriteLinks(text, (target) => !hidden.has(target), () => "").text : text;
+    }
+    for (const l of parseChapters(fm, (t) => mdOf(t, file.path))) {
+      if (!l.ref) { if (!plotFolderPath(l.target)) links.push(l); continue; }
+      const f = l.ref;
+      const raw = await app.vault.cachedRead(f);
+      const cfm = readFrontmatter(raw) || fmOf(f) || {};
+      seenAsPlot.set(f.path, !!plotKind(cfm));
+      if (plotKind(cfm)) continue;
+      l.ref = { path: f.path, basename: f.basename, fm: cfm, text: azurFmVisible(cfm) ? await redactPlotLinks(raw, f.path) : "" };
+      links.push(l);
       for (const t of flattenLinks(l.ref.text).targets) {
         const e = mdOf(t, f.path);
         if (!e || entries.has(e.path)) continue;
         const efm = fmOf(e);
         if (!azurIsEntryFm(efm) || !azurFmVisible(efm) || !entryKind({ fm: efm })) continue;
-        entries.set(e.path, { path: e.path, name: e.basename, fm: efm, text: await app.vault.cachedRead(e) });
+        entries.set(e.path, { path: e.path, name: e.basename, fm: efm, text: await redactPlotLinks(await app.vault.cachedRead(e), e.path) });
       }
     }
     return {
@@ -945,7 +969,7 @@ function azurManuscriptSetup(plugin) {
     async onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.addClass("azur-ms-modal");
       el.createEl("h2", { text: "Compile manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: "Reading " + this.file.basename + "…" });
@@ -1087,7 +1111,7 @@ function azurManuscriptSetup(plugin) {
     onOpen() {
       const el = this.contentEl;
       el.empty();
-      el.addClass("azur-privacy-modal");
+      el.addClass("azur-privacy-modal", "azur-dialog");
       el.createEl("h2", { text: "New manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: "A note that lists your chapter notes in order. Compile it into one book from the Lorebook menu." });
       const field = (label, attrs) => { const r = el.createDiv({ cls: "azur-privacy-row" }); r.createSpan({ text: label }); return r.createEl("input", { type: "text", attr: attrs || {} }); };

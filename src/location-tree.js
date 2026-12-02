@@ -325,7 +325,8 @@ function defineView(plugin) {
     }
     buildToolbar(root) {
       const st = this.st;
-      const bar = root.createDiv({ cls: "azur-locations-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-locations-toolbar azur-view-bar azur-view-bar-stacked" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Location tree" });
       const r1 = bar.createDiv({ cls: "azur-locations-bar" });
       this.search = r1.createEl("input", { cls: "azur-locations-search", attr: { type: "search", placeholder: "Search places, categories, people", spellcheck: "false", "aria-label": "Search places" } });
       this.search.value = st.query;
@@ -401,7 +402,7 @@ function defineView(plugin) {
       const body = this.body, sc = body.scrollTop;
       body.empty(); this.itemEls.clear(); this.win = [-1, -1]; this.virtual = false;
       if (!this.tree.byPath.size) {
-        const e = body.createDiv({ cls: "azur-locations-empty" });
+        const e = body.createDiv({ cls: "azur-locations-empty azur-ui-empty" });
         e.createEl("h3", { text: "No locations yet" });
         e.createEl("p", { text: "Create notes with type: Location and a category such as Kingdom, Region, City or Landmark. Useful properties:" });
         const ul = e.createEl("ul");
@@ -411,7 +412,7 @@ function defineView(plugin) {
         return;
       }
       if (!this.rows.length) {
-        const e = body.createDiv({ cls: "azur-locations-empty" });
+        const e = body.createDiv({ cls: "azur-locations-empty azur-ui-empty" });
         e.createEl("h3", { text: "No place matches" });
         e.createEl("p", { text: "Clear the search, category or safety filter to see the whole tree." });
         return;

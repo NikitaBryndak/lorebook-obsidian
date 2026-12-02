@@ -23,7 +23,7 @@ function openHouseLeadership(plugin, house) {
     draw() {
       const root = this.contentEl; root.empty();
       const fm = app.metadataCache.getFileCache(house)?.frontmatter || {};
-      root.addClass("azur-leadership-modal");
+      root.addClass("azur-leadership-modal", "azur-dialog");
       root.createEl("p", { cls: "azur-leadership-kicker", text: "House chronicle" });
       root.createEl("h2", { text: house.basename + " · Leadership" });
       root.createEl("p", { cls: "azur-leadership-intro", text: "Keep a record of the heads and heirs of this house through the years." });

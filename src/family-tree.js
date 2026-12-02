@@ -1149,10 +1149,10 @@ function defineView(plugin) {
     async onOpen() {
       const root = this.contentEl;
       root.addClass("azur-family");
-      const bar = root.createDiv({ cls: "azur-family-toolbar" });
+      const bar = root.createEl("header", { cls: "azur-family-toolbar azur-view-bar" });
       const btn = (parent, text, fn) => { const b = parent.createEl("button", { cls: "azur-family-btn", text }); b.addEventListener("click", fn); return b; };
       this.backBtn = btn(bar, "Back", () => this.goBack());
-      this.titleEl = bar.createDiv({ cls: "azur-family-title" });
+      this.titleEl = bar.createEl("h2", { cls: "azur-family-title azur-view-title" });
       this.kindSel = bar.createEl("select", { cls: "azur-family-select" });
       this.kindSel.setAttribute("aria-label", "Kind of tree");
       this.kindSel.addEventListener("change", () => {
@@ -1435,7 +1435,7 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: legend failed", e); }
     }
     message(h, paras, example) {
-      const e = this.canvasEl.createDiv({ cls: "azur-family-empty" });
+      const e = this.canvasEl.createDiv({ cls: "azur-family-empty azur-ui-empty" });
       e.createEl("h3", { text: h });
       paras.forEach((t) => e.createEl("p", { text: t }));
       if (example) e.createEl("pre", { text: example });

@@ -10,11 +10,12 @@ When the sea broke the town’s only sluice, the lockkeepers blamed the storm. A
 
 ![[Brinescript - Ternwash Plate.svg]]
 
-## Three ways into the story
+## Explore the story
 
 1. **Story Threads.** Open *The Night Survey* below. Run **Lorebook menu** from Obsidian’s command palette, then select **Story Threads** to see the cause, consequence, cast and locations. You can also use **Story Threads** from the event’s file menu.
 2. **Living Atlas.** Choose **Explore the map** above. Zoom in, find a place by name, or select a pin and follow **Part of** or **Sublocations** to move between places.
 3. **Audit.** With this note or another demo note active, run **Audit the chronicle** from the Lorebook hub or command palette. The deliberately incorrect entry is [[Brinescript - The Misdated Reopening|The Misdated Reopening]]. It lists [[Brinescript - Ione Tessermere|Ione Tessermere]] as present after her recorded death. The three core events are in order and have no such conflict.
+4. **Chronicle Planner.** Open [[Brinescript - Plot Plan|The Ternlock Inquiry]], then run **Open Chronicle Planner**. Select *Reveal the breach* in the graph to see its two threads, connected lore, and possible branches. Switch to **Chronology** to see when the breach happened.
 
 ## The chronicle
 

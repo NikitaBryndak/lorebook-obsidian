@@ -25,10 +25,11 @@ function openFactionMembershipForm(plugin, faction, action) {
   class MembershipModal extends Modal {
     onOpen() {
       const root = this.contentEl;
+      root.addClass("azur-dialog", "azur-membership-dialog");
       const group = metadata(faction);
       root.createEl("h2", { text: (action === "joined" ? "Joined " : "Left ") + faction.basename });
       const form = root.createEl("form");
-      const personLabel = form.createEl("label", { text: "Character " });
+      const personLabel = form.createEl("label", { text: "Character" });
       const person = personLabel.createEl("select", { attr: { required: "" } });
       person.createEl("option", { text: "Choose a character", value: "" });
       for (const file of [...app.vault.getMarkdownFiles()].sort((a, b) => a.basename.localeCompare(b.basename) || a.path.localeCompare(b.path))) {
@@ -38,10 +39,12 @@ function openFactionMembershipForm(plugin, faction, action) {
           person.createEl("option", { value: file.path, text: file.basename, attr: { title: file.path } });
         }
       }
-      const dateLabel = form.createEl("label", { text: " In-world date " });
+      const dateLabel = form.createEl("label", { text: "In-world date" });
       const date = dateLabel.createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
       const error = form.createEl("p", { attr: { role: "status" } });
-      const save = form.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
+      const actions = form.createDiv({ cls: "azur-dialog-actions" });
+      actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
+      const save = actions.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const day = azurLoreDate(date.value);

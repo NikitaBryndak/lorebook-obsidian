@@ -41,7 +41,7 @@ function openSavedGraphViews(app, snapshot, restore) {
     show() {
       const root = this.contentEl;
       root.replaceChildren();
-      root.addClass("azur-wg-saved");
+      root.addClass("azur-wg-saved", "azur-dialog");
       root.createEl("h2", { text: "Saved graph views" });
       const saveRow = root.createDiv({ cls: "azur-wg-saved-row" });
       const name = saveRow.createEl("input", { type: "text", attr: { placeholder: "View name", "aria-label": "View name", maxlength: "100" } });

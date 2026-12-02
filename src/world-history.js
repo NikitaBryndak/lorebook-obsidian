@@ -317,22 +317,22 @@ function azurStoryThreads(plugin) {
       const active = root.ownerDocument.activeElement;
       const focused = root.contains(active) ? active.dataset : null;
       root.empty();
-      const header = root.createEl("header", { cls: "azur-story-head" });
+      const header = root.createEl("header", { cls: "azur-story-head azur-view-bar azur-view-bar-stacked" });
       if (!this.file) {
-        header.createEl("h2", { cls: "azur-story-title", text: "No note selected" });
-        root.createEl("p", { cls: "azur-story-empty", text: "Open a Lorebook note to see its story threads." });
+        header.createEl("h2", { cls: "azur-story-title azur-view-title", text: "No note selected" });
+        root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "Open a Lorebook note to see its story threads." });
         return;
       }
 
       const model = azurStoryModel(azurLoreGraphFor(plugin, this.file), this.file.path);
       const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
       header.createDiv({ cls: "azur-story-label", text: label });
-      header.createEl("h2", { cls: "azur-story-title", text: model.entry?.name ?? this.file.basename });
+      header.createEl("h2", { cls: "azur-story-title azur-view-title", text: model.entry?.name ?? this.file.basename });
       if (model.kind === "event") header.createDiv({ cls: "azur-story-date", text: eventDate(model.entry) });
 
       let focusTarget = null;
       if (model.kind === "unsupported") {
-        root.createEl("p", { cls: "azur-story-empty", text: "This note isn’t part of the Lorebook. Open an event or a related entry to see its story threads." });
+        root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "This note isn’t part of the Lorebook. Open an event or a related entry to see its story threads." });
       } else if (model.kind === "entry") {
         focusTarget = this.addGroup(root, "Related events", model.relatedEvents, focused, "No historical events link to this entry yet.");
       } else {
@@ -347,7 +347,7 @@ function azurStoryThreads(plugin) {
           const row = this.addGroup(root, title, records, focused);
           if (row) focusTarget = row;
         }
-        if (!hasThreads) root.createEl("p", { cls: "azur-story-empty", text: "No causes, consequences, cast, factions or locations are linked to this event yet." });
+        if (!hasThreads) root.createEl("p", { cls: "azur-story-empty azur-ui-empty", text: "No causes, consequences, cast, factions or locations are linked to this event yet." });
       }
       focusTarget?.focus({ preventScroll: true });
     }
