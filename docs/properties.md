@@ -140,6 +140,7 @@ On a Character entry, open **Edit relationships** in the command palette or use 
 - Start and end years are inclusive. Use the same year on both ends for a one-year relationship. Leave both years blank for an undated tie or leave one blank for an open end. **Add period** gives the same relationship another date range. Use a separate card for a different type with the same character.
 - Record a period on one character’s note. Reciprocal dates saved on the other character’s note appear with their source. Remove a card to remove the relationship and all its periods from the note you’re editing.
 - In World Graph, select one year for a snapshot or a range to show every relationship that overlaps the window. Paths use the visible relationships in that window. Use a single year to find relationships that coexisted. The Relations Wheel and Family Tree also offer a year field. Clear it for the historical overview.
+- Add **Siblings** on either character's note to show **Sibling** for both characters. On the World Graph, an active parent, child, sibling, spouse or partner tie takes precedence over **Kin** for that pair.
 - Ties and the generated Record show the saved dates. The audit checks for malformed and overlapping periods. Use the existing diplomacy tools for faction alliances, treaties, and membership changes.
 
 Periods are saved on the source character’s note in `relationship_periods`. For example, `friends 0230..0250 [[Characters/Ben]]` is a friendship from year 230 through 250, and `rivals 0251.. [[Characters/Ben]]` starts a rivalry in year 251.

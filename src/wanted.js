@@ -22,7 +22,7 @@ const KEY_GUESS = {
   language: E("Language"), related_words: E("Word"),
   participants: E("Character"), creators: E("Character"), owners: E("Character"), used_by: E("Character"), derived_from: E("Item"),
 };
-const PEOPLE_KEYS = new Set(["parents", "children", "spouses", "partners", "lovers", "family", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
+const PEOPLE_KEYS = new Set(["parents", "children", "siblings", "spouses", "partners", "lovers", "family", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
 const SKIP_KEYS = new Set(["cover_image", "cover_focus", "created", "updated", "aliases", "alias", "tags", "cssclasses"]);
 
 // What a name found under `key` in a note of this type and category probably is. null: no idea.

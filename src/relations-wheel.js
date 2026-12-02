@@ -29,7 +29,7 @@ const KIND_MAP = {
   allies: "friends", friends: "friends",
   rivals: "enemies", enemies: "enemies",
   deep_hatred: "deep_hatred",
-  family: "family", parents: "family", children: "family", spouses: "family", partners: "family",
+  family: "family", parents: "family", children: "family", siblings: "family", spouses: "family", partners: "family",
   lovers: "romantic",
   mentors: "respect", subordinates: "respect", respect: "respect",
   parent_factions: "respect", members: "respect",
@@ -41,12 +41,12 @@ const KIND_MAP = {
 const INVERSE_KIND = {
   mentors: "respect", subordinates: "respect", respect: "respect",
   creators: "complicated", complicated: "complicated",
-  parents: "family", children: "family", spouses: "family", partners: "family", lovers: "romantic",
+  parents: "family", children: "family", siblings: "family", spouses: "family", partners: "family", lovers: "romantic",
 };
 // Tooltip phrases: "<source> <phrase> <target>".
 const PHRASE = {
   allies: "is allied with", friends: "is friends with", rivals: "rivals", enemies: "is the enemy of",
-  deep_hatred: "deeply hates", family: "is family of", mentors: "is mentored by", subordinates: "commands",
+  deep_hatred: "deeply hates", family: "is family of", siblings: "is a sibling of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
   romantic: "has romantic interest in", creators: "was created by", counterparts: "is the counterpart of",
   complicated: "has a complicated bond with", lovers: "is the lover of",

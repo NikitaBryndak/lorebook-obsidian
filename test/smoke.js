@@ -627,6 +627,115 @@ function makeApp(files) {
     assert.ok(F.computeTree(entries, "Gran.md", "ancestors", false).empty === false, "a couple is still drawn");
     assert.ok(F.computeTree(entries, "Kid.md", "descendants", false).empty, "no descendants means nothing to draw");
   });
+  check("family placement: connected sibling branches stay together without crossing", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm: { type: "Encyclopedia", ...fm } });
+    const entries = [
+      q("Willow", { children: ["[[Tara]]", "[[Uma]]", "[[Vera]]"] }),
+      q("Oak", { children: ["[[Anne]]", "[[Bess]]"] }),
+      q("Birch", { children: ["[[Clara]]", "[[Dora]]"] }),
+      q("Anne", { spouses: ["[[Tara]]"] }), q("Bess", { spouses: ["[[Clara]]"] }),
+      q("Clara"), q("Dora"), q("Tara"), q("Uma"), q("Vera"),
+    ];
+    const { layers, layout } = F.computeTree(entries, "Anne.md", "whole", false);
+    assert.strictEqual(layout.nodes.size, entries.length);
+    assert.deepStrictEqual(layers, F.computeTree(entries.slice().reverse(), "Anne.md", "whole", false).layers);
+    const index = (name) => layers[1].indexOf(name + ".md");
+    for (const siblings of [["Anne", "Bess"], ["Clara", "Dora"], ["Tara", "Uma", "Vera"]]) {
+      const positions = siblings.map(index);
+      assert.strictEqual(Math.max(...positions) - Math.min(...positions), siblings.length - 1);
+    }
+    const rails = layout.edges.filter((edge) => edge.kind === "rail");
+    for (const edge of layout.edges.filter((e) => e.kind === "drop" || e.kind === "leg")) {
+      const [[x, a], [, b]] = edge.pts;
+      assert.ok(rails.every(({ pts: [[lo, y], [hi]] }) => !(lo < x && x < hi && Math.min(a, b) < y && y < Math.max(a, b))));
+    }
+    for (const layer of layers) for (let i = 1; i < layer.length; i++) {
+      const a = layout.nodes.get(layer[i - 1]), b = layout.nodes.get(layer[i]);
+      assert.ok(a.x + a.w < b.x, "cards in the same generation need clearance");
+    }
+  });
+  check("family placement: non-adjacent partners stay in the same cluster", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm: { type: "Encyclopedia", ...fm } });
+    const graph = F.buildFamilyGraph([q("A", { partners: ["[[C]]"] }), q("B", { partners: ["[[C]]"] }), q("C")]);
+    const layout = F.layoutTree([["A.md", "B.md", "C.md"]], { graph });
+    const distant = layout.edges.find((e) => e.from === "A.md" && e.to === "C.md");
+    assert.strictEqual(distant.style, "bracket");
+    const middle = layout.nodes.get("B.md");
+    assert.ok(distant.mid[1] > middle.y + middle.h, "the union runs below the intervening card");
+  });
+  check("family placement: a partner chain keeps a household next to both of its children", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm: { type: "Encyclopedia", ...fm } });
+    const entries = [
+      q("Gran", { children: ["[[Ash]]", "[[Bay]]", "[[Cedar]]", "[[Riley]]"], start: "0138" }),
+      q("Bryn", { lovers: ["[[Clive]]"], children: ["[[Drew]]", "[[Dorian]]"], start: "0601" }),
+      q("Clive", { children: ["[[Drew]]"] }),
+      q("Ed", { spouses: ["[[Fran]]"], children: ["[[Gale]]", "[[Faye]]"] }),
+      q("Fran", { children: ["[[Gale]]", "[[Faye]]"] }),
+      q("Sam", { spouses: ["[[Tess]]"], children: ["[[Riley]]"], start: "0600" }),
+      q("Tess", { children: ["[[Riley]]"], start: "0600" }),
+      q("Ash"), q("Bay"), q("Cedar"), q("Dorian"), q("Faye"),
+      q("Gale", { partners: ["[[Riley]]"], start: "0646" }), q("Riley", { lovers: ["[[Morgan]]"], start: "0609" }),
+      q("Morgan", { spouses: ["[[Alex]]"], children: ["[[Charlie]]"], start: "0002" }),
+      q("Alex", { children: ["[[Eli]]"], start: "0649" }),
+      q("Drew", { lovers: ["[[Alex]]"], children: ["[[Eli]]"], start: "0658" }),
+      q("Eli"), q("Charlie", { partners: ["[[Pat]]"] }), q("Pat"),
+    ];
+    const { layout } = F.computeTree(entries, "Drew.md", "whole", false);
+    const branch = layout.edges.find((e) => e.kind === "rail" && e.parents.includes("Ed.md"));
+    assert.ok(branch.pts[1][0] - branch.pts[0][0] < 2 * layout.nodes.get("Gale.md").w, "both children sit close to their parents");
+    const union = layout.edges.find((e) => e.kind === "couple" && e.from === "Sam.md" && e.to === "Tess.md" ||
+      e.kind === "couple" && e.from === "Tess.md" && e.to === "Sam.md");
+    const drops = layout.edges.filter((e) => e.kind === "drop" && e.parents.includes("Sam.md"));
+    assert.strictEqual(drops.length, 2, "the couple shares one drop and the additional parent has another");
+    assert.ok(drops.some((e) => e.pts[0][0] === union.mid[0] && e.pts[0][1] === union.mid[1]));
+  });
+  check("family year: the tree reflows as children are born and relationships start and end", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (name, fm) => ({ path: name + ".md", name, category: "Character", fm: { type: "Encyclopedia", ...fm } });
+    const entries = [
+      q("Parent", { start: "0600", end: "0640", children: ["[[Focus]]"] }),
+      q("Focus", { start: "0620", spouses: ["[[Blair]] m. 0660"], children: ["[[Child]]"], relationship_periods: ["partners 0645..0650 [[Rowan]]"] }),
+      q("Blair", { start: "0621", spouses: ["[[Focus]] div. 0680"] }),
+      q("Rowan", { start: "0622" }),
+      q("Child", { start: "0690" }),
+    ];
+    const at = (year) => F.computeTree(entries, "Focus.md", "whole", false, null, { year });
+    const namesAt = (year) => [...at(year).layout.nodes.keys()].sort();
+    assert.ok(at(619).graph.future.has("Focus.md"));
+    assert.deepStrictEqual(namesAt(644), ["Focus.md", "Parent.md"]);
+    assert.deepStrictEqual(namesAt(645), ["Focus.md", "Parent.md", "Rowan.md"]);
+    assert.deepStrictEqual(namesAt(650), namesAt(645));
+    assert.deepStrictEqual(namesAt(651), namesAt(644));
+    assert.deepStrictEqual(namesAt(659), namesAt(644));
+    assert.deepStrictEqual(namesAt(660), ["Blair.md", "Focus.md", "Parent.md"]);
+    assert.deepStrictEqual(namesAt(680), namesAt(660));
+    assert.deepStrictEqual(namesAt(681), namesAt(644));
+    assert.ok(!at(689).layout.nodes.has("Child.md"));
+    assert.ok(at(690).layout.nodes.has("Child.md"));
+    assert.strictEqual(at(690).layers.length, at(689).layers.length + 1);
+    assert.strictEqual(at(null).layout.nodes.size, entries.length);
+  });
+  check("family routing: a parent conflict goes around the cards and still points at the child", () => {
+    const F = Lorebook.familyHelpers;
+    const q = (name, fm) => ({ path: name + ".md", name, category: "Character", fm: { type: "Encyclopedia", ...fm } });
+    const { graph, layout, problems } = F.computeTree([q("Parent", { parents: ["[[Child]]"] }), q("Child", { parents: ["[[Parent]]"] })], "Child.md", "whole", false);
+    const conflict = layout.edges.find((e) => e.conflict);
+    assert.ok(problems.some((message) => message.includes("generations contradict")));
+    const child = layout.nodes.get(conflict.to);
+    assert.deepStrictEqual(conflict.pts.at(-1), [child.x + child.w / 2, child.y]);
+    assert.ok(F.describeEdge(graph, conflict).includes("generation conflict"));
+    for (let i = 1; i < conflict.pts.length; i++) {
+      const [[x1, y1], [x2, y2]] = conflict.pts.slice(i - 1, i + 1);
+      assert.ok(x1 === x2 || y1 === y2, "the route stays orthogonal");
+      for (const { x, y, w, h } of layout.nodes.values()) {
+        assert.ok(Math.max(x1, x2) <= x || Math.min(x1, x2) >= x + w ||
+          Math.max(y1, y2) <= y || Math.min(y1, y2) >= y + h, "the route clears every card");
+      }
+    }
+  });
   // Tree kinds: the family engine drawing other hierarchies from other properties.
   check("tree kinds: chain of command puts the lister above the listed, from either side", () => {
     const F = Lorebook.familyHelpers, kind = F.treeKindById({}, "command");
@@ -1813,6 +1922,39 @@ function makeApp(files) {
     assert.equal(card("Astra.md").roles["romantic interest from"], undefined);
   });
 
+  check("World Graph uses specific family roles before kin in cards and threads", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const person = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm });
+    const graph = W.buildWorldGraph([
+      person("Ada", { family: ["[[Ben]]", "[[Cora]]", "[[Dara]]", "[[Ena]]"], parents: ["[[Cora]]"], friends: ["[[Ben]]"] }),
+      person("Ben", { relationship_periods: ["siblings 0250..0260 [[Ada]]"] }),
+      person("Cora"), person("Dara", { parents: ["[[Ada]]"] }), person("Ena"),
+    ], (target) => target + ".md");
+    const nameOf = (id) => graph.nodes.get(id).name;
+    const at = (year) => W.filterGraph(graph, { year }).edges;
+    const card = (id, edges) => W.groupCardRelationships(id, edges.filter(({ a, b }) => a === id || b === id)
+      .map((edge) => ({ edge, to: edge.a === id ? edge.b : edge.a })), nameOf);
+    const roles = (card) => Object.fromEntries(card.groups.map(({ role, names }) => [role, names]));
+
+    const during = at(250);
+    const ada = card("Ada.md", during);
+    assert.equal(ada.count, 4);
+    assert.deepEqual(roles(ada), { parent: ["Cora"], child: ["Dara"], sibling: ["Ben"], kin: ["Ena"], friend: ["Ben"] });
+    assert.deepEqual(roles(card("Cora.md", during)), { child: ["Ada"] });
+    assert.deepEqual(roles(card("Ben.md", during)), { sibling: ["Ada"], friend: ["Ada"] });
+    const sibling = during.find(({ b }) => b === "Ben.md");
+    assert.deepEqual(W.threadWords(sibling), ["sibling", "friend"]);
+    assert.equal(sibling.dir, "both");
+    assert.match(W.tieSentence(W.sortedTies(sibling)[0], nameOf), /Ben is a sibling of Ada/);
+    assert.deepEqual(roles(card("Ben.md", at(249))), { kin: ["Ada"], friend: ["Ada"] });
+    assert.deepEqual(roles(card("Ben.md", at(261))), { kin: ["Ada"], friend: ["Ada"] });
+    assert.deepEqual(roles(card("Ben.md", at(null))), { sibling: ["Ada"], friend: ["Ada"] });
+
+    const undated = W.buildWorldGraph([person("Ada", { siblings: ["[[Ben]]"] }), person("Ben")], (target) => target + ".md");
+    assert.equal(W.filterGraph(undated).edges[0].dir, "both");
+    assert.deepEqual(W.threadWords(W.filterGraph(undated).edges[0]), ["sibling"]);
+  });
+
   check("relationship history supports rejoining, open bounds and precise validation", () => {
     const { parseRelationshipPeriod, validateRelationshipPeriods } = require("../src/relationship-history");
     const link = "[[People/Ben]]";
@@ -2290,7 +2432,7 @@ function makeApp(files) {
     assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event", "Treaty", "Faction Membership", "Faction Transfer"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;
-    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [22, 14, 2, 3, 4, 1]);
+    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [23, 14, 2, 3, 4, 1]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Concept.fields.map((f) => f.key), ["related_to"]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Species.fields.map((f) => f.key), ["status", "related_to"]);
     const lang = types.Encyclopedia.categories.Language.fields, word = types.Encyclopedia.categories.Word.fields;

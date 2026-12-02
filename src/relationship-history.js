@@ -5,11 +5,11 @@ const CHARACTER_RELATIONSHIPS = Object.freeze({
   friends: "Friends", rivals: "Rivals", enemies: "Enemies", deep_hatred: "Deep hatred",
   respect: "Respects", afraid_of: "Fears", romantic: "Romantic interest in", lovers: "Lovers",
   partners: "Partners", spouses: "Spouses", family: "Family", parents: "Parents",
-  children: "Children", mentors: "Mentors", subordinates: "Subordinates",
+  children: "Children", siblings: "Siblings", mentors: "Mentors", subordinates: "Subordinates",
   creators: "Creators", counterparts: "Counterparts", complicated: "Complicated",
 });
 
-const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "spouses", "partners", "lovers", "complicated", "counterparts"]);
+const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "siblings", "spouses", "partners", "lovers", "complicated", "counterparts"]);
 const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
 const characterCategory = (value) => /^character$/i.test(String(value ?? "").trim());
 

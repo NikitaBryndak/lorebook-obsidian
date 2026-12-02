@@ -5671,6 +5671,8 @@ button.azur-locations-faction:hover { border-color: var(--az-gold); color: var(-
 .azur-family-portrait-bg { fill: var(--az-paper); }
 .azur-family-portrait-edge { fill: none; stroke: var(--az-line); stroke-width: 1; }
 .azur-family-card.is-dead .azur-family-portrait-edge { stroke: var(--az-muted); }
+.azur-family-deceased-bg { fill: var(--az-ink); stroke: var(--az-card); stroke-width: 1; }
+.azur-family-deceased-cross { fill: none; stroke: var(--az-card); stroke-width: 1.5; stroke-linecap: round; }
 .azur-family-initial {
   font-family: var(--az-display);
   font-size: 20px;
@@ -6312,6 +6314,8 @@ body.azur-theme-ember.theme-dark {
 }
 /* parent to child: solid line ending in an arrowhead on the child */
 .azur-family-arrow { fill: var(--az-muted); stroke: none; }
+.azur-family-edge.is-leg.is-conflict { stroke: var(--az-madder); stroke-dasharray: 4 4; }
+.azur-family-arrow.is-conflict { fill: var(--az-madder); }
 /* a wider invisible path so a thin line is easy to hover for its tooltip */
 .azur-family-hit {
   fill: none;

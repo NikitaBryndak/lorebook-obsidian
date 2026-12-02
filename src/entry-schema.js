@@ -36,6 +36,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
           { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
           { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
+          { key: "siblings", label: "Siblings", kind: "links", hint: "Shown as siblings on the World Graph. A link on either entry is enough." },
           { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Write the dates beside each name, for example: m. 0192, d. 0210. Used by the family tree. Shown purple." },
           { key: "partners", label: "Partners", kind: "links", hint: "Unmarried partners, in order. Used by the family tree. Shown purple." },
           { key: "lovers", label: "Lovers", kind: "links", hint: "Lovers who are neither married nor partnered, for example a secret affair. Used by the family tree. Shown pink." },

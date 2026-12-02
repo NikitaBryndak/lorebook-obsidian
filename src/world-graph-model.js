@@ -32,7 +32,8 @@ function targetOf(raw) {
 const ROLE = {
   allies: ["ally", "ally"], friends: ["friend", "friend"], rivals: ["rival", "rival"], enemies: ["enemy", "enemy"],
   deep_hatred: ["hates", "hated by"], afraid_of: ["fears", "feared by"], romantic: ["romantic interest in", "romantic interest from"], lovers: ["lover", "lover"],
-  family: ["kin", "kin"], parents: ["parent", "child"], children: ["child", "parent"], spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
+  family: ["kin", "kin"], parents: ["parent", "child"], children: ["child", "parent"], siblings: ["sibling", "sibling"],
+  spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
   mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
   members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
   counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
@@ -151,7 +152,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         const ed = edgeBetween(e.path, to);
         ed.kinds.add(km[key]);
         ed.keys.add(key);
-        if (key !== "allies") ed.dirs.add(e.path === ed.a ? "ab" : "ba");
+        if (key !== "allies" && key !== "siblings") ed.dirs.add(e.path === ed.a ? "ab" : "ba");
         const tie = { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() };
         if (key === "members" && dest.unresolved) tie.unresolvedMember = true;
         if (UNION_KEYS.has(key) && !tie.text) tie.text = azurTieFor(details, item) || "";
@@ -407,7 +408,9 @@ function filterGraph(graph, f) {
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if (hidden(a) || hidden(b)) continue;
     if (year !== null && (presence(a, year, yearTo) === "before" || presence(b, year, yearTo) === "before" || !tieActive(e, year, yearTo))) continue;
-    const active = e.ties.filter((t) => !hideKind.has(t.kind) && tieInRange(t, year, yearTo)).map((tie) => {
+    const inRange = e.ties.filter((t) => !hideKind.has(t.kind) && tieInRange(t, year, yearTo));
+    const hasSpecificFamily = inRange.some((tie) => tie.kind === "family" && tie.key !== "family");
+    const active = inRange.filter((tie) => !hasSpecificFamily || tie.key !== "family").map((tie) => {
       if (!tie.periods || year === null) return tie;
       const periods = tie.periods.filter((period) => periodOverlaps(period, year, yearTo));
       return periods.length === tie.periods.length ? tie : { ...tie, periods };

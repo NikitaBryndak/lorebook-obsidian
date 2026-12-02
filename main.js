@@ -975,6 +975,7 @@ const RELATION_PHRASES = {
   complicated: "has a complicated bond with",
   parents: "has as parents",
   children: "has as children",
+  siblings: "is a sibling of",
   spouses: "is married to",
   partners: "is partnered with",
   lovers: "is the lover of",
@@ -4616,6 +4617,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
           { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
           { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
+          { key: "siblings", label: "Siblings", kind: "links", hint: "Shown as siblings on the World Graph. A link on either entry is enough." },
           { key: "spouses", label: "Spouses", kind: "links", hint: "Married, in the order they married. Write the dates beside each name, for example: m. 0192, d. 0210. Used by the family tree. Shown purple." },
           { key: "partners", label: "Partners", kind: "links", hint: "Unmarried partners, in order. Used by the family tree. Shown purple." },
           { key: "lovers", label: "Lovers", kind: "links", hint: "Lovers who are neither married nor partnered, for example a secret affair. Used by the family tree. Shown pink." },
@@ -5488,7 +5490,7 @@ module.exports = { MEMBERSHIP_LOG, membershipLog };
 "family-tree": function (require, module, exports) {
 "use strict";
 
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
@@ -5501,7 +5503,8 @@ const azurFamily = (function () {
 
 const VIEW_TYPE = "azur-family";
 const ENTRY_TYPES = ["encyclopedia", "location"];
-const REL_KEYS = ["parents", "children", "spouses", "partners", "lovers", "family"];
+const UNION_KEYS = ["spouses", "partners", "lovers"];
+const REL_KEYS = ["parents", "children", ...UNION_KEYS, "family"];
 const ELL = "…";
 // the four mode buttons, in the family and in the other tree kinds
 const MODE_WORDS = {
@@ -5534,6 +5537,11 @@ function dateKey(v) {
   return m ? parseInt(m[1], 10) * 10000 + (m[2] ? parseInt(m[2], 10) : 0) * 100 + (m[3] ? parseInt(m[3], 10) : 0) : null;
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
+function deceasedInYear(fm, year) {
+  const death = yearOf(flat(fm.end)[0]);
+  if (year !== null) return death !== null && death <= year;
+  return death !== null || /^dead$/i.test(String(flat(fm.status)[0] || "").trim());
+}
 function dateLabel(fm, kind) {
   const b = yearOf(flat(fm && fm.start)[0]), d = yearOf(flat(fm && fm.end)[0]);
   // outside the family a card may be a group: "912 to 990", not "b. 912"
@@ -5654,6 +5662,8 @@ const treeKindById = (settings, id) => { const all = treeKinds(settings); return
 // unions, and the graph carries `kind`; without one, nothing differs from the family graph.
 function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map(), bonds = new Map();
+  const asKind = isKindTree(kind) ? kind : null;
+  const future = new Set();
   const setBond = (parent, child, text) => { const k = parseBond(text); if (k && !bonds.has(parent + "|" + child)) bonds.set(parent + "|" + child, k); };
   const mk =(path, name, category, fm, missing) => {
     const n = { path, name, category: category || "", fm: fm || {}, parents: new Set(), children: new Set(), spouses: new Set(), kin: new Set(), listed: new Map() };
@@ -5661,9 +5671,11 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     return n;
   };
   for (const e of entries || []) {
-    nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
     byPath.set(e.path.replace(/\.md$/i, "").toLowerCase(), e.path);
     if (!byName.has(String(e.name || "").toLowerCase())) byName.set(String(e.name || "").toLowerCase(), e.path);
+    const birth = !asKind && year !== null && characterCategory(e.category || e.fm?.category) ? yearOf(flat(e.fm?.start)[0]) : null;
+    if (birth !== null && birth > year) future.add(e.path);
+    else nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
   const history = characterRelationshipHistory(entries || [], (target, source) =>
@@ -5697,7 +5709,6 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     if (!ghosts.has(id)) ghosts.set(id, mk(id, name, "", {}, true));
     return ghosts.get(id);
   };
-  const asKind = isKindTree(kind) ? kind : null;
   const kindLinks = (n) => {
     const faction = /^(faction|house)$/i.test(String(n.category || "").trim());
     for (const [keys, side] of [[asKind.upKeys, "up"], [asKind.downKeys, "down"]]) for (const key of keys) {
@@ -5716,6 +5727,13 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
       }
     }
   };
+  const legacyUnions = new Map();
+  const legacyLink = (key, a, b, text) => {
+    if (year === null || !UNION_KEYS.includes(key)) { link[key](a, b, text); return; }
+    const id = relationshipId({ from: a.path, to: b.path, key }), { start, end } = parseMarriageText(text);
+    if (!legacyUnions.has(id)) legacyUnions.set(id, []);
+    legacyUnions.get(id).push({ key, a, b, text, from: start, to: end });
+  };
   for (const n of Array.from(nodes.values())) {
     if (asKind) { kindLinks(n); continue; }
     // what the note says about each tie: words after the link (older notes) or its tie_details list
@@ -5725,22 +5743,33 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
       const text = it.text || azurTieFor(said, it.link);
       if (name && !p && azurHiddenLink(it.link, n.path)) continue;
       if (name && !p) {
+        if (year !== null && UNION_KEYS.includes(key)) {
+          const { start, end } = parseMarriageText(text);
+          if (!periodOverlaps({ from: start, to: end }, year)) continue;
+        }
         unresolved.push({ path: n.path, key, name });
-        link[key](n, ghostFor(name), text);
-      } else if (p && p !== n.path && !hasHistory(n.path, p, key)) link[key](n, nodes.get(p), text);
+        legacyLink(key, n, ghostFor(name), text);
+      } else if (p && p !== n.path && nodes.has(p) && !hasHistory(n.path, p, key)) legacyLink(key, n, nodes.get(p), text);
     }
+  }
+  for (const records of legacyUnions.values()) {
+    // Merge the dates on both notes before filtering so a reciprocal link cannot reopen a union.
+    const from = records.find((item) => item.from !== null)?.from ?? null;
+    const to = records.find((item) => item.to !== null)?.to ?? null;
+    if (periodOverlaps({ from, to }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
   }
   for (const { from, to, key, periods } of history.values()) {
     const active = periods.filter((period) => periodOverlaps(period, year));
     if (!active.length) continue;
     const first = nodes.get(from), second = nodes.get(to);
+    if (!first || !second) continue;
     if (asKind) {
       const inverse = key === "parents" ? "children" : key === "mentors" ? "subordinates" : null;
       if (asKind.upKeys.includes(key) || asKind.downKeys.includes(inverse)) { second.children.add(from); first.parents.add(to); }
       if (asKind.downKeys.includes(key) || asKind.upKeys.includes(inverse)) { first.children.add(to); second.parents.add(from); }
     } else if (link[key]) {
       const details = azurTieDetails(first.fm), reverse = azurTieDetails(second.fm);
-      const union = ["spouses", "partners", "lovers"].includes(key);
+      const union = UNION_KEYS.includes(key);
       link[key](first, second, union ? "" : azurTieFor(details, to) || azurTieFor(reverse, from));
       if (union) {
         const item = unions.get(pairKey(from, to));
@@ -5761,7 +5790,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     item.divorced = false;
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
-  return asKind ? { nodes, unresolved, unions, bonds, kind: asKind } : { nodes, unresolved, unions, bonds };
+  return asKind ? { nodes, unresolved, unions, bonds, kind: asKind } : { nodes, unresolved, unions, bonds, future };
 }
 // The graph of a tree kind from entries (see treeKinds); kind `family` or none gives the family graph.
 const buildKindGraph = (entries, kind) => buildFamilyGraph(entries, kind);
@@ -5842,8 +5871,9 @@ function describeEdge(graph, e) {
   }
   if (e.kind === "kin") return "Kin: " + nm(e.from) + " and " + nm(e.to);
   const ps = (e.parents || []).map(nm).join(" and ");
-  if (graph.kind) return e.kind === "leg" ? nm(e.to) + " " + graph.kind.upWord + " " + ps : ps + " " + graph.kind.downWord + " the ones below";
-  if (e.kind === "leg") return (e.bond ? BOND_WORDS[e.bond].parent.replace(/^./, (c) => c.toUpperCase()) : "Parent") + ": " + ps + " to " + nm(e.to);
+  const conflict = e.conflict ? " (generation conflict)" : "";
+  if (graph.kind) return e.kind === "leg" ? nm(e.to) + " " + graph.kind.upWord + " " + ps + conflict : ps + " " + graph.kind.downWord + " the ones below";
+  if (e.kind === "leg") return (e.bond ? BOND_WORDS[e.bond].parent.replace(/^./, (c) => c.toUpperCase()) : "Parent") + ": " + ps + " to " + nm(e.to) + conflict;
   return "Parent: " + ps + ", to the children below";
 }
 
@@ -5925,6 +5955,15 @@ function assignGenerations(nodeSet, graph, startPath) {
 function arrangeCluster(comp, graph, pref) {
   if (comp.length < 2) return comp.slice();
   const set = new Set(comp), pl = new Map(comp.map((x) => [x, orderPartners(graph, x, set).map((r) => r.path)]));
+  // A long chain of partners can show every tie between neighboring cards.
+  if (comp.length > 3 && comp.every((p) => pl.get(p).length <= 2)) {
+    const ends = comp.filter((p) => pl.get(p).length === 1).sort(pref);
+    if (ends.length === 2) {
+      const chain = [ends[0]];
+      while (chain.length < comp.length) chain.push(pl.get(chain.at(-1)).find((p) => p !== chain.at(-2)));
+      return chain;
+    }
+  }
   const build = (s) => {
     const seq = [s], done = new Set([s]);
     const place = (x) => {
@@ -5957,7 +5996,123 @@ function arrangeCluster(comp, graph, pref) {
   }
   return best || comp.slice().sort(pref);
 }
-// Reduce crossings: couples adjacent, siblings together (by birth), then barycenter sweeps.
+const TREE_SPACING = { w: 124, gapX: 36, siblingGap: 18, coupleGap: 64 };
+
+// Once sorted by the position at one end, reversed endpoint order means a crossing.
+// Ties do not count: children can share a branch and parents can share an anchor.
+function countInversions(values) {
+  const scratch = new Array(values.length);
+  const count = (left, right) => {
+    if (right - left < 2) return 0;
+    const mid = Math.floor((left + right) / 2);
+    let total = count(left, mid) + count(mid, right), a = left, b = mid;
+    for (let i = left; i < right; i++) {
+      if (a < mid && (b >= right || values[a] <= values[b])) scratch[i] = values[a++];
+      else { scratch[i] = values[b++]; total += mid - a; }
+    }
+    for (let i = left; i < right; i++) values[i] = scratch[i];
+    return total;
+  };
+  return count(0, values.length);
+}
+
+const familyRow = (blocks) => blocks.flatMap((block) => block.items.flatMap(({ u }) => u));
+
+// A couple can share a drop even when the child has an additional parent.
+function parentSources(parents, graph) {
+  const known = new Set(parents);
+  const partners = new Map(parents.map((p) => [p, [...graph.nodes.get(p).spouses].filter((q) => known.has(q))]));
+  return parents.flatMap((p) => {
+    const [q, other] = partners.get(p);
+    if (!q || other || partners.get(q).length !== 1) return [[p]];
+    return p < q ? [[p, q]] : [];
+  });
+}
+
+// Score the rendered routes so a large sibling group is judged by its shared rail.
+function familyPlacementCost(layout) {
+  const spans = [], vertical = [], horizontal = [];
+  let unions = 0;
+  for (const edge of layout.edges) {
+    if (edge.conflict) continue;
+    for (let i = 1; i < edge.pts.length; i++) {
+      const [x1, y1] = edge.pts[i - 1], [x2, y2] = edge.pts[i];
+      if (y1 === y2 && x1 !== x2) {
+        const span = Math.abs(x2 - x1);
+        horizontal.push({ y: y1, lo: Math.min(x1, x2), hi: Math.max(x1, x2), edge });
+        if (edge.kind === "rail") spans.push(span);
+        if (edge.kind === "couple") unions += span * (edge.u.kind === "lover" ? 1 : 2);
+      } else if (x1 === x2 && y1 !== y2) {
+        vertical.push({ x: x1, lo: Math.min(y1, y2), hi: Math.max(y1, y2), edge });
+      }
+    }
+  }
+  let crossings = 0;
+  for (const h of horizontal) for (const v of vertical) {
+    if (h.edge !== v.edge && h.lo < v.x && v.x < h.hi && v.lo < h.y && h.y < v.hi) crossings++;
+  }
+  return spans.reduce((a, b) => a + b, 0) + 2 * Math.max(0, ...spans) +
+    crossings * TREE_SPACING.w / 2 + unions / 2 + layout.width / 4;
+}
+
+// Follow the generation sweeps with a bounded search over intact households and partner groups.
+function improveFamilyOrder(order, graph, trials) {
+  const score = () => familyPlacementCost(layoutTree(order.map(familyRow), { graph }));
+  let current = score();
+  const tryOrder = (list, proposed) => {
+    if (trials <= 0) return;
+    const before = list.slice();
+    list.splice(0, list.length, ...proposed);
+    trials--;
+    const next = score();
+    if (next < current - 0.01) current = next;
+    else list.splice(0, list.length, ...before);
+  };
+  const moveItems = (list) => {
+    for (let from = 0; from < list.length && trials > 0; from++) {
+      // Wide rows still get neighboring moves without exhausting the search on one generation.
+      const reach = list.length > 8 ? 1 : list.length;
+      for (let to = Math.max(0, from - reach); to <= Math.min(list.length - 1, from + reach); to++) {
+        if (from === to) continue;
+        const proposal = list.slice();
+        proposal.splice(to, 0, ...proposal.splice(from, 1));
+        tryOrder(list, proposal);
+      }
+    }
+  };
+  for (let pass = 0; pass < 4 && trials > 0; pass++) {
+    const start = current;
+    const rows = pass % 2 ? order : order.slice().reverse();
+    for (const blocks of rows) {
+      for (const { items } of blocks) {
+        for (const { u } of items) {
+          if (u.length < 2) continue;
+          tryOrder(u, u.slice().reverse());
+          if (u.length > 2) moveItems(u);
+        }
+        if (items.some(({ u }) => u.length > 1)) moveItems(items);
+      }
+      moveItems(blocks);
+    }
+    if (start === current) break;
+  }
+  return current;
+}
+
+function refineFamilyOrder(order, graph) {
+  const size = order.reduce((n, row) => n + familyRow(row).length, 0);
+  if (order.length < 2 || size > 100) return order;
+  const trials = Math.min(220, Math.floor(6500 / size));
+  // Seed both directions. A single row move can look worse until adjacent generations move too.
+  const alternate = order.map((row) => row.slice().reverse().map(({ items }) => ({
+    items: items.map(({ a, u }) => ({ a, u: u.slice() })),
+  })));
+  const first = improveFamilyOrder(order, graph, trials);
+  const second = improveFamilyOrder(alternate, graph, trials);
+  return second < first ? alternate : order;
+}
+
+// Keep siblings and partners together while looking for a row order with fewer crossings.
 function orderGenerations(layers, graph, opts) {
   const sweeps = opts && opts.sweeps > 0 ? opts.sweeps : 4, layerOf = new Map();
   layers.forEach((l, i) => l.forEach((p) => layerOf.set(p, i)));
@@ -5968,7 +6123,7 @@ function orderGenerations(layers, graph, opts) {
       if (seen.has(p)) continue;
       const comp = [p];
       seen.add(p);
-      for (let i = 0; i < comp.length; i++) for (const s of graph.nodes.get(comp[i]).spouses) if (layer.includes(s) && !seen.has(s)) { seen.add(s); comp.push(s); }
+      for (let i = 0; i < comp.length; i++) for (const s of graph.nodes.get(comp[i]).spouses) if (layerOf.get(s) === li && !seen.has(s)) { seen.add(s); comp.push(s); }
       const deg = (x) => Array.from(graph.nodes.get(x).spouses).filter((s) => comp.includes(s)).length;
       const hp = (x) => (above(x, li).length ? 1 : 0);
       units.push(arrangeCluster(comp, graph, (a, b) => deg(a) - deg(b) || hp(b) - hp(a) || cmp(a, b)));
@@ -5978,7 +6133,8 @@ function orderGenerations(layers, graph, opts) {
   const blocksOf = (layer, li) => {
     const groups = new Map(), out = [];
     for (const u of unitsOf(layer, li)) {
-      const a = u.find((m) => above(m, li).length) || u[0], key = above(a, li).length ? above(a, li).sort().join("|") : null;
+      const a = u.find((m) => above(m, li).length) || u[0], parents = above(a, li).sort();
+      const key = parents.length ? JSON.stringify(parents) : null;
       if (key !== null && groups.has(key)) groups.get(key).items.push({ u, a });
       else { const b = { items: [{ u, a }] }; out.push(b); if (key !== null) groups.set(key, b); }
     }
@@ -5988,10 +6144,39 @@ function orderGenerations(layers, graph, opts) {
   const members = (b) => b.items.reduce((a, it) => a.concat(it.u), []);
   const order = layers.map((l, i) => blocksOf(l, i));
   if (order.length) order[0].sort((a, b) => cmp(a.items[0].a, b.items[0].a));
+  const strips = layers.slice(1).map((layer, i) => layer.flatMap((child) =>
+    parentSources(above(child, i + 1), graph).map((parents) => ({ parents, child }))));
+  const { w, gapX, siblingGap, coupleGap } = TREE_SPACING;
   const pos = new Map();
-  const reindex = (li) => { let i = 0; order[li].forEach((b) => members(b).forEach((p) => pos.set(p, (i++ + 0.5) / layers[li].length))); };
+  const reindex = (li) => {
+    let x = 0;
+    const cards = [];
+    for (const block of order[li]) {
+      for (const { u } of block.items) {
+        for (const p of u) { cards.push([p, x + w / 2]); x += w + coupleGap; }
+        x += siblingGap - coupleGap;
+      }
+      x += gapX - siblingGap;
+    }
+    const center = (x - gapX) / 2;
+    for (const [p, cx] of cards) pos.set(p, cx - center);
+  };
   order.forEach((_, i) => reindex(i));
+  const score = (li) => {
+    let crossings = 0, length = 0;
+    for (const strip of [strips[li - 1], strips[li]]) {
+      if (!strip) continue;
+      const pairs = strip.map(({ parents, child }) => [mean(parents.map((p) => pos.get(p))), pos.get(child)]);
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      crossings += countInversions(pairs.map((pair) => pair[1]));
+      for (const [a, b] of pairs) length += Math.abs(a - b);
+    }
+    return { crossings, length };
+  };
+  const improves = (candidate, current) => candidate.crossings < current.crossings ||
+    (candidate.crossings === current.crossings && candidate.length < current.length - 0.01);
   const sortLayer = (li, ref, up) => {
+    const before = order[li], current = score(li);
     const rows = order[li].map((b) => {
       const ms = members(b), refs = [];
       for (const m of ms) for (const x of up ? graph.nodes.get(m).parents : graph.nodes.get(m).children) if (layerOf.get(x) === ref) refs.push(pos.get(x));
@@ -6000,12 +6185,40 @@ function orderGenerations(layers, graph, opts) {
     });
     order[li] = rows.sort((a, c) => a.k - c.k || a.cur - c.cur).map((r) => r.b);
     reindex(li);
+    if (!improves(score(li), current)) { order[li] = before; reindex(li); }
   };
-  for (let s = 0; s < sweeps; s++) {
+  for (let s = 0; order.length > 1 && s < sweeps; s++) {
     for (let i = 1; i < order.length; i++) sortLayer(i, i - 1, true);
     for (let i = order.length - 2; i >= 0; i--) sortLayer(i, i + 1, false);
+    // Refine adjacent blocks and partner orientation. Keep birth order within a sibling block
+    // unless a partner's other family makes another order noticeably easier to follow.
+    const first = s % 2 === 0;
+    for (let i = 0; i < order.length; i++) {
+      const li = first ? i : order.length - 1 - i, blocks = order[li];
+      let current = score(li);
+      const trySwap = (list, left, right) => {
+        [list[left], list[right]] = [list[right], list[left]];
+        reindex(li);
+        const candidate = score(li);
+        if (improves(candidate, current)) { current = candidate; return; }
+        [list[left], list[right]] = [list[right], list[left]];
+        reindex(li);
+      };
+      for (let j = 1; j < blocks.length; j++) {
+        const k = first ? j : blocks.length - j;
+        trySwap(blocks, k - 1, k);
+      }
+      for (const { items } of blocks) {
+        for (let j = 1; j < items.length; j++) {
+          const k = first ? j : items.length - j;
+          if (items[k - 1].u.length === 1 && items[k].u.length === 1) continue;
+          trySwap(items, k - 1, k);
+        }
+        for (const { u } of items) if (u.length === 2) trySwap(u, 0, 1);
+      }
+    }
   }
-  return order.map((bs) => bs.reduce((a, b) => a.concat(members(b)), []));
+  return (graph.kind ? order : refineFamilyOrder(order, graph)).map(familyRow);
 }
 // layers: ordered arrays of paths. Returns {nodes: Map path -> {x,y,w,h,kin?}, edges, width, height, rows}.
 // edges: {kind: "couple"|"drop"|"rail"|"leg"|"kin", pts: [[x,y],...]}
@@ -6016,17 +6229,21 @@ function orderGenerations(layers, graph, opts) {
 // Partners sit in a cluster (a run of cards in a row). Partners of a person with three or more partners are joined
 // by brackets at growing depth, so bars never cross each other or a card. A row gets taller by its deepest bracket.
 function layoutTree(layers, opts) {
-  const o = Object.assign({ w: 124, h: 64, gapX: 28, coupleGap: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 3, lvl0: 16, lvlH: 14, railH: 8 }, opts || {});
+  const o = Object.assign({ h: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 8, lvl0: 16, lvlH: 14, railH: 12 }, TREE_SPACING, opts || {});
   const g = o.graph, step = o.w + o.coupleGap;
   const isSp = (a, b) => !!(g && g.nodes.has(a) && g.nodes.get(a).spouses.has(b));
   const layerOf = new Map(), clOf = new Map();
   layers.forEach((l, i) => l.forEach((p) => layerOf.set(p, i)));
   const cls = layers.map((layer, li) => {
-    const out = [];
-    layer.forEach((p) => {
-      const last = out[out.length - 1];
-      if (last && last.m.some((q) => isSp(q, p))) { last.m.push(p); last.wd += step; }
-      else out.push({ m: [p], x: 0, wd: o.w, li });
+    const out = [], index = new Map(layer.map((p, i) => [p, i]));
+    let start = 0, end = 0;
+    layer.forEach((p, i) => {
+      // A cluster can connect through a partner to its right. Keep the entire span together.
+      for (const spouse of g?.nodes.get(p)?.spouses || []) end = Math.max(end, index.get(spouse) ?? i);
+      if (i < end) return;
+      const m = layer.slice(start, i + 1);
+      out.push({ m, x: 0, wd: o.w + (m.length - 1) * step, li });
+      start = end = i + 1;
     });
     return out;
   });
@@ -6057,54 +6274,79 @@ function layoutTree(layers, opts) {
     });
   };
   cls.forEach((l) => l.forEach((c) => { c.m.forEach((p) => clOf.set(p, c)); planUnions(c); }));
-  cls.forEach((l) => {
-    let x = -(l.reduce((s, c) => s + c.wd, 0) + o.gapX * Math.max(0, l.length - 1)) / 2;
-    l.forEach((c) => { c.x = x; x += c.wd + o.gapX; });
-  });
   // child groups: children with the same parents. A group of two partners hangs from the middle of their bar.
-  const gl = [], gof = new Map();
+  const gl = [], gof = new Map(), detours = [];
   if (g) {
     const by = new Map();
-    layerOf.forEach((_, p) => {
-      const ps = g.nodes.has(p) ? Array.from(g.nodes.get(p).parents).filter((x) => layerOf.has(x)).sort() : [];
+    layerOf.forEach((li, p) => {
+      const ps = [];
+      for (const parent of Array.from(g.nodes.get(p)?.parents || []).sort()) {
+        const row = layerOf.get(parent);
+        if (row === li - 1) ps.push(parent);
+        else if (row !== undefined) detours.push({ parent, child: p, row, conflict: row >= li });
+      }
       if (!ps.length) return;
-      const key = ps.join("|");
-      if (!by.has(key)) { const gr = { ps, cs: [], row: Math.max.apply(null, ps.map((x) => layerOf.get(x))) }; by.set(key, gr); gl.push(gr); }
+      const key = JSON.stringify(ps);
+      if (!by.has(key)) { const gr = { ps, cs: [], row: li - 1 }; by.set(key, gr); gl.push(gr); }
       by.get(key).cs.push(p);
       gof.set(p, by.get(key));
     });
     gl.forEach((gr) => {
-      const c0 = clOf.get(gr.ps[0]);
-      gr.u = gr.ps.length === 2 && isSp(gr.ps[0], gr.ps[1]) && clOf.get(gr.ps[1]) === c0 ? c0.us.find((v) => (v.l === gr.ps[0] && v.r === gr.ps[1]) || (v.l === gr.ps[1] && v.r === gr.ps[0])) || null : null;
-      gr.anchors = gr.u ? [{ c: c0, dx: gr.u.mx }] : gr.ps.map((p) => ({ c: clOf.get(p), dx: off(p) }));
+      gr.anchors = parentSources(gr.ps, g).map(([p, q]) => {
+        const c = clOf.get(p);
+        const u = q && c.us.find((v) => (v.l === p && v.r === q) || (v.l === q && v.r === p));
+        return u ? { c, dx: u.mx, u } : { c, dx: off(p), p };
+      });
     });
   }
-  const byCl = new Map();
-  gl.forEach((gr) => gr.anchors.forEach((a) => { if (!byCl.has(a.c)) byCl.set(a.c, []); byCl.get(a.c).push({ gr, a }); }));
-  const pack = (row, want) => {
-    const f = [], b = [];
-    for (let i = 0; i < row.length; i++) f[i] = Math.max(want[i], i ? f[i - 1] + row[i - 1].wd + o.gapX : -Infinity);
-    for (let i = row.length - 1; i >= 0; i--) b[i] = Math.min(want[i], i < row.length - 1 ? b[i + 1] - row[i].wd - o.gapX : Infinity);
-    row.forEach((c, i) => { c.x = (f[i] + b[i]) / 2; });
+  for (const row of cls) {
+    let x = 0;
+    const childGroups = row.map((c) => new Set(c.m.map((p) => gof.get(p)).filter(Boolean)));
+    row.forEach((c, i) => {
+      c.minX = x;
+      const siblings = childGroups[i + 1] && [...childGroups[i]].some((gr) => childGroups[i + 1].has(gr));
+      x += c.wd + (siblings ? Math.min(o.siblingGap, o.gapX) : o.gapX);
+      c.leads = [];
+      c.follows = childGroups[i];
+    });
+    for (const c of row) c.x = c.minX - (x - o.gapX) / 2;
+  }
+  for (const gr of gl) for (const a of gr.anchors) a.c.leads.push({ gr, a });
+
+  const abs = (a) => a.c.x + a.dx;
+  const childCenter = (gr) => (cxAbs(gr.cs[0]) + cxAbs(gr.cs.at(-1))) / 2;
+  const retarget = (row) => {
+    const runs = [];
+    row.forEach((c, i) => {
+      const wants = c.leads.map(({ gr, a }) => childCenter(gr) - a.dx);
+      for (const gr of c.follows) wants.push(c.x + mean(gr.anchors.map(abs)) - childCenter(gr));
+      runs.push({ from: i, weight: Math.max(1, wants.length), offset: (wants.length ? mean(wants) : c.x) - c.minX });
+      // Subtract minimum spacing and merge conflicting runs at their weighted mean.
+      // This leaves each row as close to its preferred positions as spacing permits.
+      while (runs.length >= 2 && runs.at(-2).offset > runs.at(-1).offset) {
+        const right = runs.pop(), left = runs.at(-1);
+        left.offset = (left.offset * left.weight + right.offset * right.weight) / (left.weight + right.weight);
+        left.weight += right.weight;
+      }
+    });
+    runs.forEach((run, i) => {
+      for (let j = run.from; j < (runs[i + 1]?.from ?? row.length); j++) row[j].x = row[j].minX + run.offset;
+    });
   };
-  const retarget = (li, up) => pack(cls[li], cls[li].map((c) => {
-    const cand = [];
-    if (up) {
-      (byCl.get(c) || []).forEach(({ gr, a }) => {
-        const ks = gr.cs.filter((k) => layerOf.get(k) === li + 1);
-        if (ks.length) cand.push(mean(ks.map(cxAbs)) - a.dx);
-      });
-    } else {
-      c.m.forEach((p) => {
-        const gr = gof.get(p), as = gr ? gr.anchors.filter((a) => a.c.li === li - 1) : [];
-        if (as.length) cand.push(mean(as.map((a) => a.c.x + a.dx)) - off(p));
-      });
-    }
-    return cand.length ? mean(cand) : c.x;
-  }));
-  for (let r = 0; g && r < o.rounds; r++) {
-    for (let li = 1; li < layers.length; li++) retarget(li, false);
-    for (let li = layers.length - 2; li >= 0; li--) retarget(li, true);
+  for (let r = 0; gl.length && r < o.rounds; r++) {
+    for (let li = 0; li < cls.length; li++) retarget(cls[r % 2 ? cls.length - 1 - li : li]);
+  }
+  // Give separate branches from the same parent distinct outlets along the bottom of the card.
+  const ports = new Map();
+  for (const gr of gl) for (const a of gr.anchors) {
+    if (!a.p) continue;
+    if (!ports.has(a.p)) ports.set(a.p, []);
+    ports.get(a.p).push({ a, x: childCenter(gr) });
+  }
+  for (const branches of ports.values()) {
+    branches.sort((a, b) => a.x - b.x);
+    const spacing = Math.min(16, o.w / (branches.length + 1));
+    branches.forEach(({ a }, i) => { a.dx += (i - (branches.length - 1) / 2) * spacing; });
   }
   // kin row and the shift that puts the leftmost card at the padding
   const kinNames = o.kin && layerOf.has(o.kin.focus) ? o.kin.paths.filter((p) => !layerOf.has(p)) : [];
@@ -6119,18 +6361,36 @@ function layoutTree(layers, opts) {
   const shift = o.pad - (isFinite(minX) ? minX : 0);
   cls.forEach((l) => l.forEach((c) => { c.x += shift; }));
   // rails of the groups of one row at different heights when their spans meet
-  const abs = (a) => a.c.x + a.dx;
   gl.forEach((gr) => {
-    const xs = gr.anchors.map(abs).concat(gr.cs.map(cxAbs));
+    gr.dropXs = gr.anchors.map(abs);
+    gr.legXs = gr.cs.map(cxAbs);
+    const xs = gr.dropXs.concat(gr.legXs);
     gr.lo = Math.min.apply(null, xs); gr.hi = Math.max.apply(null, xs);
   });
-  const slotsN = layers.map(() => 0), placed = layers.map(() => []);
+  const lanesByRow = layers.map(() => []);
   gl.slice().sort((a, b) => a.lo - b.lo || a.hi - b.hi).forEach((gr) => {
-    const used = new Set(placed[gr.row].filter((v) => Math.max(v.lo, gr.lo) < Math.min(v.hi, gr.hi) + 6).map((v) => v.slot));
-    let s = 0;
-    while (used.has(s)) s++;
-    gr.slot = s; placed[gr.row].push(gr); slotsN[gr.row] = Math.max(slotsN[gr.row], s + 1);
+    const lanes = lanesByRow[gr.row];
+    const lane = lanes.find((v) => v.at(-1).hi + 6 <= gr.lo);
+    if (lane) lane.push(gr);
+    else lanes.push([gr]);
   });
+  const hits = (xs, gr) => xs.filter((x) => gr.lo <= x && x <= gr.hi).length;
+  const crossings = (upper, lower) => upper.reduce((count, a) => count + lower.reduce(
+    (sum, b) => sum + hits(a.legXs, b) + hits(b.dropXs, a), 0), 0);
+  for (const lanes of lanesByRow) {
+    for (let pass = 0; pass < lanes.length; pass++) {
+      let changed = false;
+      for (let i = 1; i < lanes.length; i++) {
+        const upper = lanes[i - 1], lower = lanes[i];
+        if (crossings(lower, upper) >= crossings(upper, lower)) continue;
+        [lanes[i - 1], lanes[i]] = [lower, upper];
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    lanes.forEach((lane, slot) => lane.forEach((gr) => { gr.slot = slot; }));
+  }
+  const slotsN = lanesByRow.map((lanes) => lanes.length);
   const zone = layers.map((_, li) => { const lv = Math.max(0, ...cls[li].map((c) => c.levels)); return lv ? o.lvl0 + (lv - 1) * o.lvlH + 8 : 0; });
   const gapEff = layers.map((_, li) => Math.max(o.gapY, 30 + slotsN[li] * o.railH));
   const ys = [];
@@ -6170,14 +6430,11 @@ function layoutTree(layers, opts) {
       }
     }
     for (const gr of gl) {
-      const P = gr.ps.map((p) => nodes.get(p)), C = gr.cs.map((c) => nodes.get(c)), row = gr.row;
-      const pb = Math.max.apply(null, P.map(bottom)), ct = Math.min.apply(null, C.map((b) => b.y));
-      const rail = ct - pb - zone[row] > 24 ? pb + zone[row] + gapEff[row] / 2 + (gr.slot - (slotsN[row] - 1) / 2) * o.railH : pb + 10;
-      let anchors;
-      if (gr.u) {
-        const c0 = gr.anchors[0].c, L = nodes.get(gr.u.l);
-        anchors = [[c0.x + gr.u.mx, gr.u.bracket ? lvlY(c0.li, gr.u.level) : L.y + o.h / 2]];
-      } else anchors = P.map((b) => [mid(b), bottom(b)]);
+      const C = gr.cs.map((c) => nodes.get(c)), row = gr.row;
+      const rail = ys[row] + o.h + zone[row] + gapEff[row] / 2 + (gr.slot - (slotsN[row] - 1) / 2) * o.railH;
+      const anchors = gr.anchors.map(({ c, p, u }, i) => [
+        gr.dropXs[i], u ? (u.bracket ? lvlY(c.li, u.level) : ys[row] + o.h / 2) : bottom(nodes.get(p)),
+      ]);
       anchors.forEach((a) => edges.push({ kind: "drop", pts: [a, [a[0], rail]], parents: gr.ps }));
       const xs = anchors.map((a) => a[0]).concat(C.map(mid)), lo = Math.min.apply(null, xs), hi = Math.max.apply(null, xs);
       if (hi > lo) edges.push({ kind: "rail", pts: [[lo, rail], [hi, rail]], parents: gr.ps });
@@ -6188,6 +6445,26 @@ function layoutTree(layers, opts) {
   }
   const F = kinNames.length && nodes.get(o.kin.focus);
   kinNames.forEach((p) => edges.push({ kind: "kin", pts: [[mid(F), bottom(F)], [mid(nodes.get(p)), nodes.get(p).y]], from: o.kin.focus, to: p }));
+  // Long links and generation conflicts run outside the cards, with an arrow at the child.
+  const right = W;
+  let left = o.pad;
+  for (const { parent, child, row, conflict } of detours) {
+    const a = nodes.get(parent), b = nodes.get(child);
+    const x = mid(a) + mid(b) <= o.pad + right ? (left -= 14) : (W += 14);
+    const fromY = bottom(a) + zone[row] + 12, toY = b.y - 12;
+    const pts = [[mid(a), bottom(a)], [mid(a), fromY], [x, fromY], [x, toY], [mid(b), toY], [mid(b), b.y]];
+    edges.push({ kind: "leg", pts, to: child, parents: [parent], bond: bondOf(g, parent, child), conflict });
+    H = Math.max(H, fromY);
+  }
+  const extraPad = o.pad - left;
+  if (extraPad) {
+    for (const node of nodes.values()) node.x += extraPad;
+    for (const e of edges) {
+      for (const pt of e.pts) pt[0] += extraPad;
+      if (e.mid) e.mid[0] += extraPad;
+    }
+    W += extraPad;
+  }
   return { nodes, edges, width: W + o.pad, height: H + o.pad, rows: ys };
 }
 // One row of people and their marriages: the best order for them and the bars between them (no children).
@@ -6275,6 +6552,11 @@ function defineView(plugin) {
     return e;
   };
   const pathD = (pts) => pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
+  function deceasedMark(parent, x, y) {
+    const mark = svg(parent, "g", { transform: "translate(" + x + " " + y + ")", "aria-hidden": "true" });
+    svg(mark, "circle", { class: "azur-family-deceased-bg", r: 7 });
+    svg(mark, "path", { class: "azur-family-deceased-cross", d: "M0 -4 V4 M-3 -1 H3" });
+  }
   // The small sign in the middle of a bar: two interlocked rings for a marriage, a filled dot for partners.
   function glyph(parent, kind) {
     if (kind === "lover") {
@@ -6298,9 +6580,10 @@ function defineView(plugin) {
   class FamilyView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
-      Object.assign(this, { file: null, kindId: "family", kindSig: "", headerLabel: "", mode: "lineage", showKin: false, legend: false, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null, closed: false, unsubFocus: null, focusSeen: new Map() });
+      Object.assign(this, { file: null, kindId: "family", kindSig: "", headerLabel: "", mode: "lineage", showKin: false, legend: false, relationshipYear: null, history: [], scale: 1, autoFit: true, tree: null, svgEl: null, shown: new Set(), dragged: false, endDrag: null, closed: false, unsubFocus: null, focusSeen: new Map() });
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 500);
+      this.yearSoon = makeDebounce(() => this.applyYear(), 250);
       // a picture was measured: draw again, keeping the zoom and the place in the canvas
       this.focusSoon = makeDebounce(() => {
         if (this.closed || !this.canvasEl) return;
@@ -6313,7 +6596,16 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.kind().label; }
     getIcon() { return this.isKindTree() ? "git-fork" : "git-branch"; }
-    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend, kind: this.kindId }; }
+    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend, kind: this.kindId, year: this.relationshipYear }; }
+    applyYear() {
+      if (this.yearInput.validity.badInput || this.yearInput.validity.rangeOverflow || this.yearInput.validity.rangeUnderflow) return;
+      const year = relationshipYear(this.yearInput.value);
+      if ((this.yearInput.value && year === null) || year === this.relationshipYear) return;
+      this.relationshipYear = year;
+      this.autoFit = true;
+      this.render();
+      app.workspace.requestSaveLayout?.();
+    }
     // the tree kinds on offer (built in, with the user's own from the settings) and the one in use
     kinds() { return treeKinds(plugin.settings); }
     kind() { return treeKindById(plugin.settings, this.kindId); }
@@ -6338,6 +6630,8 @@ function defineView(plugin) {
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
         if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
+        this.relationshipYear = relationshipYear(state.year);
+        if (this.yearInput) this.yearInput.value = this.relationshipYear ?? "";
       }
       await super.setState(state, result);
       this.autoFit = true; this.render();
@@ -6359,14 +6653,13 @@ function defineView(plugin) {
       this.modeBtns = {};
       [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
-      const year = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
-      year.addEventListener("change", () => {
-        this.relationshipYear = relationshipYear(year.value);
-        year.value = this.relationshipYear ?? "";
-        this.autoFit = true;
-        this.render();
-      });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
+        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Family tree year", title: "Show the tree in this year. Clear for all years." } });
+      year.value = this.relationshipYear ?? "";
+      const applyYear = () => { this.yearSoon.cancel(); this.applyYear(); };
+      year.addEventListener("input", () => this.yearSoon());
+      year.addEventListener("change", applyYear);
+      year.addEventListener("keydown", (event) => { if (event.key === "Enter") applyYear(); });
       this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       this.saveBtn = btn(bar, "Save picture", () => this.savePicture());
@@ -6384,7 +6677,8 @@ function defineView(plugin) {
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         const fm = cache && cache.frontmatter;
-        if (this.file && (this.shown.has(file.path) || (fm && (fm[RELATIONSHIP_PERIODS] || REL_KEYS.concat(this.kind().upKeys, this.kind().downKeys).some((k) => fm[k]))))) this.renderSoon();
+        if (this.file && (this.shown.has(file.path) || this.tree?.graph.future?.has(file.path) ||
+          (fm && (fm[RELATIONSHIP_PERIODS] || REL_KEYS.concat(this.kind().upKeys, this.kind().downKeys).some((k) => fm[k]))))) this.renderSoon();
       }));
       this.registerEvent(app.metadataCache.on("deleted", (file) => { if (this.shown.has(file.path)) this.renderSoon(); }));
       try {
@@ -6403,7 +6697,7 @@ function defineView(plugin) {
     }
     async onClose() {
       this.closed = true;
-      this.followSoon.cancel(); this.renderSoon.cancel(); this.focusSoon.cancel();
+      this.followSoon.cancel(); this.renderSoon.cancel(); this.focusSoon.cancel(); this.yearSoon.cancel();
       try { if (typeof this.unsubFocus === "function") this.unsubFocus(); } catch (e) { console.error("Lorebook Family: focus unsubscribe failed", e); }
       this.unsubFocus = null;
       if (this.endDrag) this.endDrag();
@@ -6596,7 +6890,7 @@ function defineView(plugin) {
         if (!el) return;
         el.empty();
         if (!this.legend) return;
-        el.createDiv({ cls: "azur-family-legend-title", text: "Lines" });
+        el.createDiv({ cls: "azur-family-legend-title", text: this.isKindTree() ? "Lines" : "Lines and symbols" });
         // another kind of tree has one kind of line: the superior to the one below, named by the kind's word
         const rows = this.isKindTree() ? [["parent", capFirst(this.kind().downWord)]] : [["marriage", "Marriage"], ["partner", "Partners"], ["lover", "Lovers"], ["death", "Ended by death"], ["parent", "Parent to child"]];
         if (!this.isKindTree()) {
@@ -6604,11 +6898,14 @@ function defineView(plugin) {
           const bonds = new Set(((this.tree && this.tree.layout && this.tree.layout.edges) || []).filter((e) => e.bond).map((e) => e.bond));
           [["adopted", "Adopted"], ["step", "Stepchild"], ["foster", "Foster child"]].forEach(([k, t]) => { if (bonds.has(k)) rows.push([k, t]); });
           if (this.showKin) rows.push(["kin", "Kin"]);
+          rows.push(["deceased", "Deceased"]);
         }
         rows.forEach(([k, t]) => {
           const row = el.createDiv({ cls: "azur-family-legend-row" });
           const s = svg(row, "svg", { class: "azur-family-legend-icon", width: 52, height: 16, viewBox: "0 0 52 16" });
-          if (k === "marriage" || k === "death") {
+          if (k === "deceased") {
+            deceasedMark(s, 26, 8);
+          } else if (k === "marriage" || k === "death") {
             svg(s, "path", { class: "azur-family-edge is-couple is-marriage", d: "M2 8 H50" });
             svg(s, "path", { class: "azur-family-edge-core", d: "M2 8 H50" });
             glyph(svg(s, "g", { transform: "translate(" + (k === "death" ? 20 : 26) + " 8)" }), "marriage");
@@ -6649,6 +6946,12 @@ function defineView(plugin) {
         });
         this.drawProblems(t.problems);
         if (t.empty && kd) return this.kindMessage(kd);
+        if (t.graph.future?.has(this.file.path)) {
+          return this.message(this.file.basename + " has yet to be born in " + this.relationshipYear, ["Choose a later year or clear the year field."]);
+        }
+        if (t.empty && this.relationshipYear !== null) {
+          return this.message("No family ties to show in " + this.relationshipYear, ["Choose another year or clear the year field to see the full family tree."]);
+        }
         if (t.empty && (this.mode === "ancestors" || this.mode === "descendants")) {
           return this.message("No " + this.mode + " recorded for " + this.file.basename, ["Try Lineage or Whole family, or add " + (this.mode === "ancestors" ? "parents" : "children") + " to this entry."]);
         }
@@ -6708,10 +7011,10 @@ function defineView(plugin) {
         const k = e.u && (e.u.kind === "partner" || e.u.kind === "lover") ? e.u.kind : "marriage";
         svg(gr, "path", { class: "azur-family-edge is-couple is-" + k + " is-" + (e.style || "line"), d });
         if (k === "marriage") svg(gr, "path", { class: "azur-family-edge-core", d });
-      } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind + (e.bond ? " is-bond is-" + e.bond : ""), d });
+      } else svg(gr, "path", { class: "azur-family-edge is-" + e.kind + (e.bond ? " is-bond is-" + e.bond : "") + (e.conflict ? " is-conflict" : ""), d });
       if (e.kind === "leg") {
-        const [x, y] = e.pts[1];
-        if (y - e.pts[0][1] > 9) svg(gr, "path", { class: "azur-family-arrow", d: "M" + (x - 3.5) + " " + (y - 7) + " L" + (x + 3.5) + " " + (y - 7) + " L" + x + " " + y + " Z" });
+        const [x, y] = e.pts.at(-1);
+        if (y - e.pts.at(-2)[1] > 9) svg(gr, "path", { class: "azur-family-arrow" + (e.conflict ? " is-conflict" : ""), d: "M" + (x - 3.5) + " " + (y - 7) + " L" + (x + 3.5) + " " + (y - 7) + " L" + x + " " + y + " Z" });
       }
       svg(gr, "path", { class: "azur-family-hit", d });
     }
@@ -6761,12 +7064,15 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: focus ensure failed", e); }
     }
     card(parent, n, b, focus, rel, half) {
-      const isFocus = n.path === focus, dates = dateLabel(n.fm, this.tree && this.tree.graph.kind), src = this.coverUrl(n);
+      const kind = this.tree && this.tree.graph.kind;
+      const isFocus = n.path === focus, dates = dateLabel(n.fm, kind), src = this.coverUrl(n);
+      const deceased = !isKindTree(kind) && !n.missing && deceasedInYear(n.fm, this.relationshipYear);
+      const mutedPortrait = isKindTree(kind) ? flat(n.fm.end).length : deceased;
       const g = svg(parent, "g", {
-        class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (flat(n.fm.end).length ? " is-dead" : ""),
-        transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": n.name + (rel ? ", " + rel : ""),
+        class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (mutedPortrait ? " is-dead" : ""),
+        transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": [n.name, rel, deceased ? "Deceased" : ""].filter(Boolean).join(", "),
       });
-      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", half && half.length ? "Half-sibling of " + half.join(", ") : "", dates, flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
+      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", half && half.length ? "Half-sibling of " + half.join(", ") : "", dates, deceased ? "Deceased" : flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
       svg(g, "rect", { class: "azur-family-card-bg", width: b.w, height: b.h });
       if (isFocus) svg(g, "rect", { class: "azur-family-card-inner", x: 3, y: 3, width: b.w - 6, height: b.h - 6 });
       const box = { x: 9, y: 8, width: 36, height: 36 };
@@ -6776,6 +7082,7 @@ function defineView(plugin) {
         svg(g, "text", { class: "azur-family-initial", x: 27, y: 33, "text-anchor": "middle" }, (n.name.trim()[0] || "?").toUpperCase());
       }
       svg(g, "rect", Object.assign({ class: "azur-family-portrait-edge" }, box));
+      if (deceased) deceasedMark(g, 39, 38);
       const lines = wrapName(n.name, 11, 2);
       lines.forEach((l, i) => svg(g, "text", { class: "azur-family-name", x: 52, y: (lines.length > 1 ? 21 : 29) + i * 13 }, l));
       if (dates || n.missing) {
@@ -16155,7 +16462,7 @@ const KIND_MAP = {
   allies: "friends", friends: "friends",
   rivals: "enemies", enemies: "enemies",
   deep_hatred: "deep_hatred",
-  family: "family", parents: "family", children: "family", spouses: "family", partners: "family",
+  family: "family", parents: "family", children: "family", siblings: "family", spouses: "family", partners: "family",
   lovers: "romantic",
   mentors: "respect", subordinates: "respect", respect: "respect",
   parent_factions: "respect", members: "respect",
@@ -16167,12 +16474,12 @@ const KIND_MAP = {
 const INVERSE_KIND = {
   mentors: "respect", subordinates: "respect", respect: "respect",
   creators: "complicated", complicated: "complicated",
-  parents: "family", children: "family", spouses: "family", partners: "family", lovers: "romantic",
+  parents: "family", children: "family", siblings: "family", spouses: "family", partners: "family", lovers: "romantic",
 };
 // Tooltip phrases: "<source> <phrase> <target>".
 const PHRASE = {
   allies: "is allied with", friends: "is friends with", rivals: "rivals", enemies: "is the enemy of",
-  deep_hatred: "deeply hates", family: "is family of", mentors: "is mentored by", subordinates: "commands",
+  deep_hatred: "deeply hates", family: "is family of", siblings: "is a sibling of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
   romantic: "has romantic interest in", creators: "was created by", counterparts: "is the counterpart of",
   complicated: "has a complicated bond with", lovers: "is the lover of",
@@ -17057,11 +17364,11 @@ const CHARACTER_RELATIONSHIPS = Object.freeze({
   friends: "Friends", rivals: "Rivals", enemies: "Enemies", deep_hatred: "Deep hatred",
   respect: "Respects", afraid_of: "Fears", romantic: "Romantic interest in", lovers: "Lovers",
   partners: "Partners", spouses: "Spouses", family: "Family", parents: "Parents",
-  children: "Children", mentors: "Mentors", subordinates: "Subordinates",
+  children: "Children", siblings: "Siblings", mentors: "Mentors", subordinates: "Subordinates",
   creators: "Creators", counterparts: "Counterparts", complicated: "Complicated",
 });
 
-const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "spouses", "partners", "lovers", "complicated", "counterparts"]);
+const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "siblings", "spouses", "partners", "lovers", "complicated", "counterparts"]);
 const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
 const characterCategory = (value) => /^character$/i.test(String(value ?? "").trim());
 
@@ -19799,7 +20106,7 @@ const KEY_GUESS = {
   language: E("Language"), related_words: E("Word"),
   participants: E("Character"), creators: E("Character"), owners: E("Character"), used_by: E("Character"), derived_from: E("Item"),
 };
-const PEOPLE_KEYS = new Set(["parents", "children", "spouses", "partners", "lovers", "family", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
+const PEOPLE_KEYS = new Set(["parents", "children", "siblings", "spouses", "partners", "lovers", "family", "friends", "respect", "mentors", "subordinates", "rivals", "enemies", "deep_hatred", "afraid_of", "romantic", "complicated"]);
 const SKIP_KEYS = new Set(["cover_image", "cover_focus", "created", "updated", "aliases", "alias", "tags", "cssclasses"]);
 
 // What a name found under `key` in a note of this type and category probably is. null: no idea.
@@ -20267,7 +20574,8 @@ function targetOf(raw) {
 const ROLE = {
   allies: ["ally", "ally"], friends: ["friend", "friend"], rivals: ["rival", "rival"], enemies: ["enemy", "enemy"],
   deep_hatred: ["hates", "hated by"], afraid_of: ["fears", "feared by"], romantic: ["romantic interest in", "romantic interest from"], lovers: ["lover", "lover"],
-  family: ["kin", "kin"], parents: ["parent", "child"], children: ["child", "parent"], spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
+  family: ["kin", "kin"], parents: ["parent", "child"], children: ["child", "parent"], siblings: ["sibling", "sibling"],
+  spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
   mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
   members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
   counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
@@ -20386,7 +20694,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         const ed = edgeBetween(e.path, to);
         ed.kinds.add(km[key]);
         ed.keys.add(key);
-        if (key !== "allies") ed.dirs.add(e.path === ed.a ? "ab" : "ba");
+        if (key !== "allies" && key !== "siblings") ed.dirs.add(e.path === ed.a ? "ab" : "ba");
         const tie = { from: e.path, to, key: key === "members" && source.actor === "organization" ? "contains" : key, kind: km[key], text: String(item).replace(/!?\[\[[^\]]*\]\]/, "").trim() };
         if (key === "members" && dest.unresolved) tie.unresolvedMember = true;
         if (UNION_KEYS.has(key) && !tie.text) tie.text = azurTieFor(details, item) || "";
@@ -20642,7 +20950,9 @@ function filterGraph(graph, f) {
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
     if (hidden(a) || hidden(b)) continue;
     if (year !== null && (presence(a, year, yearTo) === "before" || presence(b, year, yearTo) === "before" || !tieActive(e, year, yearTo))) continue;
-    const active = e.ties.filter((t) => !hideKind.has(t.kind) && tieInRange(t, year, yearTo)).map((tie) => {
+    const inRange = e.ties.filter((t) => !hideKind.has(t.kind) && tieInRange(t, year, yearTo));
+    const hasSpecificFamily = inRange.some((tie) => tie.kind === "family" && tie.key !== "family");
+    const active = inRange.filter((tie) => !hasSpecificFamily || tie.key !== "family").map((tie) => {
       if (!tie.periods || year === null) return tie;
       const periods = tie.periods.filter((period) => periodOverlaps(period, year, yearTo));
       return periods.length === tie.periods.length ? tie : { ...tie, periods };

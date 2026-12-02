@@ -34,6 +34,7 @@ const RELATION_PHRASES = {
   complicated: "has a complicated bond with",
   parents: "has as parents",
   children: "has as children",
+  siblings: "is a sibling of",
   spouses: "is married to",
   partners: "is partnered with",
   lovers: "is the lover of",
