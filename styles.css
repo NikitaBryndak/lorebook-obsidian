@@ -7872,11 +7872,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-entry-image-name { font-weight: 600; overflow-wrap: anywhere; }
 .azur-entry-image-status { color: var(--text-error); font-size: .85em; }
 .azur-entry-image-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-top: .55rem; }
-.azur-entry-image-controls label { display: flex; flex-direction: column; gap: .2rem; color: var(--az-muted, var(--text-muted)); font-size: .85em; }
+.azur-entry-image-controls label, .azur-entry-image-description { display: flex; flex-direction: column; gap: .2rem; color: var(--az-muted, var(--text-muted)); font-size: .85em; }
 .azur-entry-image-controls input { width: 6.25rem; max-width: 100%; }
+.azur-entry-image-description { margin-top: .55rem; }
+.azur-entry-image-description textarea { width: 100%; resize: vertical; }
 .azur-entry-image-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
 .azur-entry-image-actions button, .azur-entry-gallery-add { min-height: 2rem; }
-.azur-entry-gallery button:focus-visible, .azur-entry-gallery input:focus-visible, .azur-entry-gallery select:focus-visible { outline: 2px solid var(--az-rubric, var(--interactive-accent)); outline-offset: 2px; }
+.azur-entry-gallery :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--az-rubric, var(--interactive-accent)); outline-offset: 2px; }
 @media (max-width: 480px) { .azur-entry-image-preview { width: 54px; height: 54px; flex-basis: 54px; } }
 
 .azur-house-heading { margin-top: .5rem; }

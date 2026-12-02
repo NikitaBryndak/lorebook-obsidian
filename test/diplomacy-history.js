@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("assert");
-const { datedImagesForYear } = require("../src/dated-images");
+const { datedImageLine, datedImagesForYear, parseDatedImages } = require("../src/dated-images");
 const { removeGeneratedInspiration } = require("../src/inspiration-images");
 const gallery = [
   "<!-- lorebook:inspiration:start -->", "## Inspiration", "", "![[Face.png]]", "",
@@ -20,6 +20,9 @@ assert.strictEqual(removeGeneratedInspiration(crlf(note + gallery + manual)), cr
 assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0600..0650 [[Second.png]]", "0651.. [[Older.png]]"], 640).map((row) => row.image), ["[[First.png]]", "[[Second.png]]"]);
 assert.deepStrictEqual(datedImagesForYear(["0600..0650 [[First.png]]", "0651.. [[Older.png]]"], 651).map((row) => row.image), ["[[Older.png]]"]);
 assert.deepStrictEqual(datedImagesForYear(["0651..0600 [[Invalid.png]]"], 640), []);
+const captionedPortrait = { from: 600, to: 650, image: "[[Images/Winter guard.png|Portrait]]", description: "Winter uniform\nWorn at [[Citadel]]." };
+assert.deepStrictEqual(datedImagesForYear([datedImageLine(captionedPortrait)], 640), [captionedPortrait]);
+assert.deepStrictEqual(parseDatedImages([".. Images/Old portrait.png"]), [{ from: null, to: null, image: "Images/Old portrait.png", description: "" }]);
 const { diplomacyHistory } = require("../src/diplomacy-history");
 const nodes = new Map([["P", { id: "P", actor: "character" }], ...["A", "B", "C"].map((id) => [id, { id, actor: "organization" }])]);
 const flat = (v) => Array.isArray(v) ? v : v == null || v === "" ? [] : [v];

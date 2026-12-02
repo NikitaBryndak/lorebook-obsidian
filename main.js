@@ -1369,12 +1369,21 @@ module.exports = {
 // One quoted list item per image keeps the property editable and preserves overlapping ranges.
 function parseDatedImages(value) {
   return (Array.isArray(value) ? value : []).flatMap((raw) => {
-    const match = /^(\d{3,4})?\.\.(\d{3,4})?\s+(.+)$/.exec(String(raw));
+    const match = /^(\d{3,4})?\.\.(\d{3,4})?\s+([\s\S]+)$/.exec(String(raw));
     if (!match) return [];
     const from = match[1] ? Number(match[1]) : null, to = match[2] ? Number(match[2]) : null;
     if (from !== null && to !== null && from > to) return [];
-    return [{ from, to, image: match[3] }];
+    // A description follows a wikilink, so older bare paths with spaces still read as image paths.
+    const link = /^(\[\[[^\r\n]+?\]\])(?:[ \t]+([\s\S]*))?$/.exec(match[3]);
+    return [{ from, to, image: link ? link[1] : match[3], description: link?.[2]?.trim() || "" }];
   });
+}
+
+function datedImageLine({ from, to, image, description = "" }) {
+  const year = (value) => value === null ? "" : String(value).padStart(4, "0");
+  const link = image.startsWith("[[") ? image : "[[" + image + "]]";
+  const note = description.trim();
+  return year(from) + ".." + year(to) + " " + link + (note ? " " + note : "");
 }
 
 function datedImagesForYear(value, year) {
@@ -1383,7 +1392,7 @@ function datedImagesForYear(value, year) {
     (from === null || from <= year) && (to === null || to >= year));
 }
 
-module.exports = { parseDatedImages, datedImagesForYear };
+module.exports = { parseDatedImages, datedImageLine, datedImagesForYear };
 },
 "dictionary": function (require, module, exports) {
 "use strict";
@@ -2687,7 +2696,7 @@ const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./al
 const { azurLoreDate } = require("./calendar");
 const { CFG, LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
-const { parseDatedImages } = require("./dated-images");
+const { parseDatedImages, datedImageLine } = require("./dated-images");
 const { trashUnusedImages } = require("./image-attachments");
 const { removeGeneratedInspiration } = require("./inspiration-images");
 const { DIPLOMACY_CATEGORIES, DIPLOMACY_FIELDS, TRANSFER, validateDiplomacyEntry } = require("./diplomacy-entry");
@@ -3107,9 +3116,9 @@ function azurNewEntry(plugin) {
       this.songs = "";
       this.complete = false;
       this.datedImages = parseDatedImages(init?.frontmatter?.dated_images).map((entry) => ({ ...entry }));
-      this.initialDatedImages = JSON.stringify(this.datedImages);
+      this.initialDatedImages = JSON.stringify(this.datedImageLines());
       this.inspirationImages = parseDatedImages(init?.frontmatter?.inspiration_images).map((entry) => ({ ...entry }));
-      this.initialInspirationImages = JSON.stringify(this.inspirationImages);
+      this.initialInspirationImages = JSON.stringify(this.datedImageLines(this.inspirationImages, "inspiration_images"));
       this.removedImages = new Set();
       this.focusRelationships = init?.focusRelationships === true;
       this.values = Object.create(null);
@@ -3806,6 +3815,10 @@ function azurNewEntry(plugin) {
             input.value = entry[key] ?? "";
             input.addEventListener("input", () => { entry[key] = input.value === "" ? null : Number(input.value); });
           }
+          const descriptionLabel = info.createEl("label", { cls: "azur-entry-image-description", text: "Description (optional)" });
+          const description = descriptionLabel.createEl("textarea", { attr: { rows: "2" } });
+          description.value = entry.description || "";
+          description.addEventListener("input", () => { entry.description = description.value; });
           const actions = info.createDiv({ cls: "azur-entry-image-actions" });
           actions.createEl("button", { text: entry.image ? "Change image" : "Choose from vault", attr: { type: "button" } }).addEventListener("click", () =>
             new AzurImagePicker(this.app, (file) => {
@@ -3915,9 +3928,7 @@ function azurNewEntry(plugin) {
     }
 
     datedImageLines(images = this.datedImages, key = "dated_images") {
-      return images.length ? [key + ":", ...images.map(({ from, to, image }) =>
-          "  - " + JSON.stringify((from === null ? "" : String(from).padStart(4, "0")) + ".." +
-          (to === null ? "" : String(to).padStart(4, "0")) + " " + (image.startsWith("[[") ? image : "[[" + image + "]]")))] : null;
+      return images.length ? [key + ":", ...images.map((image) => "  - " + JSON.stringify(datedImageLine(image)))] : null;
     }
 
     // Rebuild the category choices for the current type.
@@ -4263,12 +4274,15 @@ function azurNewEntry(plugin) {
       const edits = this.relationshipEdits();
       const relationshipProperties = new Set(Object.keys(edits));
       const managed = new Set(this.managedRelationshipKeys());
-      if (JSON.stringify(this.datedImages.map(({ from, to, image }) => ({ from, to, image }))) !== this.initialDatedImages) {
-        edits.dated_images = this.datedImageLines();
+      const datedImageLines = this.datedImageLines();
+      if (JSON.stringify(datedImageLines) !== this.initialDatedImages) {
+        edits.dated_images = datedImageLines;
       }
-      if (JSON.stringify(this.inspirationImages.map(({ from, to, image }) => ({ from, to, image }))) !== this.initialInspirationImages) {
-        edits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
+      const inspirationImageLines = this.datedImageLines(this.inspirationImages, "inspiration_images");
+      if (JSON.stringify(inspirationImageLines) !== this.initialInspirationImages) {
+        edits.inspiration_images = inspirationImageLines;
       }
+      const changedImageProperties = ["dated_images", "inspiration_images"].filter((key) => Object.hasOwn(edits, key));
       for (const f of [...own, ...common]) {
         if (!managed.has(f.key) && Object.hasOwn(this.values, f.key) && valueChanged(f, this.initialValue(f), this.values[f.key])) {
           edits[f.key] = fieldLines(f, this.values[f.key]);
@@ -4325,10 +4339,14 @@ function azurNewEntry(plugin) {
 
       let changed = false;
       await this.app.vault.process(this.file, (text) => {
-        if (relationshipProperties.size) {
+        if (relationshipProperties.size || changedImageProperties.length) {
           const current = readFrontmatter(text);
-          if (!current || [...relationshipProperties].some((key) => JSON.stringify(current[key]) !== JSON.stringify(init.frontmatter[key]))) {
+          const changedSinceOpen = (key) => !current || JSON.stringify(current[key]) !== JSON.stringify(init.frontmatter[key]);
+          if ([...relationshipProperties].some(changedSinceOpen)) {
             throw new Error("Relationships changed while this entry was open. Reopen it and try again.");
+          }
+          if (changedImageProperties.some(changedSinceOpen)) {
+            throw new Error("Additional images changed while this entry was open. Reopen it and try again.");
           }
         }
         let next = removeGeneratedInspiration(text);
@@ -4338,7 +4356,7 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "dated_images") || Object.hasOwn(edits, "inspiration_images")) {
+        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || changedImageProperties.length) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;

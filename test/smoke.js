@@ -51,7 +51,8 @@ function parseYaml(text) {
     let m;
     if ((m = /^\s+-\s+(.*)$/.exec(line)) && key) {
       if (!Array.isArray(out[key])) out[key] = [];
-      out[key].push(m[1].replace(/^"(.*)"$/, "$1"));
+      try { out[key].push(m[1].startsWith('"') ? JSON.parse(m[1]) : m[1]); }
+      catch { out[key].push(m[1].replace(/^"(.*)"$/, "$1")); }
     } else if ((m = /^([A-Za-z_][\w]*):\s*(.*)$/.exec(line))) {
       key = m[1];
       const v = m[2].trim();
@@ -1407,6 +1408,21 @@ function makeApp(files) {
         '  - ".. [[Images/Shared image.png]]"',
       ]) + "![[Images/New Name 1.png|300]]\n";
       app.files["Ben.md"] += "\n![Shared](Images/Shared%20image.png)\n";
+      const description = 'Forged for the "winter guard".\nThe grip is wrapped in blue cloth.';
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.inspirationImages[0].description = description;
+      let imageFields = modal.fieldsFor();
+      await modal.saveNote(imageFields.own, imageFields.common);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("guided save reopens an image description with its original line breaks and quotes", () => {
+        assert.deepStrictEqual(modal.inspirationImages, [{ from: null, to: null, image: "[[Images/Shared image.png]]", description }]);
+      });
+      modal.inspirationImages[0].description = "";
+      imageFields = modal.fieldsFor();
+      await modal.saveNote(imageFields.own, imageFields.common);
+      check("clearing an image description keeps the original image link", () => {
+        assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]).inspiration_images, [".. [[Images/Shared image.png]]"]);
+      });
       await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
       modal.queueImageRemoval(modal.cover, null);
       modal.queueImageRemoval(modal.inspirationImages[0].image, null);
