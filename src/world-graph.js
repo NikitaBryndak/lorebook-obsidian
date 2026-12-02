@@ -29,10 +29,10 @@ const {
   filterGraph,
   flat,
   forceLayout,
+  groupCardRelationships,
   hash,
   pathBoard,
   radiusOf,
-  roleWord,
   rosterInRange,
   seedPositions,
   shortestPath,
@@ -885,14 +885,13 @@ function defineView(plugin) {
       c.createDiv({ cls: "azur-wg-cardname", text: n.name });
       const when = [flat(n.fm.start)[0], flat(n.fm.end)[0]].filter(Boolean).join(" to ");
       c.createDiv({ cls: "azur-wg-cardcat", text: [n.temporary ? "Temporary alliance" : n.category || n.type, when, this.range ? ageText(n, this.range.to) + (ageText(n, this.range.to) && this.range.from !== this.range.to ? " in " + this.range.to : "") : ""].filter(Boolean).join(" · ") });
-      const adjAll = this.range ? this.graph.adj.get(id).flatMap(({ to, edge }) => {
+      const adjAll = this.graph.adj.get(id).flatMap(({ to, edge }) => {
         const active = this.edgeEls.get(edge.id)?.edge;
         return active ? [{ to, edge: active }] : [];
-      }) : this.graph.adj.get(id);
-      if (adjAll.length) {
-        const counts = new Map();
-        for (const { edge } of adjAll) for (const k of edge.kinds) counts.set(k, (counts.get(k) || 0) + 1);
-        c.createDiv({ cls: "azur-wg-cardcount", text: adjAll.length + (adjAll.length === 1 ? " tie: " : " ties: ") + KIND_PRIORITY.filter((k) => counts.has(k)).map((k) => kindLabel(k).toLowerCase() + " " + counts.get(k)).join(", ") });
+      });
+      const { groups, count } = groupCardRelationships(id, adjAll, (path) => this.graph.nodes.get(path).name);
+      if (count) {
+        c.createDiv({ cls: "azur-wg-cardcount", text: count + (count === 1 ? " connected entry" : " connected entries") });
       }
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       if (n.roster) {
@@ -911,17 +910,16 @@ function defineView(plugin) {
           }
         }
       }
-      const rel = c.createDiv({ cls: "azur-wg-cardrel" });
-      const lines = adjAll.slice().sort((a, b) => KIND_PRIORITY.indexOf(a.edge.kind) - KIND_PRIORITY.indexOf(b.edge.kind)).slice(0, 6);
-      for (const { to, edge } of lines) {
-        const row = rel.createDiv({ cls: "azur-wg-cardrow azur-relations-k-" + edge.kind });
-        row.createSpan({ cls: "azur-wg-line" });
-        const words = [];
-        for (const t of sortedTies(edge)) { const w = roleWord(t.key, t.from === id); if (!words.includes(w)) words.push(w); }
-        const label = words.join(", ") || kindLabel(edge.kind);
-        row.createSpan({ text: label.charAt(0).toUpperCase() + label.slice(1) + ": " + this.graph.nodes.get(to).name });
+      if (groups.length) {
+        const rel = c.createDiv({ cls: "azur-wg-cardrel" });
+        for (const { kind, role, names } of groups) {
+          const row = rel.createDiv({ cls: "azur-wg-cardrow azur-relations-k-" + kind });
+          row.createSpan({ cls: "azur-wg-line" });
+          const description = row.createSpan({ cls: "azur-wg-cardgroup" });
+          description.createEl("strong", { text: role[0].toUpperCase() + role.slice(1) + ": " });
+          description.createSpan({ text: names.join(", ") });
+        }
       }
-      if (adjAll.length > lines.length) rel.createDiv({ cls: "azur-wg-cardmore", text: "and " + (adjAll.length - lines.length) + " more" });
       c.classList.add("is-open");
       this.placeCard(ev);
       const set = (t) => { if (this.cardId === id) { sum.setText(t); if (!n.roster) this.placeCard(ev); } };
@@ -1116,16 +1114,13 @@ function defineView(plugin) {
     pickForPath(id) {
       if (!this.pathFrom || this.path) { this.pathFrom = id; this.path = null; this.applyState(); return; }
       if (id === this.pathFrom) return;
-      let graph = this.graph;
-      if (this.range) {
-        const adj = new Map(Array.from(this.shown.nodes, (node) => [node, []]));
-        for (const edge of this.shown.edges) {
-          adj.get(edge.a).push({ to: edge.b, edge });
-          adj.get(edge.b).push({ to: edge.a, edge });
-        }
-        graph = { nodes: adj, adj };
+      const nodes = new Map(Array.from(this.shown.nodes, (node) => [node, this.graph.nodes.get(node)]));
+      const adj = new Map(Array.from(nodes.keys(), (node) => [node, []]));
+      for (const edge of this.shown.edges) {
+        adj.get(edge.a).push({ to: edge.b, edge });
+        adj.get(edge.b).push({ to: edge.a, edge });
       }
-      this.path = shortestPath(graph, this.pathFrom, id, new Set(azurRelations.helpers.radioKinds.map((k) => k.id).filter((k) => !this.hiddenKinds.has(k))), !this.range && this.mode === "world" && !this.showFactions);
+      this.path = shortestPath({ nodes, adj }, this.pathFrom, id);
       this.pathTo = id;
       this.applyState();
     }

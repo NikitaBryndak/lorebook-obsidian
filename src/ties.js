@@ -1,6 +1,7 @@
 "use strict";
 
 const { CFG } = require("./config");
+const { characterCategory, periodLinkTarget, relationshipId, relationshipPeriods, relationshipPeriodText } = require("./relationship-history");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 
@@ -28,6 +29,7 @@ function azurTies(plugin) {
 
   // Display titles for forward rows. Other keys get a title-cased fallback.
   const FORWARD_TITLES = {
+    romantic: "Romantic interest in",
     associated_locations: "Locations",
     parent_factions: "Parent Factions",
     factions_involved: "Factions Involved",
@@ -65,7 +67,7 @@ function azurTies(plugin) {
     respect: "Respected by",
     friends: "Friends with",
     afraid_of: "Feared by",
-    romantic: "Romantically tied to",
+    romantic: "Romantic interest from",
     complicated: "Complicated with",
     parents: "Parent of",
     children: "Child of",
@@ -136,6 +138,14 @@ function azurTies(plugin) {
           index.get(target.path).push({ key, file });
         }
       }
+      if (!azurIsEntryFm(fm) || !characterCategory(fm.category)) continue;
+      for (const period of relationshipPeriods(fm)) {
+        const target = ties_resolve(periodLinkTarget(period.link), file.path);
+        if (!target || target.path === file.path || !inScope(target.path) ||
+          !characterCategory(app.metadataCache.getFileCache(target)?.frontmatter?.category)) continue;
+        if (!index.has(target.path)) index.set(target.path, []);
+        index.get(target.path).push({ key: period.key, file, period });
+      }
     }
     return index;
   }
@@ -148,14 +158,34 @@ function azurTies(plugin) {
 
   // Build the groups for one note: label -> entries. Forward ties come first.
   function ties_groups(file, fm) {
-    const entries = [];
+    const entries = [], datedIds = new Set(), datedRows = new Set();
+    const incoming = ties_getReverse(file.path).get(file.path) || [];
+    const addPeriod = (period, other, out) => {
+      const id = relationshipId({ key: period.key, from: out ? file.path : other.path, to: out ? other.path : file.path });
+      const span = relationshipPeriodText(period);
+      const dedupe = id + "|" + span;
+      datedIds.add(id);
+      if (datedRows.has(dedupe)) return;
+      datedRows.add(dedupe);
+      const label = out ? ties_title(period.key) : INVERSE_LABELS[period.key] || ties_title(period.key);
+      entries.push({ label: label + " (" + span + ")", dedupe, target: other, linkpath: other.path });
+    };
+    if (characterCategory(fm.category)) {
+      const inScope = azurScope(plugin.settings, file.path);
+      for (const period of relationshipPeriods(fm)) {
+        const other = ties_resolve(periodLinkTarget(period.link), file.path);
+        if (other && other.path !== file.path && inScope(other.path) &&
+          characterCategory(app.metadataCache.getFileCache(other)?.frontmatter?.category)) addPeriod(period, other, true);
+      }
+      for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
+    }
 
     for (const key of forwardKeys()) {
       for (const raw of ties_list(fm[key])) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;
         let target = ties_resolve(linkpath, file.path);
-        if (target && target.path === file.path) continue;
+        if (target && (target.path === file.path || datedIds.has(relationshipId({ key, from: file.path, to: target.path })))) continue;
         // a note this viewer may not see shows as plain text
         const plain = !!target && !azurPathVisible(target.path);
         if (plain) target = null;
@@ -169,10 +199,11 @@ function azurTies(plugin) {
       }
     }
 
-    for (const rel of ties_getReverse(file.path).get(file.path) || []) {
+    for (const rel of incoming) {
+      if (rel.period || datedIds.has(relationshipId({ key: rel.key, from: rel.file.path, to: file.path }))) continue;
       entries.push({
         label: INVERSE_LABELS[rel.key] || ties_title(rel.key),
-        dedupe: rel.key + "|" + rel.file.path,
+        dedupe: rel.key === "romantic" ? "incoming-romantic|" + rel.file.path : rel.key + "|" + rel.file.path,
         target: rel.file,
         linkpath: rel.file.path,
       });

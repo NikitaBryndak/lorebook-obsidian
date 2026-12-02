@@ -116,6 +116,26 @@ function makeApp(files) {
     }
   });
 
+  check("Record refresh follows a dated link when its first period is added or its last is removed", () => {
+    const app = makeApp({ "Ada.md": "", "Ben.md": "" });
+    const plugin = new Lorebook(app);
+    const fm = { type: "Encyclopedia", category: "Character", relationship_periods: [] };
+    app.metadataCache.getFirstLinkpathDest = (target) => app.tfiles[target + ".md"];
+    app.metadataCache.getFileCache = () => ({ frontmatter: fm });
+    plugin.recordRelationshipTargets = new Map();
+    const scheduled = [];
+    plugin.schedule = (file) => scheduled.push(file.path);
+    const ada = app.tfiles["Ada.md"];
+    plugin.trackRecordTargets(ada);
+    fm.relationship_periods = ["friends 0230..0250 [[Ben]]"];
+    plugin.trackRecordTargets(ada);
+    fm.relationship_periods = ["friends 0230..0255 [[Ben]]", "friends 0260.. [[Ben]]"];
+    plugin.trackRecordTargets(ada);
+    fm.relationship_periods = [];
+    plugin.trackRecordTargets(ada);
+    assert.deepStrictEqual(scheduled, ["Ben.md", "Ben.md"]);
+  });
+
   const note = [
     "---",
     "type: Location",
@@ -1292,6 +1312,75 @@ function makeApp(files) {
         assert.match(app.files["Ben.md"], /Shared%20image\.png/);
       });
 
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.relationshipDrafts.push({ key: "friends", link: "[[Ben]]", periods: [{ from: "230", to: "250" }] });
+      assert.equal(modal.relationshipProblem("Ada.md"), "");
+      const fields = modal.fieldsFor();
+      await modal.saveNote(fields.own, fields.common);
+      check("guided edit writes periods and a dated Record from the same save", () => {
+        const saved = app.files["Ada.md"];
+        assert.deepEqual(Lorebook.editorHelpers.readFrontmatter(saved).relationship_periods, ["friends 0230..0250 [[Ben]]"]);
+        assert.match(saved, /Ada is friends with \[\[Ben\]\].*0230.*0250/);
+      });
+
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.relationshipDrafts[0].periods[0].to = "260";
+      app.files["Ada.md"] = app.files["Ada.md"].replace("friends 0230..0250", "friends 0230..0255");
+      await assert.rejects(modal.saveNote(fields.own, fields.common), /changed while this entry was open/);
+      check("guided edit preserves a concurrent relationship history change", () => {
+        assert.match(app.files["Ada.md"], /friends 0230\.\.0255/);
+      });
+
+      app.files["Ada.md"] = note("Ada", "Character", [
+        "friends:", '  - "[[Ben]]"', "parents:", '  - "[[Ben]]: adopted"', "relationship_periods:",
+        '  - "friends 0240..0245 [[Ben.md]]"', '  - "keep this malformed row"',
+      ]);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("one relationship card merges legacy aliases and dated periods", () => {
+        assert.equal(modal.relationshipDrafts.length, 2);
+        const friend = modal.relationshipDrafts.find((card) => card.key === "friends");
+        assert.deepEqual(friend.periods, [{ from: 240, to: 245 }]);
+        assert.deepEqual(modal.relationshipEdits(), {});
+      });
+      const friend = modal.relationshipDrafts.find((card) => card.key === "friends");
+      friend.key = "rivals";
+      friend.periods.push({ from: "0249", to: "" });
+      modal.relationshipDrafts.find((card) => card.key === "parents").periods[0].from = "0220";
+      assert.equal(modal.relationshipProblem("Ada.md"), "");
+      await modal.saveNote(fields.own, fields.common);
+      check("a change updates legacy links, dated periods, family details and the Record together", () => {
+        const saved = app.files["Ada.md"];
+        const fm = Lorebook.editorHelpers.readFrontmatter(saved);
+        assert.deepEqual(fm.friends, []);
+        assert.deepEqual(fm.parents, []);
+        assert.deepEqual(fm.relationship_periods, ["keep this malformed row", "rivals 0240..0245 [[Ben.md]]", "rivals 0249.. [[Ben.md]]", "parents 0220.. [[Ben]]"]);
+        assert.deepEqual(fm.tie_details, ["[[Ben]]: adopted"]);
+        assert.doesNotMatch(saved, /is friends with/);
+        assert.match(saved, /rival of \[\[Ben\]\] from year 0240 through year 0245/);
+      });
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      const rival = modal.relationshipDrafts.find((card) => card.key === "rivals");
+      rival.periods.splice(0, rival.periods.length, { from: "", to: "" });
+      modal.relationshipDrafts.splice(modal.relationshipDrafts.findIndex((card) => card.key === "parents"), 1);
+      await modal.saveNote(fields.own, fields.common);
+      check("clearing the years restores an undated tie and removing a card removes all of its periods", () => {
+        const fm = Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]);
+        assert.deepEqual(fm.rivals, ["[[Ben.md]]"]);
+        assert.deepEqual(fm.relationship_periods, ["keep this malformed row"]);
+        assert.strictEqual(fm.tie_details, undefined);
+      });
+      app.files["Ada.md"] = note("Ada", "Character", ["parents:", '  - "[[Ben]]: adopted"']);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.relationshipDetails.set("Ben.md", "foster");
+      await modal.saveNote(fields.own, fields.common);
+      check("editing a legacy family bond replaces its inline annotation", () => {
+        const fm = Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]);
+        assert.deepEqual(fm.parents, ["[[Ben]]"]);
+        assert.deepEqual(fm.tie_details, ["[[Ben]]: foster"]);
+        assert.match(app.files["Ada.md"], /has as parents \[\[Ben\]\] \(foster\)/);
+      });
+
+
     } finally {
       Modal.prototype.open = open;
     }
@@ -1647,6 +1736,122 @@ function makeApp(files) {
       ["Ongoing", "Spans the window", "Last day"]);
     assert.strictEqual(items.filter((item) => timelineOverlapsYears(item, "", 250)).length, 4);
     assert.strictEqual(items.filter((item) => timelineOverlapsYears(item, 250, "")).length, 4);
+  });
+
+  check("relationship history gives World Graph a dated snapshot without reviving reciprocal links", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const person = (name, fm) => ({ path: name + ".md", name, category: "Character", fm });
+    const people = [
+      person("Ada", { friends: ["[[Ben]]"], relationship_periods: [
+        "friends 0230..0250 [[Ben]]", "enemies 0251..0260 [[Ben]]",
+        "friends 0270.. [[Ben]]", "respect ..0252 [[Ben]]", "afraid_of 0240..0240 [[Ben]]",
+        "rivals 0250..0200 [[Ben]]", "friends 0230..0250 [[Hidden]]",
+      ] }),
+      person("Ben", { friends: ["[[Ada]]"], relationship_periods: ["friends 0230..0250 [[Ada]]", "respect 0251..0251 [[Ada]]"] }),
+    ];
+    const graph = W.buildWorldGraph(people, (target) => target + ".md", { showUnresolved: true });
+    const at = (year, filters) => W.filterGraph(graph, { year, ...filters }).edges[0];
+    assert.equal(graph.nodes.size, 2);
+    assert.deepEqual(W.yearSpan(graph), { min: 230, max: 270 });
+    assert.deepEqual(new Set(at(250).keys), new Set(["friends", "respect"]));
+    assert.deepEqual(new Set(at(251).keys), new Set(["enemies", "respect"]));
+    assert.equal(at(251).ties.filter((tie) => tie.key === "respect").length, 2, "respect keeps its direction");
+    assert.equal(at(252).ties.filter((tie) => tie.key === "respect").length, 1);
+    assert.equal(at(240).keys.includes("afraid_of"), true);
+    assert.equal(at(241).keys.includes("afraid_of"), false);
+    assert.equal(at(260).kind, "enemies");
+    assert.equal(at(265), undefined);
+    assert.equal(at(270).kind, "friends");
+    assert.deepEqual(at(250, { hiddenKinds: new Set(["friends"]) }).keys, ["respect"]);
+    assert.deepEqual(at(250, { yearTo: 251, hiddenKinds: new Set(["respect"]) }).keys.sort(), ["enemies", "friends"]);
+    const friend = at(250).ties.find((tie) => tie.key === "friends");
+    assert.deepEqual(friend.periods, [{ from: 230, to: 250 }]);
+    assert.match(W.tieSentence(friend, (id) => id.split(".")[0]), /0230.*0250/);
+  });
+
+  check("an existing marriage date only limits that tie when the pair has another undated link", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const entries = [
+      { path: "Ada.md", name: "Ada", category: "Character", fm: { spouses: ["[[Ben]]"], friends: ["[[Ben]]"], tie_details: ["[[Ben]]: m. 0250, div. 0260"] } },
+      { path: "Ben.md", name: "Ben", category: "Character", fm: { spouses: ["[[Ada]]"] } },
+    ];
+    const graph = W.buildWorldGraph(entries, (target) => target + ".md");
+    assert.deepEqual(W.filterGraph(graph, { year: 249 }).edges[0].keys, ["friends"]);
+    assert.match(W.filterGraph(graph, { year: 250 }).edges[0].keys.join(" "), /spouses/);
+    assert.deepEqual(W.filterGraph(graph, { year: 261 }).edges[0].keys, ["friends"]);
+  });
+
+  check("World Graph popup groups names and shows personal attitudes only on their source", () => {
+    const W = Lorebook.worldGraphHelpers;
+    const person = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm });
+    const astra = person("Astra", { family: ["[[Anuris]]", "[[Anda]]", "[[Aegon]]", "[[Aegon]]"], enemies: ["[[Echocon]]"] });
+    const echocon = person("Echocon", { romantic: ["[[Astra]]"], afraid_of: ["[[Astra]]"], respect: ["[[Astra]]"], deep_hatred: ["[[Astra]]"], relationship_periods: ["romantic 0650..0680 [[Astra]]"] });
+    const entries = [astra, echocon, person("Anuris"), person("Anda"), person("Aegon")];
+    const graph = () => W.buildWorldGraph(entries, (target) => target + ".md");
+    const card = (node, { year = 670, hiddenKinds } = {}) => {
+      const world = graph();
+      const shown = W.filterGraph(world, { year, hiddenKinds });
+      const neighbors = shown.edges.filter(({ a, b }) => a === node || b === node)
+        .map((edge) => ({ edge, to: edge.a === node ? edge.b : edge.a }));
+      const { groups, count } = W.groupCardRelationships(node, neighbors, (id) => world.nodes.get(id).name);
+      return { count, roles: Object.fromEntries(groups.map(({ role, names }) => [role, names])) };
+    };
+    assert.deepEqual(card("Astra.md"), { count: 4, roles: { kin: ["Aegon", "Anda", "Anuris"], enemy: ["Echocon"] } });
+    assert.deepEqual(card("Echocon.md"), { count: 1, roles: {
+      "romantic interest in": ["Astra"], enemy: ["Astra"], fears: ["Astra"], respects: ["Astra"], hates: ["Astra"],
+    } });
+    assert.equal(card("Echocon.md", { year: 681 }).roles["romantic interest in"], undefined);
+    assert.equal(card("Echocon.md", { hiddenKinds: new Set(["romantic"]) }).roles["romantic interest in"], undefined);
+    delete astra.fm.enemies;
+    assert.deepEqual(card("Astra.md"), { count: 3, roles: { kin: ["Aegon", "Anda", "Anuris"] } });
+    const edge = graph().edges.find(({ a, b }) => a === "Astra.md" && b === "Echocon.md");
+    assert.equal(edge.dir, "ba");
+    assert.match(W.tieSentence(edge.ties.find((tie) => tie.key === "romantic"), (id) => id.slice(0, -3)),
+      /^Echocon has romantic interest in Astra/);
+    astra.fm.romantic = ["[[Echocon]]"];
+    assert.deepEqual(card("Astra.md").roles["romantic interest in"], ["Echocon"]);
+    assert.equal(card("Astra.md").roles["romantic interest from"], undefined);
+  });
+
+  check("relationship history supports rejoining, open bounds and precise validation", () => {
+    const { parseRelationshipPeriod, validateRelationshipPeriods } = require("../src/relationship-history");
+    const link = "[[People/Ben]]";
+    const row = (key, from, to, target = link) => ({ key, from, to, link: target });
+    const resolve = () => "People/Ben.md";
+    assert.deepEqual(parseRelationshipPeriod("friends 0000.. " + link), row("friends", 0, null));
+    assert.equal(parseRelationshipPeriod("allies 0230.. " + link), null);
+    assert.equal(parseRelationshipPeriod("friends .. " + link), null);
+    assert.equal(validateRelationshipPeriods([row("friends", 230, 250), row("friends", 251, null)], resolve), "");
+    assert.equal(validateRelationshipPeriods([row("friends", 230, null), row("enemies", 240, null)], resolve), "");
+    assert.match(validateRelationshipPeriods([row("friends", 230, 250), row("friends", 250, null, "[[Ben]]")], resolve), /overlaps/);
+    assert.match(validateRelationshipPeriods([row("friends", 250, 230)], resolve), /ends before/);
+    assert.match(validateRelationshipPeriods([row("friends", "2e3", "")], resolve), /whole years/);
+    assert.match(validateRelationshipPeriods([row("friends", "", "")], resolve), /one year/);
+  });
+
+  check("dated character links drive the Relations Wheel, Family Tree and Record", () => {
+    const { azurRelations } = require("../src/relations-wheel");
+    const { generate } = require("../src/record");
+    const entries = [
+      { path: "Ada.md", name: "Ada", category: "Character", fm: { category: "Character", relationship_periods: [
+        "spouses 0100..0110 [[Ben]]", "spouses 0120.. [[Ben]]", "children 0130.. [[Cam]]",
+      ] } },
+      { path: "Ben.md", name: "Ben", category: "Character", fm: { spouses: ["[[Ada]]"] } },
+      { path: "Cam.md", name: "Cam", category: "Character", fm: {} },
+    ];
+    const resolvePath = (target) => target + ".md";
+    const wheel = (year) => azurRelations.helpers.buildWheel("Ben.md", entries, { year, resolvePath }).nodes;
+    const family = (year) => Lorebook.familyHelpers.buildFamilyGraph(entries, null, { year, resolvePath });
+    assert.equal(wheel(115).length, 0);
+    assert.equal(wheel(120)[0].periods[0].periods[0].from, 120);
+    assert.equal(family(115).unions.size, 0);
+    assert.equal(family(120).unions.values().next().value.start, 120);
+    assert.equal(family().unions.values().next().value.periods.length, 2);
+    assert.equal(family(129).nodes.get("Ada.md").children.has("Cam.md"), false);
+    assert.equal(family(130).nodes.get("Ada.md").children.has("Cam.md"), true);
+    const record = generate({ ...entries[0].fm, spouses: ["[[Ben]]"] }, "Ada");
+    assert.equal(record.filter((line) => line.includes("is married to [[Ben]]")).length, 2);
+    assert.match(record.join("\n"), /0100.*0110/);
   });
 
   // The timeline's lanes: the chart split into bands by category, place or faction.

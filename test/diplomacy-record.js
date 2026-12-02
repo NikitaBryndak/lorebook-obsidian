@@ -62,4 +62,34 @@ assert.ok(updated.includes("[[NIS#District|the district]] and [[#Local/Heading]]
 assert.ok(updated.includes("Body [[Atlas/NIS]]"));
 assert.ok(!updated.includes("04 - Encyclopedia/"));
 assert.strictEqual(rebuildRecord(updated, "Chancellery", opts), updated);
+
+const characters = new Map([
+  ["People/Echocon.md", { type: "Encyclopedia", category: "Character", friends: ["[[Astra]]"], romantic: ["[[Astra]]"], relationship_periods: [
+    "friends 0230..0250 [[People/Astra]]", "romantic 0251.. [[People/Astra]]", "respect 0251..0251 [[Astra]]",
+    "rivals ..0229 [[Astra]]", "children 0240.. [[Astra]]",
+  ] }],
+  ["People/Astra.md", { type: "Encyclopedia", category: "Character", friends: ["[[Echocon]]"], parents: ["[[Echocon]]"] }],
+]);
+const relationshipApp = { metadataCache: {
+  getFirstLinkpathDest(name) {
+    const path = (name.includes("/") ? name : "People/" + name) + ".md";
+    return characters.has(path) ? { path } : null;
+  },
+  getFileCache: ({ path }) => ({ frontmatter: characters.get(path) }),
+} };
+const recordFor = (name) => {
+  const path = "People/" + name + ".md";
+  return generate(characters.get(path), name, diplomacyRecordOptions(relationshipApp, path));
+};
+const echocon = recordFor("Echocon");
+assert.ok(echocon.includes("Echocon is friends with [[Astra]] from year 0230 through year 0250."));
+assert.ok(echocon.includes("Echocon has romantic interest in [[Astra]] from year 0251, with no end year recorded."));
+assert.ok(echocon.includes("Echocon respects [[Astra]] in year 0251."));
+assert.ok(echocon.includes("Echocon is a rival of [[Astra]] through year 0229, with no start year recorded."));
+assert.equal(echocon.filter((line) => /friends with|romantic interest/.test(line)).length, 2);
+assert.deepStrictEqual(recordFor("Astra"), ["Astra is a character."]);
+characters.get("People/Astra.md").romantic = ["[[Echocon]]"];
+assert.ok(recordFor("Astra").includes("Astra has romantic interest in [[Echocon]]."), "a separately recorded interest is independent");
+delete characters.get("People/Echocon.md").relationship_periods;
+assert.ok(recordFor("Astra").includes("Astra is friends with [[Echocon]]."), "removing the period restores the undated link");
 console.log("diplomacy Record tests passed");

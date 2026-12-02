@@ -49,7 +49,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "enemies", label: "Enemies", kind: "links", hint: "Open enemies. Shown red." },
           { key: "deep_hatred", label: "Deep hatred", kind: "links", hint: "Bitter, personal hatred. Shown black." },
           { key: "afraid_of", label: "Afraid of", kind: "links", hint: "Feared. Shown orange." },
-          { key: "romantic", label: "Romantic", kind: "links", hint: "Loved ones and lovers. Shown pink." },
+          { key: "romantic", label: "Romantic interest in", kind: "links", hint: "People this character is romantically interested in. Shown pink." },
           { key: "complicated", label: "Complicated", kind: "links", hint: "A bond that is none of the above. Shown blue." },
         ] },
         Faction: { fields: [

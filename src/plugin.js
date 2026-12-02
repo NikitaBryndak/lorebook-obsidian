@@ -58,7 +58,7 @@ const { azurPrivacySetup } = require("./privacy-controls");
 const { AZUR_PRIVACY, azurAudienceHas, azurAudienceList, azurBasesPick, azurBasesVerdicts, azurCanSee, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurGroupsText, azurNormGroups, azurParseGroups, azurPathVisible, azurRewriteFrontmatter, azurRewriteLinks, azurSecretAudience, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
-const { rebuild, diplomacyRecordOptions } = require("./record");
+const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { azurSpotify } = require("./spotify-cards");
@@ -68,6 +68,7 @@ const { azurSetupVaultCommand } = require("./vault-setup");
 const { azurWanted } = require("./wanted");
 const { azurWorldGraph } = require("./world-graph");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
+const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
 
 function lorebookApplyConfig(settings) {
@@ -136,21 +137,29 @@ module.exports = class LorebookPlugin extends Plugin {
 
   async onload() {
     this.timers = new Map();
+    this.recordRelationshipTargets = new Map();
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
 
-    this.registerEvent(
-      this.app.metadataCache.on("changed", (file) => this.schedule(file))
-    );
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => {
+      this.schedule(file);
+      this.trackRecordTargets(file);
+    }));
     this.registerEvent(this.app.metadataCache.on("resolve", (file) => {
       if (this.app.metadataCache.getFileCache(file)?.frontmatter?.allies?.length) this.schedule(file);
+      this.trackRecordTargets(file);
     }));
-    this.registerEvent(
-      this.app.vault.on("rename", (file) => this.schedule(file))
-    );
+    this.registerEvent(this.app.vault.on("rename", (file) => {
+      this.schedule(file);
+      this.trackRecordTargets(file);
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.trackRecordTargets(file, true)));
+    this.app.workspace.onLayoutReady(() => {
+      for (const file of this.app.vault.getMarkdownFiles()) this.trackRecordTargets(file);
+    });
 
     // Visual tagging of open notes (no file writes).
     this.app.workspace.onLayoutReady(() => this.retagAll());
@@ -261,6 +270,19 @@ module.exports = class LorebookPlugin extends Plugin {
         this.refresh(file, false);
       }, DEBOUNCE_MS)
     );
+  }
+
+  // A dated link can replace a reciprocal undated sentence on its target note.
+  trackRecordTargets(file, deleted = false) {
+    if (!(file instanceof TFile) || file.extension !== "md") return;
+    const previous = this.recordRelationshipTargets.get(file) || new Map();
+    const options = diplomacyRecordOptions(this.app, file.path);
+    const fm = deleted ? null : options.noteFrontmatter?.(file);
+    const current = azurIsEntryFm(fm) ? datedRelationshipTargets(fm, options.resolveNote) : new Map();
+    for (const [id, target] of previous) if (!current.has(id)) this.schedule(target);
+    for (const [id, target] of current) if (!previous.has(id)) this.schedule(target);
+    if (current.size) this.recordRelationshipTargets.set(file, current);
+    else this.recordRelationshipTargets.delete(file);
   }
 
   /** Rewrites the file only if the block would actually change. Returns true if it did. */

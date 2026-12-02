@@ -1,5 +1,6 @@
 "use strict";
 
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
@@ -163,7 +164,7 @@ const treeKindById = (settings, id) => { const all = treeKinds(settings); return
 // graph.unions tells them apart and keeps the dates from the free text.
 // With a `kind` other than family (see treeKinds) the edges come from that kind's properties instead, there are no
 // unions, and the graph carries `kind`; without one, nothing differs from the family graph.
-function buildFamilyGraph(entries, kind) {
+function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   const nodes = new Map(), byPath = new Map(), byName = new Map(), unresolved = [], unions = new Map(), bonds = new Map();
   const setBond = (parent, child, text) => { const k = parseBond(text); if (k && !bonds.has(parent + "|" + child)) bonds.set(parent + "|" + child, k); };
   const mk =(path, name, category, fm, missing) => {
@@ -177,6 +178,9 @@ function buildFamilyGraph(entries, kind) {
     if (!byName.has(String(e.name || "").toLowerCase())) byName.set(String(e.name || "").toLowerCase(), e.path);
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
+  const history = characterRelationshipHistory(entries || [], (target, source) =>
+    resolvePath ? resolvePath(target, source) : byPath.get(target.replace(/\.md$/i, "").toLowerCase()) || byName.get(target.toLowerCase()));
+  const hasHistory = (from, to, key) => history.has(relationshipId({ from, to, key }));
   const addUnion = (a, b, kind, text) => {
     a.spouses.add(b.path); b.spouses.add(a.path);
     if (!a.listed.has(b.path)) a.listed.set(b.path, a.listed.size);
@@ -218,7 +222,7 @@ function buildFamilyGraph(entries, kind) {
           unresolved.push({ path: n.path, key, name });
           other = ghostFor(name);
         } else if (p && p !== n.path) other = nodes.get(p);
-        if (!other) continue;
+        if (!other || hasHistory(n.path, other.path, key)) continue;
         const [above, below] = dir === "up" ? [other, n] : [n, other];
         above.children.add(below.path); below.parents.add(above.path);
       }
@@ -235,8 +239,38 @@ function buildFamilyGraph(entries, kind) {
       if (name && !p) {
         unresolved.push({ path: n.path, key, name });
         link[key](n, ghostFor(name), text);
-      } else if (p && p !== n.path) link[key](n, nodes.get(p), text);
+      } else if (p && p !== n.path && !hasHistory(n.path, p, key)) link[key](n, nodes.get(p), text);
     }
+  }
+  for (const { from, to, key, periods } of history.values()) {
+    const active = periods.filter((period) => periodOverlaps(period, year));
+    if (!active.length) continue;
+    const first = nodes.get(from), second = nodes.get(to);
+    if (asKind) {
+      const inverse = key === "parents" ? "children" : key === "mentors" ? "subordinates" : null;
+      if (asKind.upKeys.includes(key) || asKind.downKeys.includes(inverse)) { second.children.add(from); first.parents.add(to); }
+      if (asKind.downKeys.includes(key) || asKind.upKeys.includes(inverse)) { first.children.add(to); second.parents.add(from); }
+    } else if (link[key]) {
+      const details = azurTieDetails(first.fm), reverse = azurTieDetails(second.fm);
+      const union = ["spouses", "partners", "lovers"].includes(key);
+      link[key](first, second, union ? "" : azurTieFor(details, to) || azurTieFor(reverse, from));
+      if (union) {
+        const item = unions.get(pairKey(from, to));
+        (item.periods ||= []).push(...active.map((period) => ({ ...period, key })));
+      }
+    }
+  }
+  for (const item of unions.values()) {
+    if (!item.periods) continue;
+    item.periods.sort((a, b) => (a.from ?? -1) - (b.from ?? -1));
+    const key = item.kind === "marriage" ? "spouses" : item.kind === "partner" ? "partners" : "lovers";
+    const period = item.periods.find((reference) => reference.key === key);
+    if (!period) continue;
+    item.start = period.from;
+    item.end = period.to;
+    item.startKey = period.from === null ? null : period.from * 10000;
+    item.endKey = period.to === null ? null : period.to * 10000 + 1299;
+    item.divorced = false;
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
   return asKind ? { nodes, unresolved, unions, bonds, kind: asKind } : { nodes, unresolved, unions, bonds };
@@ -279,6 +313,7 @@ function describeUnion(graph, a, b, only) {
   const u = unionOf(graph, a, b), ra = orderPartners(graph, a, only), rb = orderPartners(graph, b, only);
   const fa = ra.find((r) => r.path === b), fb = rb.find((r) => r.path === a), e = [fa, fb].find((r) => r && r.endKind);
   return {
+    periods: u?.periods,
     kind: u ? u.kind : "marriage", start: u && u.start !== null && u.start !== undefined ? u.start : null,
     end: e ? e.end : null, endKind: e ? e.endKind : null,
     ordL: fa && ra.length >= 2 ? ra.indexOf(fa) + 1 : null, ordR: fb && rb.length >= 2 ? rb.indexOf(fb) + 1 : null,
@@ -287,6 +322,7 @@ function describeUnion(graph, a, b, only) {
 // Lines of small text for a bar: ["m. 170", "to 190"]
 function unionYears(u) {
   if (!u) return [];
+  if (u.periods?.length > 1) return [u.periods.length + " dated periods"];
   const out = [];
   if (u.start !== null && u.start !== undefined) out.push((u.kind === "partner" ? "p. " : u.kind === "lover" ? "l. " : "m. ") + u.start);
   if (u.end !== null && u.end !== undefined) out.push("to " + u.end + (u.endKind === "divorce" ? " div." : ""));
@@ -311,6 +347,8 @@ function describeEdge(graph, e) {
   if (e.kind === "couple") {
     const u = e.u || {}, s = u.start !== null && u.start !== undefined ? pad(u.start) : "", en = u.end !== null && u.end !== undefined ? pad(u.end) : "";
     const when = s && en ? s + " to " + en : s ? "from " + s : en ? "until " + en : "";
+    const history = u.periods?.map((period) => CHARACTER_RELATIONSHIPS[period.key] + " " + relationshipPeriodText(period)).join(", ");
+    if (history) return nm(e.from) + " and " + nm(e.to) + " (" + history + ")";
     const how = u.endKind === "divorce" ? "divorced" : u.endKind === "death" ? "ended by death" : "";
     return (u.kind === "partner" ? "Partners: " : u.kind === "lover" ? "Lovers: " : "Marriage: ") + nm(e.from) + " and " + nm(e.to) + (when ? ", " + when : "") + (how ? ", " + how : "");
   }
@@ -716,8 +754,8 @@ function kindRelation(graph, focusPath, path, rel) {
 }
 // Whole pipeline, pure: entries + focus -> everything the view draws. `kind` (see treeKinds) picks another
 // hierarchy than the family; kin and unions never appear in it.
-function computeTree(entries, focusPath, mode, showKin, kind) {
-  const graph = buildFamilyGraph(entries, kind), focus = graph.nodes.get(focusPath);
+function computeTree(entries, focusPath, mode, showKin, kind, options) {
+  const graph = buildFamilyGraph(entries, kind, options), focus = graph.nodes.get(focusPath);
   if (!focus) return { graph, empty: true, set: new Set(), problems: [] };
   const set = familyComponent(graph, focusPath, mode);
   const kin = showKin && !graph.kind ? sortedPaths(graph, focus.kin).filter((k) => !set.has(k)) : [];
@@ -833,6 +871,14 @@ function defineView(plugin) {
       this.modeBtns = {};
       [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
+      const year = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
+        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
+      year.addEventListener("change", () => {
+        this.relationshipYear = relationshipYear(year.value);
+        year.value = this.relationshipYear ?? "";
+        this.autoFit = true;
+        this.render();
+      });
       this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       this.saveBtn = btn(bar, "Save picture", () => this.savePicture());
@@ -850,7 +896,7 @@ function defineView(plugin) {
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         const fm = cache && cache.frontmatter;
-        if (this.file && (this.shown.has(file.path) || (fm && REL_KEYS.concat(this.kind().upKeys, this.kind().downKeys).some((k) => fm[k])))) this.renderSoon();
+        if (this.file && (this.shown.has(file.path) || (fm && (fm[RELATIONSHIP_PERIODS] || REL_KEYS.concat(this.kind().upKeys, this.kind().downKeys).some((k) => fm[k]))))) this.renderSoon();
       }));
       this.registerEvent(app.metadataCache.on("deleted", (file) => { if (this.shown.has(file.path)) this.renderSoon(); }));
       try {
@@ -1109,7 +1155,10 @@ function defineView(plugin) {
         this.shown = new Set(this.file ? [this.file.path] : []);
         const kd = this.isKindTree() ? this.kind() : null;
         if (!this.file) return this.message("No entry selected", [kd ? "Open an entry and its " + kd.label.toLowerCase() + " appears here." : "Open a character entry and its family tree appears here."]);
-        const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin, kd);
+        const t = computeTree(collectEntries(this.file.path), this.file.path, this.mode, this.showKin, kd, {
+          year: this.relationshipYear,
+          resolvePath: (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path,
+        });
         this.drawProblems(t.problems);
         if (t.empty && kd) return this.kindMessage(kd);
         if (t.empty && (this.mode === "ancestors" || this.mode === "descendants")) {

@@ -3,6 +3,7 @@
 const { azurLoreDate, azurLoreDateText } = require("./calendar");
 const { TFile } = require("obsidian");
 const { asText } = require("./record");
+const { characterCategory, parseRelationshipPeriod, relationshipRows, validateRelationshipPeriods } = require("./relationship-history");
 const { allianceActor } = require("./alliances");
 const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
@@ -85,6 +86,21 @@ function azurContinuityIssues(graph) {
   const warn = (code, note, related, message) => issues.push({
     kind: "continuity", code, severity: "warn", note, related, message,
   });
+  for (const note of graph.records) {
+    if (!characterCategory(note.category || note.fm.category)) continue;
+    const rows = relationshipRows(note.fm), periods = rows.map(parseRelationshipPeriod).filter(Boolean);
+    if (rows.length !== periods.length) {
+      warn("invalid-relationship-period", note, [], `${note.name} has an invalid relationship period in its properties.`);
+    }
+    const problem = validateRelationshipPeriods(periods, (target) => graph.resolve(target, note.path)?.path || target);
+    if (problem) warn("overlapping-relationship-periods", note, [], note.name + " · " + problem);
+    for (const period of periods) {
+      const other = graph.resolve(azurLoreLinkTarget(period.link), note.path);
+      if (other && (other.path === note.path || !characterCategory(other.category || other.fm.category))) {
+        warn("invalid-relationship-character", note, [other], note.name + " has a dated relationship that must point to a different character.");
+      }
+    }
+  }
   for (const event of graph.records) {
     if (!azurIsHistoricalEvent(event)) continue;
     const time = range(event);

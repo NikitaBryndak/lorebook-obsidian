@@ -30,7 +30,7 @@ const RELATION_PHRASES = {
   respect: "respects",
   friends: "is friends with",
   afraid_of: "is afraid of",
-  romantic: "is romantically involved with",
+  romantic: "has romantic interest in",
   complicated: "has a complicated bond with",
   parents: "has as parents",
   children: "has as children",

@@ -8,7 +8,8 @@ const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
-const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieSplit } = require("./note-text");
+const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
+const { CHARACTER_RELATIONSHIPS, characterCategory, periodLinkTarget, relationshipId, relationshipPeriods } = require("./relationship-history");
 const { azurIsEntryFm } = require("./world-scope");
 
 function asList(value) {
@@ -26,6 +27,24 @@ function article(word) {
 }
 function cleanLink(value) {
   return String(value).trim().replace(/^"+|"+$/g, "");
+}
+
+function recordPeriodText({ from, to }) {
+  const year = (value) => "year " + String(value).padStart(4, "0");
+  if (from === null) return "through " + year(to) + ", with no start year recorded";
+  if (to === null) return "from " + year(from) + ", with no end year recorded";
+  if (from === to) return "in " + year(from);
+  return "from " + year(from) + " through " + year(to);
+}
+
+function datedRelationshipTargets(fm, resolve) {
+  const targets = new Map();
+  if (!characterCategory(fm?.category)) return targets;
+  for (const period of relationshipPeriods(fm)) {
+    const target = resolve(periodLinkTarget(period.link));
+    if (target) targets.set(JSON.stringify([period.key, target.path]), target);
+  }
+  return targets;
 }
 
 /** "A", "A and B", "A, B and C" */
@@ -166,10 +185,34 @@ function generate(fm, title, options = {}) {
     const sp = azurTieSplit(cleanLink(raw)), text = sp.text || azurTieFor(said, sp.link);
     return sp.link + (text ? ` (${text})` : "");
   });
+  const periods = characterCategory(fm.category) ? relationshipPeriods(fm) : [];
+  for (const period of periods) {
+    const phrase = CFG.relations[period.key];
+    const detail = period.key === "parents" || period.key === "children" ? azurTieFor(said, period.link) : "";
+    const target = detail ? period.link + " (" + detail + ")" : period.link;
+    if (phrase) lines.push(title + " " + phrase + " " + target + " " + recordPeriodText(period) + ".");
+  }
+  const resolve = options.resolveNote || (() => null);
+  const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
+  const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
+  const hasDates = (key, link) => {
+    if (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key)) return false;
+    const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
+    const target = resolve(rawTarget || azurTieSplit(link).link);
+    if (tiesWithDates.has(datedKey(key, link, target))) return true;
+    if (!target || target.path === options.sourcePath) return false;
+    const otherFm = options.noteFrontmatter?.(target);
+    if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return false;
+    const id = relationshipId({ key, from: options.sourcePath, to: target.path });
+    return relationshipPeriods(otherFm).some((period) => {
+      if (relationshipId({ key: period.key, from: target.path, to: options.sourcePath }) !== id) return false;
+      return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
+    });
+  };
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
-    const list = AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key);
+    const list = (AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key)).filter((link) => !hasDates(key, link));
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {
         const status = options.classifyAlliance(item, fm);
@@ -216,7 +259,9 @@ function rebuild(text, title, options) {
 function diplomacyRecordOptions(app, sourcePath) {
   const cache = app?.metadataCache;
   if (typeof cache?.getFirstLinkpathDest !== "function" || typeof cache?.getFileCache !== "function") return {};
-  return { classifyAlliance(raw, sourceFm) {
+  const resolveNote = (link, path = sourcePath) => cache.getFirstLinkpathDest(link, path);
+  const noteFrontmatter = (file) => cache.getFileCache(file)?.frontmatter;
+  return { sourcePath, resolveNote, noteFrontmatter, classifyAlliance(raw, sourceFm) {
     const source = allianceActor(sourceFm.category, sourceFm.faction_type);
     if (!source) return undefined;
     const match = /\[\[([^\]|#]+)/.exec(String(raw));
@@ -232,6 +277,7 @@ function diplomacyRecordOptions(app, sourcePath) {
 
 module.exports = {
   asText,
+  datedRelationshipTargets,
   diplomacyRecordOptions,
   generate,
   rebuild,

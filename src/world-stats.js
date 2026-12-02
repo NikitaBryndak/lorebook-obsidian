@@ -4,6 +4,7 @@ const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { readSummary } = require("./note-text");
 const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
+const { characterRelationshipHistory } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 
@@ -143,6 +144,15 @@ function computeWorldStats(entries, relKeys, known) {
       } else if (!exists(t)) gone.add(t);
     }
     if (gone.size) dangling.set(e.path, gone.size);
+  }
+  const history = characterRelationshipHistory(list, (target) => {
+    const key = noExt(target).toLowerCase();
+    return byPath.get(key) || (!key.includes("/") ? byBase.get(key) : null);
+  });
+  for (const { from, to } of history.values()) {
+    out.get(from).add(to);
+    inn.get(to).add(from);
+    pairs.add([from, to].sort().join("\u0000"));
   }
   const degree = (p) => { const s = new Set(out.get(p)); for (const x of inn.get(p)) s.add(x); return s.size; };
   const orphans = list.filter((e) => degree(e.path) === 0).map((e) => ({ path: e.path, name: e.name, category: flat(e.category)[0] || NO_CATEGORY }));

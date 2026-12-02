@@ -2,6 +2,7 @@
 
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 
 const azurRelations = (function () {
 "use strict";
@@ -47,7 +48,7 @@ const PHRASE = {
   allies: "is allied with", friends: "is friends with", rivals: "rivals", enemies: "is the enemy of",
   deep_hatred: "deeply hates", family: "is family of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
-  romantic: "is romantically tied to", creators: "was created by", counterparts: "is the counterpart of",
+  romantic: "has romantic interest in", creators: "was created by", counterparts: "is the counterpart of",
   complicated: "has a complicated bond with", lovers: "is the lover of",
 };
 const INV_PHRASE = {
@@ -167,14 +168,25 @@ function buildWheel(centerPath, entries, opts) {
   if (!center) return { center: null, nodes: [], bubbles: [] };
   const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
-  const edges = new Map();
+  const edges = new Map(), periodsByPath = new Map();
+  const history = characterRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
+  for (const { from, to, key, periods } of history.values()) {
+    if (from !== centerPath && to !== centerPath) continue;
+    const active = periods.filter((period) => periodOverlaps(period, opts.year, opts.yearTo));
+    if (!active.length) continue;
+    const other = from === centerPath ? to : from;
+    if (!periodsByPath.has(other)) periodsByPath.set(other, []);
+    periodsByPath.get(other).push({ key, from: byPath.get(from).name, to: byPath.get(to).name, periods: active });
+    const id = from + "\u0000" + to;
+    if (!edges.has(id)) edges.set(id, { key, kind: KIND_MAP[key] });
+  }
   for (const e of list) {
     for (const key of Object.keys(KIND_MAP)) {
       const raw = e.fm && e.fm[key];
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
         const t = resolve(item, e.path);
-        if (!t || t.path === e.path) continue;
+        if (!t || t.path === e.path || history.has(relationshipId({ key, from: e.path, to: t.path }))) continue;
         const k = e.path + "\u0000" + t.path;
         if (!edges.has(k)) edges.set(k, { key, kind: KIND_MAP[key] });
       }
@@ -190,6 +202,7 @@ function buildWheel(centerPath, entries, opts) {
       path: o.path, name: o.name, category: o.category || "", out: null, in: null,
       outKey: null, inKey: null, outInferred: false, inInferred: false, strength: (eo ? 1 : 0) + (ei ? 1 : 0),
     };
+    if (periodsByPath.has(o.path)) n.periods = periodsByPath.get(o.path);
     if (eo) { n.out = eo.kind; n.outKey = eo.key; }
     else if (ei && INVERSE_KIND[ei.key]) { n.out = INVERSE_KIND[ei.key]; n.outKey = ei.key; n.outInferred = true; }
     if (ei) { n.in = ei.kind; n.inKey = ei.key; }
@@ -216,8 +229,14 @@ function buildWheel(centerPath, entries, opts) {
 // Tooltip lines naming both directions.
 function describeEdges(centerName, node) {
   const lines = [];
-  if (node.out) lines.push(`${centerName} ${(node.outInferred ? INV_PHRASE : PHRASE)[node.outKey]} ${node.name}`);
-  if (node.in) lines.push(`${node.name} ${(node.inInferred ? INV_PHRASE : PHRASE)[node.inKey]} ${centerName}`);
+  const describe = (from, key, to, inferred) => {
+    const phrase = (inferred ? INV_PHRASE[key] : PHRASE[key]) || PHRASE[key] || "is related to";
+    return from + " " + phrase + " " + to;
+  };
+  const dated = (node.periods || []).map((tie) => describe(tie.from, tie.key, tie.to) + " (" + tie.periods.map(relationshipPeriodText).join(", ") + ")");
+  if (node.out && !node.periods?.some((tie) => tie.key === node.outKey)) lines.push(describe(centerName, node.outKey, node.name, node.outInferred));
+  if (node.in && !node.periods?.some((tie) => tie.key === node.inKey)) lines.push(describe(node.name, node.inKey, centerName, node.inInferred));
+  lines.push(...dated);
   return lines;
 }
 
@@ -256,6 +275,7 @@ function makeViewClass() {
       this.history = [];
       this.showAll = false;
       this.category = "";
+      this.year = null;
       this.timers = {};
       this.involved = new Set();
       this.ignorePath = null;
@@ -290,7 +310,7 @@ function makeViewClass() {
           if (file && ws.getActiveViewOfType(obsidian.ItemView) !== this) this.queueFollow(file);
         }));
         this.registerEvent(this.app.metadataCache.on("changed", (file) => {
-          if (this.involved.has(file.path)) this.later("render", 500, () => this.render());
+          if (this.involved.has(file.path) || this.isEntry(file)) this.later("render", 500, () => this.render());
         }));
         const f = ws.getActiveFile();
         if (f && !this.centerPath && this.isEntry(f)) this.centerPath = f.path;
@@ -337,6 +357,13 @@ function makeViewClass() {
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
       this.catSel = bar.createEl("select", { cls: "azur-relations-select" });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
+      const year = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
+        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
+      year.addEventListener("change", () => {
+        this.year = relationshipYear(year.value);
+        year.value = this.year ?? "";
+        this.render();
+      });
     }
     refreshToolbar(entries) {
       this.backBtn.disabled = !this.history.length;
@@ -391,7 +418,7 @@ function makeViewClass() {
           this.boardEl.createDiv({ cls: "azur-relations-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
-        const opts = { max: 24, showAll: this.showAll, category: this.category || null,
+        const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: this.year,
           resolvePath: (target, sourcePath) => this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path };
         let wheel = buildWheel(this.centerPath, entries, opts);
         await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));

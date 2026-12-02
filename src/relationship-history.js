@@ -1,0 +1,117 @@
+"use strict";
+
+const RELATIONSHIP_PERIODS = "relationship_periods";
+const CHARACTER_RELATIONSHIPS = Object.freeze({
+  friends: "Friends", rivals: "Rivals", enemies: "Enemies", deep_hatred: "Deep hatred",
+  respect: "Respects", afraid_of: "Fears", romantic: "Romantic interest in", lovers: "Lovers",
+  partners: "Partners", spouses: "Spouses", family: "Family", parents: "Parents",
+  children: "Children", mentors: "Mentors", subordinates: "Subordinates",
+  creators: "Creators", counterparts: "Counterparts", complicated: "Complicated",
+});
+
+const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "spouses", "partners", "lovers", "complicated", "counterparts"]);
+const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
+const characterCategory = (value) => /^character$/i.test(String(value ?? "").trim());
+
+function canonicalRelationship(tie) {
+  return Object.hasOwn(FLIP_KEYS, tie.key) ? { ...tie, from: tie.to, to: tie.from, key: FLIP_KEYS[tie.key] } : tie;
+}
+
+function relationshipId(tie) {
+  const { key, from, to } = canonicalRelationship(tie);
+  const pair = SYMMETRIC_KEYS.has(key) ? [from, to].sort() : [from, to];
+  return JSON.stringify([key, ...pair]);
+}
+
+const yearText = (year) => String(year).padStart(4, "0");
+function relationshipYear(value) {
+  const text = String(value ?? "").trim();
+  return /^\d{1,4}$/.test(text) ? Number(text) : null;
+}
+
+function periodLinkTarget(link) {
+  return /^\[\[([^\]|#\r\n]+)(?:\|[^\]\r\n]+)?\]\]$/.exec(String(link ?? ""))?.[1]?.trim() || "";
+}
+
+function parseRelationshipPeriod(raw) {
+  const match = /^([a-z_]+)\s+(\d{1,4})?\.\.(\d{1,4})?\s+(\[\[[^\r\n]+\]\])$/.exec(String(raw ?? "").trim());
+  if (!match) return null;
+  const [, key, start, end, link] = match;
+  if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
+  const from = relationshipYear(start), to = relationshipYear(end);
+  if (from !== null && to !== null && from > to) return null;
+  return { key, from, to, link };
+}
+
+const relationshipRows = (fm) => {
+  const raw = fm?.[RELATIONSHIP_PERIODS];
+  return Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+};
+const relationshipPeriods = (fm) => relationshipRows(fm).map(parseRelationshipPeriod).filter(Boolean);
+const relationshipPeriodLine = ({ key, from, to, link }) =>
+  key + " " + (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) + " " + link;
+
+function relationshipPeriodText({ from, to }) {
+  if (from === null) return "through " + yearText(to);
+  if (to === null) return "from " + yearText(from);
+  return from === to ? "in " + yearText(from) : yearText(from) + "–" + yearText(to);
+}
+
+function periodOverlaps(period, from, to = from) {
+  return from == null || (period.from ?? -Infinity) <= (to ?? from) && (period.to ?? Infinity) >= from;
+}
+
+// Scope and privacy come from the supplied list, so a stored link can never add a hidden or excluded endpoint.
+function characterRelationshipHistory(entries, resolve) {
+  const characters = new Set(entries.filter((entry) => characterCategory(entry.category || entry.fm?.category)).map((entry) => entry.path));
+  const ties = new Map();
+  for (const entry of entries) {
+    if (!characters.has(entry.path)) continue;
+    for (const period of relationshipPeriods(entry.fm)) {
+      const target = resolve(periodLinkTarget(period.link), entry.path);
+      if (target === entry.path || !characters.has(target)) continue;
+      const tie = canonicalRelationship({ from: entry.path, to: target, key: period.key });
+      const id = relationshipId(tie);
+      if (!ties.has(id)) ties.set(id, { ...tie, periods: [] });
+      const periods = ties.get(id).periods;
+      if (!periods.some((existing) => existing.from === period.from && existing.to === period.to)) {
+        periods.push({ from: period.from, to: period.to });
+      }
+    }
+  }
+  for (const tie of ties.values()) {
+    tie.periods.sort((a, b) => (a.from ?? -1) - (b.from ?? -1) || (a.to ?? Infinity) - (b.to ?? Infinity));
+  }
+  return ties;
+}
+
+function validateRelationshipPeriods(rows, identify) {
+  const spans = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], label = "Relationship period " + (i + 1);
+    if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, row.key)) return label + " needs a relationship type.";
+    const target = periodLinkTarget(row.link);
+    if (!target) return label + " needs another character.";
+    const from = relationshipYear(row.from), to = relationshipYear(row.to);
+    if (String(row.from ?? "").trim() && from === null || String(row.to ?? "").trim() && to === null) {
+      return label + " needs whole years from 0 to 9999.";
+    }
+    if (from === null && to === null) return label + " needs at least one year.";
+    if (from !== null && to !== null && from > to) return label + " ends before it starts.";
+    const id = JSON.stringify([row.key, identify(target)]);
+    const earlier = spans.get(id) || [];
+    if (earlier.some((span) => periodOverlaps(span, from ?? -Infinity, to ?? Infinity))) {
+      return label + " overlaps another period of the same relationship type with this character.";
+    }
+    earlier.push({ from, to });
+    spans.set(id, earlier);
+  }
+  return "";
+}
+
+module.exports = {
+  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
+  characterRelationshipHistory, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
+  relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,
+  validateRelationshipPeriods,
+};
