@@ -1010,6 +1010,52 @@ function makeApp(files) {
     assert.strictEqual(twice.edges.length, 1);
     assert.strictEqual(twice.edges[0].kind, "friends");
   });
+  check("ownership links come from Items and appear in both directions with distinct labels", () => {
+    const W = Lorebook.worldGraphHelpers, R = require("../src/relations-wheel").azurRelations.helpers;
+    const entry = (name, category, owners) => ({ path: name + ".md", name, category, type: "Encyclopedia", fm: { category, owners } });
+    const entries = [
+      entry("Lantern", "Item", ["[[Ada]]", "[[Guild]]"]),
+      entry("Ada", "Character", ["[[Guild]]"]),
+      entry("Guild", "Faction"),
+    ];
+    const graph = W.buildWorldGraph(entries, wgResolve);
+    const { edges } = W.filterGraph(graph);
+    assert.strictEqual(edges.length, 2);
+    assert.ok(edges.every((edge) => edge.kind === "ownership" && edge.ties[0].from === "Lantern.md"));
+    const neighbors = (path) => edges.filter((edge) => edge.a === path || edge.b === path)
+      .map((edge) => ({ edge, to: edge.a === path ? edge.b : edge.a }));
+    const label = (path) => graph.nodes.get(path).name;
+    assert.deepStrictEqual(W.groupCardRelationships("Lantern.md", neighbors("Lantern.md"), label).groups,
+      [{ kind: "ownership", role: "owner", names: ["Ada", "Guild"] }]);
+    assert.deepStrictEqual(W.groupCardRelationships("Ada.md", neighbors("Ada.md"), label).groups,
+      [{ kind: "ownership", role: "owns", names: ["Lantern"] }]);
+    assert.deepStrictEqual(W.filterGraph(graph, { hiddenKinds: new Set(["ownership"]) }).edges, []);
+    const wheel = R.buildWheel("Ada.md", entries, { resolvePath: wgResolve });
+    assert.deepStrictEqual(wheel.nodes.map((node) => [node.name, node.in]), [["Lantern", "ownership"]]);
+    assert.deepStrictEqual(R.describeEdges("Ada", wheel.nodes[0]), ["Lantern is owned by Ada"]);
+  });
+  check("ownership periods follow the selected year and override the same owner's undated link", () => {
+    const W = Lorebook.worldGraphHelpers, R = require("../src/relations-wheel").azurRelations.helpers;
+    const entry = (name, category, fm) => ({ path: name + ".md", name, category, type: "Encyclopedia", fm });
+    const entries = [
+      entry("Lantern", "Item", { owners: ["[[Ada]]", "[[Ben]]"], relationship_periods: [
+        "owners 0660..0680 [[Ada]]", "owners 0681.. [[Guild]]", "owners 0690..0695 [[Ada]]",
+      ] }),
+      entry("Ada", "Character", { relationship_periods: ["owners 0681.. [[Guild]]"] }),
+      entry("Guild", "Faction", {}), entry("Ben", "Character", {}),
+    ];
+    const graph = W.buildWorldGraph(entries, wgResolve);
+    assert.deepStrictEqual(W.yearSpan(graph), { min: 660, max: 695 });
+    const ownersAt = (year) => W.filterGraph(graph, { year }).edges.map((edge) => edge.ties[0].to).sort();
+    assert.deepStrictEqual(ownersAt(659), ["Ben.md"]);
+    assert.deepStrictEqual(ownersAt(680), ["Ada.md", "Ben.md"]);
+    assert.deepStrictEqual(ownersAt(681), ["Ben.md", "Guild.md"]);
+    assert.deepStrictEqual(ownersAt(695), ["Ada.md", "Ben.md", "Guild.md"]);
+    assert.deepStrictEqual(ownersAt(696), ["Ben.md", "Guild.md"]);
+    const wheel = (year) => R.buildWheel("Guild.md", entries, { year, resolvePath: wgResolve });
+    assert.deepStrictEqual(wheel(680).nodes, []);
+    assert.deepStrictEqual(R.describeEdges("Guild", wheel(681).nodes[0]), ["Lantern is owned by Guild (from 0681)"]);
+  });
   check("world graph: the layout is finite, deterministic and keeps cards apart", () => {
     const W = Lorebook.worldGraphHelpers;
     const lay = () => { const g = W.buildWorldGraph(wgEntries(), wgResolve); W.seedPositions(g); W.forceLayout(g); return g; };
@@ -1345,6 +1391,44 @@ function makeApp(files) {
         assert.match(text, /\[\[Ada\]\] transferring from \[\[Guild\]\] to \[\[River Pact\]\]/);
         assert.match(text, /effective date 0300-01-01/);
       });
+      plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Item", name: "Lantern",
+        values: { owners: ["[[Ada]]", "[[Guild]]"] } });
+      modal.submit();
+      await new Promise(setImmediate);
+      await plugin.azurEntryForm.edit(app.tfiles["Lantern.md"]);
+      check("guided Item creation and editing reuse the Owners property", () => {
+        const saved = app.files["Lantern.md"];
+        const owners = modal.fieldsFor().own.find((field) => field.key === "owners");
+        assert.strictEqual(owners.label, "Owner");
+        assert.deepStrictEqual(modal.valueFor(owners), ["[[Ada]]", "[[Guild]]"]);
+        assert.match(saved, /Lantern is owned by \[\[Ada\]\] and \[\[Guild\]\]/);
+      });
+      modal.relationshipDrafts = modal.relationshipDrafts.filter((card) => card.link === "[[Guild]]");
+      modal.relationshipDrafts[0].periods = [{ from: "680", to: "690" }, { from: "690", to: null }];
+      assert.match(modal.relationshipProblem("Lantern.md"), /overlaps another period for this owner/);
+      modal.relationshipDrafts[0].periods[1].from = "700";
+      assert.strictEqual(modal.relationshipProblem("Lantern.md"), "");
+      const itemFields = modal.fieldsFor();
+      await modal.saveNote(itemFields.own, itemFields.common);
+      check("editing an Item owner's periods immediately refreshes its Record", () => {
+        const saved = app.files["Lantern.md"];
+        const fm = Lorebook.editorHelpers.readFrontmatter(saved);
+        assert.deepStrictEqual(fm.owners, []);
+        assert.deepStrictEqual(fm.relationship_periods, ["owners 0680..0690 [[Guild]]", "owners 0700.. [[Guild]]"]);
+        assert.match(saved, /Lantern is owned by \[\[Guild\]\] from year 0680 through year 0690/);
+        assert.match(saved, /Lantern is owned by \[\[Guild\]\] from year 0700, with no end year recorded/);
+        assert.doesNotMatch(saved, /\[\[Ada\]\]/);
+      });
+      plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Item", name: "Compass" });
+      modal.relationshipDrafts.push({ key: "owners", link: "[[Ada]]", periods: [{ from: "", to: "688" }] });
+      modal.submit();
+      await new Promise(setImmediate);
+      check("creating an Item writes its dated ownership Record on the first save", () => {
+        const saved = app.files["Compass.md"];
+        const fm = Lorebook.editorHelpers.readFrontmatter(saved);
+        assert.deepStrictEqual(fm.relationship_periods, ["owners ..0688 [[Ada]]"]);
+        assert.match(saved, /Compass is owned by \[\[Ada\]\] through year 0688, with no start year recorded/);
+      });
       check("guided entries route each built-in type to a category folder and find legacy entries", () => {
         plugin.settings.entryFolders = { Encyclopedia: "04 - Encyclopedia", History: "05 - Chronicle", Location: "03 - Atlas" };
         const cases = [
@@ -1356,6 +1440,8 @@ function makeApp(files) {
         for (const [type, category, folder] of cases) {
           plugin.azurEntryForm.open({ type, category });
           assert.strictEqual(modal.targetPath("Name"), folder + "/Name.md");
+          const { own, common } = modal.fieldsFor();
+          assert.ok(![...own, ...common].some((field) => field.key === "owners"));
         }
         const legacyPath = "04 - Encyclopedia/Ada.md";
         app.files[legacyPath] = app.files["Ada.md"];

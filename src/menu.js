@@ -47,7 +47,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
   { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
-  { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit a character's ties and relationship dates" },
+  { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit character ties or item ownership and their dates" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },

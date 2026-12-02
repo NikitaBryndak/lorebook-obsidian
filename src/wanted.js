@@ -1,7 +1,7 @@
 "use strict";
 
 const { allianceActor } = require("./alliances");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ---------- Wanted entries: names that are linked but have no note yet ----------
 // Reads every link in the entries (properties and text), finds the names that lead nowhere and offers to write
@@ -28,6 +28,7 @@ const SKIP_KEYS = new Set(["cover_image", "cover_focus", "created", "updated", "
 // What a name found under `key` in a note of this type and category probably is. null: no idea.
 function guessFor(key, srcType, srcCategory) {
   if (!key) return null;
+  if (key === "owners" && !azurIsItemCategory(srcCategory)) return null;
   const faction = allianceActor(srcCategory) === "organization";
   if (key === "allies") return E("Faction");
   if (key === "members") return faction ? E("Character") : E("Faction");

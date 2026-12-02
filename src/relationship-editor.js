@@ -1,7 +1,7 @@
 "use strict";
 
 const { azurTieNorm, azurTieSplit } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, RELATIONSHIP_PERIODS, parseRelationshipPeriod, relationshipPeriodLine,
+const { OWNERSHIP_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, parseRelationshipPeriod, relationshipPeriodLine,
   relationshipRows, relationshipYear, validateRelationshipPeriods } = require("./relationship-history");
 
 const values = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
@@ -80,15 +80,18 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
     if (seen.has(id)) return `${name} already has this relationship type. Add periods on the existing relationship.`;
     seen.add(id);
     if (card.original === fingerprint(card) || !card.periods.some(hasYears) && card.periods.length === 1) continue;
-    if (!canDate(card.link)) return `Choose a character in this world to record years for ${name}.`;
+    if (!canDate(card.link)) {
+      return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership years for ${name}.` :
+        `Choose a character in this world to record years for ${name}.`;
+    }
     const problem = validateRelationshipPeriods(card.periods.map((period) => ({ ...period, key: card.key, link: datedLink(card.link) })), identify);
-    if (problem) return `${name} · ${CHARACTER_RELATIONSHIPS[card.key]}. ${problem}`;
+    if (problem) return `${name} · ${RELATIONSHIP_LABELS[card.key]}. ${problem}`;
   }
   return "";
 }
 
 function groupRelationships(cards, { group, sort, query, identify, nameOf }) {
-  const typeOf = (card) => CHARACTER_RELATIONSHIPS[card.key] || "Choose type";
+  const typeOf = (card) => RELATIONSHIP_LABELS[card.key] || "Choose type";
   const year = (card) => {
     const keys = sort === "end" ? ["to", "from"] : ["from", "to"];
     const years = card.periods.map((period) => relationshipYear(period[keys[0]]) ?? relationshipYear(period[keys[1]])).filter((value) => value !== null);

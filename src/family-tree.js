@@ -1,6 +1,6 @@
 "use strict";
 
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
@@ -188,7 +188,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     else nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
-  const history = characterRelationshipHistory(entries || [], (target, source) =>
+  const history = entryRelationshipHistory((entries || []).filter((entry) => characterCategory(entry.category || entry.fm?.category)), (target, source) =>
     resolvePath ? resolvePath(target, source) : byPath.get(target.replace(/\.md$/i, "").toLowerCase()) || byName.get(target.toLowerCase()));
   const hasHistory = (from, to, key) => history.has(relationshipId({ from, to, key }));
   const addUnion = (a, b, kind, text) => {

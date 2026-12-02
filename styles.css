@@ -4564,6 +4564,7 @@ settings:
   --azr-friends: #3f7a3f;
   --azr-afraid_of: #c8742a;
   --azr-romantic: #c2557f;
+  --azr-ownership: #21747a;
   --azr-complicated: #3d5a9a;
 }
 .theme-dark {
@@ -4574,6 +4575,7 @@ settings:
   --azr-friends: #75b895;
   --azr-afraid_of: #e0a060;
   --azr-romantic: #e08a9a;
+  --azr-ownership: #6dbbc0;
   --azr-complicated: #86a6e0;
 }
 
@@ -4584,6 +4586,7 @@ settings:
 .azur-relations-k-friends { --azr-c: var(--azr-friends); }
 .azur-relations-k-afraid_of { --azr-c: var(--azr-afraid_of); }
 .azur-relations-k-romantic { --azr-c: var(--azr-romantic); }
+.azur-relations-k-ownership { --azr-c: var(--azr-ownership); }
 .azur-relations-k-complicated { --azr-c: var(--azr-complicated); }
 
 .azur-relations-root {
@@ -7647,6 +7650,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   --azr-friends: var(--color-green);
   --azr-afraid_of: var(--color-orange);
   --azr-romantic: var(--color-pink);
+  --azr-ownership: var(--color-cyan);
   --azr-complicated: var(--color-blue);
   --color-accent: var(--az-rubric);
   --color-accent-1: var(--az-rubric);

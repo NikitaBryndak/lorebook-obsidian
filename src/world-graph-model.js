@@ -8,12 +8,13 @@ const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-ro
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurTieDetails, azurTieFor } = require("./note-text");
-const { SYMMETRIC_KEYS, canonicalRelationship, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
+const { azurIsItemCategory } = require("./world-scope");
 
 // Shared data and layout for the world graph, diplomacy view, hover cards and folios.
 // When two entries are tied in several ways the line takes the strongest kind.
-const KIND_PRIORITY = ["romantic", "family", "friends", "enemies", "deep_hatred", "afraid_of", "respect", "complicated"];
+const KIND_PRIORITY = ["romantic", "family", "friends", "enemies", "deep_hatred", "afraid_of", "respect", "ownership", "complicated"];
 // Known categories keep their pigment; anything else takes the next free one.
 const CAT_FIXED = { character: "--az-rubric", faction: "--az-lapis", location: "--az-verdigris", species: "--az-murex", item: "--az-ochre", "historical event": "--az-madder", event: "--az-madder", concept: "--az-gold" };
 const CAT_CYCLE = ["--az-rubric", "--az-lapis", "--az-verdigris", "--az-murex", "--az-ochre", "--az-madder", "--az-gold"];
@@ -36,6 +37,7 @@ const ROLE = {
   spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
   mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
   members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
+  owners: ["owner", "owns"],
   counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
   contains: ["includes", "part of"],
 };
@@ -113,7 +115,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
   const km = azurRelations.helpers.KIND_MAP;
   const nodes = new Map();
   for (const e of entries) {
-    const category = e.category || e.type || "", fm = e.fm || {};
+    const fm = e.fm || {}, category = e.category || fm.category || e.type || "";
     const actor = allianceActor(category, fm.faction_type);
     // born / died: the years of `start` and `end`. An event has no life, so it never departs.
     nodes.set(e.path, { id: e.path, name: e.name, category, type: e.type || "", fm, degree: 0, x: 0, y: 0, born: yearOf(fm.start), died: yearOf(fm.end), isEvent: /event/i.test(category),
@@ -130,6 +132,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
     const source = nodes.get(e.path);
     const details = azurTieDetails(e.fm);
     for (const key of Object.keys(km)) {
+      if (key === "owners" && !azurIsItemCategory(source.category)) continue;
       for (const item of flat(e.fm && e.fm[key])) {
         const target = targetOf(item);
         let to = resolve(target, e.path);
@@ -168,7 +171,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
       }
     }
   }
-  for (const { from, to, key, periods } of characterRelationshipHistory(entries, resolve).values()) {
+  for (const { from, to, key, periods } of entryRelationshipHistory(entries, resolve).values()) {
     const ed = edgeBetween(from, to), kind = km[key];
     const tie = addTie(ed, { from, to, key, kind, text: "" });
     tie.periods = periods;

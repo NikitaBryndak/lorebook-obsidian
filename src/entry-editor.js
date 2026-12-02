@@ -16,10 +16,10 @@ const { AZUR_PRIVACY, azurAudienceList, azurMayChange, azurPathVisible, azurVisi
 const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { checkRelationships, hasYears, loadRelationships, relationshipChanges } = require("./relationship-editor");
 const { mountRelationships } = require("./relationship-editor-view");
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, parseRelationshipPeriod,
-  periodLinkTarget, relationshipId, relationshipPeriods, relationshipRows } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, parseRelationshipPeriod,
+  periodLinkTarget, relationshipId, relationshipKeysForCategory, relationshipRows } = require("./relationship-history");
 const { azurEnsureFolder } = require("./vault-setup");
-const { azurIsEntryFm, azurOutputFolder, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
 const CATEGORY_FOLDERS = {
   Encyclopedia: { Character: "Characters", Faction: "Factions", House: "Houses", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
@@ -461,7 +461,7 @@ function azurNewEntry(plugin) {
         if (seed.values && typeof seed.values === "object") Object.assign(this.values, seed.values);
         this.body = this.template()?.body || "";
       }
-      if (characterCategory(this.category)) this.loadRelationships();
+      if (relationshipKeysForCategory(this.category).length) this.loadRelationships();
     }
 
     categoriesFor(type) {
@@ -549,7 +549,8 @@ function azurNewEntry(plugin) {
     // Category fields take precedence when a legacy schema repeats a common key.
     fieldsFor() {
       const t = this.schema.types[this.type];
-      let own = t.categories[this.category]?.fields || [];
+      const allowsField = (field) => field.key !== "owners" || azurIsItemCategory(this.category);
+      let own = (t.categories[this.category]?.fields || []).filter(allowsField);
       if (this.sourceAllianceActor() === "organization") {
         const factionFields = AZUR_DEFAULT_SCHEMA.types.Encyclopedia.categories.Faction.fields;
         const has = new Set([...own, ...(t.common || [])].map((field) => field.key));
@@ -558,7 +559,7 @@ function azurNewEntry(plugin) {
       if (this.temporaryFactionSource) own = own.filter((field) => ["faction_type", "allies", "members"].includes(field.key));
       const ownKeys = new Set(own.map((field) => field.key));
       return {
-        common: (t.common || []).filter((field) => !ownKeys.has(field.key) &&
+        common: (t.common || []).filter((field) => allowsField(field) && !ownKeys.has(field.key) &&
           !(this.isDiplomacyEntry() && this.category === TRANSFER && field.key === "end")),
         own,
       };
@@ -838,10 +839,12 @@ function azurNewEntry(plugin) {
     }
 
     managedRelationshipKeys() {
-      if (!characterCategory(this.category)) return [];
+      const keys = relationshipKeysForCategory(this.category);
+      if (!keys.length) return keys;
       const { own, common } = this.fieldsFor();
       const fields = new Map([...own, ...common].map((field) => [field.key, field.kind]));
-      return Object.keys(CHARACTER_RELATIONSHIPS).filter((key) => !fields.has(key) || fields.get(key) === "links");
+      return keys.filter((key) => !fields.has(key) || fields.get(key) === "links" ||
+        (key === OWNERSHIP_KEY && fields.get(key) === "link"));
     }
 
     factionRelationshipField(field) {
@@ -850,6 +853,7 @@ function azurNewEntry(plugin) {
 
     loadRelationships() {
       const fm = this.initial?.frontmatter || this.values;
+      this.relationshipEditorCategory = this.category;
       this.relationshipBaseline = fm;
       const identify = (link) => this.relationshipIdentity(link);
       this.relationshipDrafts = loadRelationships(fm, this.managedRelationshipKeys(), identify);
@@ -875,8 +879,9 @@ function azurNewEntry(plugin) {
       for (const file of this.app.vault.getMarkdownFiles()) {
         if (file.path === source || !inScope(file.path)) continue;
         const fm = this.noteMetadata(file);
-        if (!azurIsEntryFm(fm) || !characterCategory(fm.category)) continue;
-        for (const period of relationshipPeriods(fm)) {
+        if (!azurIsEntryFm(fm)) continue;
+        for (const period of entryRelationshipPeriods(fm)) {
+          if (period.key !== OWNERSHIP_KEY && !characterCategory(this.category)) continue;
           if (linkFile(period.link, file.path)?.path !== source) continue;
           const id = relationshipId({ key: period.key, from: file.path, to: source });
           incoming.push({ file, period, id, phrase: CFG.relations[period.key] || "is related to" });
@@ -888,7 +893,8 @@ function azurNewEntry(plugin) {
     canDateRelationship(link, source) {
       const file = linkFile(link, source);
       const fm = this.noteMetadata(file);
-      if (file && file.path !== source && azurScope(plugin.settings, source)(file.path) && azurIsEntryFm(fm) && characterCategory(fm.category)) return true;
+      if (file && file.path !== source && azurScope(plugin.settings, source)(file.path) && azurIsEntryFm(fm) &&
+        (azurIsItemCategory(this.category) || characterCategory(fm.category))) return true;
       return this.initialRelationshipDrafts.some((card) => card.link === link && card.dated.length);
     }
 
@@ -907,9 +913,11 @@ function azurNewEntry(plugin) {
     chooseRelationshipTarget(card, onSelect) {
       const source = this.relationshipSource();
       const excluded = new Set([source]);
-      if (card?.key) {
+      const ownerMode = azurIsItemCategory(this.category);
+      const key = ownerMode ? OWNERSHIP_KEY : card?.key;
+      if (key) {
         for (const other of this.relationshipDrafts) {
-          if (other !== card && other.key === card.key) excluded.add(this.relationshipIdentity(other.link));
+          if (other !== card && other.key === key) excluded.add(this.relationshipIdentity(other.link));
         }
       }
       const inScope = azurScope(plugin.settings, source);
@@ -920,6 +928,7 @@ function azurNewEntry(plugin) {
         onSelect(link);
       }, (file) => {
         const fm = this.noteMetadata(file);
+        if (ownerMode) return inScope(file.path) && azurIsEntryFm(fm);
         return inScope(file.path) && (!dated || azurIsEntryFm(fm) && characterCategory(fm.category));
       }, !dated).open();
     }
@@ -955,14 +964,18 @@ function azurNewEntry(plugin) {
     renderRelationships() {
       const section = this.relationshipSection;
       if (!section) return;
-      section.wrap.hidden = !characterCategory(this.category);
-      if (section.wrap.hidden) return;
       const { body } = section;
       body.empty();
+      section.setBadge("");
+      const { own, common } = this.fieldsFor();
+      const fields = [...own, ...common];
+      const keys = this.managedRelationshipKeys();
+      section.wrap.hidden = !keys.length && !characterCategory(this.category);
+      if (section.wrap.hidden) return;
       const source = this.relationshipSource();
       const incoming = this.relationshipPeriodsFromOtherNotes();
       const { add, error } = mountRelationships(body, {
-        cards: this.relationshipDrafts, keys: this.managedRelationshipKeys(),
+        cards: this.relationshipDrafts, keys, ownerMode: keys.includes(OWNERSHIP_KEY),
         identify: (link) => this.relationshipIdentity(link),
         nameOf: (link) => this.relationshipName(link),
         canDate: (link) => this.canDateRelationship(link, this.relationshipSource()),
@@ -979,8 +992,7 @@ function azurNewEntry(plugin) {
         setIcon: obsidian.setIcon,
       });
       this.relationshipError = error;
-      const { own, common } = this.fieldsFor();
-      const factions = [...own, ...common].filter((field) => this.factionRelationshipField(field));
+      const factions = fields.filter((field) => this.factionRelationshipField(field));
       if (factions.length) {
         const group = this.makeFieldGroup(body, "Faction ties", factions);
         for (const field of factions) {
@@ -993,7 +1005,7 @@ function azurNewEntry(plugin) {
     }
 
     relationshipEdits() {
-      if (!characterCategory(this.category)) return {};
+      if (!this.managedRelationshipKeys().length) return {};
       const changes = relationshipChanges(this.relationshipBaseline, this.initialRelationshipDrafts, this.relationshipDrafts,
         (link) => this.datedRelationshipLink(link, this.relationshipSource()), (key, raw) => {
           if (!AZUR_TIE_KEYS.includes(key)) return raw;
@@ -1040,7 +1052,7 @@ function azurNewEntry(plugin) {
         this.body = this.template()?.body || "";
         this.renderType();
         this.renderCategory();
-        if (characterCategory(this.category)) this.loadRelationships();
+        if (relationshipKeysForCategory(this.category).length) this.loadRelationships();
         this.renderFields();
         this.renderRelationships();
         this.updatePath();
@@ -1250,7 +1262,7 @@ function azurNewEntry(plugin) {
           this.values = Object.create(null);
           this.body = this.template()?.body || "";
         }
-        if (characterCategory(this.category) && (!this.file || !this.relationshipDrafts)) this.loadRelationships();
+        if (relationshipKeysForCategory(this.category).length && (!this.file || this.relationshipEditorCategory !== this.category)) this.loadRelationships();
         this.renderCategory();
         this.renderFields();
         this.renderRelationships();
@@ -1490,7 +1502,7 @@ function azurNewEntry(plugin) {
         }
       }
       const sourcePath = this.file?.path || this.targetPath(name);
-      if (characterCategory(this.category)) {
+      if (this.managedRelationshipKeys().length) {
         const problem = this.relationshipProblem(sourcePath);
         if (problem) {
           this.relationshipSection?.open();
@@ -1599,7 +1611,7 @@ function azurNewEntry(plugin) {
       // Family ties: the links stay plain, what is said about them goes to tie_details. Words an older note wrote
       // after a link are moved out of it here, so saving an entry tidies it.
       const tieFields = this.tieFields(own, common).filter((f) => !managed.has(f.key));
-      if (managed.size) {
+      if (managed.size && characterCategory(this.category)) {
         const detailChanged = [...this.relationshipDetails].some(([id, value]) => value !== this.initialRelationshipDetails.get(id));
         const originalFamily = this.initialRelationshipDrafts.filter((card) => AZUR_TIE_KEYS.includes(card.key));
         const removedFamily = originalFamily.some((original) => !this.relationshipDrafts.some((card) =>
@@ -1664,7 +1676,8 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || changedImageProperties.length) {
+        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" ||
+          Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "owners") || changedImageProperties.length) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;
@@ -1731,7 +1744,7 @@ function azurNewEntry(plugin) {
       if (this.datedImages.length) extraEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) extraEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
       const withImages = Object.keys(extraEdits).length ? applyFrontmatter(content, extraEdits) : content;
-      const text = hasDiplomacy || this.relationshipDrafts?.length && characterCategory(this.category)
+      const text = hasDiplomacy || this.relationshipDrafts?.length && this.managedRelationshipKeys().length
         ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
       await this.trashRemovedImages();
@@ -1744,10 +1757,7 @@ function azurNewEntry(plugin) {
       if (another && !this.temporaryFactionSource) {
         // stay in the form, on the same type and category, for the next entry
         new obsidian.Notice(`Created ${name}`);
-        const next = new NewEntryModal(this.app);
-        next.type = this.type;
-        next.category = this.category;
-        next.body = next.template()?.body || "";
+        const next = new NewEntryModal(this.app, null, { type: this.type, category: this.category });
         next.open();
         return;
       }
@@ -1808,7 +1818,7 @@ function azurNewEntry(plugin) {
     name: "Edit relationships",
     checkCallback: (checking) => {
       const file = plugin.app.workspace.getActiveFile();
-      if (!file || file.extension !== "md" || !characterCategory(plugin.app.metadataCache.getFileCache(file)?.frontmatter?.category)) return false;
+      if (!file || file.extension !== "md" || !relationshipKeysForCategory(plugin.app.metadataCache.getFileCache(file)?.frontmatter?.category).length) return false;
       if (!checking) editEntry(file, { focusRelationships: true });
       return true;
     },

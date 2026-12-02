@@ -1,6 +1,9 @@
 "use strict";
 
+const { azurIsItemCategory } = require("./world-scope");
+
 const RELATIONSHIP_PERIODS = "relationship_periods";
+const OWNERSHIP_KEY = "owners";
 const CHARACTER_RELATIONSHIPS = Object.freeze({
   friends: "Friends", rivals: "Rivals", enemies: "Enemies", deep_hatred: "Deep hatred",
   respect: "Respects", afraid_of: "Fears", romantic: "Romantic interest in", lovers: "Lovers",
@@ -8,10 +11,13 @@ const CHARACTER_RELATIONSHIPS = Object.freeze({
   children: "Children", siblings: "Siblings", mentors: "Mentors", subordinates: "Subordinates",
   creators: "Creators", counterparts: "Counterparts", complicated: "Complicated",
 });
+const RELATIONSHIP_LABELS = Object.freeze({ ...CHARACTER_RELATIONSHIPS, [OWNERSHIP_KEY]: "Owner" });
 
 const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "siblings", "spouses", "partners", "lovers", "complicated", "counterparts"]);
 const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
 const characterCategory = (value) => /^character$/i.test(String(value ?? "").trim());
+const relationshipKeysForCategory = (category) =>
+  azurIsItemCategory(category) ? [OWNERSHIP_KEY] : characterCategory(category) ? Object.keys(CHARACTER_RELATIONSHIPS) : [];
 
 function canonicalRelationship(tie) {
   return Object.hasOwn(FLIP_KEYS, tie.key) ? { ...tie, from: tie.to, to: tie.from, key: FLIP_KEYS[tie.key] } : tie;
@@ -37,7 +43,7 @@ function parseRelationshipPeriod(raw) {
   const match = /^([a-z_]+)\s+(\d{1,4})?\.\.(\d{1,4})?\s+(\[\[[^\r\n]+\]\])$/.exec(String(raw ?? "").trim());
   if (!match) return null;
   const [, key, start, end, link] = match;
-  if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
+  if (!Object.hasOwn(RELATIONSHIP_LABELS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
   const from = relationshipYear(start), to = relationshipYear(end);
   if (from !== null && to !== null && from > to) return null;
   return { key, from, to, link };
@@ -48,6 +54,10 @@ const relationshipRows = (fm) => {
   return Array.isArray(raw) ? raw : raw == null ? [] : [raw];
 };
 const relationshipPeriods = (fm) => relationshipRows(fm).map(parseRelationshipPeriod).filter(Boolean);
+const entryRelationshipPeriods = (fm, category = fm?.category) => {
+  const keys = relationshipKeysForCategory(category);
+  return keys.length ? relationshipPeriods(fm).filter(({ key }) => keys.includes(key)) : [];
+};
 const relationshipPeriodLine = ({ key, from, to, link }) =>
   key + " " + (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) + " " + link;
 
@@ -62,14 +72,14 @@ function periodOverlaps(period, from, to = from) {
 }
 
 // Scope and privacy come from the supplied list, so a stored link can never add a hidden or excluded endpoint.
-function characterRelationshipHistory(entries, resolve) {
-  const characters = new Set(entries.filter((entry) => characterCategory(entry.category || entry.fm?.category)).map((entry) => entry.path));
+function entryRelationshipHistory(entries, resolve) {
+  const categories = new Map(entries.map((entry) => [entry.path, entry.category || entry.fm?.category]));
   const ties = new Map();
   for (const entry of entries) {
-    if (!characters.has(entry.path)) continue;
-    for (const period of relationshipPeriods(entry.fm)) {
+    for (const period of entryRelationshipPeriods(entry.fm, categories.get(entry.path))) {
       const target = resolve(periodLinkTarget(period.link), entry.path);
-      if (target === entry.path || !characters.has(target)) continue;
+      if (target === entry.path || !categories.has(target) ||
+        (period.key !== OWNERSHIP_KEY && !characterCategory(categories.get(target)))) continue;
       const tie = canonicalRelationship({ from: entry.path, to: target, key: period.key });
       const id = relationshipId(tie);
       if (!ties.has(id)) ties.set(id, { ...tie, periods: [] });
@@ -89,9 +99,9 @@ function validateRelationshipPeriods(rows, identify) {
   const spans = new Map();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i], label = "Relationship period " + (i + 1);
-    if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, row.key)) return label + " needs a relationship type.";
+    if (!Object.hasOwn(RELATIONSHIP_LABELS, row.key)) return label + " needs a relationship type.";
     const target = periodLinkTarget(row.link);
-    if (!target) return label + " needs another character.";
+    if (!target) return label + (row.key === OWNERSHIP_KEY ? " needs an owner." : " needs another character.");
     const from = relationshipYear(row.from), to = relationshipYear(row.to);
     if (String(row.from ?? "").trim() && from === null || String(row.to ?? "").trim() && to === null) {
       return label + " needs whole years from 0 to 9999.";
@@ -101,7 +111,8 @@ function validateRelationshipPeriods(rows, identify) {
     const id = JSON.stringify([row.key, identify(target)]);
     const earlier = spans.get(id) || [];
     if (earlier.some((span) => periodOverlaps(span, from ?? -Infinity, to ?? Infinity))) {
-      return label + " overlaps another period of the same relationship type with this character.";
+      return label + (row.key === OWNERSHIP_KEY ? " overlaps another period for this owner." :
+        " overlaps another period of the same relationship type with this character.");
     }
     earlier.push({ from, to });
     spans.set(id, earlier);
@@ -110,8 +121,8 @@ function validateRelationshipPeriods(rows, identify) {
 }
 
 module.exports = {
-  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
-  characterRelationshipHistory, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
-  relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,
+  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, RELATIONSHIP_LABELS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
+  entryRelationshipHistory, entryRelationshipPeriods, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
+  relationshipKeysForCategory, relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,
   validateRelationshipPeriods,
 };

@@ -12,8 +12,8 @@ const azurBoards = (function () {
 "use strict";
 
 // Canvas colour presets: 1 red, 2 orange, 3 yellow, 4 green, 5 cyan, 6 purple. The look maps them onto the pigments.
-const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247" };
-const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated" };
+const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247", ownership: "#21747a" };
+const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated", ownership: "Ownership" };
 const CARD_W = 280, CARD_H = 200, GAP = 24, PAD = 36, HEAD = 28;
 
 function makeIds() {

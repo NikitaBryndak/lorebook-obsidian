@@ -94,7 +94,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "related_to", label: "Related to", kind: "links" },
         ] },
         Item: { fields: [
-          { key: "owners", label: "Owners", kind: "links" },
+          { key: "owners", label: "Owner", kind: "links", hint: "Link the entries that own this item." },
           { key: "derived_from", label: "Derived from", kind: "links" },
           { key: "used_by", label: "Used by", kind: "links" },
         ] },

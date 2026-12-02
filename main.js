@@ -349,8 +349,8 @@ const azurBoards = (function () {
 "use strict";
 
 // Canvas colour presets: 1 red, 2 orange, 3 yellow, 4 green, 5 cyan, 6 purple. The look maps them onto the pigments.
-const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247" };
-const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated" };
+const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247", ownership: "#21747a" };
+const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated", ownership: "Ownership" };
 const CARD_W = 280, CARD_H = 200, GAP = 24, PAD = 36, HEAD = 28;
 
 function makeIds() {
@@ -2708,10 +2708,10 @@ const { AZUR_PRIVACY, azurAudienceList, azurMayChange, azurPathVisible, azurVisi
 const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { checkRelationships, hasYears, loadRelationships, relationshipChanges } = require("./relationship-editor");
 const { mountRelationships } = require("./relationship-editor-view");
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, parseRelationshipPeriod,
-  periodLinkTarget, relationshipId, relationshipPeriods, relationshipRows } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, parseRelationshipPeriod,
+  periodLinkTarget, relationshipId, relationshipKeysForCategory, relationshipRows } = require("./relationship-history");
 const { azurEnsureFolder } = require("./vault-setup");
-const { azurIsEntryFm, azurOutputFolder, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
 const CATEGORY_FOLDERS = {
   Encyclopedia: { Character: "Characters", Faction: "Factions", House: "Houses", Species: "Species", Item: "Items", Concept: "Concepts", Language: "Languages", Word: "Words" },
@@ -3153,7 +3153,7 @@ function azurNewEntry(plugin) {
         if (seed.values && typeof seed.values === "object") Object.assign(this.values, seed.values);
         this.body = this.template()?.body || "";
       }
-      if (characterCategory(this.category)) this.loadRelationships();
+      if (relationshipKeysForCategory(this.category).length) this.loadRelationships();
     }
 
     categoriesFor(type) {
@@ -3241,7 +3241,8 @@ function azurNewEntry(plugin) {
     // Category fields take precedence when a legacy schema repeats a common key.
     fieldsFor() {
       const t = this.schema.types[this.type];
-      let own = t.categories[this.category]?.fields || [];
+      const allowsField = (field) => field.key !== "owners" || azurIsItemCategory(this.category);
+      let own = (t.categories[this.category]?.fields || []).filter(allowsField);
       if (this.sourceAllianceActor() === "organization") {
         const factionFields = AZUR_DEFAULT_SCHEMA.types.Encyclopedia.categories.Faction.fields;
         const has = new Set([...own, ...(t.common || [])].map((field) => field.key));
@@ -3250,7 +3251,7 @@ function azurNewEntry(plugin) {
       if (this.temporaryFactionSource) own = own.filter((field) => ["faction_type", "allies", "members"].includes(field.key));
       const ownKeys = new Set(own.map((field) => field.key));
       return {
-        common: (t.common || []).filter((field) => !ownKeys.has(field.key) &&
+        common: (t.common || []).filter((field) => allowsField(field) && !ownKeys.has(field.key) &&
           !(this.isDiplomacyEntry() && this.category === TRANSFER && field.key === "end")),
         own,
       };
@@ -3530,10 +3531,12 @@ function azurNewEntry(plugin) {
     }
 
     managedRelationshipKeys() {
-      if (!characterCategory(this.category)) return [];
+      const keys = relationshipKeysForCategory(this.category);
+      if (!keys.length) return keys;
       const { own, common } = this.fieldsFor();
       const fields = new Map([...own, ...common].map((field) => [field.key, field.kind]));
-      return Object.keys(CHARACTER_RELATIONSHIPS).filter((key) => !fields.has(key) || fields.get(key) === "links");
+      return keys.filter((key) => !fields.has(key) || fields.get(key) === "links" ||
+        (key === OWNERSHIP_KEY && fields.get(key) === "link"));
     }
 
     factionRelationshipField(field) {
@@ -3542,6 +3545,7 @@ function azurNewEntry(plugin) {
 
     loadRelationships() {
       const fm = this.initial?.frontmatter || this.values;
+      this.relationshipEditorCategory = this.category;
       this.relationshipBaseline = fm;
       const identify = (link) => this.relationshipIdentity(link);
       this.relationshipDrafts = loadRelationships(fm, this.managedRelationshipKeys(), identify);
@@ -3567,8 +3571,9 @@ function azurNewEntry(plugin) {
       for (const file of this.app.vault.getMarkdownFiles()) {
         if (file.path === source || !inScope(file.path)) continue;
         const fm = this.noteMetadata(file);
-        if (!azurIsEntryFm(fm) || !characterCategory(fm.category)) continue;
-        for (const period of relationshipPeriods(fm)) {
+        if (!azurIsEntryFm(fm)) continue;
+        for (const period of entryRelationshipPeriods(fm)) {
+          if (period.key !== OWNERSHIP_KEY && !characterCategory(this.category)) continue;
           if (linkFile(period.link, file.path)?.path !== source) continue;
           const id = relationshipId({ key: period.key, from: file.path, to: source });
           incoming.push({ file, period, id, phrase: CFG.relations[period.key] || "is related to" });
@@ -3580,7 +3585,8 @@ function azurNewEntry(plugin) {
     canDateRelationship(link, source) {
       const file = linkFile(link, source);
       const fm = this.noteMetadata(file);
-      if (file && file.path !== source && azurScope(plugin.settings, source)(file.path) && azurIsEntryFm(fm) && characterCategory(fm.category)) return true;
+      if (file && file.path !== source && azurScope(plugin.settings, source)(file.path) && azurIsEntryFm(fm) &&
+        (azurIsItemCategory(this.category) || characterCategory(fm.category))) return true;
       return this.initialRelationshipDrafts.some((card) => card.link === link && card.dated.length);
     }
 
@@ -3599,9 +3605,11 @@ function azurNewEntry(plugin) {
     chooseRelationshipTarget(card, onSelect) {
       const source = this.relationshipSource();
       const excluded = new Set([source]);
-      if (card?.key) {
+      const ownerMode = azurIsItemCategory(this.category);
+      const key = ownerMode ? OWNERSHIP_KEY : card?.key;
+      if (key) {
         for (const other of this.relationshipDrafts) {
-          if (other !== card && other.key === card.key) excluded.add(this.relationshipIdentity(other.link));
+          if (other !== card && other.key === key) excluded.add(this.relationshipIdentity(other.link));
         }
       }
       const inScope = azurScope(plugin.settings, source);
@@ -3612,6 +3620,7 @@ function azurNewEntry(plugin) {
         onSelect(link);
       }, (file) => {
         const fm = this.noteMetadata(file);
+        if (ownerMode) return inScope(file.path) && azurIsEntryFm(fm);
         return inScope(file.path) && (!dated || azurIsEntryFm(fm) && characterCategory(fm.category));
       }, !dated).open();
     }
@@ -3647,14 +3656,18 @@ function azurNewEntry(plugin) {
     renderRelationships() {
       const section = this.relationshipSection;
       if (!section) return;
-      section.wrap.hidden = !characterCategory(this.category);
-      if (section.wrap.hidden) return;
       const { body } = section;
       body.empty();
+      section.setBadge("");
+      const { own, common } = this.fieldsFor();
+      const fields = [...own, ...common];
+      const keys = this.managedRelationshipKeys();
+      section.wrap.hidden = !keys.length && !characterCategory(this.category);
+      if (section.wrap.hidden) return;
       const source = this.relationshipSource();
       const incoming = this.relationshipPeriodsFromOtherNotes();
       const { add, error } = mountRelationships(body, {
-        cards: this.relationshipDrafts, keys: this.managedRelationshipKeys(),
+        cards: this.relationshipDrafts, keys, ownerMode: keys.includes(OWNERSHIP_KEY),
         identify: (link) => this.relationshipIdentity(link),
         nameOf: (link) => this.relationshipName(link),
         canDate: (link) => this.canDateRelationship(link, this.relationshipSource()),
@@ -3671,8 +3684,7 @@ function azurNewEntry(plugin) {
         setIcon: obsidian.setIcon,
       });
       this.relationshipError = error;
-      const { own, common } = this.fieldsFor();
-      const factions = [...own, ...common].filter((field) => this.factionRelationshipField(field));
+      const factions = fields.filter((field) => this.factionRelationshipField(field));
       if (factions.length) {
         const group = this.makeFieldGroup(body, "Faction ties", factions);
         for (const field of factions) {
@@ -3685,7 +3697,7 @@ function azurNewEntry(plugin) {
     }
 
     relationshipEdits() {
-      if (!characterCategory(this.category)) return {};
+      if (!this.managedRelationshipKeys().length) return {};
       const changes = relationshipChanges(this.relationshipBaseline, this.initialRelationshipDrafts, this.relationshipDrafts,
         (link) => this.datedRelationshipLink(link, this.relationshipSource()), (key, raw) => {
           if (!AZUR_TIE_KEYS.includes(key)) return raw;
@@ -3732,7 +3744,7 @@ function azurNewEntry(plugin) {
         this.body = this.template()?.body || "";
         this.renderType();
         this.renderCategory();
-        if (characterCategory(this.category)) this.loadRelationships();
+        if (relationshipKeysForCategory(this.category).length) this.loadRelationships();
         this.renderFields();
         this.renderRelationships();
         this.updatePath();
@@ -3942,7 +3954,7 @@ function azurNewEntry(plugin) {
           this.values = Object.create(null);
           this.body = this.template()?.body || "";
         }
-        if (characterCategory(this.category) && (!this.file || !this.relationshipDrafts)) this.loadRelationships();
+        if (relationshipKeysForCategory(this.category).length && (!this.file || this.relationshipEditorCategory !== this.category)) this.loadRelationships();
         this.renderCategory();
         this.renderFields();
         this.renderRelationships();
@@ -4182,7 +4194,7 @@ function azurNewEntry(plugin) {
         }
       }
       const sourcePath = this.file?.path || this.targetPath(name);
-      if (characterCategory(this.category)) {
+      if (this.managedRelationshipKeys().length) {
         const problem = this.relationshipProblem(sourcePath);
         if (problem) {
           this.relationshipSection?.open();
@@ -4291,7 +4303,7 @@ function azurNewEntry(plugin) {
       // Family ties: the links stay plain, what is said about them goes to tie_details. Words an older note wrote
       // after a link are moved out of it here, so saving an entry tidies it.
       const tieFields = this.tieFields(own, common).filter((f) => !managed.has(f.key));
-      if (managed.size) {
+      if (managed.size && characterCategory(this.category)) {
         const detailChanged = [...this.relationshipDetails].some(([id, value]) => value !== this.initialRelationshipDetails.get(id));
         const originalFamily = this.initialRelationshipDrafts.filter((card) => AZUR_TIE_KEYS.includes(card.key));
         const removedFamily = originalFamily.some((original) => !this.relationshipDrafts.some((card) =>
@@ -4356,7 +4368,8 @@ function azurNewEntry(plugin) {
         }
         if (this.argument.trim() !== init.argument.trim()) next = applySummary(next, this.argument);
         if (this.songs.trim() !== init.songs.trim()) next = applySongs(next, this.songs.split(/\r?\n/));
-        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" || Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || changedImageProperties.length) {
+        if (relationshipProperties.size || this.isDiplomacyEntry() || this.category === "House" ||
+          Object.hasOwn(edits, "allies") || Object.hasOwn(edits, "members") || Object.hasOwn(edits, "owners") || changedImageProperties.length) {
           next = rebuildRecord(next, this.file.basename, diplomacyRecordOptions(this.app, this.file.path));
         }
         changed = next !== text;
@@ -4423,7 +4436,7 @@ function azurNewEntry(plugin) {
       if (this.datedImages.length) extraEdits.dated_images = this.datedImageLines();
       if (this.inspirationImages.length) extraEdits.inspiration_images = this.datedImageLines(this.inspirationImages, "inspiration_images");
       const withImages = Object.keys(extraEdits).length ? applyFrontmatter(content, extraEdits) : content;
-      const text = hasDiplomacy || this.relationshipDrafts?.length && characterCategory(this.category)
+      const text = hasDiplomacy || this.relationshipDrafts?.length && this.managedRelationshipKeys().length
         ? rebuildRecord(withImages, name, diplomacyRecordOptions(this.app, path)) : withImages;
       const file = await vault.create(path, text);
       await this.trashRemovedImages();
@@ -4436,10 +4449,7 @@ function azurNewEntry(plugin) {
       if (another && !this.temporaryFactionSource) {
         // stay in the form, on the same type and category, for the next entry
         new obsidian.Notice(`Created ${name}`);
-        const next = new NewEntryModal(this.app);
-        next.type = this.type;
-        next.category = this.category;
-        next.body = next.template()?.body || "";
+        const next = new NewEntryModal(this.app, null, { type: this.type, category: this.category });
         next.open();
         return;
       }
@@ -4500,7 +4510,7 @@ function azurNewEntry(plugin) {
     name: "Edit relationships",
     checkCallback: (checking) => {
       const file = plugin.app.workspace.getActiveFile();
-      if (!file || file.extension !== "md" || !characterCategory(plugin.app.metadataCache.getFileCache(file)?.frontmatter?.category)) return false;
+      if (!file || file.extension !== "md" || !relationshipKeysForCategory(plugin.app.metadataCache.getFileCache(file)?.frontmatter?.category).length) return false;
       if (!checking) editEntry(file, { focusRelationships: true });
       return true;
     },
@@ -4693,7 +4703,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "related_to", label: "Related to", kind: "links" },
         ] },
         Item: { fields: [
-          { key: "owners", label: "Owners", kind: "links" },
+          { key: "owners", label: "Owner", kind: "links", hint: "Link the entries that own this item." },
           { key: "derived_from", label: "Derived from", kind: "links" },
           { key: "used_by", label: "Used by", kind: "links" },
         ] },
@@ -5508,7 +5518,7 @@ module.exports = { MEMBERSHIP_LOG, membershipLog };
 "family-tree": function (require, module, exports) {
 "use strict";
 
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
@@ -5696,7 +5706,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     else nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
-  const history = characterRelationshipHistory(entries || [], (target, source) =>
+  const history = entryRelationshipHistory((entries || []).filter((entry) => characterCategory(entry.category || entry.fm?.category)), (target, source) =>
     resolvePath ? resolvePath(target, source) : byPath.get(target.replace(/\.md$/i, "").toLowerCase()) || byName.get(target.toLowerCase()));
   const hasHistory = (from, to, key) => history.has(relationshipId({ from, to, key }));
   const addUnion = (a, b, kind, text) => {
@@ -7295,7 +7305,7 @@ module.exports = {
 const { CFG } = require("./config");
 const { azurRelations } = require("./relations-wheel");
 const { azurWorldGraph } = require("./world-graph");
-const { azurIsEntryFm, azurOutputFolder, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
 // ---------- Folio: one entry as an illuminated page, saved as a picture ----------
 // Draws the open entry on a single page (A-series proportions): the name in a double frame, the portrait cropped
@@ -7346,11 +7356,12 @@ function clampLines(lines, max, widthOf, measure) {
 const FACTS = [
   ["Species", "species"], ["Role", "role"], ["Status", "status"], ["Threat", "threat_level"], ["Faction type", "faction_type"],
   ["Era", "era"], ["Member of", "members"], ["Part of", "part_of"], ["Governed by", "governing_faction"], ["Population", "population"],
-  ["Places", "associated_locations"], ["Owners", "owners"],
+  ["Places", "associated_locations"], ["Owner", "owners"],
 ];
 function folioFacts(fm, max) {
   const out = [];
   for (const [label, key] of FACTS) {
+    if (key === "owners" && !azurIsItemCategory(fm?.category)) continue;
     const v = flat(fm && fm[key]).map(plainText).filter((x) => x && x !== "[]");
     if (v.length) out.push([label, v.join(", ")]);
     if (out.length >= (max || 7)) break;
@@ -10910,7 +10921,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
   { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
-  { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit a character's ties and relationship dates" },
+  { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit character ties or item ownership and their dates" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },
@@ -16173,8 +16184,8 @@ const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, characterCategory, periodLinkTarget, relationshipId, relationshipPeriods } = require("./relationship-history");
-const { azurIsEntryFm } = require("./world-scope");
+const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId } = require("./relationship-history");
+const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
 
 function asList(value) {
   if (value === null || value === undefined) return [];
@@ -16203,8 +16214,7 @@ function recordPeriodText({ from, to }) {
 
 function datedRelationshipTargets(fm, resolve) {
   const targets = new Map();
-  if (!characterCategory(fm?.category)) return targets;
-  for (const period of relationshipPeriods(fm)) {
+  for (const period of entryRelationshipPeriods(fm)) {
     const target = resolve(periodLinkTarget(period.link));
     if (target) targets.set(JSON.stringify([period.key, target.path]), target);
   }
@@ -16349,7 +16359,7 @@ function generate(fm, title, options = {}) {
     const sp = azurTieSplit(cleanLink(raw)), text = sp.text || azurTieFor(said, sp.link);
     return sp.link + (text ? ` (${text})` : "");
   });
-  const periods = characterCategory(fm.category) ? relationshipPeriods(fm) : [];
+  const periods = entryRelationshipPeriods(fm);
   for (const period of periods) {
     const phrase = CFG.relations[period.key];
     const detail = period.key === "parents" || period.key === "children" ? azurTieFor(said, period.link) : "";
@@ -16360,15 +16370,16 @@ function generate(fm, title, options = {}) {
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
   const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
   const hasDates = (key, link) => {
-    if (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key)) return false;
+    const ownership = key === OWNERSHIP_KEY;
+    if (!ownership && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
     const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
     const target = resolve(rawTarget || azurTieSplit(link).link);
     if (tiesWithDates.has(datedKey(key, link, target))) return true;
-    if (!target || target.path === options.sourcePath) return false;
+    if (ownership || !target || target.path === options.sourcePath) return false;
     const otherFm = options.noteFrontmatter?.(target);
     if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return false;
     const id = relationshipId({ key, from: options.sourcePath, to: target.path });
-    return relationshipPeriods(otherFm).some((period) => {
+    return entryRelationshipPeriods(otherFm).some((period) => {
       if (relationshipId({ key: period.key, from: target.path, to: options.sourcePath }) !== id) return false;
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
     });
@@ -16376,6 +16387,7 @@ function generate(fm, title, options = {}) {
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
+    if (key === "owners" && !azurIsItemCategory(category)) continue;
     const list = (AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key)).filter((link) => !hasDates(key, link));
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {
@@ -16452,8 +16464,8 @@ module.exports = {
 "use strict";
 
 const { azurLoreLinkTarget } = require("./world-history");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
+const { entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 
 const azurRelations = (function () {
 "use strict";
@@ -16471,6 +16483,7 @@ const radioKinds = [
   { id: "friends", label: "Friends" },
   { id: "afraid_of", label: "Afraid of" },
   { id: "romantic", label: "Romantic" },
+  { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
@@ -16486,6 +16499,7 @@ const KIND_MAP = {
   parent_factions: "respect", members: "respect",
   afraid_of: "afraid_of",
   romantic: "romantic",
+  owners: "ownership",
   creators: "complicated", counterparts: "complicated", complicated: "complicated",
 };
 // When A lists B under key K, the arrow B->A (if B does not list A) gets this kind.
@@ -16500,6 +16514,7 @@ const PHRASE = {
   deep_hatred: "deeply hates", family: "is family of", siblings: "is a sibling of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
   romantic: "has romantic interest in", creators: "was created by", counterparts: "is the counterpart of",
+  owners: "is owned by",
   complicated: "has a complicated bond with", lovers: "is the lover of",
 };
 const INV_PHRASE = {
@@ -16620,7 +16635,7 @@ function buildWheel(centerPath, entries, opts) {
   const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
   const edges = new Map(), periodsByPath = new Map();
-  const history = characterRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
+  const history = entryRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
   for (const { from, to, key, periods } of history.values()) {
     if (from !== centerPath && to !== centerPath) continue;
     const active = periods.filter((period) => periodOverlaps(period, opts.year, opts.yearTo));
@@ -16633,6 +16648,7 @@ function buildWheel(centerPath, entries, opts) {
   }
   for (const e of list) {
     for (const key of Object.keys(KIND_MAP)) {
+      if (key === "owners" && !azurIsItemCategory(e.category || e.fm?.category)) continue;
       const raw = e.fm && e.fm[key];
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
@@ -17103,7 +17119,7 @@ module.exports = {
 "use strict";
 
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
-const { CHARACTER_RELATIONSHIPS, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, RELATIONSHIP_LABELS, relationshipPeriodText } = require("./relationship-history");
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -17123,20 +17139,27 @@ function select(parent, label, choices, value, change, visibleLabel = false) {
 
 function mountRelationships(body, options) {
   const { cards, keys, identify, nameOf, chooseLink, canDate, incomingFor, incoming, sourceName, details, setBadge } = options;
-  const types = keys.map((key) => [key, CHARACTER_RELATIONSHIPS[key]]).sort((a, b) => a[1].localeCompare(b[1]));
-  const view = { group: "type", sort: "name", query: "", identify, nameOf };
+  const ownerMode = options.ownerMode;
+  const types = keys.map((key) => [key, RELATIONSHIP_LABELS[key]]).sort((a, b) => a[1].localeCompare(b[1]));
+  const view = { group: ownerMode ? "none" : "type", sort: "name", query: "", identify, nameOf };
   const toolbar = body.createDiv({ cls: "azur-relationship-toolbar" });
-  const search = toolbar.createEl("input", { type: "search", placeholder: "Filter by name or type", attr: { "aria-label": "Filter relationships" } });
-  search.addEventListener("input", () => { view.query = search.value; render(); });
-  select(toolbar, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
-  select(toolbar, "Sort by", [["name", "Name A–Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
-  const add = button(toolbar, "Add relationship", () => chooseLink(null, (link) => {
-    const card = { key: "", link, periods: [emptyPeriod()] };
+  let search;
+  if (!ownerMode) {
+    search = toolbar.createEl("input", { type: "search", placeholder: "Filter by name or type", attr: { "aria-label": "Filter relationships" } });
+    search.addEventListener("input", () => { view.query = search.value; render(); });
+    select(toolbar, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
+    select(toolbar, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
+  }
+  const add = button(toolbar, ownerMode ? "Add owner" : "Add relationship", () => chooseLink(null, (link) => {
+    const card = { key: ownerMode ? OWNERSHIP_KEY : "", link, periods: [emptyPeriod()] };
     cards.push(card);
-    search.value = view.query = "";
-    render(card)?.type.focus();
+    if (search) search.value = view.query = "";
+    const controls = render(card);
+    (controls?.type || controls?.fields[0] || controls?.target || add).focus();
   }), "mod-cta");
-  body.createEl("p", { cls: "setting-item-description azur-relationship-help", text: "Years are inclusive. Leave both blank for an undated tie, or one blank for an open end." });
+  body.createEl("p", { cls: "setting-item-description azur-relationship-help", text: ownerMode ?
+    "Years are inclusive. Leave both blank for undated ownership, or leave one blank for an open-ended period." :
+    "Years are inclusive. Leave both blank for an undated tie, or one blank for an open end." });
   if (options.unreadable) body.createEl("p", { cls: "setting-item-description", text: "Some saved periods could not be read and are still in the note’s properties." });
   const error = body.createDiv({ cls: "azur-relationship-error", attr: { role: "alert" } });
   const list = body.createDiv({ cls: "azur-relationship-list" });
@@ -17177,15 +17200,15 @@ function mountRelationships(body, options) {
 
   function renderCard(parent, card, remote) {
     const name = nameOf(card.link);
-    const label = `${CHARACTER_RELATIONSHIPS[card.key] || "Relationship"} with ${name}`;
+    const label = ownerMode ? `ownership for ${name}` : `${RELATIONSHIP_LABELS[card.key] || "Relationship"} with ${name}`;
     const row = parent.createDiv({ cls: "azur-relationship-card", attr: { role: "group", "aria-label": label } });
     const header = row.createDiv({ cls: "azur-relationship-card-head" });
     const target = button(header, name, () => chooseLink(card, (link) => {
       card.link = link;
-      (render(card)?.target || search).focus();
+      (render(card)?.target || search || add).focus();
     }), "azur-relationship-character");
-    target.setAttribute("aria-label", `Change target: ${name}`);
-    const type = select(header, `Relationship type for ${name}`, [["", "Choose type"], ...types], card.key, (value) => {
+    target.setAttribute("aria-label", ownerMode ? `Change owner: ${name}` : `Change target: ${name}`);
+    const type = ownerMode ? null : select(header, `Relationship type for ${name}`, [["", "Choose type"], ...types], card.key, (value) => {
       const duplicate = cards.some((other) => other !== card && other.key === value && identify(other.link) === identify(card.link));
       if (duplicate) { type.value = card.key; error.setText(`${name} already has this relationship type. Add periods on the existing relationship.`); return; }
       card.key = value;
@@ -17213,7 +17236,7 @@ function mountRelationships(body, options) {
         render(card)?.fields.at(-1)?.focus();
       }, "azur-relationship-add-period");
     } else {
-      row.createDiv({ cls: "setting-item-description", text: "Years are available for character links" });
+      row.createDiv({ cls: "setting-item-description", text: ownerMode ? "Link a Lorebook entry to set ownership years." : "Years are available for character links" });
     }
     details(row, card);
     return { target, type, fields };
@@ -17227,7 +17250,7 @@ function mountRelationships(body, options) {
     const remoteByCard = new Map(cards.map((card) => [card, incomingFor(card)]));
     const groups = groupRelationships(cards, view);
     let focused;
-    if (!groups.length) list.createDiv({ cls: "azur-relationship-empty", text: cards.length ? "No matching relationships." : "No relationships recorded here." });
+    if (!groups.length) list.createDiv({ cls: "azur-relationship-empty", text: ownerMode ? "No owners recorded." : cards.length ? "No matching relationships." : "No relationships recorded here." });
     for (const group of groups) {
       const bucket = list.createDiv({ cls: "azur-relationship-group" });
       if (group.name) bucket.createEl("h3", { text: group.name });
@@ -17259,7 +17282,7 @@ module.exports = { mountRelationships };
 "use strict";
 
 const { azurTieNorm, azurTieSplit } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, RELATIONSHIP_PERIODS, parseRelationshipPeriod, relationshipPeriodLine,
+const { OWNERSHIP_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, parseRelationshipPeriod, relationshipPeriodLine,
   relationshipRows, relationshipYear, validateRelationshipPeriods } = require("./relationship-history");
 
 const values = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
@@ -17338,15 +17361,18 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
     if (seen.has(id)) return `${name} already has this relationship type. Add periods on the existing relationship.`;
     seen.add(id);
     if (card.original === fingerprint(card) || !card.periods.some(hasYears) && card.periods.length === 1) continue;
-    if (!canDate(card.link)) return `Choose a character in this world to record years for ${name}.`;
+    if (!canDate(card.link)) {
+      return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership years for ${name}.` :
+        `Choose a character in this world to record years for ${name}.`;
+    }
     const problem = validateRelationshipPeriods(card.periods.map((period) => ({ ...period, key: card.key, link: datedLink(card.link) })), identify);
-    if (problem) return `${name} · ${CHARACTER_RELATIONSHIPS[card.key]}. ${problem}`;
+    if (problem) return `${name} · ${RELATIONSHIP_LABELS[card.key]}. ${problem}`;
   }
   return "";
 }
 
 function groupRelationships(cards, { group, sort, query, identify, nameOf }) {
-  const typeOf = (card) => CHARACTER_RELATIONSHIPS[card.key] || "Choose type";
+  const typeOf = (card) => RELATIONSHIP_LABELS[card.key] || "Choose type";
   const year = (card) => {
     const keys = sort === "end" ? ["to", "from"] : ["from", "to"];
     const years = card.periods.map((period) => relationshipYear(period[keys[0]]) ?? relationshipYear(period[keys[1]])).filter((value) => value !== null);
@@ -17377,7 +17403,10 @@ module.exports = { checkRelationships, emptyPeriod, groupRelationships, hasYears
 "relationship-history": function (require, module, exports) {
 "use strict";
 
+const { azurIsItemCategory } = require("./world-scope");
+
 const RELATIONSHIP_PERIODS = "relationship_periods";
+const OWNERSHIP_KEY = "owners";
 const CHARACTER_RELATIONSHIPS = Object.freeze({
   friends: "Friends", rivals: "Rivals", enemies: "Enemies", deep_hatred: "Deep hatred",
   respect: "Respects", afraid_of: "Fears", romantic: "Romantic interest in", lovers: "Lovers",
@@ -17385,10 +17414,13 @@ const CHARACTER_RELATIONSHIPS = Object.freeze({
   children: "Children", siblings: "Siblings", mentors: "Mentors", subordinates: "Subordinates",
   creators: "Creators", counterparts: "Counterparts", complicated: "Complicated",
 });
+const RELATIONSHIP_LABELS = Object.freeze({ ...CHARACTER_RELATIONSHIPS, [OWNERSHIP_KEY]: "Owner" });
 
 const SYMMETRIC_KEYS = new Set(["allies", "friends", "rivals", "enemies", "family", "siblings", "spouses", "partners", "lovers", "complicated", "counterparts"]);
 const FLIP_KEYS = { children: "parents", subordinates: "mentors" };
 const characterCategory = (value) => /^character$/i.test(String(value ?? "").trim());
+const relationshipKeysForCategory = (category) =>
+  azurIsItemCategory(category) ? [OWNERSHIP_KEY] : characterCategory(category) ? Object.keys(CHARACTER_RELATIONSHIPS) : [];
 
 function canonicalRelationship(tie) {
   return Object.hasOwn(FLIP_KEYS, tie.key) ? { ...tie, from: tie.to, to: tie.from, key: FLIP_KEYS[tie.key] } : tie;
@@ -17414,7 +17446,7 @@ function parseRelationshipPeriod(raw) {
   const match = /^([a-z_]+)\s+(\d{1,4})?\.\.(\d{1,4})?\s+(\[\[[^\r\n]+\]\])$/.exec(String(raw ?? "").trim());
   if (!match) return null;
   const [, key, start, end, link] = match;
-  if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
+  if (!Object.hasOwn(RELATIONSHIP_LABELS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
   const from = relationshipYear(start), to = relationshipYear(end);
   if (from !== null && to !== null && from > to) return null;
   return { key, from, to, link };
@@ -17425,6 +17457,10 @@ const relationshipRows = (fm) => {
   return Array.isArray(raw) ? raw : raw == null ? [] : [raw];
 };
 const relationshipPeriods = (fm) => relationshipRows(fm).map(parseRelationshipPeriod).filter(Boolean);
+const entryRelationshipPeriods = (fm, category = fm?.category) => {
+  const keys = relationshipKeysForCategory(category);
+  return keys.length ? relationshipPeriods(fm).filter(({ key }) => keys.includes(key)) : [];
+};
 const relationshipPeriodLine = ({ key, from, to, link }) =>
   key + " " + (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) + " " + link;
 
@@ -17439,14 +17475,14 @@ function periodOverlaps(period, from, to = from) {
 }
 
 // Scope and privacy come from the supplied list, so a stored link can never add a hidden or excluded endpoint.
-function characterRelationshipHistory(entries, resolve) {
-  const characters = new Set(entries.filter((entry) => characterCategory(entry.category || entry.fm?.category)).map((entry) => entry.path));
+function entryRelationshipHistory(entries, resolve) {
+  const categories = new Map(entries.map((entry) => [entry.path, entry.category || entry.fm?.category]));
   const ties = new Map();
   for (const entry of entries) {
-    if (!characters.has(entry.path)) continue;
-    for (const period of relationshipPeriods(entry.fm)) {
+    for (const period of entryRelationshipPeriods(entry.fm, categories.get(entry.path))) {
       const target = resolve(periodLinkTarget(period.link), entry.path);
-      if (target === entry.path || !characters.has(target)) continue;
+      if (target === entry.path || !categories.has(target) ||
+        (period.key !== OWNERSHIP_KEY && !characterCategory(categories.get(target)))) continue;
       const tie = canonicalRelationship({ from: entry.path, to: target, key: period.key });
       const id = relationshipId(tie);
       if (!ties.has(id)) ties.set(id, { ...tie, periods: [] });
@@ -17466,9 +17502,9 @@ function validateRelationshipPeriods(rows, identify) {
   const spans = new Map();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i], label = "Relationship period " + (i + 1);
-    if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, row.key)) return label + " needs a relationship type.";
+    if (!Object.hasOwn(RELATIONSHIP_LABELS, row.key)) return label + " needs a relationship type.";
     const target = periodLinkTarget(row.link);
-    if (!target) return label + " needs another character.";
+    if (!target) return label + (row.key === OWNERSHIP_KEY ? " needs an owner." : " needs another character.");
     const from = relationshipYear(row.from), to = relationshipYear(row.to);
     if (String(row.from ?? "").trim() && from === null || String(row.to ?? "").trim() && to === null) {
       return label + " needs whole years from 0 to 9999.";
@@ -17478,7 +17514,8 @@ function validateRelationshipPeriods(rows, identify) {
     const id = JSON.stringify([row.key, identify(target)]);
     const earlier = spans.get(id) || [];
     if (earlier.some((span) => periodOverlaps(span, from ?? -Infinity, to ?? Infinity))) {
-      return label + " overlaps another period of the same relationship type with this character.";
+      return label + (row.key === OWNERSHIP_KEY ? " overlaps another period for this owner." :
+        " overlaps another period of the same relationship type with this character.");
     }
     earlier.push({ from, to });
     spans.set(id, earlier);
@@ -17487,9 +17524,9 @@ function validateRelationshipPeriods(rows, identify) {
 }
 
 module.exports = {
-  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
-  characterRelationshipHistory, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
-  relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,
+  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, RELATIONSHIP_LABELS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
+  entryRelationshipHistory, entryRelationshipPeriods, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
+  relationshipKeysForCategory, relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,
   validateRelationshipPeriods,
 };
 },
@@ -18481,9 +18518,9 @@ module.exports = {
 "use strict";
 
 const { CFG } = require("./config");
-const { characterCategory, periodLinkTarget, relationshipId, relationshipPeriods, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ===== module: ties =====
 /*
@@ -18503,12 +18540,13 @@ function azurTies(plugin) {
 
   // Relation keys read from frontmatter, in display order. Read from the settings each time,
   // so relations added in the settings tab take effect without a reload.
-  const forwardKeys = () => ["members"]
-    .concat(Object.keys(CFG.relations))
+  const forwardKeys = (category) => ["members"]
+    .concat(Object.keys(CFG.relations).filter((key) => key !== "owners" || azurIsItemCategory(category)))
     .concat(["associated_locations"]);
 
   // Display titles for forward rows. Other keys get a title-cased fallback.
   const FORWARD_TITLES = {
+    owners: "Owner",
     romantic: "Romantic interest in",
     associated_locations: "Locations",
     parent_factions: "Parent Factions",
@@ -18610,7 +18648,7 @@ function azurTies(plugin) {
     for (const file of app.vault.getMarkdownFiles().filter((f) => inScope(f.path))) {
       const fm = app.metadataCache.getFileCache(file)?.frontmatter;
       if (!fm) continue;
-      for (const key of forwardKeys()) {
+      for (const key of forwardKeys(fm.category)) {
         for (const raw of ties_list(fm[key])) {
           const target = ties_resolve(ties_linkpath(raw), file.path);
           if (!target || target.path === file.path) continue;
@@ -18618,11 +18656,12 @@ function azurTies(plugin) {
           index.get(target.path).push({ key, file });
         }
       }
-      if (!azurIsEntryFm(fm) || !characterCategory(fm.category)) continue;
-      for (const period of relationshipPeriods(fm)) {
+      if (!azurIsEntryFm(fm)) continue;
+      for (const period of entryRelationshipPeriods(fm)) {
         const target = ties_resolve(periodLinkTarget(period.link), file.path);
-        if (!target || target.path === file.path || !inScope(target.path) ||
-          !characterCategory(app.metadataCache.getFileCache(target)?.frontmatter?.category)) continue;
+        if (!target || target.path === file.path || !inScope(target.path)) continue;
+        const targetFm = app.metadataCache.getFileCache(target)?.frontmatter;
+        if (period.key === OWNERSHIP_KEY ? !azurIsEntryFm(targetFm) : !characterCategory(targetFm?.category)) continue;
         if (!index.has(target.path)) index.set(target.path, []);
         index.get(target.path).push({ key: period.key, file, period });
       }
@@ -18650,17 +18689,16 @@ function azurTies(plugin) {
       const label = out ? ties_title(period.key) : INVERSE_LABELS[period.key] || ties_title(period.key);
       entries.push({ label: label + " (" + span + ")", dedupe, target: other, linkpath: other.path });
     };
-    if (characterCategory(fm.category)) {
-      const inScope = azurScope(plugin.settings, file.path);
-      for (const period of relationshipPeriods(fm)) {
-        const other = ties_resolve(periodLinkTarget(period.link), file.path);
-        if (other && other.path !== file.path && inScope(other.path) &&
-          characterCategory(app.metadataCache.getFileCache(other)?.frontmatter?.category)) addPeriod(period, other, true);
-      }
-      for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
+    const inScope = azurScope(plugin.settings, file.path);
+    for (const period of entryRelationshipPeriods(fm)) {
+      const other = ties_resolve(periodLinkTarget(period.link), file.path);
+      if (!other || other.path === file.path || !inScope(other.path)) continue;
+      const targetFm = app.metadataCache.getFileCache(other)?.frontmatter;
+      if (period.key === OWNERSHIP_KEY ? azurIsEntryFm(targetFm) : characterCategory(targetFm?.category)) addPeriod(period, other, true);
     }
+    for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
 
-    for (const key of forwardKeys()) {
+    for (const key of forwardKeys(fm.category)) {
       for (const raw of ties_list(fm[key])) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;
@@ -20103,7 +20141,7 @@ module.exports = {
 "use strict";
 
 const { allianceActor } = require("./alliances");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ---------- Wanted entries: names that are linked but have no note yet ----------
 // Reads every link in the entries (properties and text), finds the names that lead nowhere and offers to write
@@ -20130,6 +20168,7 @@ const SKIP_KEYS = new Set(["cover_image", "cover_focus", "created", "updated", "
 // What a name found under `key` in a note of this type and category probably is. null: no idea.
 function guessFor(key, srcType, srcCategory) {
   if (!key) return null;
+  if (key === "owners" && !azurIsItemCategory(srcCategory)) return null;
   const faction = allianceActor(srcCategory) === "organization";
   if (key === "allies") return E("Faction");
   if (key === "members") return faction ? E("Character") : E("Faction");
@@ -20568,12 +20607,13 @@ const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-ro
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurTieDetails, azurTieFor } = require("./note-text");
-const { SYMMETRIC_KEYS, canonicalRelationship, characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
+const { azurIsItemCategory } = require("./world-scope");
 
 // Shared data and layout for the world graph, diplomacy view, hover cards and folios.
 // When two entries are tied in several ways the line takes the strongest kind.
-const KIND_PRIORITY = ["romantic", "family", "friends", "enemies", "deep_hatred", "afraid_of", "respect", "complicated"];
+const KIND_PRIORITY = ["romantic", "family", "friends", "enemies", "deep_hatred", "afraid_of", "respect", "ownership", "complicated"];
 // Known categories keep their pigment; anything else takes the next free one.
 const CAT_FIXED = { character: "--az-rubric", faction: "--az-lapis", location: "--az-verdigris", species: "--az-murex", item: "--az-ochre", "historical event": "--az-madder", event: "--az-madder", concept: "--az-gold" };
 const CAT_CYCLE = ["--az-rubric", "--az-lapis", "--az-verdigris", "--az-murex", "--az-ochre", "--az-madder", "--az-gold"];
@@ -20596,6 +20636,7 @@ const ROLE = {
   spouses: ["spouse", "spouse"], partners: ["partner", "partner"],
   mentors: ["mentor", "mentee"], subordinates: ["subordinate", "superior"], respect: ["respects", "respected by"],
   members: ["member of", "has member"], parent_factions: ["part of", "includes"], creators: ["creator", "creation"],
+  owners: ["owner", "owns"],
   counterparts: ["counterpart", "counterpart"], complicated: ["complicated bond", "complicated bond"],
   contains: ["includes", "part of"],
 };
@@ -20673,7 +20714,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
   const km = azurRelations.helpers.KIND_MAP;
   const nodes = new Map();
   for (const e of entries) {
-    const category = e.category || e.type || "", fm = e.fm || {};
+    const fm = e.fm || {}, category = e.category || fm.category || e.type || "";
     const actor = allianceActor(category, fm.faction_type);
     // born / died: the years of `start` and `end`. An event has no life, so it never departs.
     nodes.set(e.path, { id: e.path, name: e.name, category, type: e.type || "", fm, degree: 0, x: 0, y: 0, born: yearOf(fm.start), died: yearOf(fm.end), isEvent: /event/i.test(category),
@@ -20690,6 +20731,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
     const source = nodes.get(e.path);
     const details = azurTieDetails(e.fm);
     for (const key of Object.keys(km)) {
+      if (key === "owners" && !azurIsItemCategory(source.category)) continue;
       for (const item of flat(e.fm && e.fm[key])) {
         const target = targetOf(item);
         let to = resolve(target, e.path);
@@ -20728,7 +20770,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
       }
     }
   }
-  for (const { from, to, key, periods } of characterRelationshipHistory(entries, resolve).values()) {
+  for (const { from, to, key, periods } of entryRelationshipHistory(entries, resolve).values()) {
     const ed = edgeBetween(from, to), kind = km[key];
     const tie = addTie(ed, { from, to, key, kind, text: "" });
     tie.periods = periods;
@@ -21698,7 +21740,7 @@ function defineView(plugin) {
       }
       const kg = el.createDiv({ cls: "azur-wg-chipgroup" });
       kg.createSpan({ cls: "azur-wg-chiplabel", text: "Kind" });
-      const used = new Set(this.graph.edges.map((e) => e.kind));
+      const used = new Set(this.graph.edges.flatMap((e) => e.kinds));
       for (const k of azurRelations.helpers.radioKinds) {
         if (!used.has(k.id)) continue;
         const b = kg.createEl("button", { cls: "azur-wg-chip azur-relations-k-" + k.id, attr: { type: "button" } });
@@ -23015,6 +23057,8 @@ function azurIsEntryFm(fm) {
   return !!fm && CFG.entryTypes.has(String(fm.type ?? "").trim());
 }
 
+const azurIsItemCategory = (category) => /^item$/i.test(String(category ?? "").trim());
+
 function azurIsHistoricalEvent(record) {
   return !!record && /^(?:event|historical event)$/i.test(record.category);
 }
@@ -23032,6 +23076,7 @@ function azurLorePathInScope(_plugin, sourceFile, path) {
 module.exports = {
   azurIsEntryFm,
   azurIsHistoricalEvent,
+  azurIsItemCategory,
   azurIsLoreLocation,
   azurLorePathInScope,
   azurOutputFolder,
@@ -23046,9 +23091,9 @@ const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { readSummary } = require("./note-text");
 const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
-const { characterRelationshipHistory } = require("./relationship-history");
+const { entryRelationshipHistory } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -23177,7 +23222,8 @@ function computeWorldStats(entries, relKeys, known) {
   }
   for (const e of list) {
     const gone = new Set();
-    for (const key of keys) for (const t of linkKeys((e.fm || {})[key])) {
+    const relationKeys = azurIsItemCategory(e.category || e.fm?.category) ? keys : keys.filter((key) => key !== "owners");
+    for (const key of relationKeys) for (const t of linkKeys((e.fm || {})[key])) {
       const to = resolve(t);
       if (to) {
         if (to === e.path) continue;
@@ -23187,7 +23233,7 @@ function computeWorldStats(entries, relKeys, known) {
     }
     if (gone.size) dangling.set(e.path, gone.size);
   }
-  const history = characterRelationshipHistory(list, (target) => {
+  const history = entryRelationshipHistory(list, (target) => {
     const key = noExt(target).toLowerCase();
     return byPath.get(key) || (!key.includes("/") ? byBase.get(key) : null);
   });

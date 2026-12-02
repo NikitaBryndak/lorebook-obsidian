@@ -4,9 +4,9 @@ const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { readSummary } = require("./note-text");
 const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
-const { characterRelationshipHistory } = require("./relationship-history");
+const { entryRelationshipHistory } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -135,7 +135,8 @@ function computeWorldStats(entries, relKeys, known) {
   }
   for (const e of list) {
     const gone = new Set();
-    for (const key of keys) for (const t of linkKeys((e.fm || {})[key])) {
+    const relationKeys = azurIsItemCategory(e.category || e.fm?.category) ? keys : keys.filter((key) => key !== "owners");
+    for (const key of relationKeys) for (const t of linkKeys((e.fm || {})[key])) {
       const to = resolve(t);
       if (to) {
         if (to === e.path) continue;
@@ -145,7 +146,7 @@ function computeWorldStats(entries, relKeys, known) {
     }
     if (gone.size) dangling.set(e.path, gone.size);
   }
-  const history = characterRelationshipHistory(list, (target) => {
+  const history = entryRelationshipHistory(list, (target) => {
     const key = noExt(target).toLowerCase();
     return byPath.get(key) || (!key.includes("/") ? byBase.get(key) : null);
   });

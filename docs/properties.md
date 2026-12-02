@@ -99,6 +99,8 @@ The Record block turns each relation into one sentence. The Ties panel shows the
 | `romantic` | has romantic interest in | Romantic interest from |
 | `complicated` | has a complicated bond with | Complicated with |
 
+Use **Add owner** in an Item's **Relationships** section to record one or more owners. Each owner can have several periods with inclusive start and end years. Dated links are stored on the Item in `relationship_periods`, for example `owners 0680..0690 [[Shah]]`. Undated links use `owners`. The World Graph and Relations wheel apply the year filter to ownership, the owner's Ties panel lists the periods under **Owns**, and the Item's generated Record includes the dates.
+
 Three more properties are handled in the same way with fixed wording:
 
 - `members`: "has as members" on a Faction, "is a member of" on anything else. Shown as "Member of" on the target.
@@ -145,7 +147,7 @@ On a Character entry, open **Edit relationships** in the command palette or use 
 
 Periods are saved on the source character’s note in `relationship_periods`. For example, `friends 0230..0250 [[Characters/Ben]]` is a friendship from year 230 through 250, and `rivals 0251.. [[Characters/Ben]]` starts a rivalry in year 251.
 
-The Relations wheel draws each relation in one of eight colours: `enemies` and `rivals` as enemies, `deep_hatred`, `friends` and `allies` as friends, `family`, `afraid_of`, `romantic`, `complicated` (with `creators` and `counterparts`), and `respect` (with `mentors`, `subordinates`, `parent_factions` and `members`).
+The Relations wheel uses a colour for each kind. These include Enemies (with `rivals`), Deep hatred, Friends (with `allies`), Family, Afraid of, Romantic, Complicated (with `creators` and `counterparts`), Respect (with `mentors`, `subordinates`, `parent_factions` and `members`), and Ownership (from `owners` on Items).
 
 `parents`, `children`, `spouses`, `partners` and `lovers` hold plain `[[links]]`. What is said about a tie is kept in `tie_details`, a list with one line per person: `[[Mira]]: m. 0201, div. 0209` for a union, or `[[Mira]]: adopted` (also `step`, `foster`) for a parent or child who is not tied by birth. Edit this entry manages the list for you; it keeps it in step with the links. Older notes that wrote the words after the link still work, and the Tidy family links command moves them. The Family tree reads `parents`, `children`, `spouses` and `partners` as symmetric links: a link on either note draws the edge on both. `family` holds extended kin, such as cousins and in-laws. It is shown beside the tree when "Show kin" is on and does not set the generations. The Relations wheel draws `parents`, `children` and `spouses` in the family colour.
 

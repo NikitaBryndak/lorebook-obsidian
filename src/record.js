@@ -9,8 +9,8 @@ const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, characterCategory, periodLinkTarget, relationshipId, relationshipPeriods } = require("./relationship-history");
-const { azurIsEntryFm } = require("./world-scope");
+const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId } = require("./relationship-history");
+const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
 
 function asList(value) {
   if (value === null || value === undefined) return [];
@@ -39,8 +39,7 @@ function recordPeriodText({ from, to }) {
 
 function datedRelationshipTargets(fm, resolve) {
   const targets = new Map();
-  if (!characterCategory(fm?.category)) return targets;
-  for (const period of relationshipPeriods(fm)) {
+  for (const period of entryRelationshipPeriods(fm)) {
     const target = resolve(periodLinkTarget(period.link));
     if (target) targets.set(JSON.stringify([period.key, target.path]), target);
   }
@@ -185,7 +184,7 @@ function generate(fm, title, options = {}) {
     const sp = azurTieSplit(cleanLink(raw)), text = sp.text || azurTieFor(said, sp.link);
     return sp.link + (text ? ` (${text})` : "");
   });
-  const periods = characterCategory(fm.category) ? relationshipPeriods(fm) : [];
+  const periods = entryRelationshipPeriods(fm);
   for (const period of periods) {
     const phrase = CFG.relations[period.key];
     const detail = period.key === "parents" || period.key === "children" ? azurTieFor(said, period.link) : "";
@@ -196,15 +195,16 @@ function generate(fm, title, options = {}) {
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
   const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
   const hasDates = (key, link) => {
-    if (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key)) return false;
+    const ownership = key === OWNERSHIP_KEY;
+    if (!ownership && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
     const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
     const target = resolve(rawTarget || azurTieSplit(link).link);
     if (tiesWithDates.has(datedKey(key, link, target))) return true;
-    if (!target || target.path === options.sourcePath) return false;
+    if (ownership || !target || target.path === options.sourcePath) return false;
     const otherFm = options.noteFrontmatter?.(target);
     if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return false;
     const id = relationshipId({ key, from: options.sourcePath, to: target.path });
-    return relationshipPeriods(otherFm).some((period) => {
+    return entryRelationshipPeriods(otherFm).some((period) => {
       if (relationshipId({ key: period.key, from: target.path, to: options.sourcePath }) !== id) return false;
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
     });
@@ -212,6 +212,7 @@ function generate(fm, title, options = {}) {
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
+    if (key === "owners" && !azurIsItemCategory(category)) continue;
     const list = (AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key)).filter((link) => !hasDates(key, link));
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {

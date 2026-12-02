@@ -3,7 +3,7 @@
 const { CFG } = require("./config");
 const { azurRelations } = require("./relations-wheel");
 const { azurWorldGraph } = require("./world-graph");
-const { azurIsEntryFm, azurOutputFolder, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
 // ---------- Folio: one entry as an illuminated page, saved as a picture ----------
 // Draws the open entry on a single page (A-series proportions): the name in a double frame, the portrait cropped
@@ -54,11 +54,12 @@ function clampLines(lines, max, widthOf, measure) {
 const FACTS = [
   ["Species", "species"], ["Role", "role"], ["Status", "status"], ["Threat", "threat_level"], ["Faction type", "faction_type"],
   ["Era", "era"], ["Member of", "members"], ["Part of", "part_of"], ["Governed by", "governing_faction"], ["Population", "population"],
-  ["Places", "associated_locations"], ["Owners", "owners"],
+  ["Places", "associated_locations"], ["Owner", "owners"],
 ];
 function folioFacts(fm, max) {
   const out = [];
   for (const [label, key] of FACTS) {
+    if (key === "owners" && !azurIsItemCategory(fm?.category)) continue;
     const v = flat(fm && fm[key]).map(plainText).filter((x) => x && x !== "[]");
     if (v.length) out.push([label, v.join(", ")]);
     if (out.length >= (max || 7)) break;

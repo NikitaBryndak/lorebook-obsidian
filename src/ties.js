@@ -1,9 +1,9 @@
 "use strict";
 
 const { CFG } = require("./config");
-const { characterCategory, periodLinkTarget, relationshipId, relationshipPeriods, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
 // ===== module: ties =====
 /*
@@ -23,12 +23,13 @@ function azurTies(plugin) {
 
   // Relation keys read from frontmatter, in display order. Read from the settings each time,
   // so relations added in the settings tab take effect without a reload.
-  const forwardKeys = () => ["members"]
-    .concat(Object.keys(CFG.relations))
+  const forwardKeys = (category) => ["members"]
+    .concat(Object.keys(CFG.relations).filter((key) => key !== "owners" || azurIsItemCategory(category)))
     .concat(["associated_locations"]);
 
   // Display titles for forward rows. Other keys get a title-cased fallback.
   const FORWARD_TITLES = {
+    owners: "Owner",
     romantic: "Romantic interest in",
     associated_locations: "Locations",
     parent_factions: "Parent Factions",
@@ -130,7 +131,7 @@ function azurTies(plugin) {
     for (const file of app.vault.getMarkdownFiles().filter((f) => inScope(f.path))) {
       const fm = app.metadataCache.getFileCache(file)?.frontmatter;
       if (!fm) continue;
-      for (const key of forwardKeys()) {
+      for (const key of forwardKeys(fm.category)) {
         for (const raw of ties_list(fm[key])) {
           const target = ties_resolve(ties_linkpath(raw), file.path);
           if (!target || target.path === file.path) continue;
@@ -138,11 +139,12 @@ function azurTies(plugin) {
           index.get(target.path).push({ key, file });
         }
       }
-      if (!azurIsEntryFm(fm) || !characterCategory(fm.category)) continue;
-      for (const period of relationshipPeriods(fm)) {
+      if (!azurIsEntryFm(fm)) continue;
+      for (const period of entryRelationshipPeriods(fm)) {
         const target = ties_resolve(periodLinkTarget(period.link), file.path);
-        if (!target || target.path === file.path || !inScope(target.path) ||
-          !characterCategory(app.metadataCache.getFileCache(target)?.frontmatter?.category)) continue;
+        if (!target || target.path === file.path || !inScope(target.path)) continue;
+        const targetFm = app.metadataCache.getFileCache(target)?.frontmatter;
+        if (period.key === OWNERSHIP_KEY ? !azurIsEntryFm(targetFm) : !characterCategory(targetFm?.category)) continue;
         if (!index.has(target.path)) index.set(target.path, []);
         index.get(target.path).push({ key: period.key, file, period });
       }
@@ -170,17 +172,16 @@ function azurTies(plugin) {
       const label = out ? ties_title(period.key) : INVERSE_LABELS[period.key] || ties_title(period.key);
       entries.push({ label: label + " (" + span + ")", dedupe, target: other, linkpath: other.path });
     };
-    if (characterCategory(fm.category)) {
-      const inScope = azurScope(plugin.settings, file.path);
-      for (const period of relationshipPeriods(fm)) {
-        const other = ties_resolve(periodLinkTarget(period.link), file.path);
-        if (other && other.path !== file.path && inScope(other.path) &&
-          characterCategory(app.metadataCache.getFileCache(other)?.frontmatter?.category)) addPeriod(period, other, true);
-      }
-      for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
+    const inScope = azurScope(plugin.settings, file.path);
+    for (const period of entryRelationshipPeriods(fm)) {
+      const other = ties_resolve(periodLinkTarget(period.link), file.path);
+      if (!other || other.path === file.path || !inScope(other.path)) continue;
+      const targetFm = app.metadataCache.getFileCache(other)?.frontmatter;
+      if (period.key === OWNERSHIP_KEY ? azurIsEntryFm(targetFm) : characterCategory(targetFm?.category)) addPeriod(period, other, true);
     }
+    for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
 
-    for (const key of forwardKeys()) {
+    for (const key of forwardKeys(fm.category)) {
       for (const raw of ties_list(fm[key])) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;

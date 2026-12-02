@@ -461,7 +461,7 @@ function defineView(plugin) {
       }
       const kg = el.createDiv({ cls: "azur-wg-chipgroup" });
       kg.createSpan({ cls: "azur-wg-chiplabel", text: "Kind" });
-      const used = new Set(this.graph.edges.map((e) => e.kind));
+      const used = new Set(this.graph.edges.flatMap((e) => e.kinds));
       for (const k of azurRelations.helpers.radioKinds) {
         if (!used.has(k.id)) continue;
         const b = kg.createEl("button", { cls: "azur-wg-chip azur-relations-k-" + k.id, attr: { type: "button" } });

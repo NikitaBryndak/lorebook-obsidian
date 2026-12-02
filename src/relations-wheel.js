@@ -1,8 +1,8 @@
 "use strict";
 
 const { azurLoreLinkTarget } = require("./world-history");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { characterRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
+const { entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 
 const azurRelations = (function () {
 "use strict";
@@ -20,6 +20,7 @@ const radioKinds = [
   { id: "friends", label: "Friends" },
   { id: "afraid_of", label: "Afraid of" },
   { id: "romantic", label: "Romantic" },
+  { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
@@ -35,6 +36,7 @@ const KIND_MAP = {
   parent_factions: "respect", members: "respect",
   afraid_of: "afraid_of",
   romantic: "romantic",
+  owners: "ownership",
   creators: "complicated", counterparts: "complicated", complicated: "complicated",
 };
 // When A lists B under key K, the arrow B->A (if B does not list A) gets this kind.
@@ -49,6 +51,7 @@ const PHRASE = {
   deep_hatred: "deeply hates", family: "is family of", siblings: "is a sibling of", mentors: "is mentored by", subordinates: "commands",
   respect: "respects", parent_factions: "belongs to", members: "has as member", afraid_of: "fears",
   romantic: "has romantic interest in", creators: "was created by", counterparts: "is the counterpart of",
+  owners: "is owned by",
   complicated: "has a complicated bond with", lovers: "is the lover of",
 };
 const INV_PHRASE = {
@@ -169,7 +172,7 @@ function buildWheel(centerPath, entries, opts) {
   const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
   const edges = new Map(), periodsByPath = new Map();
-  const history = characterRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
+  const history = entryRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
   for (const { from, to, key, periods } of history.values()) {
     if (from !== centerPath && to !== centerPath) continue;
     const active = periods.filter((period) => periodOverlaps(period, opts.year, opts.yearTo));
@@ -182,6 +185,7 @@ function buildWheel(centerPath, entries, opts) {
   }
   for (const e of list) {
     for (const key of Object.keys(KIND_MAP)) {
+      if (key === "owners" && !azurIsItemCategory(e.category || e.fm?.category)) continue;
       const raw = e.fm && e.fm[key];
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {

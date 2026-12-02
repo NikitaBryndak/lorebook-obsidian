@@ -69,6 +69,8 @@ Encyclopedia entries always have these common fields, written after the category
 
 Locations have no common fields. The allowed values for each choice are listed in [properties.md](properties.md).
 
+For an Item, open **Relationships** and choose **Add owner**. Set **From year** and **To year** for each owner. Use **Add period** if the same owner held the item more than once. Leave both years blank for undated ownership.
+
 ## What the note looks like
 
 For an Encyclopedia character the result is shaped like this:
