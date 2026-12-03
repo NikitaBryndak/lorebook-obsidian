@@ -33,6 +33,7 @@ const AZUR_DEFAULT_SCHEMA = {
           { key: "role", label: "Role", kind: "list" },
           { key: "status", label: "Status", kind: "select", options: ["", "Alive", "Dead", "Missing", "Unknown"] },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
+          { key: "items", label: "Items", kind: "links", hint: "Link existing items or save names for items you haven’t written yet." },
           { key: "family", label: "Family", kind: "links", hint: "Related by blood. Shown purple on the relations wheel.", section: "Relations" },
           { key: "parents", label: "Parents", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },
           { key: "children", label: "Children", kind: "links", hint: "Used by the family tree. Shown purple. Use the menu beside a name for adopted, step or foster." },

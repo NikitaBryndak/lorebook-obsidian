@@ -27,6 +27,7 @@ const {
   categoryCentres,
   diplomacyFilter,
   diplomacyWords,
+  endedBy,
   filterGraph,
   flat,
   forceLayout,
@@ -111,6 +112,7 @@ function defineView(plugin) {
       this.hiddenCats = new Set();
       this.showFactions = false;
       this.showUnresolved = true;
+      this.hideEnded = false;
       this.expandFactions = false;
       this.clusterMemberPins = new Map();
       this.hiddenKinds = new Set();
@@ -135,10 +137,18 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.mode === "diplomacy" ? "Diplomacy web" : "World graph"; }
     getIcon() { return this.mode === "diplomacy" ? "swords" : "share-2"; }
-    getState() { return Object.assign({}, super.getState ? super.getState() : {}, { mode: this.mode, showUnresolved: this.showUnresolved, expandFactions: this.expandFactions }); }
+    getState() {
+      return { ...super.getState?.(), mode: this.mode, showUnresolved: this.showUnresolved,
+        hideEnded: this.hideEnded, expandFactions: this.expandFactions };
+    }
     async setState(state, result) {
       const changed = typeof state?.showUnresolved === "boolean" && this.showUnresolved !== state.showUnresolved;
       if (changed) this.showUnresolved = state.showUnresolved;
+      const endedChanged = typeof state?.hideEnded === "boolean" && this.hideEnded !== state.hideEnded;
+      if (endedChanged) {
+        this.hideEnded = state.hideEnded;
+        this.pathFrom = this.pathTo = this.path = null;
+      }
       const changingMode = state && (state.mode === "diplomacy" || state.mode === "world") && state.mode !== this.mode;
       if (typeof state?.expandFactions === "boolean") {
         if (changingMode) this.expandFactions = state.expandFactions;
@@ -146,6 +156,7 @@ function defineView(plugin) {
       }
       if (changingMode) this.setMode(state.mode);
       else if (changed && this.graph) this.refresh(false);
+      else if (endedChanged && this.graph) this.render();
       if (super.setState) await super.setState(state, result);
     }
     // Switch between the whole world and the diplomacy web: another graph, so another layout.
@@ -200,7 +211,7 @@ function defineView(plugin) {
       return normalizeGraphView({
         mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
         everyone: this.everyone, showFactions: this.showFactions, showUnresolved: this.showUnresolved, selected: this.selected,
-        scopePath: this.scopePath, query: this.query, expandFactions: this.expandFactions,
+        scopePath: this.scopePath, query: this.query, expandFactions: this.expandFactions, hideEnded: this.hideEnded,
       });
     }
 
@@ -214,6 +225,7 @@ function defineView(plugin) {
       this.everyone = state.everyone;
       this.showFactions = state.showFactions;
       this.showUnresolved = state.showUnresolved;
+      this.hideEnded = state.hideEnded;
       this.expandFactions = state.expandFactions;
       this.selected = state.selected;
       this.range = state.range;
@@ -250,7 +262,7 @@ function defineView(plugin) {
       this.chipsEl.className = "azur-wg-chips";
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
-      this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a given year: entries appear when they start and fade when they end");
+      this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a selected year or range");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -266,6 +278,13 @@ function defineView(plugin) {
       vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
       const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
       this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      this.hideEndedBtn = vb("Hide ended entries", () => {
+        this.hideEnded = !this.hideEnded;
+        this.pathFrom = this.pathTo = this.path = null;
+        this.render();
+        app.workspace.requestSaveLayout?.();
+      }, "Hide ended entries");
+      this.hideEndedBtn.title = "In Year view, hide entries whose end year has arrived by the start of the selected range.";
       this.unresolvedBtn = vb("Unresolved links", () => {
         this.showUnresolved = !this.showUnresolved;
         this.refresh(false);
@@ -480,12 +499,12 @@ function defineView(plugin) {
       const g = this.graph;
       const dip = this.mode === "diplomacy";
       const hiddenCategories = dip ? undefined : this.hiddenCats;
-      const shown = filterGraph(g, { hiddenCategories, hiddenKinds: this.hiddenKinds, hideFactions: !dip && !this.showFactions, everyone: this.everyone, query: this.query, year: this.range ? this.range.from : null, yearTo: this.range ? this.range.to : null });
+      const shown = filterGraph(g, { hiddenCategories, hiddenKinds: this.hiddenKinds, hideFactions: !dip && !this.showFactions,
+        hideEnded: this.hideEnded, everyone: this.everyone, query: this.query, year: this.range?.from, yearTo: this.range?.to });
       this.shown = shown;
       this.clusterLayout = dip && this.expandFactions ? layoutDiplomacyClusters(
         [...shown.nodes].map((id) => g.nodes.get(id)),
-        (node) => node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range)
-          .flatMap((column, index) => column.entries.map((entry) => ({ ...entry, ally: index === 1 }))) : [],
+        (node) => this.rosterColumns(node).flatMap((column, index) => column.entries.map((entry) => ({ ...entry, ally: index === 1 }))),
       ) : null;
       if (this.clusterLayout) {
         const factionIds = [...g.nodes.values()].filter((node) => !node.unresolved).map(({ id }) => id).sort();
@@ -511,6 +530,8 @@ function defineView(plugin) {
       this.emptyEl.setText(dip && g.nodes.size === 0 ? "No Faction entries yet. Give a faction allies, rivals, enemies, afraid_of, parent_factions or members and the faction web appears here." : dip && !this.range ? "No factions with visible diplomatic ties or rosters. Add relations or use Show everyone." : g.nodes.size === 0 ? "No entries yet. Add relations such as allies, enemies, parents or lovers to your entries and they appear here." : this.range ? "Nothing is tied to anything in " + (this.range.from === this.range.to ? "the year " + this.range.from : "the years " + this.range.from + " to " + this.range.to) + "." : "Nothing matches the filters.");
       this.everyoneBtn.classList.toggle("is-on", this.everyone);
       this.everyoneBtn.setAttribute("aria-pressed", String(this.everyone));
+      this.hideEndedBtn.classList.toggle("is-on", this.hideEnded);
+      this.hideEndedBtn.setAttribute("aria-pressed", String(this.hideEnded));
       this.unresolvedBtn.classList.toggle("is-on", this.showUnresolved);
       this.unresolvedBtn.setAttribute("aria-pressed", String(this.showUnresolved));
       this.dipBtn.classList.toggle("is-on", dip);
@@ -519,7 +540,7 @@ function defineView(plugin) {
       this.worldBtn.setAttribute("aria-pressed", String(!dip));
       this.migrationBtn.disabled = !plugin.hubCommands?.has("review-alliance-migration");
       this.titleEl.setText(dip ? "Diplomacy web" : "World graph");
-      this.filterUi.setCount((hiddenCategories?.size ?? 0) + this.hiddenKinds.size + (this.everyone ? 1 : 0));
+      this.filterUi.setCount((hiddenCategories?.size ?? 0) + this.hiddenKinds.size + Number(this.everyone) + Number(this.hideEnded && !!this.range));
       for (const e of shown.edges) this.drawEdge(e);
       const order = Array.from(shown.nodes).map((id) => g.nodes.get(id)).sort((a, b) => a.degree - b.degree);
       for (const n of order) this.drawNode(n);
@@ -877,6 +898,10 @@ function defineView(plugin) {
     }
 
     // ----- the dossier card -----
+    rosterColumns(node) {
+      return node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range, this.hideEnded) : [];
+    }
+
     showCard(id, ev) {
       const n = this.graph.nodes.get(id), c = this.cardEl;
       this.cardId = id;
@@ -897,7 +922,7 @@ function defineView(plugin) {
       const sum = c.createDiv({ cls: "azur-wg-cardsum" });
       if (n.roster) {
         const columns = c.createDiv({ cls: "azur-wg-roster" });
-        for (const { label, entries } of rosterInRange(n.roster, this.range?.from, this.range?.to, !this.range)) {
+        for (const { label, entries } of this.rosterColumns(n)) {
           const column = columns.createDiv({ cls: "azur-wg-roster-column" });
           column.createEl("h4", { text: label + " (" + entries.length + ")" });
           if (!entries.length) column.createDiv({ cls: "azur-wg-roster-empty", text: "None recorded" });
@@ -992,7 +1017,7 @@ function defineView(plugin) {
 
     renderDossier() {
       const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
-      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id);
+      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id) && !(this.hideEnded && endedBy(node, this.range?.from));
       const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
       this.dossierEl.hidden = !visible;
       for (const [id, { grp }] of this.nodeEls) {
@@ -1055,7 +1080,7 @@ function defineView(plugin) {
       }
       renderDiplomacyDossier(this.dossierEl, {
         node, history, range, houseDetails, leadershipHistory,
-        columns: node.roster ? rosterInRange(node.roster, this.range?.from, this.range?.to, !this.range) : [],
+        columns: this.rosterColumns(node),
         renderPortrait: (holder, entry) => {
           holder.style.setProperty("--wgc", entry.unresolved ? "var(--az-muted)" : "var(" + catColourVar(entry.category, this.cats) + ")");
           drawPortrait(holder, entry, 40, 0, 0, this.range?.to, this.imageSelections);

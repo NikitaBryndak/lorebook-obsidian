@@ -317,26 +317,62 @@ function azurHub(plugin) {
   // A button at the top right of every note (and of the Lorebook views), next to
   // the usual note buttons, so the menu is always one click away.
   const app = plugin.app;
-  const acted = new WeakSet();
-  const actionEls = [];
+  const viewActions = new Map();
+  const editLabel = "Edit this note";
   function ensureActions() {
     try {
+      const closedViews = new Set(viewActions.keys());
       app.workspace.iterateAllLeaves((leaf) => {
-        const v = leaf.view;
-        if (!v || acted.has(v) || typeof v.addAction !== "function") return;
-        const type = typeof v.getViewType === "function" ? String(v.getViewType()) : "";
-        if (type !== "markdown" && type.indexOf("azur-") !== 0) return;
-        acted.add(v);
-        const el = v.addAction("library", "Lorebook menu", open);
-        if (el) actionEls.push(el);
+        const view = leaf.view;
+        if (typeof view?.addAction !== "function") return;
+        const type = view.getViewType();
+        if (type !== "markdown" && !type.startsWith("azur-")) return;
+        closedViews.delete(view);
+        let actions = viewActions.get(view);
+        if (!actions) {
+          actions = { menu: view.addAction("library", "Lorebook menu", open), edit: null };
+          viewActions.set(view, actions);
+        }
+        if (type !== "markdown" || !plugin.azurEntryForm?.canEdit(view.file)) {
+          actions.edit?.remove();
+          actions.edit = null;
+          return;
+        }
+        if (actions.edit) return;
+        const edit = view.addAction("pencil", editLabel, () => {
+          const file = view.file;
+          const form = plugin.azurEntryForm;
+          if (!form?.canEdit(file)) return;
+          form.edit(file).catch((error) => new obsidian.Notice(`Could not open the entry editor: ${error.message}`));
+        });
+        edit.setAttribute("aria-label", editLabel);
+        if (edit.tagName !== "BUTTON") {
+          edit.setAttribute("role", "button");
+          edit.tabIndex = 0;
+          edit.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) edit.click();
+          });
+        }
+        actions.menu?.before(edit);
+        actions.edit = edit;
       });
+      for (const view of closedViews) {
+        const { menu, edit } = viewActions.get(view);
+        menu?.remove();
+        edit?.remove();
+        viewActions.delete(view);
+      }
     } catch (e) {
-      console.error("Azur: menu button failed", e);
+      console.error("Lorebook: note toolbar failed", e);
     }
   }
   plugin.registerEvent(app.workspace.on("layout-change", ensureActions));
   plugin.registerEvent(app.workspace.on("active-leaf-change", ensureActions));
   plugin.registerEvent(app.workspace.on("file-open", ensureActions));
+  plugin.registerEvent(app.metadataCache.on("changed", ensureActions));
   app.workspace.onLayoutReady(ensureActions);
 
   // And one in the status bar, beside the radio.
@@ -352,7 +388,11 @@ function azurHub(plugin) {
   status.addEventListener("click", open);
 
   plugin.register(() => {
-    for (const el of actionEls) el.remove();
+    for (const { menu, edit } of viewActions.values()) {
+      menu?.remove();
+      edit?.remove();
+    }
+    viewActions.clear();
     status.remove();
   });
 }

@@ -101,6 +101,8 @@ The Record block turns each relation into one sentence. The Ties panel shows the
 
 Use **Add owner** in an Item's **Relationships** section to record one or more owners. Each owner can have several periods with inclusive start and end years. Dated links are stored on the Item in `relationship_periods`, for example `owners 0680..0690 [[Shah]]`. Undated links use `owners`. The World Graph and Relations wheel apply the year filter to ownership, the owner's Ties panel lists the periods under **Owns**, and the Item's generated Record includes the dates.
 
+You can also set ownership years from the character’s **Properties → Items**. Saving changes to a linked item updates its ownership on the Item note. An unresolved item keeps its dates on the character until the Item exists. Creating it through the guided form prefills the owner and periods. **Quick stub** writes the same ownership details.
+
 Three more properties are handled in the same way with fixed wording:
 
 - `members`: "has as members" on a Faction, "is a member of" on anything else. Shown as "Member of" on the target.
@@ -146,6 +148,8 @@ On a Character entry, open **Edit relationships** in the command palette or use 
 - Ties and the generated Record show the saved dates. The audit checks for malformed and overlapping periods. Use the existing diplomacy tools for faction alliances, treaties, and membership changes.
 
 Periods are saved on the source character’s note in `relationship_periods`. For example, `friends 0230..0250 [[Characters/Ben]]` is a friendship from year 230 through 250, and `rivals 0251.. [[Characters/Ben]]` starts a rivalry in year 251.
+
+Under **Faction ties**, set **From year** and **To year** for allies and memberships, including unresolved faction links. For example, `members 0250..0260 [[Guild]]` records membership from year 250 through 260. Use **Add period** for separate stretches with the same faction. Leave either year blank for an open end or both blank for an undated tie.
 
 The Relations wheel uses a colour for each kind. These include Enemies (with `rivals`), Deep hatred, Friends (with `allies`), Family, Afraid of, Romantic, Complicated (with `creators` and `counterparts`), Respect (with `mentors`, `subordinates`, `parent_factions` and `members`), and Ownership (from `owners` on Items).
 

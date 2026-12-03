@@ -182,6 +182,10 @@
 .azur-relationship-error:empty { display: none; }
 .azur-relations-year { width: 7em; }
 .azur-relationship-incoming:not(:empty) { margin: 8px 0; }
+.azur-linked-relationships .azur-relationship-list { align-self: stretch; }
+.azur-linked-relationships .azur-relationship-toolbar { margin: 0; }
+.azur-linked-relationships .azur-relationship-card-head { flex-basis: 100%; }
+.azur-linked-relationships .azur-relationship-target-detail { flex-basis: 100%; }
 @media (max-width: 480px) {
   .azur-relationship-toolbar input[type="search"] { flex-basis: 100%; }
   .azur-relationship-detail { grid-template-columns: minmax(0, 1fr); }

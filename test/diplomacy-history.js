@@ -92,6 +92,23 @@ assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 105)[0].entries
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 111)[0].entries.length, 0);
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, null, null, true)[0].entries.length, 0);
 
+const datedTies = W.buildWorldGraph([
+  entry("P", "Character", { members: ["[[A]]", "[[Missing]]"], allies: ["[[B]]"], relationship_periods: [
+    "members 0100..0110 [[A]]", "members 0120.. [[A]]", "members ..0100 [[Missing]]", "allies 0130..0140 [[B]]",
+  ] }),
+  entry("A", "Faction", { members: ["[[P]]"] }), entry("B", "Faction"),
+], (name) => ["P", "A", "B"].includes(name) ? name : undefined, { showUnresolved: true });
+const datedRoster = W.diplomacyFilter(datedTies);
+const affiliations = (faction, year, column) => W.rosterInRange(datedRoster.nodes.get(faction).roster, year)[column].entries.map(({ node }) => node.id);
+assert.deepStrictEqual(affiliations("A", 110, 0), ["P"]);
+assert.deepStrictEqual(affiliations("A", 111, 0), [], "an undated reciprocal roster link does not fill the gap");
+assert.deepStrictEqual(affiliations("A", 120, 0), ["P"]);
+assert.deepStrictEqual(affiliations("B", 129, 1), []);
+assert.deepStrictEqual(affiliations("B", 130, 1), ["P"]);
+assert.deepStrictEqual(W.yearSpan(datedRoster), { min: 100, max: 140 });
+assert.ok(W.filterGraph(datedTies, { year: 100 }).nodes.has("\u0000missing"));
+assert.ok(!W.filterGraph(datedTies, { year: 101 }).nodes.has("\u0000missing"));
+
 const pendingEntries = [
   entry("A", "Faction", { members: ["[[Roy]]", "[[Roy|Duplicate]]", "[[Hidden]]"], allies: ["[[B]]", "[[Later/Friend.md|Friend]]"] }),
   entry("B", "Faction"), entry("C", "Faction", { members: ["[[Unknown]]"] }), entry("P", "Character", { friends: ["[[Roy]]"] }),

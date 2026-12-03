@@ -1,7 +1,9 @@
 "use strict";
 const isFactionNode = (node) => node.actor === "organization";
 const comparePath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-const spansOf = (tie) => tie.historySpans || [{ s: -Infinity, e: null }];
+const spansOf = (tie) => tie.periods
+  ? [...tie.periods.map(({ from, to }) => ({ s: from ?? -Infinity, e: to })), ...(tie.historySpans || [])]
+  : tie.historySpans || [{ s: -Infinity, e: null }];
 function factionRosters(graph) {
   const rosters = new Map();
   for (const node of graph.nodes.values()) if (isFactionNode(node)) rosters.set(node.id, { members: new Map(), allies: new Map() });

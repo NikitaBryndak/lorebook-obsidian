@@ -1,7 +1,8 @@
 "use strict";
 
 const { CFG } = require("./config");
-const { OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId, relationshipPeriodText,
+  relationshipTargetMatches } = require("./relationship-history");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
@@ -144,7 +145,7 @@ function azurTies(plugin) {
         const target = ties_resolve(periodLinkTarget(period.link), file.path);
         if (!target || target.path === file.path || !inScope(target.path)) continue;
         const targetFm = app.metadataCache.getFileCache(target)?.frontmatter;
-        if (period.key === OWNERSHIP_KEY ? !azurIsEntryFm(targetFm) : !characterCategory(targetFm?.category)) continue;
+        if (!azurIsEntryFm(targetFm) || !relationshipTargetMatches(period.key, targetFm.category, targetFm.faction_type)) continue;
         if (!index.has(target.path)) index.set(target.path, []);
         index.get(target.path).push({ key: period.key, file, period });
       }
@@ -163,21 +164,27 @@ function azurTies(plugin) {
     const entries = [], datedIds = new Set(), datedRows = new Set();
     const incoming = ties_getReverse(file.path).get(file.path) || [];
     const addPeriod = (period, other, out) => {
-      const id = relationshipId({ key: period.key, from: out ? file.path : other.path, to: out ? other.path : file.path });
+      const linkpath = other?.path || periodLinkTarget(period.link);
+      const id = relationshipId({ key: period.key, from: out ? file.path : linkpath, to: out ? linkpath : file.path });
       const span = relationshipPeriodText(period);
       const dedupe = id + "|" + span;
       datedIds.add(id);
       if (datedRows.has(dedupe)) return;
       datedRows.add(dedupe);
-      const label = out ? ties_title(period.key) : INVERSE_LABELS[period.key] || ties_title(period.key);
-      entries.push({ label: label + " (" + span + ")", dedupe, target: other, linkpath: other.path });
+      const label = out ? period.key === "members" ? "Member of" : ties_title(period.key) :
+        period.key === "members" ? "Members" : INVERSE_LABELS[period.key] || ties_title(period.key);
+      entries.push({ label: label + " (" + span + ")", dedupe, target: other, linkpath });
     };
     const inScope = azurScope(plugin.settings, file.path);
     for (const period of entryRelationshipPeriods(fm)) {
       const other = ties_resolve(periodLinkTarget(period.link), file.path);
-      if (!other || other.path === file.path || !inScope(other.path)) continue;
+      if (!other) {
+        if (isFactionRelationship(period.key)) addPeriod(period, null, true);
+        continue;
+      }
+      if (other.path === file.path || !inScope(other.path)) continue;
       const targetFm = app.metadataCache.getFileCache(other)?.frontmatter;
-      if (period.key === OWNERSHIP_KEY ? azurIsEntryFm(targetFm) : characterCategory(targetFm?.category)) addPeriod(period, other, true);
+      if (azurIsEntryFm(targetFm) && relationshipTargetMatches(period.key, targetFm.category, targetFm.faction_type)) addPeriod(period, other, true);
     }
     for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
 
@@ -186,7 +193,7 @@ function azurTies(plugin) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;
         let target = ties_resolve(linkpath, file.path);
-        if (target && (target.path === file.path || datedIds.has(relationshipId({ key, from: file.path, to: target.path })))) continue;
+        if (target?.path === file.path || datedIds.has(relationshipId({ key, from: file.path, to: target?.path || linkpath }))) continue;
         // a note this viewer may not see shows as plain text
         const plain = !!target && !azurPathVisible(target.path);
         if (plain) target = null;

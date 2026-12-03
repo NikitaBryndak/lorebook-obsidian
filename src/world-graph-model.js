@@ -9,8 +9,9 @@ const { diplomacyHistory } = require("./diplomacy-history");
 const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
-const { azurTieDetails, azurTieFor } = require("./note-text");
-const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { azurTieDetails, azurTieFor, azurTieNorm } = require("./note-text");
+const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, entryRelationshipPeriods, isFactionRelationship,
+  periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsItemCategory } = require("./world-scope");
 
@@ -133,6 +134,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
   for (const e of entries) {
     const source = nodes.get(e.path);
     const details = azurTieDetails(e.fm);
+    const pendingPeriods = showUnresolved ? entryRelationshipPeriods(e.fm, source.category).filter(({ key }) => isFactionRelationship(key)) : [];
     for (const key of Object.keys(km)) {
       if (key === "owners" && !azurIsItemCategory(source.category)) continue;
       for (const item of flat(e.fm && e.fm[key])) {
@@ -162,6 +164,10 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         if (key === "members" && dest.unresolved) tie.unresolvedMember = true;
         if (UNION_KEYS.has(key) && !tie.text) tie.text = azurTieFor(details, item) || "";
         const saved = addTie(ed, tie);
+        if (dest.unresolved) {
+          const periods = pendingPeriods.filter((period) => period.key === key && azurTieNorm(period.link) === azurTieNorm(item));
+          if (periods.length) saved.periods = periods;
+        }
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(tie.text);
           if (info.start !== null || info.end !== null) {
@@ -177,6 +183,10 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
     const ed = edgeBetween(from, to), kind = km[key];
     const tie = addTie(ed, { from, to, key, kind, text: "" });
     tie.periods = periods;
+    if (key === "members") {
+      const rosterLink = ed.tieIds.get(relationshipId({ key: "contains", from: to, to: from }));
+      if (rosterLink) rosterLink.periods = periods;
+    }
     ed.kinds.add(kind);
     ed.keys.add(key);
     if (!SYMMETRIC_KEYS.has(key)) ed.dirs.add(from === ed.a ? "ab" : "ba");
@@ -288,6 +298,8 @@ function presence(node, from, to) {
   if (!node.isEvent && node.died !== null && node.died !== undefined && node.died < from) return "gone";
   return "here";
 }
+
+const endedBy = (node, year) => year != null && !node.isEvent && node.died != null && node.died <= year;
 // A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
 function tieActive(edge, from, to) {
   if (edge.ties?.some((tie) => tie.periods || tie.historySpans || tie.legacySpans)) return edge.ties.some((tie) => tieInRange(tie, from, to));
@@ -296,9 +308,9 @@ function tieActive(edge, from, to) {
   return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
 }
 function tieInRange(tie, from, to) {
-  if (tie.periods) return tie.periods.some((period) => periodOverlaps(period, from, to));
+  if (tie.periods?.some((period) => periodOverlaps(period, from, to))) return true;
   const spans = tie.historySpans || tie.legacySpans;
-  if (!spans) return true;
+  if (!spans) return !tie.periods;
   if (from == null) return spans.length > 0;
   return spans.some((s) => s.s <= (to ?? from) && (s.e === null || s.e >= from));
 }
@@ -308,6 +320,9 @@ function yearSpan(graph) {
   const take = (y) => { if (y !== null && y !== undefined && Number.isFinite(y)) { if (y < min) min = y; if (y > max) max = y; } };
   for (const n of graph.nodes.values()) { take(n.born); take(n.died); }
   for (const n of graph.nodes.values()) {
+    for (const entry of [...(n.roster?.members || []), ...(n.roster?.allies || [])]) {
+      for (const span of entry.spans || []) { take(span.s); take(span.e); }
+    }
     const people = [n, ...(n.roster?.members || []).map((entry) => entry.node), ...(n.roster?.allies || []).map((entry) => entry.node),
       ...(n.roster?.indirect || []).map((entry) => entry.node)];
     for (const person of people) for (const image of parseDatedImages(person.fm?.dated_images)) { take(image.from); take(image.to); }
@@ -334,8 +349,8 @@ function filterGraph(graph, f) {
   f = f || {};
   const q = String(f.query || "").trim().toLowerCase();
   const hideCat = f.hiddenCategories || new Set(), hideKind = f.hiddenKinds || new Set();
-  const hidden = (node) => hideCat.has(node.category) || (f.hideFactions && node.actor === "organization");
   const year = f.year === undefined ? null : f.year, yearTo = f.yearTo === undefined || f.yearTo === null ? year : f.yearTo;
+  const hidden = (node) => hideCat.has(node.category) || (f.hideFactions && node.actor === "organization") || (f.hideEnded && endedBy(node, year));
   const nodes = new Set(), edges = [], gone = new Set();
   for (const e of graph.edges) {
     const a = graph.nodes.get(e.a), b = graph.nodes.get(e.b);
@@ -359,7 +374,7 @@ function filterGraph(graph, f) {
   for (const n of graph.nodes.values()) {
     if (n.unresolved || (!f.everyone && !n.roster)) continue;
     if (hidden(n) || presence(n, year, yearTo) === "before") continue;
-    if (f.everyone || rosterInRange(n.roster, year, yearTo).some((column) => column.entries.length)) nodes.add(n.id);
+    if (f.everyone || rosterInRange(n.roster, year, yearTo, false, f.hideEnded).some((column) => column.entries.length)) nodes.add(n.id);
   }
   if (year !== null) for (const id of nodes) if (presence(graph.nodes.get(id), year, yearTo) === "gone") gone.add(id);
   const match = new Set();
@@ -409,8 +424,8 @@ function diplomacyWords(edge) {
   for (const t of edge.ties || []) { const w = t.key === "contains" && t.unresolvedMember ? "has member" : DIP_WORD[t.key]; if (w && !out.includes(w)) out.push(w); }
   return out;
 }
-function rosterInRange(roster, from, to, current) {
-  return visibleRoster(roster, (node) => presence(node, from, to) === "here", from, to, current);
+function rosterInRange(roster, from, to, current, hideEnded = false) {
+  return visibleRoster(roster, (node) => presence(node, from, to) === "here" && !(hideEnded && endedBy(node, from)), from, to, current);
 }
 
 // The graph of organizations and their unresolved links. Only diplomatic ties appear. A faction with no diplomatic tie
@@ -484,6 +499,7 @@ module.exports = {
   categoryCentres,
   diplomacyFilter,
   diplomacyWords,
+  endedBy,
   filterGraph,
   flat,
   forceLayout,

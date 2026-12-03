@@ -237,7 +237,10 @@ function describeEdges(centerName, node) {
     const phrase = (inferred ? INV_PHRASE[key] : PHRASE[key]) || PHRASE[key] || "is related to";
     return from + " " + phrase + " " + to;
   };
-  const dated = (node.periods || []).map((tie) => describe(tie.from, tie.key, tie.to) + " (" + tie.periods.map(relationshipPeriodText).join(", ") + ")");
+  const dated = (node.periods || []).map((tie) => {
+    const description = tie.key === "members" ? tie.from + " is a member of " + tie.to : describe(tie.from, tie.key, tie.to);
+    return description + " (" + tie.periods.map(relationshipPeriodText).join(", ") + ")";
+  });
   if (node.out && !node.periods?.some((tie) => tie.key === node.outKey)) lines.push(describe(centerName, node.outKey, node.name, node.outInferred));
   if (node.in && !node.periods?.some((tie) => tie.key === node.inKey)) lines.push(describe(node.name, node.inKey, centerName, node.inInferred));
   lines.push(...dated);

@@ -9,7 +9,7 @@ const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, periodLinkTarget, relationshipId } = require("./relationship-history");
+const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
 const { plotKind } = require("./plot-model");
 const { plotRecord } = require("./plot-record");
@@ -165,20 +165,6 @@ function generate(fm, title, options = {}) {
   if (names("access_point").length) lines.push(`${title} can be reached from ${joinNames(names("access_point"))}.`);
 
   // typed relations: one sentence per relation, direction preserved
-  if (names("members").length) {
-    const actor = allianceActor(fm.category, fm.faction_type);
-    const members = joinNames(names("members"));
-    if (options.classifyAlliance && actor) {
-      if (actor === "organization") lines.push(`${title} lists ${members} as members in its undated roster.`);
-      else lines.push(`${title} lists ${members} as undated faction affiliations.`);
-    } else {
-      const phrase = actor === "organization" ? "has as members" : "is a member of";
-      lines.push(`${title} ${phrase} ${members}.`);
-    }
-  }
-  for (const { action, date, link } of membershipLog(fm[MEMBERSHIP_LOG])) {
-    lines.push(link + " " + action + " " + title + " on " + date + " in the world's calendar.");
-  }
   // family ties carry what the note says about them (dates, adopted, step, foster) in brackets after the name:
   // from its tie_details list, or from words written after the link in an older note
   const said = azurTieDetails(fm);
@@ -187,18 +173,13 @@ function generate(fm, title, options = {}) {
     return sp.link + (text ? ` (${text})` : "");
   });
   const periods = entryRelationshipPeriods(fm);
-  for (const period of periods) {
-    const phrase = CFG.relations[period.key];
-    const detail = period.key === "parents" || period.key === "children" ? azurTieFor(said, period.link) : "";
-    const target = detail ? period.link + " (" + detail + ")" : period.link;
-    if (phrase) lines.push(title + " " + phrase + " " + target + " " + recordPeriodText(period) + ".");
-  }
   const resolve = options.resolveNote || (() => null);
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
   const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
   const hasDates = (key, link) => {
     const ownership = key === OWNERSHIP_KEY;
-    if (!ownership && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
+    const factionTie = isFactionRelationship(key);
+    if (!ownership && !factionTie && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
     const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
     const target = resolve(rawTarget || azurTieSplit(link).link);
     if (tiesWithDates.has(datedKey(key, link, target))) return true;
@@ -211,6 +192,27 @@ function generate(fm, title, options = {}) {
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
     });
   };
+  const memberships = names("members").filter((link) => !hasDates("members", link));
+  if (memberships.length) {
+    const actor = allianceActor(fm.category, fm.faction_type);
+    const members = joinNames(memberships);
+    if (options.classifyAlliance && actor) {
+      if (actor === "organization") lines.push(`${title} lists ${members} as members in its undated roster.`);
+      else lines.push(`${title} lists ${members} as undated faction affiliations.`);
+    } else {
+      const phrase = actor === "organization" ? "has as members" : "is a member of";
+      lines.push(`${title} ${phrase} ${members}.`);
+    }
+  }
+  for (const { action, date, link } of membershipLog(fm[MEMBERSHIP_LOG])) {
+    lines.push(link + " " + action + " " + title + " on " + date + " in the world's calendar.");
+  }
+  for (const period of periods) {
+    const phrase = period.key === "members" ? "is a member of" : CFG.relations[period.key];
+    const detail = period.key === "parents" || period.key === "children" ? azurTieFor(said, period.link) : "";
+    const target = detail ? period.link + " (" + detail + ")" : period.link;
+    if (phrase) lines.push(title + " " + phrase + " " + target + " " + recordPeriodText(period) + ".");
+  }
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie

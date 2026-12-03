@@ -1,7 +1,7 @@
 "use strict";
 
 const { azurTieNorm, azurTieSplit } = require("./note-text");
-const { OWNERSHIP_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, parseRelationshipPeriod, relationshipPeriodLine,
+const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, isFactionRelationship, parseRelationshipPeriod, relationshipPeriodLine,
   relationshipRows, relationshipYear, validateRelationshipPeriods } = require("./relationship-history");
 
 const values = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
@@ -54,6 +54,8 @@ function relationshipChanges(fm, original, cards, datedLink, rewriteLegacy) {
       record(added, RELATIONSHIP_PERIODS, card.periods.map(({ from, to }) => relationshipPeriodLine({
         key: card.key, link: datedLink(card.link), from: relationshipYear(from), to: relationshipYear(to),
       })));
+      // Keep a link in Faction ties so unresolved affiliations stay discoverable in Obsidian.
+      if (isFactionRelationship(card.key) || card.key === ITEM_LINKS_KEY) record(added, card.key, [card.link]);
     } else {
       record(added, card.key, [card.link]);
     }
@@ -80,9 +82,11 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
     if (seen.has(id)) return `${name} already has this relationship type. Add periods on the existing relationship.`;
     seen.add(id);
     if (card.original === fingerprint(card) || !card.periods.some(hasYears) && card.periods.length === 1) continue;
-    if (!canDate(card.link)) {
+    if (!canDate(card.link, card.key)) {
       return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership years for ${name}.` :
-        `Choose a character in this world to record years for ${name}.`;
+        card.key === ITEM_LINKS_KEY ? `Choose an Item in this world or enter an unresolved item link for ${name}.` :
+        isFactionRelationship(card.key) ? `Choose a faction in this world or enter an unresolved faction link for ${name}.` :
+          `Choose a character in this world to record years for ${name}.`;
     }
     const problem = validateRelationshipPeriods(card.periods.map((period) => ({ ...period, key: card.key, link: datedLink(card.link) })), identify);
     if (problem) return `${name} · ${RELATIONSHIP_LABELS[card.key]}. ${problem}`;

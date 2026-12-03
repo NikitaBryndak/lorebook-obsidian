@@ -1379,7 +1379,7 @@ function makeApp(files) {
         assert.ok(modal.canPickAlly(app.tfiles["Guild.md"], "Ada.md"));
         assert.ok(!modal.canPickAlly(app.tfiles["Ben.md"], "Ada.md"));
         assert.ok(!modal.canPickAlly(null, "Ada.md"));
-        modal.values.allies = ["[[Ben]]", "[[Ada]]"];
+        modal.relationshipDrafts.push({ key: "allies", link: "[[Ada]]", periods: [{ from: null, to: null }] });
         modal.submit();
         assert.match(Notice.log.at(-1), /alliance needs/);
         assert.ok(!modal.busy);
@@ -1406,7 +1406,7 @@ function makeApp(files) {
       });
       editCommand.checkCallback(false);
       await new Promise(setImmediate);
-      modal.values.allies = ["[[Ben]]", "[[Missing organization]]"];
+      modal.relationshipDrafts.push({ key: "allies", link: "[[Missing organization]]", periods: [{ from: null, to: null }] });
       modal.submit();
       await new Promise(setImmediate);
       check("guided editor saves unresolved allies without creating a note", () => {
@@ -1471,6 +1471,85 @@ function makeApp(files) {
         const fm = Lorebook.editorHelpers.readFrontmatter(saved);
         assert.deepStrictEqual(fm.relationship_periods, ["owners ..0688 [[Ada]]"]);
         assert.match(saved, /Compass is owned by \[\[Ada\]\] through year 0688, with no start year recorded/);
+      });
+      const beforeItems = Object.keys(app.files);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      const characterFields = modal.fieldsFor();
+      modal.itemDrafts.push(
+        { key: "items", link: "[[Lantern]]", periods: [{ from: "0200", to: "0250" }] },
+        { key: "items", link: "[[Glass Key]]", periods: [{ from: "0260", to: "" }] },
+      );
+      await modal.saveNote(characterFields.own, characterFields.common);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("guided character edits preserve existing and unresolved item links without writing an Item note", () => {
+        const items = modal.fieldsFor().own.find((field) => field.key === "items");
+        assert.strictEqual(items.kind, "links");
+        assert.deepStrictEqual(modal.itemDrafts.map((card) => [card.link, card.periods]), [
+          ["[[Glass Key]]", [{ from: 260, to: null }]], ["[[Lantern]]", [{ from: 200, to: 250 }]],
+        ]);
+        const lantern = Lorebook.editorHelpers.readFrontmatter(app.files["Lantern.md"]);
+        assert.deepStrictEqual(lantern.relationship_periods, ["owners 0680..0690 [[Guild]]", "owners 0700.. [[Guild]]", "owners 0200..0250 [[Ada]]"]);
+        assert.deepStrictEqual(Object.keys(app.files), beforeItems);
+        assert.deepStrictEqual(Lorebook.wantedHelpers.guessFor("items", "Encyclopedia", "Character"), { type: "Encyclopedia", category: "Item" });
+      });
+      modal.relationshipDrafts.push(
+        { key: "members", link: "[[Guild]]", periods: [{ from: "0250", to: "0260" }, { from: "0270", to: "" }] },
+        { key: "members", link: "[[Church of Vale]]", periods: [{ from: "", to: "0280" }] },
+        { key: "allies", link: "[[Guild]]", periods: [{ from: "0260", to: "0250" }] },
+      );
+      assert.match(modal.relationshipProblem("Ada.md"), /ends before it starts/);
+      modal.relationshipDrafts.at(-1).periods[0] = { from: "0220", to: "0240" };
+      assert.strictEqual(modal.relationshipProblem("Ada.md"), "");
+      await modal.saveNote(characterFields.own, characterFields.common);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("guided faction ties save and reopen dated memberships and alliances", () => {
+        const fm = Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]);
+        assert.deepStrictEqual(fm.members, ["[[Guild]]", "[[Church of Vale]]"]);
+        assert.deepStrictEqual(fm.relationship_periods, ["items 0260.. [[Glass Key]]", "members 0250..0260 [[Guild]]", "members 0270.. [[Guild]]",
+          "members ..0280 [[Church of Vale]]", "allies 0220..0240 [[Guild]]"]);
+        assert.deepStrictEqual(modal.relationshipDrafts.find((card) => card.link === "[[Church of Vale]]").periods, [{ from: null, to: 280 }]);
+        assert.match(app.files["Ada.md"], /Ada is a member of \[\[Guild\]\] from year 0250 through year 0260/);
+        assert.doesNotMatch(app.files["Ada.md"], /as undated faction affiliations/);
+        assert.strictEqual(Object.keys(app.files).length, beforeItems.length);
+      });
+      plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Item", name: "Glass Key" });
+      check("Item creation prefills the character and ownership years from an unresolved item link", () => {
+        assert.deepStrictEqual(modal.relationshipDrafts.map(({ key, link, periods }) => [key, link, periods]), [
+          ["owners", "[[Ada]]", [{ from: 260, to: null }]],
+        ]);
+      });
+      modal.submit();
+      await new Promise(setImmediate);
+      check("the new Item saves its ownership with the first Record", () => {
+        const content = app.files["Glass Key.md"];
+        assert.deepStrictEqual(Lorebook.editorHelpers.readFrontmatter(content).relationship_periods, ["owners 0260.. [[Ada]]"]);
+        assert.match(content, /Glass Key is owned by \[\[Ada\]\] from year 0260/);
+      });
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.itemDrafts.find((card) => card.link === "[[Glass Key]]").periods[0].to = "0280";
+      await modal.saveNote(characterFields.own, characterFields.common);
+      check("changing ownership years in the character editor updates the Item note", () => {
+        const item = Lorebook.editorHelpers.readFrontmatter(app.files["Glass Key.md"]);
+        const character = Lorebook.editorHelpers.readFrontmatter(app.files["Ada.md"]);
+        assert.deepStrictEqual(item.relationship_periods, ["owners 0260..0280 [[Ada]]"]);
+        assert.ok(!character.relationship_periods.some((row) => row.startsWith("items ")));
+      });
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.itemDrafts.find((card) => card.link === "[[Glass Key]]").periods[0].to = "0290";
+      const oldCharacter = app.files["Ada.md"];
+      app.files["Glass Key.md"] = app.files["Glass Key.md"].replace("owners 0260..0280", "owners 0260..0285");
+      await assert.rejects(modal.saveNote(characterFields.own, characterFields.common), /Ownership on Glass Key changed/);
+      check("character ownership edits preserve a concurrent change on the Item note", () => {
+        assert.equal(app.files["Ada.md"], oldCharacter);
+        assert.match(app.files["Glass Key.md"], /owners 0260\.\.0285/);
+      });
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.itemDrafts.push({ key: "items", link: "[[Glove]]", periods: [{ from: "", to: "0220" }] });
+      await modal.saveNote(characterFields.own, characterFields.common);
+      await plugin.azurEntryForm.stub({ type: "Encyclopedia", category: "Item", name: "Glove" });
+      check("quick Item stubs backfill the linked character's ownership as well", () => {
+        const glove = Lorebook.editorHelpers.readFrontmatter(app.files["Glove.md"]);
+        assert.deepStrictEqual(glove.relationship_periods, ["owners ..0220 [[Ada]]"]);
       });
       check("guided entries route each built-in type to a category folder and find legacy entries", () => {
         plugin.settings.entryFolders = { Encyclopedia: "04 - Encyclopedia", History: "05 - Chronicle", Location: "03 - Atlas" };
@@ -1725,6 +1804,19 @@ function makeApp(files) {
     assert.ok(wide.edges.some((e) => e === mk) && wide.edges.some((e) => e === mo || e.keys.includes("spouses")), "both marriages fall in 110-140");
     assert.ok(W.filterGraph(g, { year: 125, yearTo: 125 }).edges.every((e) => e !== mo), "a single year is a window of one");
     assert.strictEqual(W.filterGraph(g, { year: 161, yearTo: 170 }).gone.has("Mira.md"), true);
+    const hideEnded = (year, yearTo) => W.filterGraph(g, { year, yearTo, hideEnded: true, everyone: true });
+    assert.ok(hideEnded(159).nodes.has("Mira.md"));
+    assert.ok(at(160).nodes.has("Mira.md"), "the default keeps entries in their end year");
+    const endYear = hideEnded(160);
+    assert.ok(!endYear.nodes.has("Mira.md"), "the toggle hides entries starting in their end year");
+    assert.ok(endYear.edges.every(({ a, b }) => a !== "Mira.md" && b !== "Mira.md"));
+    assert.ok(endYear.nodes.has("Siege.md") && endYear.nodes.has("Ageless.md"));
+    assert.ok(hideEnded(150, 170).nodes.has("Mira.md"), "an entry that was active before it ended stays in the range");
+    assert.ok(!hideEnded(160, 170).nodes.has("Mira.md"));
+    assert.ok(hideEnded().nodes.has("Mira.md"), "the toggle only filters on a dated view");
+    const { normalizeGraphView } = require("../src/world-graph-saved");
+    assert.strictEqual(normalizeGraphView({}).hideEnded, false);
+    assert.strictEqual(normalizeGraphView({ hideEnded: true }).hideEnded, true);
     assert.strictEqual(W.yearOf(new Date("0234-01-01T00:00:00Z")), 234);
     assert.strictEqual(W.yearOf("0234"), 234);
     assert.strictEqual(W.yearOf(""), null);
@@ -2106,7 +2198,8 @@ function makeApp(files) {
     const row = (key, from, to, target = link) => ({ key, from, to, link: target });
     const resolve = () => "People/Ben.md";
     assert.deepEqual(parseRelationshipPeriod("friends 0000.. " + link), row("friends", 0, null));
-    assert.equal(parseRelationshipPeriod("allies 0230.. " + link), null);
+    assert.deepEqual(parseRelationshipPeriod("allies 0230.. " + link), row("allies", 230, null));
+    assert.equal(parseRelationshipPeriod("unknown 0230.. " + link), null);
     assert.equal(parseRelationshipPeriod("friends .. " + link), null);
     assert.equal(validateRelationshipPeriods([row("friends", 230, 250), row("friends", 251, null)], resolve), "");
     assert.equal(validateRelationshipPeriods([row("friends", 230, null), row("enemies", 240, null)], resolve), "");
@@ -2577,7 +2670,7 @@ function makeApp(files) {
     assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event", "Treaty", "Faction Membership", "Faction Transfer"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;
-    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [23, 14, 2, 3, 4, 1]);
+    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [24, 14, 2, 3, 4, 1]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Concept.fields.map((f) => f.key), ["related_to"]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Species.fields.map((f) => f.key), ["status", "related_to"]);
     const lang = types.Encyclopedia.categories.Language.fields, word = types.Encyclopedia.categories.Word.fields;
