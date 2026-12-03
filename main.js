@@ -1031,7 +1031,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: true, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -20231,7 +20231,7 @@ function azurColours(plugin) {
     // A preset theme is a body class; the default look has none.
     // Switching the look off adds a class to <html>; the stylesheet then stops applying the look.
     const lookOn = settings.lookEnabled !== false;
-    // the Live Preview cover float can be turned off if the editor scrolls oddly
+    // Keep the class used by older Azur stylesheets for the same setting.
     body.classList.toggle("azur-lp-no-float", settings.livePreviewCover === false);
     doc.documentElement.classList.toggle("lorebook-plain", !lookOn);
     const preset = settings.themePreset;
@@ -20326,7 +20326,7 @@ function azurMakeSettingTab(plugin) {
     { key: "mentions", name: "Mentions as you type", desc: "Offers a link when you type the name of an entry. Nothing changes until you accept." },
     { key: "relations", name: "Relations wheel", desc: "A radial diagram of how an entry relates to the others. Open it from the command palette." },
     { key: "spotifyCards", name: "Spotify cards", desc: "Replaces embedded Spotify players with a light card. The player loads when you press Play." },
-    { key: "livePreviewCover", name: "Float the cover picture in Live Preview", desc: "Puts the cover beside the Argumentum, as reading view does. Turn it off if the editor scrolls oddly.", live: true },
+    { key: "livePreviewCover", name: "Align the cover right in Live Preview", desc: "Places portrait and square covers on the right of their own line. Turn it off to centre them.", live: true },
     { key: "foldProperties", name: "Fold Properties when a note opens" },
     { key: "foldTies", name: "Start the Ties panel folded" },
     { key: "contents", name: "Contents list" },

@@ -1016,12 +1016,12 @@ function makeApp(files) {
     for (const n of board.nodes.filter((x) => x.type === "file")) assert.ok(notes.includes(n.file.split("/").pop()), n.file + " exists in the showcase");
   });
 
-  check("Live Preview: the cover floats beside the Argumentum, with a setting to turn it off", () => {
+  check("Live Preview: the cover line stays in flow and is centred by default", () => {
     const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8");
-    assert.ok(/is-live-preview:not\(\.azur-cover-landscape\) \.cm-content > \.cm-line\.HyperMD-header-1 \+ \.cm-line:has\(> \.image-embed\)\s*\{\s*float: right;/.test(css), "float rule");
-    assert.ok(/body:not\(\.azur-lp-no-float\)/.test(css), "opt-out class");
+    assert.match(css, /\.is-live-preview:not\(\.azur-cover-landscape\) \.cm-editor \.cm-content > \.cm-line\.HyperMD-header-1 \+ \.cm-line:has\(> \.image-embed\)\s*\{\s*float: none;\s*width: auto;\s*margin: 0 !important;/);
+    assert.match(css, /\.cm-line\.HyperMD-header-1 \+ \.cm-line > \.image-embed\s*\{[^}]+margin: 0 auto;/);
     const js = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-    assert.ok(/livePreviewCover: true/.test(js) && /azur-lp-no-float/.test(js), "setting and class");
+    assert.ok(/livePreviewCover: false/.test(js) && /azur-lp-no-float/.test(js), "setting and class");
   });
 
   // The world graph: the network, its layout, chains between two entries, filters.

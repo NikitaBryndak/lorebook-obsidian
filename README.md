@@ -11,7 +11,7 @@ The look comes inside the plugin. While Lorebook is enabled, Obsidian loads its 
 - Record block: a collapsed callout at the end of each entry, rebuilt from the note's properties as plain sentences with links.
 - Ties panel: shows an entry's relations in both directions, including the ones other notes name back to it.
 - Contents list: a numbered list of the note's sections in the margin.
-- Portrait notes: the cover picture floats beside the Argumentum, in reading view and Live Preview. The auto-generated Record always stays at the end of the note.
+- Portrait notes: the cover picture floats beside the Argumentum in reading view. In Live Preview it sits centred on its own line. The auto-generated Record always stays at the end of the note.
 - Spotify song cards: replaces embedded Spotify players with a light card that loads the player on request.
 - Relations wheel: a radial diagram of how an entry relates to the others. See "Views" below.
 - Mentions as you type: offers a link when you type the name of an entry.
