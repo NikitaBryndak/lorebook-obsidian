@@ -241,16 +241,35 @@ function makeApp(files) {
   const storagePlugin = new Lorebook(storageApp);
   const storagePath = ".other-config/plugins/lorebook-dev";
   storagePlugin.manifest.dir = storagePath;
-  storagePlugin._data = { radioStation: "old", worldName: "Testland", treeKinds: [{ id: "court" }] };
-  storageApp.settingsFiles.set(`${storagePath}/spotify.json`, JSON.stringify({ spotifyClientId: "test-client" }));
-  await assert.rejects(storagePlugin.loadSettings(), /radioStation to spotify\.json/);
+  const oldMenu = ["world-graph"];
+  storagePlugin._data = { radioStation: "old", radioShuffle: false, menuRecent: oldMenu, worldName: "Testland", treeKinds: [{ id: "court" }] };
+  const spotifyPath = `${storagePath}/spotify.json`;
+  storageApp.settingsFiles.set(spotifyPath, JSON.stringify({ spotifyStation: "misplaced" }));
+  await assert.rejects(storagePlugin.loadSettings(), /Move these Lorebook settings out of spotify\.json/);
   assert.strictEqual(storagePlugin._data.radioStation, "old");
-  delete storagePlugin._data.radioStation;
+  storageApp.settingsFiles.set(spotifyPath, JSON.stringify({ spotifyClientId: "test-client", radioStation: "newer" }));
+  const adapter = storageApp.vault.adapter;
+  const writeSettingsFile = adapter.write;
+  adapter.write = async (path, json) => {
+    if (path === spotifyPath) throw new Error("Write failed");
+    await writeSettingsFile(path, json);
+  };
+  await assert.rejects(storagePlugin.loadSettings(), /Write failed/);
+  assert.deepStrictEqual(storagePlugin._data.menuRecent, oldMenu);
+  assert.strictEqual(storagePlugin._data.radioShuffle, false);
+  adapter.write = writeSettingsFile;
   await storagePlugin.loadSettings();
-  check("settings load exclusively from their assigned files", () => {
-    assert.strictEqual(storagePlugin.settings.radioStation, "all");
+  check("legacy settings migrate on startup and keep values already in the local files", () => {
+    assert.strictEqual(storagePlugin.settings.radioStation, "newer");
+    assert.strictEqual(storagePlugin.settings.radioShuffle, false);
     assert.strictEqual(storagePlugin.settings.spotifyClientId, "test-client");
     assert.strictEqual(storagePlugin.settings.worldName, "Testland");
+    assert.deepStrictEqual(storagePlugin.settings.menuRecent, oldMenu);
+    assert.deepStrictEqual(storagePlugin._data, { worldName: "Testland", treeKinds: [{ id: "court" }] });
+    assert.deepStrictEqual(JSON.parse(storageApp.settingsFiles.get(`${storagePath}/workspace.json`)), { menuRecent: oldMenu });
+    assert.deepStrictEqual(JSON.parse(storageApp.settingsFiles.get(spotifyPath)), {
+      spotifyClientId: "test-client", radioStation: "newer", radioShuffle: false,
+    });
   });
   storagePlugin.settings.worldGraphPos = { Town: { x: 1, y: 2 } };
   storagePlugin.settings.songCache = { track: { title: "Example" } };

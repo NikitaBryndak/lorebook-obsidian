@@ -20424,7 +20424,8 @@ const localKeys = {
 };
 
 const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));
-const settingsFiles = ["data.json", ...Object.keys(localKeys)];
+const localFiles = Object.keys(localKeys);
+const settingsFiles = ["data.json", ...localFiles];
 
 function settingsFile(key) {
   return fileForKey.get(key) || "data.json";
@@ -20448,9 +20449,9 @@ function createSettingsStorage(plugin) {
     let data;
     if (file === "data.json") {
       data = await plugin.loadData();
-      if (data == null) return [];
+      if (data == null) return {};
     } else {
-      if (!(await adapter.exists(path))) return [];
+      if (!(await adapter.exists(path))) return {};
       try { data = JSON.parse(await adapter.read(path)); }
       catch (cause) { throw new Error(`Could not read Lorebook settings in ${file}.`, { cause }); }
     }
@@ -20458,31 +20459,44 @@ function createSettingsStorage(plugin) {
       throw new Error(`Lorebook settings in ${file} must be a JSON object.`);
     }
     const misplaced = Object.keys(data).filter((key) => settingsFile(key) !== file);
-    if (misplaced.length) {
+    if (file !== "data.json" && misplaced.length) {
       throw new Error(`Move these Lorebook settings out of ${file} before loading: ${misplaced.map((key) => `${key} to ${settingsFile(key)}`).join(", ")}.`);
     }
     lastSaved.set(file, JSON.stringify(data, null, 2));
-    return Object.entries(data);
+    return data;
+  }
+
+  function writeFiles(files) {
+    const snapshot = Object.entries(files).map(([file, data]) => [file, JSON.stringify(data, null, 2)]);
+    const write = writes.then(async () => {
+      for (const [file, json] of snapshot) {
+        if (lastSaved.get(file) === json) continue;
+        if (file === "data.json") await plugin.saveData(JSON.parse(json));
+        else await adapter.write(`${folder}/${file}`, json + "\n");
+        lastSaved.set(file, json);
+      }
+    });
+    writes = write.catch(() => {});
+    return write;
   }
 
   return {
     async readAll() {
-      const entries = await Promise.all(settingsFiles.map(read));
-      return Object.fromEntries(entries.flat());
+      const [data, ...locals] = await Promise.all(settingsFiles.map(read));
+      const { "data.json": shared, ...legacy } = splitSettings(data);
+      const migrated = {};
+      for (const [index, file] of localFiles.entries()) {
+        if (!Object.keys(legacy[file]).length) continue;
+        migrated[file] = { ...legacy[file], ...locals[index] };
+      }
+      if (Object.keys(migrated).length) {
+        // Keep the original settings available until every local copy has been saved.
+        await writeFiles({ ...migrated, "data.json": shared });
+      }
+      return Object.assign({}, shared, ...locals, ...Object.values(migrated));
     },
-
     writeAll(settings) {
-      const snapshot = Object.entries(splitSettings(settings)).map(([file, data]) => [file, JSON.stringify(data, null, 2)]);
-      const write = writes.then(async () => {
-        for (const [file, json] of snapshot) {
-          if (lastSaved.get(file) === json) continue;
-          if (file === "data.json") await plugin.saveData(JSON.parse(json));
-          else await adapter.write(`${folder}/${file}`, json + "\n");
-          lastSaved.set(file, json);
-        }
-      });
-      writes = write.catch(() => {});
-      return write;
+      return writeFiles(splitSettings(settings));
     },
   };
 }
