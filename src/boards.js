@@ -231,7 +231,7 @@ function azurBoardsSetup(plugin) {
         if (!file) return;
         const entries = entriesFor(file.path);
         const wheel = azurRelations.helpers.buildWheel(file.path, entries, {
-          max: 24, resolvePath: (target, source) => { const t = app.metadataCache.getFirstLinkpathDest(target, source); return t ? t.path : undefined; },
+          max: 24, year: plugin.worldYear, resolvePath: (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path,
         });
         if (!wheel.nodes.length) { new Notice(file.basename + " has no relations to draw yet."); return; }
         await write(file, file.basename + " board", relationBoard(wheel));
@@ -245,7 +245,10 @@ function azurBoardsSetup(plugin) {
       try {
         const file = activeEntry();
         if (!file) return;
-        const tree = azurFamily.helpers.computeTree(entriesFor(file.path), file.path, "whole", false);
+        const tree = azurFamily.helpers.computeTree(entriesFor(file.path), file.path, "whole", false, null, {
+          year: plugin.worldYear,
+          resolvePath: (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path,
+        });
         if (tree.empty) { new Notice(file.basename + " has no family recorded yet."); return; }
         await write(file, file.basename + " family board", familyBoard(tree, { name: file.basename }));
       } catch (e) { console.error("Lorebook: family board failed", e); new Notice("Could not make the board: " + e.message); }

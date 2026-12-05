@@ -1,6 +1,9 @@
 "use strict";
 
+const { splitFactionRole } = require("./note-text");
 const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
+const { FACTION_ROLES, entryRelationshipPeriods, factionRoles, factionRoleTitle, membershipLinks, periodOverlaps } = require("./relationship-history");
+const { azurEntryAsOf } = require("./view-controls");
 const { azurScope } = require("./world-scope");
 
 const azurFactions = (function () {
@@ -208,7 +211,7 @@ function defineView(plugin) {
     for (const f of app.vault.getMarkdownFiles()) {
       if (!inScope(f.path)) continue;
       const fm = fmOf(f);
-      if (!isFactionFm(fm)) continue;
+      if (!isFactionFm(fm) || !azurEntryAsOf(fm, plugin.worldYear)) continue;
       out.push({ file: f, path: f.path, name: f.basename, parents: flat(fm.parent_factions), fm });
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
@@ -222,16 +225,25 @@ function defineView(plugin) {
     for (const f of app.vault.getMarkdownFiles()) {
       if (f.path === faction.path || skip(f.path)) continue;
       const fm = fmOf(f);
-      if (!fm || !fm.members) continue;
-      const hit = flat(fm.members).some((m) => {
-        const dest = app.metadataCache.getFirstLinkpathDest(linkTarget(m), f.path);
-        return dest ? dest.path === faction.path : linkName(m).toLowerCase() === want;
-      });
-      if (!hit) continue;
+      if (!fm || !azurEntryAsOf(fm, plugin.worldYear)) continue;
+      const matchesFaction = (link) => {
+        const dest = app.metadataCache.getFirstLinkpathDest(linkTarget(link), f.path);
+        return dest ? dest.path === faction.path : linkName(link).toLowerCase() === want;
+      };
+      if (!membershipLinks(fm).some(matchesFaction)) continue;
+      const periods = entryRelationshipPeriods(fm).filter(({ key, link }) => key === "members" && matchesFaction(link));
+      if (periods.length && !periods.some((period) => periodOverlaps(period, plugin.worldYear))) continue;
+      const datedRoles = factionRoles(fm).filter(({ link }) => matchesFaction(link));
+      const titles = new Set(datedRoles.map(({ title }) => factionRoleTitle(title).toLowerCase()));
+      const legacyRoles = flat(fm.role).map(splitFactionRole)
+        .filter(({ faction, title }) => !faction || (matchesFaction(faction) && !titles.has(title.toLowerCase())))
+        .map(({ title }) => linkName(title)).filter(Boolean);
+      const activeRoles = datedRoles.filter((role) => plugin.worldYear == null ? role.to === null : periodOverlaps(role, plugin.worldYear));
+      const roles = [...new Set([...legacyRoles, ...activeRoles.map(({ title }) => factionRoleTitle(title))])];
       out.push({
         path: f.path,
         name: f.basename,
-        roles: flat(fm.role).map((x) => linkName(x)).filter(Boolean),
+        roles,
         cover: fm.cover_image ? flat(fm.cover_image)[0] : "",
       });
     }
@@ -270,7 +282,7 @@ function defineView(plugin) {
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         if (!this.file) return;
         const fm = cache && cache.frontmatter;
-        if (file.path === this.file.path || this.memberPaths.has(file.path) || (fm && (fm.members || fm.parent_factions))) this.renderSoon();
+        if (file.path === this.file.path || this.memberPaths.has(file.path) || (fm && (fm.members || fm[FACTION_ROLES] || fm.parent_factions))) this.renderSoon();
       }));
       if (!this.file) this.follow(true);
       this.render();
@@ -325,6 +337,7 @@ function defineView(plugin) {
       b.addEventListener("click", (ev) => this.openNote(m.path, ev));
     }
 
+    onLorebookYearChange() { this.render(); }
     async render() {
       const token = ++this.tok;
       const root = this.contentEl;
@@ -338,7 +351,7 @@ function defineView(plugin) {
         root.empty();
         root.addClass("azur-faction");
         this.buildToolbar(root, ents, file);
-        if (!file) {
+        if (!file || !azurEntryAsOf(fmOf(file), plugin.worldYear)) {
           const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No faction selected" });
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
@@ -349,7 +362,10 @@ function defineView(plugin) {
         this.memberPaths = new Set(members.map((m) => m.path));
         const ranks = parseRankTable(text);
         const assigned = assignMembers(ranks, members);
-        const rows = chartRows(ranks, assigned, { maxNames: 8 });
+        const shownRanks = plugin.worldYear == null ? ranks : ranks.map((rank) => ({
+          ...rank, count: assigned.byRank.get(rank.rank.toLowerCase()).length, extra: "",
+        }));
+        const rows = chartRows(shownRanks, assigned, { maxNames: 8 });
         const chain = parentChain(file.path, ents.map((e) => ({ path: e.path, name: e.name, parents: e.parents })));
         const subs = ents.filter((e) => e.path !== file.path && e.parents.some((p) => linkName(p).toLowerCase() === file.basename.toLowerCase()));
 

@@ -6514,7 +6514,7 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
 .azur-entry-section { border-top: 1px solid var(--az-hair); margin-top: 6px; }
 .azur-entry-section.is-hidden { display: none; }
 .azur-entry-section-head {
-  display: flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 8px 0; border: 0; border-radius: 0;
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; height: auto; padding: 8px 10px; border: 0; border-radius: 0;
   background: transparent; box-shadow: none; cursor: pointer; text-align: left; color: var(--az-ink);
 }
 .azur-entry-section-title { font-family: var(--az-display); font-size: .95em; }
@@ -8038,6 +8038,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-relationship-dates { display: grid; grid-template-columns: max-content auto; align-items: end; gap: 6px; max-width: 100%; }
 .azur-relationship-period { display: flex; align-items: end; gap: 5px; grid-column: 1; }
 .azur-relationship-period input { width: 4.2em; font-variant-numeric: tabular-nums; }
+.azur-faction-role-list { display: grid; flex-basis: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
+.azur-faction-role { flex-wrap: wrap; width: 100%; }
+.azur-faction-role-title { flex: 1 1 10em; min-width: 0; }
+.azur-faction-role-title input { width: 100%; font-variant-numeric: normal; }
 .azur-relationship-add-period { grid-column: 2; grid-row: 1; }
 .azur-relationship-card .azur-relationship-icon { flex: none; padding-inline: 6px; }
 .azur-relationship-detail { grid-template-columns: auto minmax(0, 1fr); align-items: center; flex: 1 1 100%; }
@@ -8058,6 +8062,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   .azur-relationship-detail { grid-template-columns: minmax(0, 1fr); }
   .azur-relationship-dates { grid-template-columns: minmax(0, 1fr) auto; }
 }
+.azur-world-year { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 4px; white-space: nowrap; font-size: var(--font-ui-small); }
+.azur-world-year input { width: 5em; min-width: 0; height: var(--input-height); }
+body.is-phone .azur-world-year > span { display: none; }
 
 /* Chronicle Planner workspace and graph. Measurements for the graph nodes are
    supplied by the layout so the edge endpoints follow the actual cards. */

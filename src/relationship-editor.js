@@ -1,13 +1,14 @@
 "use strict";
 
-const { azurTieNorm, azurTieSplit } = require("./note-text");
-const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, isFactionRelationship, parseRelationshipPeriod, relationshipPeriodLine,
+const { azurTieNorm, azurTieSplit, splitFactionRole } = require("./note-text");
+const { FACTION_ROLES, OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, compareFactionRoleStarts, factionMembershipSpan,
+  factionRoleLine, factionRoleRows, isFactionRelationship, parseFactionRole, parseRelationshipPeriod, relationshipPeriodLine,
   relationshipRows, relationshipYear, validateRelationshipPeriods } = require("./relationship-history");
 
 const values = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
 const hasYears = ({ from, to }) => [from, to].some((year) => String(year ?? "").trim() !== "");
 const emptyPeriod = () => ({ from: null, to: null });
-const fingerprint = ({ key, link, periods }) => JSON.stringify([key, link, periods]);
+const fingerprint = ({ key, link, periods, roles }) => JSON.stringify([key, link, periods, roles]);
 
 // A card owns every period for one target and type. Old shadow links are kept until the card is edited.
 function loadRelationships(fm, keys, identify) {
@@ -30,8 +31,25 @@ function loadRelationships(fm, keys, identify) {
       cardFor(key, azurTieSplit(raw).link).legacy.push(raw);
     }
   }
+  if (keys.includes("members")) {
+    for (const raw of factionRoleRows(fm)) {
+      const role = parseFactionRole(raw);
+      if (!role) continue;
+      const card = cardFor("members", role.link);
+      (card.roles ||= []).push({ title: role.title, from: role.from, to: role.to });
+      (card.roleRows ||= []).push(raw);
+    }
+  }
   return [...cards.values()].map((card) => {
     if (!card.periods.length) card.periods.push(emptyPeriod());
+    if (card.key === "members" && !card.roles) {
+      const titles = values(fm?.role).map(splitFactionRole)
+        .filter((role) => role.faction && identify(role.faction) === identify(card.link));
+      card.roles = card.periods.filter(hasYears).map((period) => ({ ...period, title: "" }));
+      card.roles.push(...titles.map(({ title }) => ({ ...emptyPeriod(), title })));
+      if (!card.roles.length) card.roles.push({ ...emptyPeriod(), title: "" });
+    }
+    card.roles?.sort(compareFactionRoleStarts);
     card.original = fingerprint(card);
     return card;
   });
@@ -45,11 +63,15 @@ function relationshipChanges(fm, original, cards, datedLink, rewriteLegacy) {
   for (const card of original) {
     record(owned, card.key, card.legacy);
     record(owned, RELATIONSHIP_PERIODS, card.dated);
+    record(owned, FACTION_ROLES, card.roleRows || []);
   }
   for (const card of cards) {
     if (card.original === fingerprint(card)) {
-      record(kept, card.key, card.legacy);
+      if (!card.roleRows?.length) record(kept, card.key, card.legacy);
       record(kept, RELATIONSHIP_PERIODS, card.dated);
+      record(kept, FACTION_ROLES, card.roleRows || []);
+    } else if (card.key === "members" && card.roles) {
+      record(added, FACTION_ROLES, [...card.roles].sort(compareFactionRoleStarts).map((role) => factionRoleLine(role, datedLink(card.link))));
     } else if (card.periods.some(hasYears)) {
       record(added, RELATIONSHIP_PERIODS, card.periods.map(({ from, to }) => relationshipPeriodLine({
         key: card.key, link: datedLink(card.link), from: relationshipYear(from), to: relationshipYear(to),
@@ -81,6 +103,23 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
     const id = JSON.stringify([card.key, target]);
     if (seen.has(id)) return `${name} already has this relationship type. Add periods on the existing relationship.`;
     seen.add(id);
+    if (card.key === "members" && card.roles && card.original !== fingerprint(card)) {
+      if (!datedLink(card.link) || !canDate(card.link, card.key)) return `Choose a faction in this world or enter an unresolved faction link for ${name}.`;
+      const dated = [];
+      for (const role of card.roles) {
+        const from = relationshipYear(role.from), to = relationshipYear(role.to);
+        if (String(role.from ?? "").trim() && from === null || String(role.to ?? "").trim() && to === null) {
+          return `${name} roles need whole years from 0 to 9999.`;
+        }
+        if (from !== null && to !== null && from > to) return `A role in ${name} ends before it starts.`;
+        if (from !== null || to !== null) dated.push({ from, to });
+      }
+      dated.sort((a, b) => (a.from ?? -Infinity) - (b.from ?? -Infinity) || (a.to ?? Infinity) - (b.to ?? Infinity));
+      if (dated.some((role, i) => i > 0 && (dated[i - 1].to ?? Infinity) > (role.from ?? -Infinity))) {
+        return `Roles in ${name} overlap. An earlier role can end in the year the next role starts.`;
+      }
+      continue;
+    }
     if (card.original === fingerprint(card) || !card.periods.some(hasYears) && card.periods.length === 1) continue;
     if (!canDate(card.link, card.key)) {
       return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership years for ${name}.` :
@@ -98,7 +137,8 @@ function groupRelationships(cards, { group, sort, query, identify, nameOf }) {
   const typeOf = (card) => RELATIONSHIP_LABELS[card.key] || "Choose type";
   const year = (card) => {
     const keys = sort === "end" ? ["to", "from"] : ["from", "to"];
-    const years = card.periods.map((period) => relationshipYear(period[keys[0]]) ?? relationshipYear(period[keys[1]])).filter((value) => value !== null);
+    const span = card.roles && factionMembershipSpan(card.roles);
+    const years = (span ? [span] : card.periods).map((period) => relationshipYear(period[keys[0]]) ?? relationshipYear(period[keys[1]])).filter((value) => value !== null);
     if (!years.length) return null;
     return sort === "end" ? Math.max(...years) : Math.min(...years);
   };

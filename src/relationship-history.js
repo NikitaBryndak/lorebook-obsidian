@@ -4,6 +4,7 @@ const { allianceActor } = require("./alliances");
 const { azurIsItemCategory } = require("./world-scope");
 
 const RELATIONSHIP_PERIODS = "relationship_periods";
+const FACTION_ROLES = "faction_roles";
 const OWNERSHIP_KEY = "owners";
 const ITEM_LINKS_KEY = "items";
 const FACTION_RELATIONSHIPS = Object.freeze({ allies: "Allies", members: "Member of", parent_factions: "Parent factions" });
@@ -63,9 +64,62 @@ const relationshipRows = (fm) => {
   return Array.isArray(raw) ? raw : raw == null ? [] : [raw];
 };
 const relationshipPeriods = (fm) => relationshipRows(fm).map(parseRelationshipPeriod).filter(Boolean);
+const factionRoleRows = (fm) => [].concat(fm?.[FACTION_ROLES] ?? []);
+const factionRoleName = (link) => periodLinkTarget(link).replace(/\.md$/i, "").toLowerCase();
+
+function parseFactionRole(raw) {
+  const match = /^(\d{0,4})\.\.(\d{0,4})\s+(\[\[[^\r\n]+?\]\])(?:\s*:\s*(.+))?$/.exec(String(raw ?? "").trim());
+  if (!match) return null;
+  const [, start, end, link, title = ""] = match;
+  const from = relationshipYear(start), to = relationshipYear(end);
+  if (!periodLinkTarget(link) || (from !== null && to !== null && from > to)) return null;
+  return { from, to, link, title };
+}
+
+const factionRoles = (fm) => factionRoleRows(fm).map(parseFactionRole).filter(Boolean);
+function membershipLinks(fm, category = fm?.category) {
+  const links = [].concat(fm?.members ?? []);
+  if (!characterCategory(category)) return links;
+  const byTarget = new Map(links.map((link) => [factionRoleName(link) || String(link).trim().toLowerCase(), link]));
+  for (const { link } of factionRoles(fm)) byTarget.set(factionRoleName(link), link);
+  return [...byTarget.values()];
+}
+const factionRoleTitle = (title) => String(title ?? "").trim() || "Member";
+const compareFactionRoleStarts = (a, b) =>
+  (relationshipYear(a.from) ?? 10000) - (relationshipYear(b.from) ?? 10000);
+const factionRoleLine = (role, link) => {
+  const from = relationshipYear(role.from), to = relationshipYear(role.to);
+  return (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) +
+    " " + link + ": " + factionRoleTitle(role.title);
+};
+
+function factionMembershipSpan(roles) {
+  const dated = roles.map(({ from, to }) => ({ from: relationshipYear(from), to: relationshipYear(to) }))
+    .filter(({ from, to }) => from !== null || to !== null);
+  if (!dated.length) return null;
+  const latest = dated.sort((a, b) => (a.from ?? -1) - (b.from ?? -1) || (a.to ?? Infinity) - (b.to ?? Infinity)).at(-1);
+  const starts = dated.flatMap(({ from }) => from === null ? [] : [from]);
+  return { from: starts.length ? Math.min(...starts) : null, to: latest.to };
+}
+
 const entryRelationshipPeriods = (fm, category = fm?.category) => {
   const keys = relationshipKeysForCategory(category);
-  return keys.length ? relationshipPeriods(fm).filter(({ key }) => keys.includes(key)) : [];
+  if (!keys.length) return [];
+  const periods = relationshipPeriods(fm).filter(({ key }) => keys.includes(key));
+  if (!characterCategory(category)) return periods;
+  const groups = new Map();
+  for (const role of factionRoles(fm)) {
+    const id = factionRoleName(role.link);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(role);
+  }
+  const memberships = new Map();
+  for (const [id, roles] of groups) {
+    const span = factionMembershipSpan(roles);
+    if (span) memberships.set(id, { key: "members", link: roles[0].link, ...span });
+  }
+  return periods.filter(({ key, link }) => key !== "members" || !memberships.has(factionRoleName(link)))
+    .concat([...memberships.values()]);
 };
 const relationshipPeriodLine = ({ key, from, to, link }) =>
   key + " " + (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) + " " + link;
@@ -131,7 +185,8 @@ function validateRelationshipPeriods(rows, identify) {
 }
 
 module.exports = {
-  RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
+  RELATIONSHIP_PERIODS, FACTION_ROLES, CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, SYMMETRIC_KEYS, canonicalRelationship, characterCategory,
+  compareFactionRoleStarts, factionMembershipSpan, factionRoleLine, factionRoleRows, factionRoles, factionRoleTitle, membershipLinks, parseFactionRole,
   isFactionRelationship, relationshipTargetMatches,
   entryRelationshipHistory, entryRelationshipPeriods, parseRelationshipPeriod, periodLinkTarget, periodOverlaps, relationshipId,
   relationshipKeysForCategory, relationshipPeriodLine, relationshipPeriodText, relationshipPeriods, relationshipRows, relationshipYear,

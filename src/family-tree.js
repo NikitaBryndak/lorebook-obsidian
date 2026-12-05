@@ -1,9 +1,9 @@
 "use strict";
 
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurIsTouch, azurPinch } = require("./view-controls");
+const { azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -183,12 +183,11 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   for (const e of entries || []) {
     byPath.set(e.path.replace(/\.md$/i, "").toLowerCase(), e.path);
     if (!byName.has(String(e.name || "").toLowerCase())) byName.set(String(e.name || "").toLowerCase(), e.path);
-    const birth = !asKind && year !== null && characterCategory(e.category || e.fm?.category) ? yearOf(flat(e.fm?.start)[0]) : null;
-    if (birth !== null && birth > year) future.add(e.path);
+    if (!azurEntryAsOf(e.fm, year)) future.add(e.path);
     else nodes.set(e.path, mk(e.path, e.name, e.category, e.fm));
   }
   const resolve = (raw) => byPath.get(linkTarget(raw).replace(/\.md$/i, "").toLowerCase()) || byName.get(linkName(raw).toLowerCase()) || null;
-  const history = entryRelationshipHistory((entries || []).filter((entry) => characterCategory(entry.category || entry.fm?.category)), (target, source) =>
+  const history = entryRelationshipHistory(asKind ? entries || [] : (entries || []).filter((entry) => characterCategory(entry.category || entry.fm?.category)), (target, source) =>
     resolvePath ? resolvePath(target, source) : byPath.get(target.replace(/\.md$/i, "").toLowerCase()) || byName.get(target.toLowerCase()));
   const hasHistory = (from, to, key) => history.has(relationshipId({ from, to, key }));
   const addUnion = (a, b, kind, text) => {
@@ -223,7 +222,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     const faction = /^(faction|house)$/i.test(String(n.category || "").trim());
     for (const [keys, side] of [[asKind.upKeys, "up"], [asKind.downKeys, "down"]]) for (const key of keys) {
       const dir = key === "members" ? (faction ? "down" : "up") : side;
-      for (const raw of flat(n.fm[key])) {
+      for (const raw of flat(key === "members" ? membershipLinks(n.fm, n.category) : n.fm[key])) {
         const it = splitItem(raw), name = linkName(it.link), p = name ? resolve(it.link) : null;
         let other = null;
         if (name && !p) {
@@ -1106,7 +1105,20 @@ function defineView(plugin) {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return this.kind().label; }
     getIcon() { return this.isKindTree() ? "git-fork" : "git-branch"; }
-    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend, kind: this.kindId, year: this.relationshipYear }; }
+    get relationshipYear() { return plugin.worldYear ?? this.localYear ?? null; }
+    set relationshipYear(value) { this.localYear = value; }
+    getState() { return { path: this.file ? this.file.path : null, mode: this.mode, kin: this.showKin, legend: this.legend, kind: this.kindId, year: this.localYear }; }
+    syncYear() {
+      if (!this.yearInput) return;
+      this.yearInput.disabled = plugin.worldYear != null;
+      this.yearInput.value = this.relationshipYear ?? "";
+    }
+    onLorebookYearChange() {
+      this.yearSoon.cancel();
+      this.syncYear();
+      this.autoFit = true;
+      this.render();
+    }
     applyYear() {
       if (this.yearInput.validity.badInput || this.yearInput.validity.rangeOverflow || this.yearInput.validity.rangeUnderflow) return;
       const year = relationshipYear(this.yearInput.value);
@@ -1141,7 +1153,7 @@ function defineView(plugin) {
         if (typeof state.legend === "boolean") this.legend = state.legend;
         if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
         this.relationshipYear = relationshipYear(state.year);
-        if (this.yearInput) this.yearInput.value = this.relationshipYear ?? "";
+        this.syncYear();
       }
       await super.setState(state, result);
       this.autoFit = true; this.render();
@@ -1165,7 +1177,7 @@ function defineView(plugin) {
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
       const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
         attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Family tree year", title: "Show the tree in this year. Clear for all years." } });
-      year.value = this.relationshipYear ?? "";
+      this.syncYear();
       const applyYear = () => { this.yearSoon.cancel(); this.applyYear(); };
       year.addEventListener("input", () => this.yearSoon());
       year.addEventListener("change", applyYear);

@@ -188,6 +188,11 @@ function azurTieDetails(fm) {
   return map;
 }
 const azurTieFor = (map, link) => { const n = azurTieNorm(link); return n ? map.get(n) || map.get(n.split("/").pop()) || "" : ""; };
+function splitFactionRole(value) {
+  const text = String(value ?? "").trim();
+  const match = /^(.+?)\s+@\s+(\[\[[^\]\r\n]+\]\])$/.exec(text);
+  return match ? { title: match[1], faction: match[2] } : { title: text, faction: "" };
+}
 // In spouse annotations, "d." means divorce. Match the whole annotation before expanding it.
 const spouseDate = String.raw`\d{3,4}(?:-\d{2}(?:-\d{2})?)?`;
 const marriageMarker = String.raw`m\.\s*`;
@@ -273,4 +278,5 @@ module.exports = {
   removeCover,
   songIframe,
   songParse,
+  splitFactionRole,
 };

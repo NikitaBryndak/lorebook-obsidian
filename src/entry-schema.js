@@ -30,7 +30,7 @@ const AZUR_DEFAULT_SCHEMA = {
       categories: {
         Character: { fields: [
           { key: "species", label: "Species", kind: "link" },
-          { key: "role", label: "Role", kind: "list" },
+          { key: "role", label: "Role", kind: "list", hint: "Separate roles with commas. Link a faction with Role @ [[Faction]], for example Ghost @ [[Chancellery]]." },
           { key: "status", label: "Status", kind: "select", options: ["", "Alive", "Dead", "Missing", "Unknown"] },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
           { key: "items", label: "Items", kind: "links", hint: "Link existing items or save names for items you haven’t written yet." },

@@ -1,7 +1,7 @@
 "use strict";
 
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
-const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, relationshipPeriodText } = require("./relationship-history");
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -23,6 +23,7 @@ function mountRelationships(body, options) {
   const { cards, keys, identify, nameOf, chooseLink, canDate, incomingFor, incoming, sourceName, details, setBadge } = options;
   const { ownerMode, factionKey, itemMode } = options;
   const fixedKey = ownerMode ? OWNERSHIP_KEY : itemMode ? ITEM_LINKS_KEY : factionKey;
+  const membershipRoles = factionKey === "members";
   const visibleCards = () => cards.filter((card) => fixedKey ? card.key === fixedKey : !options.excludeKey?.(card.key));
   const types = keys.map((key) => [key, RELATIONSHIP_LABELS[key]]).sort((a, b) => a[1].localeCompare(b[1]));
   const view = { group: fixedKey ? "none" : "type", sort: "name", query: "", identify, nameOf };
@@ -36,6 +37,7 @@ function mountRelationships(body, options) {
   }
   const add = button(toolbar, options.addLabel || (ownerMode ? "Add owner" : "Add relationship"), () => chooseLink(null, (link, periods) => {
     const card = { key: fixedKey || "", link, periods: periods || [emptyPeriod()] };
+    if (membershipRoles) card.roles = [{ ...emptyPeriod(), title: "" }];
     cards.push(card);
     if (search) search.value = view.query = "";
     const controls = render(card);
@@ -63,23 +65,49 @@ function mountRelationships(body, options) {
     return control;
   }
 
-  function periodRow(parent, card, period, index, label) {
-    const line = parent.createDiv({ cls: "azur-relationship-period" });
+  function periodRow(parent, card, periods, index, label, updateSpan = () => {}) {
+    const period = periods[index];
+    const rowType = membershipRoles ? "role" : "period";
+    const line = parent.createDiv({ cls: "azur-relationship-period" + (membershipRoles ? " azur-faction-role" : "") });
+    const dateFields = [];
     let first;
+    if (membershipRoles) {
+      const field = line.createEl("label", { cls: "azur-relationship-control azur-faction-role-title" });
+      field.createSpan({ text: "Role" });
+      first = field.createEl("input", { type: "text", attr: { placeholder: "Member", "aria-label": `Role ${index + 1} for ${label}` } });
+      first.value = period.title || "";
+      first.addEventListener("input", () => { period.title = first.value; error.setText(""); });
+    }
     for (const [key, text] of [["from", "From year"], ["to", "To year"]]) {
       const field = line.createEl("label", { cls: "azur-relationship-control" });
       field.createSpan({ text });
-      const control = field.createEl("input", { type: "text", attr: { inputmode: "numeric", placeholder: "—", maxlength: "4", "aria-label": `${text} for ${label}, period ${index + 1}` } });
+      const control = field.createEl("input", { type: "text", attr: { inputmode: "numeric", placeholder: "-", maxlength: "4", "aria-label": `${text} for ${label}, ${rowType} ${index + 1}` } });
+      dateFields.push({ control, text });
       const year = period[key];
       control.value = Number.isInteger(year) ? String(year).padStart(4, "0") : year ?? "";
-      control.addEventListener("input", () => { period[key] = control.value; error.setText(""); datesChanged = true; });
+      control.addEventListener("input", () => {
+        period[key] = control.value;
+        error.setText("");
+        datesChanged = true;
+        updateSpan();
+      });
       first ||= control;
     }
-    if (card.periods.length > 1) iconAction(line, "x", `Remove period ${index + 1} for ${label}`, () => {
-      card.periods.splice(index, 1);
-      render(card)?.fields[Math.max(0, index - 1)]?.focus();
-    });
-    return first;
+    const remove = periods.length > 1 ? iconAction(line, "x", `Remove ${rowType} ${index + 1} for ${label}`, () => {
+      const currentIndex = periods.indexOf(period);
+      periods.splice(currentIndex, 1);
+      render(card)?.fields[Math.max(0, currentIndex - 1)]?.focus();
+    }) : null;
+    const setPosition = (position) => {
+      first.setAttribute("aria-label", `Role ${position} for ${label}`);
+      for (const { control, text } of dateFields) control.setAttribute("aria-label", `${text} for ${label}, role ${position}`);
+      if (remove) {
+        const description = `Remove role ${position} for ${label}`;
+        remove.setAttribute("aria-label", description);
+        remove.setAttribute("title", description);
+      }
+    };
+    return { first, line, setPosition };
   }
 
   function renderCard(parent, card, remote) {
@@ -116,9 +144,38 @@ function mountRelationships(body, options) {
       for (const { file, period } of remote) {
         row.createDiv({ cls: "setting-item-description", text: `${relationshipPeriodText(period)} · Recorded on ${file.basename}` });
       }
+    } else if (membershipRoles) {
+      const roles = card.roles ||= card.periods.map((period) => ({ ...period, title: "" }));
+      const summary = row.createDiv({ cls: "setting-item-description", attr: { "aria-live": "polite" } });
+      const updateSpan = () => {
+        const span = factionMembershipSpan(roles);
+        summary.setText(span ? `Membership ${relationshipPeriodText(span)}${span.to === null ? " (ongoing)" : ""}` : "Membership years unspecified");
+      };
+      updateSpan();
+      const roleList = row.createDiv({ cls: "azur-faction-role-list" });
+      roles.sort(compareFactionRoleStarts);
+      const controls = new Map(roles.map((role, index) => [role, periodRow(roleList, card, roles, index, name, updateSpan)]));
+      fields.push(...roles.map((role) => controls.get(role).first));
+      const addRole = button(roleList, "Add role", () => {
+        roles.push({ ...emptyPeriod(), title: "" });
+        render(card)?.fields.at(-1)?.focus();
+      });
+      roleList.addEventListener("focusout", () => queueMicrotask(() => {
+        if (!roleList.isConnected) return;
+        const previous = [...roles];
+        roles.sort(compareFactionRoleStarts);
+        if (roles.every((role, index) => role === previous[index])) return;
+        const focused = roleList.ownerDocument.activeElement;
+        const lines = roles.map((role) => controls.get(role));
+        const activeRow = lines.findIndex(({ line }) => line.contains(focused));
+        lines.forEach(({ line, setPosition }, index) => {
+          setPosition(index + 1);
+          if (index !== activeRow) roleList.insertBefore(line, index < activeRow ? lines[activeRow].line : addRole);
+        });
+      }));
     } else if (canDate(card.link, card.key) || card.periods.some(hasYears)) {
       const dates = row.createDiv({ cls: "azur-relationship-dates" });
-      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, period, index, label)));
+      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, card.periods, index, label).first));
       button(dates, "Add period", () => {
         const blank = card.periods.findIndex((period) => !hasYears(period));
         if (blank >= 0) { error.setText(`Enter a year on the current period for ${name} first.`); fields[blank]?.focus(); return; }

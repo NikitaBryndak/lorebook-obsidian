@@ -1,5 +1,14 @@
 "use strict";
 
+const { azurLoreDate } = require("./calendar");
+
+function azurEntryAsOf(fm, year) {
+  if (year == null) return true;
+  const raw = Array.isArray(fm?.start) ? fm.start[0] : fm?.start;
+  const start = azurLoreDate(raw)?.year ?? (/^\d{1,4}$/.test(String(raw ?? "").trim()) ? Number(raw) : null);
+  return start == null || start <= year;
+}
+
 // ---------- filters stay out of the way ----------
 // A "Filters" button that carries a count of what is switched on, and a panel that stays folded until it is
 // pressed. Every view keeps its search and its main actions in view; the rest of the controls sit behind this.
@@ -70,6 +79,7 @@ function azurPinch(el, onPinch, reg) {
 }
 
 module.exports = {
+  azurEntryAsOf,
   azurFilterToggle,
   azurYearInputs,
   azurIsTouch,

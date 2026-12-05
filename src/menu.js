@@ -319,6 +319,9 @@ function azurHub(plugin) {
   const app = plugin.app;
   const viewActions = new Map();
   const editLabel = "Edit this note";
+  const syncYears = () => {
+    for (const { yearInput } of viewActions.values()) yearInput.value = plugin.worldYear ?? "";
+  };
   function ensureActions() {
     try {
       const closedViews = new Set(viewActions.keys());
@@ -330,7 +333,27 @@ function azurHub(plugin) {
         closedViews.delete(view);
         let actions = viewActions.get(view);
         if (!actions) {
-          actions = { menu: view.addAction("library", "Lorebook menu", open), edit: null };
+          const menu = view.addAction("library", "Lorebook menu", open);
+          const yearControl = menu.ownerDocument.createElement("label");
+          yearControl.className = "azur-world-year";
+          const label = yearControl.createSpan({ text: "Year" });
+          label.setAttribute("aria-hidden", "true");
+          const yearInput = yearControl.createEl("input", { type: "number", attr: {
+            min: "0", max: "9999", step: "1", placeholder: "All", "aria-label": "Lorebook year",
+            title: "Year for Lorebook views. Clear to use each view’s own filters.",
+          } });
+          yearInput.value = plugin.worldYear ?? "";
+          const commit = () => {
+            if (yearInput.validity.valid) plugin.setWorldYear(yearInput.value);
+            yearInput.value = plugin.worldYear ?? "";
+          };
+          yearInput.addEventListener("change", commit);
+          yearInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") { event.preventDefault(); commit(); }
+            else if (event.key === "Escape") { event.preventDefault(); yearInput.value = plugin.worldYear ?? ""; }
+          });
+          menu.before(yearControl);
+          actions = { menu, yearControl, yearInput, edit: null };
           viewActions.set(view, actions);
         }
         if (type !== "markdown" || !plugin.azurEntryForm?.canEdit(view.file)) {
@@ -360,7 +383,8 @@ function azurHub(plugin) {
         actions.edit = edit;
       });
       for (const view of closedViews) {
-        const { menu, edit } = viewActions.get(view);
+        const { menu, edit, yearControl } = viewActions.get(view);
+        yearControl.remove();
         menu?.remove();
         edit?.remove();
         viewActions.delete(view);
@@ -370,6 +394,7 @@ function azurHub(plugin) {
     }
   }
   plugin.registerEvent(app.workspace.on("layout-change", ensureActions));
+  plugin.registerEvent(app.workspace.on("lorebook:year-change", syncYears));
   plugin.registerEvent(app.workspace.on("active-leaf-change", ensureActions));
   plugin.registerEvent(app.workspace.on("file-open", ensureActions));
   plugin.registerEvent(app.metadataCache.on("changed", ensureActions));
@@ -388,7 +413,8 @@ function azurHub(plugin) {
   status.addEventListener("click", open);
 
   plugin.register(() => {
-    for (const { menu, edit } of viewActions.values()) {
+    for (const { menu, edit, yearControl } of viewActions.values()) {
+      yearControl.remove();
       menu?.remove();
       edit?.remove();
     }

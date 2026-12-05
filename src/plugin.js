@@ -60,6 +60,7 @@ const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
+const { relationshipYear } = require("./relationship-history");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
@@ -136,6 +137,21 @@ module.exports = class LorebookPlugin extends Plugin {
 
   async saveSettings() {
     await this.settingsStorage.writeAll(this.settings);
+  }
+
+  get worldYear() { return relationshipYear(this.settings?.worldYear); }
+
+  setWorldYear(value) {
+    const year = relationshipYear(value);
+    if (year === null && String(value ?? "").trim()) return;
+    if (year === this.worldYear) return;
+    this.settings.worldYear = year;
+    this.app.workspace.trigger("lorebook:year-change", year);
+    this.app.workspace.iterateAllLeaves(({ view }) => {
+      try { view?.onLorebookYearChange?.(); }
+      catch (error) { console.error("Lorebook: could not update view for world year", error); }
+    });
+    this.saveSettings().catch((error) => console.error("Lorebook: could not save world year", error));
   }
 
   async onload() {

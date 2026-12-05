@@ -293,7 +293,7 @@ function azurLivingAtlas(plugin) {
 
     refresh(sourcePath, edit) {
       if (!this.opened) return;
-      this.graph = azurLoreGraphFor(plugin, this.sourceFile);
+      this.graph = azurLoreGraphFor(plugin, this.sourceFile, this.draft ? null : plugin.worldYear);
       this.maps = this.graph.records.filter(isMap).sort(azurAtlasCompare);
       this.locations = this.graph.records.filter(azurIsLoreLocation).sort(azurAtlasCompare);
       const previousMap = this.mapPath;
@@ -317,6 +317,8 @@ function azurLivingAtlas(plugin) {
       if (edit && this.mapPath && this.locations.length) this.draft = this.draftFor(this.selectedPath);
       this.paint(edit && this.draft ? "edit-location" : undefined);
     }
+
+    onLorebookYearChange() { if (!this.draft && !this.saving) this.refresh(); }
 
     resetMapNavigation() {
       this.camera.step = this.camera.left = this.camera.top = 0;
@@ -675,7 +677,7 @@ function azurLivingAtlas(plugin) {
       const y = coordinate("y", "Vertical (%)");
       const buttons = panel.createDiv({ cls: "azur-atlas-editor-actions" });
       const save = action(buttons, "Save Pin", "save", () => this.savePin(), "mod-cta");
-      const cancel = action(buttons, "Cancel", "cancel", () => { this.draft = null; this.paint("edit"); });
+      const cancel = action(buttons, "Cancel", "cancel", () => { this.draft = null; this.refresh(); });
       const status = panel.createEl("p", { cls: "azur-atlas-editor-status", attr: { role: "status" } });
       const error = panel.createEl("p", { cls: "azur-atlas-editor-error", attr: { role: "alert" } });
       this.editor = { location, x, y, save, cancel, status, error };

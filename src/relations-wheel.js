@@ -2,7 +2,8 @@
 
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurEntryAsOf } = require("./view-controls");
 
 const azurRelations = (function () {
 "use strict";
@@ -166,7 +167,7 @@ function layoutRing(count, cx, cy, r, ry) {
 function buildWheel(centerPath, entries, opts) {
   opts = opts || {};
   const max = opts.max > 0 ? opts.max : 24;
-  const list = entries || [];
+  const list = (entries || []).filter((entry) => azurEntryAsOf(entry.fm, opts.year));
   const center = list.find((e) => e.path === centerPath);
   if (!center) return { center: null, nodes: [], bubbles: [] };
   const resolve = makeResolver(list, opts.resolvePath);
@@ -186,7 +187,7 @@ function buildWheel(centerPath, entries, opts) {
   for (const e of list) {
     for (const key of Object.keys(KIND_MAP)) {
       if (key === "owners" && !azurIsItemCategory(e.category || e.fm?.category)) continue;
-      const raw = e.fm && e.fm[key];
+      const raw = key === "members" ? membershipLinks(e.fm, e.category) : e.fm?.[key];
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
         const t = resolve(item, e.path);
@@ -365,13 +366,23 @@ function makeViewClass() {
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
       this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
-      const year = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
         attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
       year.addEventListener("change", () => {
         this.year = relationshipYear(year.value);
         year.value = this.year ?? "";
         this.render();
       });
+      this.syncYear();
+    }
+    syncYear() {
+      if (!this.yearInput) return;
+      this.yearInput.disabled = plugin.worldYear != null;
+      this.yearInput.value = plugin.worldYear ?? this.year ?? "";
+    }
+    onLorebookYearChange() {
+      this.syncYear();
+      this.render();
     }
     refreshToolbar(entries) {
       this.backBtn.disabled = !this.history.length;
@@ -417,7 +428,7 @@ function makeViewClass() {
     async render() {
       const tok = ++this.token;
       try {
-        const entries = this.collectEntries();
+        const entries = this.collectEntries().filter((entry) => azurEntryAsOf(entry.fm, plugin.worldYear ?? this.year));
         this.refreshToolbar(entries);
         const byPath = new Map(entries.map((e) => [e.path, e]));
         if (!this.centerPath || !byPath.has(this.centerPath)) {
@@ -426,7 +437,7 @@ function makeViewClass() {
           this.boardEl.createDiv({ cls: "azur-relations-empty azur-ui-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
-        const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: this.year,
+        const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: plugin.worldYear ?? this.year,
           resolvePath: (target, sourcePath) => this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path };
         let wheel = buildWheel(this.centerPath, entries, opts);
         await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));

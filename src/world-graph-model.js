@@ -10,7 +10,7 @@ const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-ro
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurTieDetails, azurTieFor, azurTieNorm } = require("./note-text");
-const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, entryRelationshipPeriods, isFactionRelationship,
+const { SYMMETRIC_KEYS, canonicalRelationship, entryRelationshipHistory, entryRelationshipPeriods, isFactionRelationship, membershipLinks,
   periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsItemCategory } = require("./world-scope");
@@ -137,7 +137,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
     const pendingPeriods = showUnresolved ? entryRelationshipPeriods(e.fm, source.category).filter(({ key }) => isFactionRelationship(key)) : [];
     for (const key of Object.keys(km)) {
       if (key === "owners" && !azurIsItemCategory(source.category)) continue;
-      for (const item of flat(e.fm && e.fm[key])) {
+      for (const item of flat(key === "members" ? membershipLinks(e.fm, source.category) : e.fm?.[key])) {
         const target = targetOf(item);
         let to = resolve(target, e.path);
         // Only truly missing notes get placeholders. Resolved notes outside the graph stay private.

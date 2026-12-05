@@ -2,6 +2,7 @@
 
 const { azurCalendar, azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
+const { membershipLinks } = require("./relationship-history");
 const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
@@ -65,7 +66,7 @@ function linkLabels(fm, keys, sourcePath, resolvePath) {
     if (label && !seen.has(label.toLowerCase())) { seen.add(label.toLowerCase()); out.push(label); }
   };
   for (const key of keys) {
-    for (const x of flatList((fm || {})[key])) {
+    for (const x of flatList(key === "members" ? membershipLinks(fm) : fm?.[key])) {
       const str = String(x), re = /\[\[([^\]|#]+)/g;
       let m, found = false;
       while ((m = re.exec(str)) !== null) { found = true; add(m[1].trim()); }
@@ -447,13 +448,15 @@ function makeView(obsidian, plugin) {
     }
 
     syncYearRange() {
-      const { from, to } = this.state;
+      const { from, to } = this.yearRange();
       const hasRange = from !== "" || to !== "";
+      const shared = plugin.worldYear != null;
+      this.yearBtn.disabled = shared;
       this.yearBtn.setText(hasRange ? `Year · ${from === "" ? "…" : from}–${to === "" ? "…" : to}` : "Year");
       this.yearBtn.setAttribute("aria-label", hasRange ? `Year range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Year range");
       this.yearBtn.setAttribute("aria-expanded", String(this.yearOpen));
       this.yearBtn.toggleClass("is-on", this.yearOpen || hasRange);
-      this.yearRow.toggleClass("is-on", this.yearOpen);
+      this.yearRow.toggleClass("is-on", this.yearOpen && !shared);
       const { lo, hi, nFrom, nTo, sync, clear } = this.yearUi;
       nFrom.value = String(from);
       nTo.value = String(to);
@@ -464,6 +467,16 @@ function makeView(obsidian, plugin) {
       sync({ min, max }, from === "" ? min : from, to === "" ? max : to);
       lo.disabled = hi.disabled = min === max;
       clear.disabled = !hasRange;
+    }
+
+    yearRange() {
+      return plugin.worldYear == null ? this.state : { from: "", to: plugin.worldYear };
+    }
+
+    onLorebookYearChange() {
+      if (!this.yearUi) return;
+      this.syncYearRange();
+      this.safe(() => this.relayout());
     }
 
     applyYearRange(dragging = false) {
@@ -608,6 +621,7 @@ function makeView(obsidian, plugin) {
     // The entries that pass every filter.
     filtered() {
       const st = this.state, m = this.model;
+      const { from, to } = this.yearRange();
       const text = (st.text || "").trim().toLowerCase();
       const cats = st.cats || [], sts = st.statuses || [];
       const rel = (st.related || "").trim();
@@ -618,9 +632,10 @@ function makeView(obsidian, plugin) {
         if (cats.length && !cats.includes(it.category)) return false;
         if (sts.length && !sts.includes(it.status || "(none)")) return false;
         if (st.type && it.type !== st.type) return false;
-        if (st.show === "ongoing" && it.end) return false;
-        if (st.show === "ended" && !it.end) return false;
-        if (!timelineOverlapsYears(it, st.from, st.to)) return false;
+        const ended = it.end && (plugin.worldYear == null || it.end.year <= plugin.worldYear);
+        if (st.show === "ongoing" && ended) return false;
+        if (st.show === "ended" && !ended) return false;
+        if (!timelineOverlapsYears(it, from, to)) return false;
         if (rel) {
           const self = it.path === relatedPath;
           const linked = it.links.has(relatedPath || rel.toLowerCase()) || relItem?.links.has(it.path);
@@ -656,6 +671,7 @@ function makeView(obsidian, plugin) {
     // Build the lane skeleton and per-item pixel geometry; items themselves are created lazily.
     relayout() {
       const m = this.model, st = this.state;
+      const { from, to } = this.yearRange();
       if (!m || !this.body) return;
       const shown = this.filtered();
       let lo = m.min, hi = m.max;
@@ -663,10 +679,10 @@ function makeView(obsidian, plugin) {
         lo = Math.min(...shown.map((i) => i.start.t));
         hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
       }
-      if (st.from !== "") lo = st.from;
-      if (st.to !== "") hi = st.to + 1;
+      if (from !== "") lo = from;
+      if (to !== "") hi = to + 1;
       if (hi <= lo) {
-        if (st.from === "" && st.to !== "") lo = hi - 1;
+        if (from === "" && to !== "") lo = hi - 1;
         else hi = lo + 1;
       }
       const pad = Math.max((hi - lo) * 0.03, 1);
@@ -704,7 +720,7 @@ function makeView(obsidian, plugin) {
         bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
       const clipStart = st.from === "" ? -Infinity : st.from;
-      const clipEnd = st.to === "" ? Infinity : st.to + 1;
+      const clipEnd = to === "" ? Infinity : to + 1;
       const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
       for (const { key, items: band } of bands) {
         const list = this.sortItems(band);

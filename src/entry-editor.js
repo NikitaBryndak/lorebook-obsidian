@@ -113,7 +113,9 @@ function azurNewEntry(plugin) {
   const fieldLines = (field, raw) => {
     const key = /^[A-Za-z_][\w-]*$/.test(field.key) ? field.key : JSON.stringify(field.key);
     if (field.kind === "list") {
-      const items = parseList(raw);
+      const items = field.key === "role"
+        ? (String(raw ?? "").match(/(?:\[\[[^\]\r\n]+\]\]|[^,])+/g) || []).map((item) => item.trim()).filter(Boolean)
+        : parseList(raw);
       return items.length
         ? [`${key}:`, ...items.map((i) => `  - ${yamlScalar(i, true)}`)]
         : [`${key}: []`];
@@ -642,6 +644,7 @@ function azurNewEntry(plugin) {
       this.renderFields();
 
       this.relationshipSection = this.makeSection(scroll, "Relationships", true);
+      this.factionTiesSection = this.makeSection(scroll, "Faction ties", false);
       const relationshipControl = this.renderRelationships();
       if (this.focusRelationships) setTimeout(() => relationshipControl?.focus(), 0);
 
@@ -1118,13 +1121,17 @@ function azurNewEntry(plugin) {
     renderRelationships() {
       const section = this.relationshipSection;
       if (!section) return;
+      const factionTies = this.factionTiesSection;
       const { body } = section;
       body.empty();
       section.setBadge("");
+      factionTies.body.empty();
+      factionTies.setBadge("");
       const { own, common } = this.fieldsFor();
-      const fields = [...own, ...common];
+      const factions = [...own, ...common].filter((field) => this.factionRelationshipField(field));
       const keys = this.managedRelationshipKeys();
       section.wrap.hidden = !keys.length && !characterCategory(this.category);
+      factionTies.wrap.hidden = !factions.length;
       if (section.wrap.hidden) return;
       const source = this.relationshipSource();
       const incoming = this.relationshipPeriodsFromOtherNotes();
@@ -1141,7 +1148,12 @@ function azurNewEntry(plugin) {
           return incoming.filter((item) => item.id === id);
         },
         details: (row, card) => this.renderRelationshipDetails(row, card),
-        setBadge: () => section.setBadge(this.relationshipDrafts.length ? String(this.relationshipDrafts.length) : ""),
+        setBadge: () => {
+          const factionCount = this.relationshipDrafts.filter((card) => isFactionRelationship(card.key)).length;
+          const relationshipCount = this.relationshipDrafts.length - factionCount;
+          section.setBadge(relationshipCount ? String(relationshipCount) : "");
+          factionTies.setBadge(factionCount ? String(factionCount) : "");
+        },
         setIcon: obsidian.setIcon,
       };
       const { add, error } = mountRelationships(body, {
@@ -1150,17 +1162,9 @@ function azurNewEntry(plugin) {
         chooseLink: (card, selectLink) => this.chooseRelationshipTarget(card, selectLink),
       });
       this.relationshipError = error;
-      this.factionTiesSection = null;
-      const factions = fields.filter((field) => this.factionRelationshipField(field));
       if (factions.length) {
-        const factionTies = this.factionTiesSection = this.makeSection(body, "Faction ties", false);
         factionTies.body.createEl("p", { cls: "setting-item-description azur-relationship-help", text:
-          "Years are inclusive. Leave both blank for an undated tie, or one blank for an open end." });
-        const setBadge = () => {
-          relationshipView.setBadge();
-          const count = this.relationshipDrafts.filter((card) => isFactionRelationship(card.key)).length;
-          factionTies.setBadge(count ? String(count) : "");
-        };
+          "Membership starts with the earliest role start. It ends with the latest role, or stays open when that role has no end year. A blank role means Member." });
         for (const field of factions) {
           const setting = new obsidian.Setting(factionTies.body).setName(field.label || field.key);
           if (field.hint) setting.setDesc(field.hint);
@@ -1169,7 +1173,7 @@ function azurNewEntry(plugin) {
           const controls = setting.controlEl.createDiv({ cls: "azur-editor-link-body azur-linked-relationships" });
           const { toolbar } = mountRelationships(controls, {
             ...relationshipView, keys: [field.key], factionKey: field.key, singleTarget: field.kind === "link",
-            incoming: [], incomingFor: () => [], unreadable: false, setBadge,
+            incoming: [], incomingFor: () => [], unreadable: false,
             addLabel: isAlly ? "Choose ally" : "Add faction",
             targetDescription: (link) => linkFile(link, this.relationshipSource())?.path || "Unresolved",
             chooseLink: (card, selectLink) => this.chooseRelationshipTarget(card, selectLink, field.key),
@@ -1201,7 +1205,8 @@ function azurNewEntry(plugin) {
 
     relationshipLines(changes, single = new Set()) {
       return Object.fromEntries(Object.entries(changes).map(([key, values]) => [key,
-        key === RELATIONSHIP_PERIODS && !values.length ? null : fieldLines({ key, kind: single.has(key) && values.length < 2 ? "link" : "links" }, values),
+        (key === RELATIONSHIP_PERIODS || key === "members") && !values.length ? null :
+          fieldLines({ key, kind: single.has(key) && values.length < 2 ? "link" : "links" }, values),
       ]));
     }
 
@@ -1956,7 +1961,8 @@ function azurNewEntry(plugin) {
         name,
         type: this.type,
         category: this.category,
-        own,
+        own: characterCategory(this.category) && !linkValues(this.values.members).length
+          ? own.filter((field) => field.key !== "members") : own,
         common,
         values: this.values,
         argument: this.argument,

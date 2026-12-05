@@ -8,8 +8,8 @@ const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
-const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, spouseDates } = require("./note-text");
-const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId } = require("./relationship-history");
+const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, splitFactionRole, spouseDates } = require("./note-text");
+const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, factionRoles, factionRoleTitle, isFactionRelationship, membershipLinks, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
 const { plotKind, plotText } = require("./plot-model");
 const { plotRecord } = require("./plot-record");
@@ -82,6 +82,8 @@ function generate(fm, title, options = {}) {
   const isLocation = fm.type === "Location";
   const isDiplomacy = String(fm.type || "").toLowerCase() === "history" && ["treaty", "faction membership", "faction transfer"].includes(category);
   const names = (key) => asList(fm[key]).map(cleanLink);
+  const roles = category === "character" ? factionRoles(fm) : [];
+  const factionIdentity = (link) => options.resolveNote?.(periodLinkTarget(link))?.path || azurTieNorm(link);
   for (const image of parseDatedImages(fm.dated_images)) {
     const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
       image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "for any year";
@@ -151,7 +153,17 @@ function generate(fm, title, options = {}) {
     if (kinds.length) sentence += ` of type ${kinds.join(", ")}`;
     if (asText(fm.species)) sentence += `${kinds.length ? " and" : ""} of species ${cleanLink(asText(fm.species))}`;
     lines.push(sentence + ".");
-    if (asText(fm.role)) lines.push(`${title} has the role of ${joinNames(asList(fm.role))}.`);
+    for (const raw of asList(fm.role)) {
+      const role = splitFactionRole(raw);
+      if (role.faction && roles.some((entry) => factionRoleTitle(entry.title).toLowerCase() === role.title.toLowerCase() &&
+          factionIdentity(entry.link) === factionIdentity(role.faction))) continue;
+      const faction = role.faction ? ` in ${role.faction}` : "";
+      lines.push(`${title} has the role of ${role.title}${faction}.`);
+    }
+    for (const role of roles) {
+      const years = role.from === null && role.to === null ? " without specified years" : " " + recordPeriodText(role);
+      lines.push(`${title} held the role of ${factionRoleTitle(role.title)} in ${role.link}${years}.`);
+    }
     if (asText(fm.rarity)) lines.push(`${title} has ${asText(fm.rarity)} rarity.`);
     if (asText(fm.availability)) lines.push(`${title} has ${asText(fm.availability).toLowerCase()} availability.`);
     const threatLevel = asText(fm.threat_level);
@@ -214,7 +226,7 @@ function generate(fm, title, options = {}) {
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
     });
   };
-  const memberships = names("members").filter((link) => !hasDates("members", link));
+  const memberships = membershipLinks(fm).map(cleanLink).filter((link) => !hasDates("members", link));
   if (memberships.length) {
     const actor = allianceActor(fm.category, fm.faction_type);
     for (const member of memberships) {

@@ -395,6 +395,10 @@ function makePlotView(plugin, store) {
     }
 
     draw() {
+      if (plugin.worldYear != null && this.selected && !this.inYears(this.selected)) {
+        this.setSelected(this.graph.nodes.get(this.planPath));
+        this.linkSource = "";
+      }
       const active = this.surface.ownerDocument.activeElement;
       const searchFocused = this.search === active;
       const focusPath = this.surface.contains(active) && active?.dataset?.plotPath;
@@ -498,12 +502,19 @@ function makePlotView(plugin, store) {
     }
 
     inYears(node) {
-      if (node.kind === "point") return plotInYears(node.date, this.years);
-      if (node.kind === "possibility" && node.anchor?.kind === "point") return plotInYears(node.anchor.date, this.years);
+      const years = plugin.worldYear == null ? this.years : { to: plugin.worldYear, undated: this.years.undated };
+      if (node.kind === "point") return plotInYears(node.date, years);
+      if (node.kind === "possibility" && node.anchor?.kind === "point") return plotInYears(node.anchor.date, years);
       return true;
     }
 
+    onLorebookYearChange() { if (this.surface) this.draw(); }
+
     renderYears(tools) {
+      if (plugin.worldYear != null) {
+        tools.createSpan({ text: "Through " + plugin.worldYear });
+        return;
+      }
       const button = plotButton(tools, "Years", () => { this.yearOpen = !this.yearOpen; sync(); });
       const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle year range" } });
       const inputs = {};

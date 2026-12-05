@@ -1,8 +1,9 @@
 "use strict";
 
 const { CFG } = require("./config");
-const { entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId, relationshipPeriodText,
-  relationshipTargetMatches } = require("./relationship-history");
+const { entryRelationshipPeriods, isFactionRelationship, membershipLinks, periodLinkTarget, relationshipId, relationshipPeriodText,
+  relationshipTargetMatches, periodOverlaps } = require("./relationship-history");
+const { azurEntryAsOf } = require("./view-controls");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 
@@ -133,7 +134,7 @@ function azurTies(plugin) {
       const fm = app.metadataCache.getFileCache(file)?.frontmatter;
       if (!fm) continue;
       for (const key of forwardKeys(fm.category)) {
-        for (const raw of ties_list(fm[key])) {
+        for (const raw of ties_list(key === "members" ? membershipLinks(fm) : fm[key])) {
           const target = ties_resolve(ties_linkpath(raw), file.path);
           if (!target || target.path === file.path) continue;
           if (!index.has(target.path)) index.set(target.path, []);
@@ -162,6 +163,9 @@ function azurTies(plugin) {
   // Build the groups for one note: label -> entries. Forward ties come first.
   function ties_groups(file, fm) {
     const entries = [], datedIds = new Set(), datedRows = new Set();
+    const year = plugin.worldYear;
+    const exists = (target) => !target || azurEntryAsOf(app.metadataCache.getFileCache(target)?.frontmatter, year);
+    if (!azurEntryAsOf(fm, year)) return new Map();
     const incoming = ties_getReverse(file.path).get(file.path) || [];
     const addPeriod = (period, other, out) => {
       const linkpath = other?.path || periodLinkTarget(period.link);
@@ -169,7 +173,7 @@ function azurTies(plugin) {
       const span = relationshipPeriodText(period);
       const dedupe = id + "|" + span;
       datedIds.add(id);
-      if (datedRows.has(dedupe)) return;
+      if (!exists(other) || !periodOverlaps(period, year) || datedRows.has(dedupe)) return;
       datedRows.add(dedupe);
       const label = out ? period.key === "members" ? "Member of" : ties_title(period.key) :
         period.key === "members" ? "Members" : INVERSE_LABELS[period.key] || ties_title(period.key);
@@ -189,11 +193,11 @@ function azurTies(plugin) {
     for (const rel of incoming) if (rel.period && azurPathVisible(rel.file.path)) addPeriod(rel.period, rel.file, false);
 
     for (const key of forwardKeys(fm.category)) {
-      for (const raw of ties_list(fm[key])) {
+      for (const raw of ties_list(key === "members" ? membershipLinks(fm) : fm[key])) {
         const linkpath = ties_linkpath(raw);
         if (!linkpath) continue;
         let target = ties_resolve(linkpath, file.path);
-        if (target?.path === file.path || datedIds.has(relationshipId({ key, from: file.path, to: target?.path || linkpath }))) continue;
+        if (!exists(target) || target?.path === file.path || datedIds.has(relationshipId({ key, from: file.path, to: target?.path || linkpath }))) continue;
         // a note this viewer may not see shows as plain text
         const plain = !!target && !azurPathVisible(target.path);
         if (plain) target = null;
@@ -208,7 +212,7 @@ function azurTies(plugin) {
     }
 
     for (const rel of incoming) {
-      if (rel.period || datedIds.has(relationshipId({ key: rel.key, from: rel.file.path, to: file.path }))) continue;
+      if (!exists(rel.file) || rel.period || datedIds.has(relationshipId({ key: rel.key, from: rel.file.path, to: file.path }))) continue;
       entries.push({
         label: INVERSE_LABELS[rel.key] || ties_title(rel.key),
         dedupe: rel.key === "romantic" ? "incoming-romantic|" + rel.file.path : rel.key + "|" + rel.file.path,
@@ -427,6 +431,7 @@ function azurTies(plugin) {
   }
 
   app.workspace.onLayoutReady(() => ties_schedule());
+  plugin.registerEvent(app.workspace.on("lorebook:year-change", ties_schedule));
   plugin.registerEvent(app.workspace.on("file-open", ties_schedule));
   plugin.registerEvent(app.workspace.on("active-leaf-change", ties_schedule));
   plugin.registerEvent(app.workspace.on("layout-change", ties_schedule));

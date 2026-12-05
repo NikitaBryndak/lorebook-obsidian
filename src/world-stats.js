@@ -4,9 +4,10 @@ const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { readSummary } = require("./note-text");
 const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
-const { entryRelationshipHistory } = require("./relationship-history");
+const { entryRelationshipHistory, membershipLinks } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
+const { azurEntryAsOf } = require("./view-controls");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -136,7 +137,7 @@ function computeWorldStats(entries, relKeys, known) {
   for (const e of list) {
     const gone = new Set();
     const relationKeys = azurIsItemCategory(e.category || e.fm?.category) ? keys : keys.filter((key) => key !== "owners");
-    for (const key of relationKeys) for (const t of linkKeys((e.fm || {})[key])) {
+    for (const key of relationKeys) for (const t of linkKeys(key === "members" ? membershipLinks(e.fm, e.category) : e.fm?.[key])) {
       const to = resolve(t);
       if (to) {
         if (to === e.path) continue;
@@ -204,7 +205,7 @@ function defineView(plugin) {
     for (const f of app.vault.getMarkdownFiles()) {
       if (!inScope(f.path)) continue;
       const fm = fmOf(f);
-      if (azurIsEntryFm(fm) && azurFmVisible(fm)) rows.push({ f, fm });
+      if (azurIsEntryFm(fm) && azurFmVisible(fm) && azurEntryAsOf(fm, plugin.worldYear)) rows.push({ f, fm });
     }
     const entries = [];
     for (let i = 0; i < rows.length; i += 40) {
@@ -272,6 +273,7 @@ function defineView(plugin) {
       if (!(f instanceof obsidian.TFile)) return;
       (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook World statistics: open failed", e));
     }
+    onLorebookYearChange() { this.render(); }
     async render() {
       const my = ++this.token;
       try {

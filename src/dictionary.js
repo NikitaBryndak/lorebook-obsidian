@@ -2,6 +2,7 @@
 
 const { azurFmVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurEntryAsOf } = require("./view-controls");
 
 // ---------- Dictionary: the words of invented languages ----------
 // An entry of the category Language describes a language (its family, script and alphabet); an entry of the
@@ -315,10 +316,11 @@ function defineView(plugin, api) {
       if (!(f instanceof obsidian.TFile)) return;
       (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook Dictionary: open failed", e));
     }
+    onLorebookYearChange() { this.render(); }
     render() {
       try {
         if (this.closed || !this.bodyEl) return;
-        this.dict = api.get(this.focusPath);
+        this.dict = api.get(this.focusPath, plugin.worldYear);
         const names = Array.from(this.dict.languages.values())
           .sort((a, b) => (a.unknown ? 1 : 0) - (b.unknown ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
         if (this.language && !this.dict.languages.has(this.language)) this.language = "";
@@ -394,7 +396,7 @@ function azurDictionarySetup(plugin) {
   // Word entry changes. With no Word entry in the vault nothing is marked, and a change to any other note is only
   // looked at, not rebuilt.
   const cache = new Map(), listeners = new Set();
-  function build(path) {
+  function build(path, year) {
     const inScope = azurScope(plugin.settings, path), entries = [];
     for (const f of app.vault.getMarkdownFiles()) {
       if (!inScope(f.path)) continue;
@@ -402,12 +404,13 @@ function azurDictionarySetup(plugin) {
       if (!fm) continue;
       const category = norm(first(fm.category));
       if (category !== "word" && category !== "language") continue;
-      if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
+      if (!azurIsEntryFm(fm) || !azurFmVisible(fm) || !azurEntryAsOf(fm, year)) continue;
       entries.push({ path: f.path, name: f.basename, category, fm });
     }
     return buildDictionary(entries, (target, source) => { const d = app.metadataCache.getFirstLinkpathDest(target, source); return d ? d.path : undefined; });
   }
-  function get(path) {
+  function get(path, year = null) {
+    if (year != null) return build(path, year);
     const home = homeOf(path);
     let dict = cache.get(home);
     if (!dict) { dict = build(path); cache.set(home, dict); }

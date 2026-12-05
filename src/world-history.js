@@ -7,6 +7,7 @@ const { characterCategory, parseRelationshipPeriod, relationshipRows, validateRe
 const { allianceActor } = require("./alliances");
 const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
+const { azurEntryAsOf } = require("./view-controls");
 
 function azurLoreLinkTarget(value) {
   if (typeof value !== "string") return "";
@@ -49,13 +50,13 @@ function azurLoreGraph(records, resolve) {
   };
 }
 
-function azurLoreGraphFor(plugin, sourceFile = null) {
+function azurLoreGraphFor(plugin, sourceFile = null, year = null) {
   const { vault, metadataCache } = plugin.app;
   const records = [];
   for (const file of vault.getMarkdownFiles()) {
     if (!azurLorePathInScope(plugin, sourceFile, file.path)) continue;
     const fm = metadataCache.getFileCache(file)?.frontmatter;
-    if (!fm || !(azurIsEntryFm(fm) || Object.hasOwn(fm, "atlas_image"))) continue;
+    if (!fm || !(azurIsEntryFm(fm) || Object.hasOwn(fm, "atlas_image")) || !azurEntryAsOf(fm, year)) continue;
     records.push({ path: file.path, name: file.basename, type: String(fm.type ?? "").trim(),
       category: String(fm.category ?? "").trim(), fm, file });
   }
@@ -270,6 +271,8 @@ function azurStoryThreads(plugin) {
       this.renderSoon.cancel();
     }
 
+    onLorebookYearChange() { this.render(); }
+
     follow(view) {
       if (view instanceof MarkdownView) this.setFile(view.file);
     }
@@ -324,7 +327,7 @@ function azurStoryThreads(plugin) {
         return;
       }
 
-      const model = azurStoryModel(azurLoreGraphFor(plugin, this.file), this.file.path);
+      const model = azurStoryModel(azurLoreGraphFor(plugin, this.file, plugin.worldYear), this.file.path);
       const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
       header.createDiv({ cls: "azur-story-label", text: label });
       header.createEl("h2", { cls: "azur-story-title azur-view-title", text: model.entry?.name ?? this.file.basename });

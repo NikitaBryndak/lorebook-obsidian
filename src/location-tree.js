@@ -1,7 +1,7 @@
 "use strict";
 
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurFilterToggle } = require("./view-controls");
+const { azurEntryAsOf, azurFilterToggle } = require("./view-controls");
 
 const azurLocations = (function () {
 "use strict";
@@ -247,7 +247,7 @@ function defineView(plugin) {
     for (const f of app.vault.getMarkdownFiles()) {
       if (skip(f.path)) continue;
       const fm = fmOf(f);
-      if (!fm || !(flat(fm.type).length || fm.associated_locations)) continue;
+      if (!fm || !(flat(fm.type).length || fm.associated_locations) || !azurEntryAsOf(fm, plugin.worldYear)) continue;
       out.push({ path: f.path, name: f.basename, type: flat(fm.type)[0] || "", category: flat(fm.category)[0] || "", fm });
     }
     return out;
@@ -361,6 +361,7 @@ function defineView(plugin) {
         this.refresh();
       } catch (e) { console.error("Lorebook Locations: render failed", e); }
     }
+    onLorebookYearChange() { this.render(); }
     refresh() {
       try {
         if (!this.tree) return;

@@ -126,6 +126,27 @@ function makeApp(files) {
     }
   });
 
+  check("shared Lorebook year broadcasts to open views and supports year zero and clearing", () => {
+    const events = [], seen = [];
+    const plugin = new Lorebook({ workspace: {
+      trigger: (...args) => events.push(args),
+      iterateAllLeaves: (visit) => visit({ view: { onLorebookYearChange: () => seen.push(plugin.worldYear) } }),
+    } });
+    plugin.settings = {};
+    plugin.saveSettings = async () => {};
+    plugin.setWorldYear("0680");
+    plugin.setWorldYear("not a year");
+    plugin.setWorldYear(680);
+    plugin.setWorldYear(0);
+    plugin.setWorldYear("");
+    assert.deepStrictEqual(seen, [680, 0, null]);
+    assert.deepStrictEqual(events, seen.map((year) => ["lorebook:year-change", year]));
+    const { azurEntryAsOf } = require("../src/view-controls");
+    assert.ok(azurEntryAsOf({ start: "0680-12-31" }, 680));
+    assert.ok(!azurEntryAsOf({ start: "0681-01-01" }, 680));
+    assert.ok(azurEntryAsOf({}, 0));
+  });
+
   check("Record refresh follows a dated link when its first period is added or its last is removed", () => {
     const app = makeApp({ "Ada.md": "", "Ben.md": "" });
     const plugin = new Lorebook(app);
@@ -252,6 +273,7 @@ function makeApp(files) {
 
   const qualifiedNote = ["---", "type: Encyclopedia", "category: Character",
     "start: 0658-08-24", "end: 0690-01-01", 'family: "[[Mira]]"', "friends:", '  - "[[Rin]]"', '  - "[[Mira]]"',
+    "role:", '  - "Ghost @ [[Groups/Chancellery|the Chancellery]]"', '  - "Observer @ [[Church of Vale]]"', "  - Cartographer",
     "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed."].join("\n");
   const qualifiedApp = makeApp({ "Ari.md": qualifiedNote });
   const qualifiedPlugin = new Lorebook(qualifiedApp);
@@ -264,6 +286,9 @@ function makeApp(files) {
     assert.ok(text.includes("> - Ari is family of [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Rin]]."));
+    assert.ok(text.includes("> - Ari has the role of Ghost in [[Chancellery|the Chancellery]]."));
+    assert.ok(text.includes("> - Ari has the role of Observer in [[Church of Vale]]."));
+    assert.ok(text.includes("> - Ari has the role of Cartographer."));
     assert.ok(text.includes("The lotus expelled the medicine and part of the poison. A ritual followed."));
   });
 
@@ -1599,6 +1624,39 @@ function makeApp(files) {
         assert.match(app.files["Ada.md"], /Ada is a member of \[\[Guild\]\] from year 0250 through year 0260/);
         assert.doesNotMatch(app.files["Ada.md"], /as an undated faction affiliation/);
         assert.strictEqual(Object.keys(app.files).length, beforeItems.length);
+      });
+      const guild = modal.relationshipDrafts.find((card) => card.key === "members" && card.link === "[[Guild]]");
+      assert.deepStrictEqual(guild.roles.map(({ from, to }) => [from, to]), [[250, 260], [270, null]]);
+      guild.roles = [{ title: "", from: "0250", to: "0270" }, { title: "Captain", from: "0269", to: null }];
+      assert.match(modal.relationshipProblem("Ada.md"), /overlap/);
+      guild.roles[1].from = "0270";
+      assert.strictEqual(modal.relationshipProblem("Ada.md"), "");
+      guild.roles.reverse();
+      await modal.saveNote(characterFields.own, characterFields.common);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("faction role changes replace legacy membership dates and drive the Record", () => {
+        const saved = app.files["Ada.md"];
+        const fm = Lorebook.editorHelpers.readFrontmatter(saved);
+        assert.deepStrictEqual(fm.faction_roles, ["0250..0270 [[Guild]]: Member", "0270.. [[Guild]]: Captain"]);
+        assert.deepStrictEqual(fm.members, ["[[Church of Vale]]"]);
+        assert.ok(!fm.relationship_periods.some((line) => line.startsWith("members ") && line.endsWith("[[Guild]]")));
+        assert.match(saved, /role of Member in \[\[Guild\]\] from year 0250 through year 0270/);
+        assert.match(saved, /role of Captain in \[\[Guild\]\] from year 0270, with no end year recorded/);
+        assert.match(saved, /member of \[\[Guild\]\] from year 0250, with no end year recorded/);
+        const reloaded = modal.relationshipDrafts.find((card) => card.key === "members" && card.link === "[[Guild]]");
+        assert.deepStrictEqual(reloaded.roles, [
+          { title: "Member", from: 250, to: 270 }, { title: "Captain", from: 270, to: null },
+        ]);
+        const { compareFactionRoleStarts, factionMembershipSpan } = require("../src/relationship-history");
+        assert.deepStrictEqual([{ from: "" }, { from: "0680" }, { from: 0 }].sort(compareFactionRoleStarts).map(({ from }) => from), [0, "0680", ""]);
+        assert.deepStrictEqual(factionMembershipSpan([...reloaded.roles].reverse()), { from: 250, to: null });
+        assert.deepStrictEqual(factionMembershipSpan([reloaded.roles[0], { ...reloaded.roles[1], to: 300 }]), { from: 250, to: 300 });
+        const W = Lorebook.worldGraphHelpers;
+        const graph = W.buildWorldGraph([
+          { path: "Ada.md", name: "Ada", category: "Character", fm: { type: "Encyclopedia", category: "Character", faction_roles: [".. [[Guild]]: Member"] } },
+          { path: "Guild.md", name: "Guild", category: "Faction", fm: { type: "Encyclopedia", category: "Faction" } },
+        ], (target) => target + ".md");
+        assert.ok(graph.edges.some(({ ties }) => ties.some(({ key }) => key === "members")));
       });
       plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Item", name: "Glass Key" });
       check("Item creation prefills the character and ownership years from an unresolved item link", () => {

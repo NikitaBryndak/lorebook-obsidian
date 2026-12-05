@@ -118,6 +118,8 @@ You can add your own relation properties with the "Extra relations" setting, as 
 
 The Record writes one sentence per relationship target, including links from custom relations, faction rosters, and historical events. A transfer sentence keeps its source and destination together so the direction of the transfer is clear.
 
+In a character's **Faction ties** section, each membership has a list of roles with their own start and end years. A blank title means **Member**. A dated membership starts in the earliest recorded role start year. It ends when the latest role ends, or stays open if that role has no end year. Roles may share a promotion year at the boundary. Roles without dates remain available in the Record without changing the membership span. Existing dated memberships open as Member roles and are converted when you edit them. The editor saves role entries such as `0270.. [[Guild]]: Captain` or `.. [[Guild]]: Member` in `faction_roles`. The faction link in that entry supplies the character's membership. Legacy character `members` links still load, and factions and houses use `members` for their rosters.
+
 In the guided editor and World graph, an `allies` link joins two organizations or a character and an organization. A temporary faction is a Faction note with `faction_type: Temporary alliance` and a `members` roster. In Diplomacy, **Members** lists people and groups that belong to the faction, and **Allies** lists outside allies with their affiliations when relevant.
 
 ### Dated diplomacy records
@@ -171,7 +173,7 @@ These are plain facts. The Record reports them as written.
 | Property | Used for |
 | --- | --- |
 | `species` | A link. Added to the first sentence, as "of species X". |
-| `role` | A list. "has the role of ...". |
+| `role` | A list with one Record sentence per role. Write `Ghost @ [[Chancellery]]` to link the role to a faction, or `Ghost` for a role without a faction. Faction charts use scoped roles only for the linked faction. |
 | `faction_type`, `item_type`, `tech_type`, `subtype` | Added to the first sentence, as "of type X". |
 | `rarity`, `availability` | One sentence each. |
 | `population`, `safety_rating` | For locations. A number and `Low`, `Medium` or `High`. |

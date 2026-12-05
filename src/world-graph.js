@@ -209,7 +209,7 @@ function defineView(plugin) {
 
     snapshot() {
       return normalizeGraphView({
-        mode: this.mode, range: this.range, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
+        mode: this.mode, range: this.localRange, hiddenCats: [...this.hiddenCats], hiddenKinds: [...this.hiddenKinds],
         everyone: this.everyone, showFactions: this.showFactions, showUnresolved: this.showUnresolved, selected: this.selected,
         scopePath: this.scopePath, query: this.query, expandFactions: this.expandFactions, hideEnded: this.hideEnded,
       });
@@ -380,7 +380,7 @@ function defineView(plugin) {
         { showUnresolved: this.showUnresolved });
       this.worldNodes = whole.nodes;
       this.graph = this.mode === "diplomacy" ? diplomacyFilter(whole) : whole;
-      this.range = this.clampRange(this.range);
+      this.localRange = this.clampRange(this.localRange);
       const pins = this.mode === "diplomacy" ? this.dipPinned : this.pinned;
       for (const n of this.graph.nodes.values()) {
         const p = pins.get(n.id), o = old && old.nodes.get(n.id);
@@ -820,6 +820,17 @@ function defineView(plugin) {
     }
 
     // ----- the world between two years -----
+    get range() {
+      const year = plugin.worldYear;
+      return year == null ? this.localRange : { from: year, to: year };
+    }
+    set range(value) { this.localRange = value; }
+    onLorebookYearChange() {
+      clearInterval(this.playTimer);
+      this.playTimer = 0;
+      this.pathFrom = this.pathTo = this.path = null;
+      if (this.graph && this.yearEl) this.render();
+    }
     toggleYear() {
       if (this.range) { this.setRange(null); return; }
       const span = yearSpan(this.graph);
@@ -843,11 +854,14 @@ function defineView(plugin) {
     }
     setYear(y) { this.setRange(y, y); }
     renderYear() {
+      const shared = plugin.worldYear;
       const el = this.yearEl, on = !!this.range;
+      this.yearBtn.disabled = shared != null;
+      this.yearBtn.setText(shared == null ? "Year" : "Year " + shared);
       this.yearBtn.toggleClass("is-on", on);
       this.yearBtn.setAttribute("aria-pressed", String(on));
-      el.toggleClass("is-on", on);
-      if (!on) { el.empty(); this.yearUi = null; return; }
+      el.toggleClass("is-on", on && shared == null);
+      if (!on || shared != null) { el.empty(); this.yearUi = null; return; }
       const span = yearSpan(this.graph) || { min: this.range.from, max: this.range.to };
       if (!this.yearUi || !el.contains(this.yearUi.lo)) {
         el.empty();
@@ -1017,7 +1031,9 @@ function defineView(plugin) {
 
     renderDossier() {
       const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
-      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id) && !(this.hideEnded && endedBy(node, this.range?.from));
+      const cutoff = plugin.worldYear;
+      const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id) &&
+        (cutoff == null || node.born == null || node.born <= cutoff) && !(this.hideEnded && endedBy(node, this.range?.from));
       const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
       this.dossierEl.hidden = !visible;
       for (const [id, { grp }] of this.nodeEls) {
@@ -1032,8 +1048,8 @@ function defineView(plugin) {
         this.recenterAfterDossier(previousStage);
         return;
       }
-      const history = (this.graph.diplomacyHistory?.get(node.id) || []).slice().sort((a, b) =>
-        b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
+      const history = (this.graph.diplomacyHistory?.get(node.id) || []).filter((record) => cutoff == null || record.startYear <= cutoff)
+        .sort((a, b) => b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
       const year = (number) => String(number).padStart(4, "0");
       const range = !this.range ? "Current roster" : this.range.from === this.range.to ? "Year " + year(this.range.to) :
         "Years " + year(this.range.from) + "–" + year(this.range.to);
@@ -1067,6 +1083,7 @@ function defineView(plugin) {
           if (links.length) houseDetails.push({ label, links });
         }
         leadershipHistory = houseLeadership(node.fm[HOUSE_LEADERSHIP]).flatMap((entry) => {
+          if (cutoff != null && entry.start.year > cutoff) return [];
           const target = targetOf(entry.link);
           const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
           if (!file) return this.showUnresolved && target ? [{ ...entry, person: { name: target.split("/").pop(), unresolved: target } }] : [];
