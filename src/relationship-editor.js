@@ -1,9 +1,10 @@
 "use strict";
 
 const { azurTieNorm, azurTieSplit, splitFactionRole } = require("./note-text");
+const { LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, loreRangeStart, validLoreDate } = require("./calendar");
 const { FACTION_ROLES, OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, RELATIONSHIP_PERIODS, compareFactionRoleStarts, factionMembershipSpan,
   factionRoleLine, factionRoleRows, isFactionRelationship, parseFactionRole, parseRelationshipPeriod, relationshipPeriodLine,
-  relationshipRows, relationshipYear, validateRelationshipPeriods } = require("./relationship-history");
+  relationshipRows, validateRelationshipPeriods } = require("./relationship-history");
 
 const values = (value) => Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
 const hasYears = ({ from, to }) => [from, to].some((year) => String(year ?? "").trim() !== "");
@@ -74,7 +75,7 @@ function relationshipChanges(fm, original, cards, datedLink, rewriteLegacy) {
       record(added, FACTION_ROLES, [...card.roles].sort(compareFactionRoleStarts).map((role) => factionRoleLine(role, datedLink(card.link))));
     } else if (card.periods.some(hasYears)) {
       record(added, RELATIONSHIP_PERIODS, card.periods.map(({ from, to }) => relationshipPeriodLine({
-        key: card.key, link: datedLink(card.link), from: relationshipYear(from), to: relationshipYear(to),
+        key: card.key, link: datedLink(card.link), from, to,
       })));
       // Keep a link in Faction ties so unresolved affiliations stay discoverable in Obsidian.
       if (isFactionRelationship(card.key) || card.key === ITEM_LINKS_KEY) record(added, card.key, [card.link]);
@@ -107,25 +108,26 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
       if (!datedLink(card.link) || !canDate(card.link, card.key)) return `Choose a faction in this world or enter an unresolved faction link for ${name}.`;
       const dated = [];
       for (const role of card.roles) {
-        const from = relationshipYear(role.from), to = relationshipYear(role.to);
-        if (String(role.from ?? "").trim() && from === null || String(role.to ?? "").trim() && to === null) {
-          return `${name} roles need whole years from 0 to 9999.`;
+        const from = loreDateValue(role.from), to = loreDateValue(role.to);
+        if ((String(role.from ?? "").trim() && !validLoreDate(from)) || (String(role.to ?? "").trim() && !validLoreDate(to))) {
+          return `${name} roles need dates in ${LORE_DATE_FORMAT} format.`;
         }
-        if (from !== null && to !== null && from > to) return `A role in ${name} ends before it starts.`;
+        if (loreRangeEnd(to) < loreRangeStart(from)) return `A role in ${name} ends before it starts.`;
         if (from !== null || to !== null) dated.push({ from, to });
       }
-      dated.sort((a, b) => (a.from ?? -Infinity) - (b.from ?? -Infinity) || (a.to ?? Infinity) - (b.to ?? Infinity));
-      if (dated.some((role, i) => i > 0 && (dated[i - 1].to ?? Infinity) > (role.from ?? -Infinity))) {
-        return `Roles in ${name} overlap. An earlier role can end in the year the next role starts.`;
+      dated.sort((a, b) => loreRangeStart(a.from) - loreRangeStart(b.from) || loreRangeEnd(a.to) - loreRangeEnd(b.to));
+      if (dated.some((role, i) => i > 0 && (dated[i - 1].to === null ? Infinity : loreRangeStart(dated[i - 1].to)) >
+        (role.from === null ? -Infinity : loreRangeEnd(role.from)))) {
+        return `Roles in ${name} overlap. An earlier role can end when the next role starts.`;
       }
       continue;
     }
     if (card.original === fingerprint(card) || !card.periods.some(hasYears) && card.periods.length === 1) continue;
     if (!canDate(card.link, card.key)) {
-      return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership years for ${name}.` :
+      return card.key === OWNERSHIP_KEY ? `Choose a Lorebook entry in this world to record ownership dates for ${name}.` :
         card.key === ITEM_LINKS_KEY ? `Choose an Item in this world or enter an unresolved item link for ${name}.` :
         isFactionRelationship(card.key) ? `Choose a faction in this world or enter an unresolved faction link for ${name}.` :
-          `Choose a character in this world to record years for ${name}.`;
+          `Choose a character in this world to record dates for ${name}.`;
     }
     const problem = validateRelationshipPeriods(card.periods.map((period) => ({ ...period, key: card.key, link: datedLink(card.link) })), identify);
     if (problem) return `${name} · ${RELATIONSHIP_LABELS[card.key]}. ${problem}`;
@@ -136,9 +138,12 @@ function checkRelationships(cards, { keys, identify, datedLink, canDate, nameOf 
 function groupRelationships(cards, { group, sort, query, identify, nameOf }) {
   const typeOf = (card) => RELATIONSHIP_LABELS[card.key] || "Choose type";
   const year = (card) => {
-    const keys = sort === "end" ? ["to", "from"] : ["from", "to"];
     const span = card.roles && factionMembershipSpan(card.roles);
-    const years = (span ? [span] : card.periods).map((period) => relationshipYear(period[keys[0]]) ?? relationshipYear(period[keys[1]])).filter((value) => value !== null);
+    const years = (span ? [span] : card.periods).map(({ from, to }) => {
+      const start = loreDateValue(from), end = loreDateValue(to);
+      if (start === null && end === null) return null;
+      return sort === "end" ? loreRangeEnd(end ?? start) : loreRangeStart(start ?? end);
+    }).filter((value) => value !== null);
     if (!years.length) return null;
     return sort === "end" ? Math.max(...years) : Math.min(...years);
   };

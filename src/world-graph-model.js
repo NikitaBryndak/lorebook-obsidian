@@ -4,6 +4,7 @@ const { graphAdjacency, forceGraphLayout, hash, radiusOf } = require("./graph-co
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
+const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { diplomacyHistory } = require("./diplomacy-history");
 const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
@@ -104,11 +105,7 @@ function tieSentence(tie, nameOf) {
 
 // The year of an in-world date: "0234-01-01", "0234", or a date the YAML reader turned into a Date.
 function yearOf(v) {
-  const x = Array.isArray(v) ? v[0] : v;
-  if (x === null || x === undefined || x === "") return null;
-  if (x instanceof Date) return Number.isFinite(x.getTime()) ? x.getUTCFullYear() : null;
-  const m = /^\s*(\d{3,4})/.exec(String(x));
-  return m ? parseInt(m[1], 10) : null;
+  return azurLoreDate(v)?.year ?? null;
 }
 // Ties that carry their own years ("[[Mira]] m. 0201, div. 0209") are only drawn while they last.
 const UNION_KEYS = new Set(["spouses", "partners", "lovers"]);
@@ -171,7 +168,7 @@ function buildWorldGraph(entries, resolve, { showUnresolved = false } = {}) {
         if (UNION_KEYS.has(key)) {
           const info = azurFamily.helpers.parseMarriageText(tie.text);
           if (info.start !== null || info.end !== null) {
-            const span = { s: info.start ?? -Infinity, e: info.end };
+            const span = { s: info.start ?? -Infinity, e: info.end, startOrdinal: info.startKey, endOrdinal: info.endKey };
             ed.spans.push(span);
             (saved.legacySpans ||= []).push(span);
           }
@@ -325,11 +322,11 @@ function yearSpan(graph) {
     }
     const people = [n, ...(n.roster?.members || []).map((entry) => entry.node), ...(n.roster?.allies || []).map((entry) => entry.node),
       ...(n.roster?.indirect || []).map((entry) => entry.node)];
-    for (const person of people) for (const image of parseDatedImages(person.fm?.dated_images)) { take(image.from); take(image.to); }
+    for (const person of people) for (const image of parseDatedImages(person.fm?.dated_images)) { take(yearOf(image.from)); take(yearOf(image.to)); }
   }
   for (const e of graph.edges) {
     for (const s of e.spans || []) { take(s.s); take(s.e); }
-    for (const tie of e.ties || []) for (const period of tie.periods || []) { take(period.from); take(period.to); }
+    for (const tie of e.ties || []) for (const period of tie.periods || []) { take(yearOf(period.from)); take(yearOf(period.to)); }
   }
   for (const records of (graph.diplomacyHistory || new Map()).values()) for (const record of records) { take(record.startYear); take(record.endYear); }
   return Number.isFinite(min) ? { min, max } : null;

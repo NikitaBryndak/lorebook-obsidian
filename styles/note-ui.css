@@ -382,52 +382,49 @@
 /* ==========================================================================
    26  CATEGORY MARKS IN THE FILE LIST (Azur Record plugin)
    ========================================================================== */
-/* Category marks in the File Explorer. The mark is drawn from a data attribute, so the file names stay as Obsidian wrote them. */
-
-/* Default mark: a small square box with the letter, in muted ink. */
-.nav-file-title[data-azur-mark]::before,
-.tree-item-self[data-azur-mark]::before {
-  --azur-mark: var(--az-muted);
-  content: attr(data-azur-mark);
+.azur-explorer-mark {
+  --azur-mark: var(--az-muted, var(--text-muted));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
+  flex: 0 0 1.4em;
+  inline-size: 1.4em;
+  block-size: 1.4em;
+  margin-inline-end: 0.45rem;
+  align-self: center;
   box-sizing: border-box;
-  width: 1.3em;
-  height: 1.3em;
-  margin-right: 0.45em;
-  font-family: var(--az-label);
-  font-size: 0.75em;
+  font-family: var(--az-label, var(--font-interface));
+  font-size: 0.78em;
   line-height: 1;
   color: var(--azur-mark);
-  border: 1px solid var(--azur-mark);
-  border-radius: 0;
+  pointer-events: none;
+}
+
+.azur-explorer-mark[data-azur-initial]:not([data-azur-initial=""]) {
+  border: 1px solid color-mix(in srgb, var(--azur-mark) 65%, transparent);
+  border-radius: var(--radius-s);
   background: color-mix(in srgb, var(--azur-mark) 10%, transparent);
-  transition: background-color 0.15s ease;
 }
 
-/* Colour by category. These come after the default, so they win at the same specificity. */
-.nav-file-title[data-azur-category="character"],
-.tree-item-self[data-azur-category="character"] {
-  --azur-mark: var(--az-rubric);
+.azur-explorer-mark .svg-icon {
+  inline-size: 100%;
+  block-size: 100%;
 }
 
-.nav-file-title[data-azur-category="faction"],
-.tree-item-self[data-azur-category="faction"] {
-  --azur-mark: var(--az-lapis);
+.azur-explorer-mark[data-azur-category="character"] {
+  --azur-mark: var(--az-rubric, var(--text-accent));
 }
 
-.nav-file-title[data-azur-category="location"],
-.tree-item-self[data-azur-category="location"] {
-  --azur-mark: var(--az-verdigris);
+.azur-explorer-mark:is([data-azur-category="faction"], [data-azur-category="map"]) {
+  --azur-mark: var(--az-lapis, var(--text-accent));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .nav-file-title[data-azur-mark]::before,
-  .tree-item-self[data-azur-mark]::before {
-    transition: none;
-  }
+.azur-explorer-mark[data-azur-category="location"] {
+  --azur-mark: var(--az-verdigris, var(--text-accent));
+}
+
+:where(.nav-folder:not(.is-collapsed) > .nav-folder-title) .azur-explorer-mark[data-azur-category="folder"] {
+  --azur-mark: var(--az-rubric, var(--text-accent));
 }
 
 /* ==========================================================================

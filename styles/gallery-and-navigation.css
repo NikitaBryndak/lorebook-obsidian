@@ -10,7 +10,7 @@
 .azur-entry-image-status { color: var(--text-error); font-size: .85em; }
 .azur-entry-image-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-top: .55rem; }
 .azur-entry-image-controls label, .azur-entry-image-description { display: flex; flex-direction: column; gap: .2rem; color: var(--az-muted, var(--text-muted)); font-size: .85em; }
-.azur-entry-image-controls input { width: 6.25rem; max-width: 100%; }
+.azur-entry-image-controls input { width: 11rem; max-width: 100%; font-variant-numeric: tabular-nums; }
 .azur-entry-image-description { margin-top: .55rem; }
 .azur-entry-image-description textarea { width: 100%; resize: vertical; }
 .azur-entry-image-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
@@ -193,8 +193,8 @@
 .azur-relationship-card-head > .azur-relationship-icon { margin-inline-start: auto; }
 .azur-relationship-editor :is(input, select, button) { min-height: 34px; font-size: .95em; }
 .azur-relationship-dates { display: grid; grid-template-columns: max-content auto; align-items: end; gap: 8px; max-width: 100%; }
-.azur-relationship-period { display: flex; align-items: end; gap: 8px; grid-column: 1; }
-.azur-relationship-period input { width: 5em; font-variant-numeric: tabular-nums; }
+.azur-relationship-period { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; grid-column: 1; }
+.azur-relationship-period input { width: 11em; max-width: 100%; font-variant-numeric: tabular-nums; }
 .azur-faction-role-list { display: grid; flex-basis: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
 .azur-faction-role { flex-wrap: wrap; width: 100%; }
 .azur-faction-role-title { flex: 1 1 10em; min-width: 0; }

@@ -4,7 +4,7 @@ const { splitFactionRole } = require("./note-text");
 const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
 const { FACTION_ROLES, entryRelationshipPeriods, factionRoles, factionRoleTitle, membershipLinks, periodOverlaps } = require("./relationship-history");
 const { azurEntryAsOf } = require("./view-controls");
-const { azurScope } = require("./world-scope");
+const { azurIsFactionCategory, azurScope } = require("./world-scope");
 
 const azurFactions = (function () {
 "use strict";
@@ -202,8 +202,8 @@ function defineView(plugin) {
     const c = app.metadataCache.getFileCache(f);
     return (c && c.frontmatter) || null;
   };
-  const isFactionFm = (fm) => !!fm && flat(fm.category).some((c) => /^(faction|house)$/i.test(c.trim()));
-  const isFactionFile = (f) => f instanceof obsidian.TFile && f.extension === "md" && isFactionFm(fmOf(f));
+  const isMarkdownFile = (f) => f instanceof obsidian.TFile && f.extension === "md";
+  const isFactionFile = (f) => isMarkdownFile(f) && azurIsFactionCategory(fmOf(f)?.category);
 
   function collectFactions(focusPath) {
     const inScope = azurScope(plugin.settings, focusPath);
@@ -211,7 +211,7 @@ function defineView(plugin) {
     for (const f of app.vault.getMarkdownFiles()) {
       if (!inScope(f.path)) continue;
       const fm = fmOf(f);
-      if (!isFactionFm(fm) || !azurEntryAsOf(fm, plugin.worldYear)) continue;
+      if (!azurIsFactionCategory(fm?.category) || !azurEntryAsOf(fm, plugin.worldYear)) continue;
       out.push({ file: f, path: f.path, name: f.basename, parents: flat(fm.parent_factions), fm });
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
@@ -257,6 +257,7 @@ function defineView(plugin) {
       this.file = null;
       this.tok = 0;
       this.memberPaths = new Set();
+      this.factionPaths = new Set();
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 600);
     }
@@ -266,9 +267,9 @@ function defineView(plugin) {
     getState() { return { path: this.file ? this.file.path : null }; }
 
     async setState(state, result) {
-      if (state && state.path) {
-        const f = app.vault.getAbstractFileByPath(state.path);
-        if (f instanceof obsidian.TFile) this.file = f;
+      if (state?.path) {
+        const file = app.vault.getAbstractFileByPath(state.path);
+        this.file = isMarkdownFile(file) ? file : null;
       }
       await super.setState(state, result);
       this.render();
@@ -280,9 +281,9 @@ function defineView(plugin) {
       this.registerEvent(ws.on("file-open", () => this.followSoon()));
       this.registerEvent(ws.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.followSoon(); }));
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
-        if (!this.file) return;
         const fm = cache && cache.frontmatter;
-        if (file.path === this.file.path || this.memberPaths.has(file.path) || (fm && (fm.members || fm[FACTION_ROLES] || fm.parent_factions))) this.renderSoon();
+        if (file.path === this.file?.path || this.factionPaths.has(file.path) || azurIsFactionCategory(fm?.category) ||
+          (this.file && (this.memberPaths.has(file.path) || fm?.members || fm?.[FACTION_ROLES] || fm?.parent_factions))) this.renderSoon();
       }));
       if (!this.file) this.follow(true);
       this.render();
@@ -305,7 +306,11 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Factions: follow failed", e); }
     }
 
-    setFile(f) { this.file = f; this.render(); }
+    setFile(f) {
+      if (!isFactionFile(f)) return;
+      this.file = f;
+      this.render();
+    }
 
     openNote(path, ev) {
       const f = app.vault.getAbstractFileByPath(path);
@@ -342,25 +347,32 @@ function defineView(plugin) {
       const token = ++this.tok;
       const root = this.contentEl;
       try {
-        const file = this.file;
+        let fm = this.file && fmOf(this.file);
+        const file = azurIsFactionCategory(fm?.category) ? this.file : null;
+        // A restored file may still be waiting for metadata. Keep it pending until its category is known.
+        if (fm && !file) this.file = null;
         const ents = collectFactions(file && file.path);
-        let text = "";
-        if (file) text = azurHideSecretsFor(await app.vault.cachedRead(file), fmOf(file));
+        const markdown = file ? await app.vault.cachedRead(file) : "";
         if (token !== this.tok) return;
+        if (file) {
+          fm = fmOf(file);
+          if (!azurIsFactionCategory(fm?.category)) return this.render();
+        }
         const scroll = root.scrollTop;
         root.empty();
         root.addClass("azur-faction");
+        this.factionPaths = new Set(ents.map((entry) => entry.path));
         this.buildToolbar(root, ents, file);
-        if (!file || !azurEntryAsOf(fmOf(file), plugin.worldYear)) {
+        if (!file || !azurEntryAsOf(fm, plugin.worldYear)) {
+          this.memberPaths.clear();
           const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No faction selected" });
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
           return;
         }
-        const fm = fmOf(file) || {};
         const members = scanMembers(file);
         this.memberPaths = new Set(members.map((m) => m.path));
-        const ranks = parseRankTable(text);
+        const ranks = parseRankTable(azurHideSecretsFor(markdown, fm));
         const assigned = assignMembers(ranks, members);
         const shownRanks = plugin.worldYear == null ? ranks : ranks.map((rank) => ({
           ...rank, count: assigned.byRank.get(rank.rank.toLowerCase()).length, extra: "",
@@ -439,7 +451,7 @@ function defineView(plugin) {
       sel.value = file ? file.path : "";
       sel.addEventListener("change", () => {
         const f = app.vault.getAbstractFileByPath(sel.value);
-        if (f instanceof obsidian.TFile) this.setFile(f);
+        this.setFile(f);
       });
     }
   }

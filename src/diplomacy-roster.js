@@ -1,8 +1,12 @@
 "use strict";
+const { azurLoreDate, loreRangeStart, loreRangeEnd } = require("./calendar");
 const isFactionNode = (node) => node.actor === "organization";
 const comparePath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const spansOf = (tie) => tie.periods
-  ? [...tie.periods.map(({ from, to }) => ({ s: from ?? -Infinity, e: to })), ...(tie.historySpans || [])]
+  ? [...tie.periods.map(({ from, to }) => ({
+      s: azurLoreDate(from)?.year ?? -Infinity, e: azurLoreDate(to)?.year ?? null,
+      startOrdinal: loreRangeStart(from), endOrdinal: to === null ? null : loreRangeEnd(to),
+    })), ...(tie.historySpans || [])]
   : tie.historySpans || [{ s: -Infinity, e: null }];
 function factionRosters(graph) {
   const rosters = new Map();

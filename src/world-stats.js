@@ -69,14 +69,7 @@ function linkKeys(value) {
 const isDone = (v) => v === true || (typeof v === "string" && /^(?:true|yes)$/i.test(v.trim()));
 // The year of an in-world date: "0234-01-01", "0234", or a date that the YAML reader turned into a Date.
 function startYear(v) {
-  const x = Array.isArray(v) ? v[0] : v;
-  if (x instanceof Date) return Number.isFinite(x.getTime()) ? x.getUTCFullYear() : null;
-  const s = String(x === null || x === undefined ? "" : x).trim();
-  if (!s) return null;
-  const d = azurLoreDate(s);
-  if (d) return d.year;
-  const m = /^(\d{3,4})(?!\d)/.exec(s);
-  return m ? parseInt(m[1], 10) : null;
+  return azurLoreDate(v)?.year ?? null;
 }
 const yearText = (y) => String(y).padStart(4, "0");
 // "updated" as a time in ms and as the day to show, or null
@@ -84,7 +77,13 @@ function updatedOf(v) {
   const x = Array.isArray(v) ? v[0] : v;
   if (x === null || x === undefined || x === "") return null;
   if (x instanceof Date) return Number.isFinite(x.getTime()) ? { time: x.getTime(), label: x.toISOString().slice(0, 10) } : null;
-  const s = String(x).trim(), time = Date.parse(s);
+  const s = String(x).trim();
+  const year = /^\d{1,4}$/.test(s) ? Number(s) : null;
+  if (year !== null) {
+    const label = String(year).padStart(4, "0");
+    return { time: Date.parse(label + "-01-01"), label };
+  }
+  const time = Date.parse(s);
   if (!Number.isFinite(time)) return null;
   return { time, label: /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s };
 }
@@ -128,8 +127,8 @@ function computeWorldStats(entries, relKeys, known) {
     if (isDone(fm.complete)) { done++; catDone.set(cat, (catDone.get(cat) || 0) + 1); } else unfinished.push(item);
     if (!/\S/.test(readSummary(String(e.body === undefined || e.body === null ? "" : e.body)))) noSummary.push(item);
     if (!flat(fm.cover_image).some((x) => x.trim())) noCover.push(item);
-    const y = startYear(fm.start);
-    if (y !== null) years.push({ path: e.path, name: e.name, year: y });
+    const date = azurLoreDate(fm.start);
+    if (date) years.push({ ordinal: date.ordinal, entry: { path: e.path, name: e.name, year: date.year } });
     const u = updatedOf(fm.updated);
     if (u) recent.push({ path: e.path, name: e.name, category: cat, time: u.time, updated: u.label });
     out.set(e.path, new Set()); inn.set(e.path, new Set());
@@ -161,7 +160,8 @@ function computeWorldStats(entries, relKeys, known) {
   const busiest = list.map((e) => ({ path: e.path, name: e.name, category: flat(e.category)[0] || NO_CATEGORY, ties: degree(e.path), out: out.get(e.path).size, in: inn.get(e.path).size }))
     .filter((x) => x.ties > 0).sort((a, b) => b.ties - a.ties || byName(a, b)).slice(0, SHOW_BUSIEST);
   const byCat = tally(cats).map((c) => ({ key: c.key, total: c.count, done: catDone.get(c.key) || 0, pct: pct(catDone.get(c.key) || 0, c.count) }));
-  years.sort((a, b) => a.year - b.year || byName(a, b));
+  years.sort((a, b) => a.ordinal - b.ordinal || byName(a.entry, b.entry));
+  const first = years[0]?.entry, last = years.at(-1)?.entry;
   recent.sort((a, b) => b.time - a.time || byName(a, b));
   let danglingLinks = 0;
   for (const n of dangling.values()) danglingLinks += n;
@@ -179,7 +179,7 @@ function computeWorldStats(entries, relKeys, known) {
       noCover: noCover.sort(byName),
       dangling: { links: danglingLinks, entries: dangling.size },
     },
-    span: years.length ? { min: years[0].year, max: years[years.length - 1].year, count: years.length, first: years[0], last: years[years.length - 1] } : null,
+    span: first ? { min: first.year, max: last.year, count: years.length, first, last } : null,
     recent: recent.slice(0, SHOW_RECENT).map((r) => ({ path: r.path, name: r.name, category: r.category, updated: r.updated })),
     busiest,
   };

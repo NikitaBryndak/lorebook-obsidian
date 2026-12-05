@@ -305,17 +305,3 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
   --az-shadow: var(--shadow-s);
   --az-shadow-l: var(--shadow-l);
 }
-
-/* the note at the top of the settings page that recommends the look */
-.azur-look-banner {
-  margin: 0 0 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--background-modifier-border);
-  border-inline-start: 4px solid var(--interactive-accent);
-  background: var(--background-secondary);
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  line-height: 1.45;
-}
-.azur-look-banner strong { display: block; margin-bottom: 2px; color: var(--text-normal); font-size: var(--font-ui-medium); }
-.azur-look-banner.is-off { border-inline-start-color: var(--text-faint); }

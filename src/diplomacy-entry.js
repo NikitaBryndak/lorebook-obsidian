@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate } = require("./calendar");
+const { loreDateBefore, validLoreDate } = require("./calendar");
 
 const TREATY = "Treaty";
 const MEMBERSHIP = "Faction Membership";
@@ -14,12 +14,12 @@ const DIPLOMACY_FIELDS = {
 };
 
 function validateDiplomacyEntry(category, valueFor, resolve, actorOf) {
-  const start = azurLoreDate(valueFor("start"));
+  const start = validLoreDate(valueFor("start"));
   const endValue = valueFor("end");
-  const end = azurLoreDate(endValue);
+  const end = validLoreDate(endValue);
   if (!start) return "Enter an in-world start date for this record.";
-  if (endValue && (!end || end.ordinal < start.ordinal)) return "The end date must be on or after the start date.";
-  if (category === TRANSFER && endValue) return "A transfer takes place on its start date. Leave the end date empty.";
+  if (String(endValue ?? "").trim() && (!end || loreDateBefore(end, start))) return "The end date must be on or after the start date.";
+  if (category === TRANSFER && end) return "A transfer takes place on its start date. Leave the end date empty.";
 
   const unique = (key) => {
     const raw = valueFor(key);

@@ -1,6 +1,7 @@
 "use strict";
 
 const { allianceActor } = require("./alliances");
+const { LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeOverlaps, loreRangeStart, validLoreDate } = require("./calendar");
 const { azurIsItemCategory } = require("./world-scope");
 
 const RELATIONSHIP_PERIODS = "relationship_periods";
@@ -39,23 +40,26 @@ function relationshipId(tie) {
   return JSON.stringify([key, ...pair]);
 }
 
-const yearText = (year) => String(year).padStart(4, "0");
 function relationshipYear(value) {
   const text = String(value ?? "").trim();
   return /^\d{1,4}$/.test(text) ? Number(text) : null;
 }
+
+const RANGE = `(${LORE_DATE_TOKEN})?\\.\\.(${LORE_DATE_TOKEN})?`;
+const PERIOD_RE = new RegExp(String.raw`^([a-z_]+)\s+${RANGE}\s+(\[\[[^\r\n]+\]\])$`);
+const ROLE_RE = new RegExp(String.raw`^${RANGE}\s+(\[\[[^\r\n]+?\]\])(?:\s*:\s*(.+))?$`);
 
 function periodLinkTarget(link) {
   return /^\[\[([^\]|#\r\n]+)(?:\|[^\]\r\n]+)?\]\]$/.exec(String(link ?? ""))?.[1]?.trim() || "";
 }
 
 function parseRelationshipPeriod(raw) {
-  const match = /^([a-z_]+)\s+(\d{1,4})?\.\.(\d{1,4})?\s+(\[\[[^\r\n]+\]\])$/.exec(String(raw ?? "").trim());
+  const match = PERIOD_RE.exec(String(raw ?? "").trim());
   if (!match) return null;
   const [, key, start, end, link] = match;
   if (!Object.hasOwn(RELATIONSHIP_LABELS, key) || !periodLinkTarget(link) || (!start && !end)) return null;
-  const from = relationshipYear(start), to = relationshipYear(end);
-  if (from !== null && to !== null && from > to) return null;
+  const from = loreDateValue(start), to = loreDateValue(end);
+  if ((start && from === null) || (end && to === null) || loreRangeEnd(to) < loreRangeStart(from)) return null;
   return { key, from, to, link };
 }
 
@@ -68,11 +72,11 @@ const factionRoleRows = (fm) => [].concat(fm?.[FACTION_ROLES] ?? []);
 const factionRoleName = (link) => periodLinkTarget(link).replace(/\.md$/i, "").toLowerCase();
 
 function parseFactionRole(raw) {
-  const match = /^(\d{0,4})\.\.(\d{0,4})\s+(\[\[[^\r\n]+?\]\])(?:\s*:\s*(.+))?$/.exec(String(raw ?? "").trim());
+  const match = ROLE_RE.exec(String(raw ?? "").trim());
   if (!match) return null;
   const [, start, end, link, title = ""] = match;
-  const from = relationshipYear(start), to = relationshipYear(end);
-  if (!periodLinkTarget(link) || (from !== null && to !== null && from > to)) return null;
+  const from = loreDateValue(start), to = loreDateValue(end);
+  if (!periodLinkTarget(link) || (start && from === null) || (end && to === null) || loreRangeEnd(to) < loreRangeStart(from)) return null;
   return { from, to, link, title };
 }
 
@@ -86,20 +90,18 @@ function membershipLinks(fm, category = fm?.category) {
 }
 const factionRoleTitle = (title) => String(title ?? "").trim() || "Member";
 const compareFactionRoleStarts = (a, b) =>
-  (relationshipYear(a.from) ?? 10000) - (relationshipYear(b.from) ?? 10000);
-const factionRoleLine = (role, link) => {
-  const from = relationshipYear(role.from), to = relationshipYear(role.to);
-  return (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) +
-    " " + link + ": " + factionRoleTitle(role.title);
-};
+  (loreDateValue(a.from) === null ? Infinity : loreRangeStart(a.from)) -
+  (loreDateValue(b.from) === null ? Infinity : loreRangeStart(b.from)) || 0;
+const factionRoleLine = (role, link) =>
+  loreDateValueText(role.from) + ".." + loreDateValueText(role.to) + " " + link + ": " + factionRoleTitle(role.title);
+const comparePeriods = (a, b) => loreRangeStart(a.from) - loreRangeStart(b.from) || loreRangeEnd(a.to) - loreRangeEnd(b.to);
 
 function factionMembershipSpan(roles) {
-  const dated = roles.map(({ from, to }) => ({ from: relationshipYear(from), to: relationshipYear(to) }))
+  const dated = roles.map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
     .filter(({ from, to }) => from !== null || to !== null);
   if (!dated.length) return null;
-  const latest = dated.sort((a, b) => (a.from ?? -1) - (b.from ?? -1) || (a.to ?? Infinity) - (b.to ?? Infinity)).at(-1);
-  const starts = dated.flatMap(({ from }) => from === null ? [] : [from]);
-  return { from: starts.length ? Math.min(...starts) : null, to: latest.to };
+  dated.sort(comparePeriods);
+  return { from: dated.find(({ from }) => from !== null)?.from ?? null, to: dated.at(-1).to };
 }
 
 const entryRelationshipPeriods = (fm, category = fm?.category) => {
@@ -122,16 +124,18 @@ const entryRelationshipPeriods = (fm, category = fm?.category) => {
     .concat([...memberships.values()]);
 };
 const relationshipPeriodLine = ({ key, from, to, link }) =>
-  key + " " + (from === null ? "" : yearText(from)) + ".." + (to === null ? "" : yearText(to)) + " " + link;
+  key + " " + loreDateValueText(from) + ".." + loreDateValueText(to) + " " + link;
 
 function relationshipPeriodText({ from, to }) {
-  if (from === null) return "through " + yearText(to);
-  if (to === null) return "from " + yearText(from);
-  return from === to ? "in " + yearText(from) : yearText(from) + "–" + yearText(to);
+  const start = loreDateValueText(from), end = loreDateValueText(to);
+  if (!start) return "through " + end;
+  if (!end) return "from " + start;
+  if (start === end) return (start.length === 4 ? "in " : "on ") + start;
+  return start.length === 4 && end.length === 4 ? start + "-" + end : start + " to " + end;
 }
 
 function periodOverlaps(period, from, to = from) {
-  return from == null || (period.from ?? -Infinity) <= (to ?? from) && (period.to ?? Infinity) >= from;
+  return from == null && to == null || loreRangeOverlaps(period, from, to ?? from);
 }
 
 // Scope and privacy come from the supplied list, so a stored link can never add a hidden or excluded endpoint.
@@ -153,7 +157,7 @@ function entryRelationshipHistory(entries, resolve) {
     }
   }
   for (const tie of ties.values()) {
-    tie.periods.sort((a, b) => (a.from ?? -1) - (b.from ?? -1) || (a.to ?? Infinity) - (b.to ?? Infinity));
+    tie.periods.sort(comparePeriods);
   }
   return ties;
 }
@@ -165,15 +169,15 @@ function validateRelationshipPeriods(rows, identify) {
     if (!Object.hasOwn(RELATIONSHIP_LABELS, row.key)) return label + " needs a relationship type.";
     const target = periodLinkTarget(row.link);
     if (!target) return label + (row.key === OWNERSHIP_KEY ? " needs an owner." : isFactionRelationship(row.key) ? " needs a faction link." : " needs another character.");
-    const from = relationshipYear(row.from), to = relationshipYear(row.to);
-    if (String(row.from ?? "").trim() && from === null || String(row.to ?? "").trim() && to === null) {
-      return label + " needs whole years from 0 to 9999.";
+    const from = loreDateValue(row.from), to = loreDateValue(row.to);
+    if ((String(row.from ?? "").trim() && !validLoreDate(from)) || (String(row.to ?? "").trim() && !validLoreDate(to))) {
+      return label + " needs dates in " + LORE_DATE_FORMAT + " format.";
     }
-    if (from === null && to === null) return label + " needs at least one year.";
-    if (from !== null && to !== null && from > to) return label + " ends before it starts.";
+    if (from === null && to === null) return label + " needs at least one date.";
+    if (loreRangeEnd(to) < loreRangeStart(from)) return label + " ends before it starts.";
     const id = JSON.stringify([row.key, identify(target)]);
     const earlier = spans.get(id) || [];
-    if (earlier.some((span) => periodOverlaps(span, from ?? -Infinity, to ?? Infinity))) {
+    if (earlier.some((span) => loreRangeOverlaps(span, from, to))) {
       return label + (row.key === OWNERSHIP_KEY ? " overlaps another period for this owner." :
         isFactionRelationship(row.key) ? " overlaps another period for this faction tie." :
           " overlaps another period of the same relationship type with this character.");

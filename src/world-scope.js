@@ -32,6 +32,12 @@ function azurIsEntryFm(fm) {
 
 const azurIsItemCategory = (category) => /^item$/i.test(String(category ?? "").trim());
 
+function azurIsFactionCategory(category) {
+  return Array.isArray(category)
+    ? category.some(azurIsFactionCategory)
+    : /^faction$/i.test(String(category ?? "").trim());
+}
+
 function azurIsHistoricalEvent(record) {
   return !!record && /^(?:event|historical event)$/i.test(record.category);
 }
@@ -48,6 +54,7 @@ function azurLorePathInScope(_plugin, sourceFile, path) {
 
 module.exports = {
   azurIsEntryFm,
+  azurIsFactionCategory,
   azurIsHistoricalEvent,
   azurIsItemCategory,
   azurIsLoreLocation,

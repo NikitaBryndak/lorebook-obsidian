@@ -1,7 +1,8 @@
 "use strict";
 
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
-const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { LORE_DATE_FORMAT, loreDateValue } = require("./calendar");
+const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText } = require("./relationship-history");
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -36,7 +37,7 @@ function mountRelationships(body, options) {
     optionsMenu.createEl("summary", { text: "View options" });
     const settings = optionsMenu.createDiv({ cls: "azur-relationship-options-body" });
     select(settings, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
-    select(settings, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
+    select(settings, "Sort by", [["name", "Name A-Z"], ["start", "Earliest start"], ["end", "Latest end"]], view.sort, (value) => { view.sort = value; render(); }, true);
   }
   const add = button(toolbar, options.addLabel || (ownerMode ? "Add owner" : "Add relationship"), () => chooseLink(null, (link, periods) => {
     const card = { key: fixedKey || "", link, periods: periods || [emptyPeriod()] };
@@ -79,10 +80,10 @@ function mountRelationships(body, options) {
       first.value = period.title || "";
       first.addEventListener("input", () => { period.title = first.value; error.setText(""); });
     }
-    for (const [key, text] of [["from", "From year"], ["to", "To year"]]) {
+    for (const [key, text] of [["from", "From"], ["to", "To"]]) {
       const field = line.createEl("label", { cls: "azur-relationship-control" });
       field.createSpan({ text });
-      const control = field.createEl("input", { type: "text", attr: { inputmode: "numeric", placeholder: "-", maxlength: "4", "aria-label": `${text} for ${label}, ${rowType} ${index + 1}` } });
+      const control = field.createEl("input", { type: "text", attr: { placeholder: LORE_DATE_FORMAT, "aria-label": `${text} for ${label}, ${rowType} ${index + 1}` } });
       dateFields.push({ control, text });
       const year = period[key];
       control.value = Number.isInteger(year) ? String(year).padStart(4, "0") : year ?? "";
@@ -117,7 +118,7 @@ function mountRelationships(body, options) {
       return span ? relationshipPeriodText(span) : "Undated";
     }
     const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
-    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: relationshipYear(from), to: relationshipYear(to) }))
+    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
       .filter(({ from, to }) => from !== null || to !== null);
     return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
   }
@@ -215,8 +216,8 @@ function mountRelationships(body, options) {
         render(card)?.fields.at(-1)?.focus();
       }, "azur-relationship-add-period");
     } else {
-      row.createDiv({ cls: "setting-item-description", text: ownerMode ? "Link a Lorebook entry to set ownership years." :
-        factionKey ? "Choose a faction to set years." : itemMode ? "Choose an item to set ownership years." : "Years are available for character links" });
+      row.createDiv({ cls: "setting-item-description", text: ownerMode ? "Link a Lorebook entry to set ownership dates." :
+        factionKey ? "Choose a faction to set dates." : itemMode ? "Choose an item to set ownership dates." : "Dates are available for character links." });
     }
     details(row, card);
     return { toggle, target, type, fields };

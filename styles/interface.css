@@ -219,3 +219,67 @@ body {
   body { --az-ui-control-size: 2.5rem; }
   .azur-settings-section > summary { min-block-size: 2.75rem; }
 }
+
+/* Light layout polish for Lorebook when the active Obsidian theme supplies the look. */
+:where(:root.lorebook-plain) .azur-duplicate-inline-title .markdown-preview-view .inline-title:not(.markdown-embed .inline-title) {
+  display: none;
+}
+:where(:root.lorebook-plain) .callout[data-callout="azur-auto"] {
+  --callout-icon: lucide-list-checks;
+}
+
+:where(:root.lorebook-plain) .azur-contents:not(.is-compact) {
+  inset-block-start: 5rem;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-title {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold, 600);
+  color: var(--text-muted);
+  letter-spacing: normal;
+  text-transform: none;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-num {
+  display: none;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-item {
+  padding-block: 0.32em;
+}
+
+:where(:root.lorebook-plain) .azur-view-bar {
+  background: var(--background-primary);
+}
+:where(:root.lorebook-plain) .azur-view-bar .azur-view-title,
+:where(:root.lorebook-plain) .azur-ui-empty :is(h2, h3),
+:where(:root.lorebook-plain) .azur-dialog > h2:first-of-type {
+  color: var(--text-normal);
+}
+:where(:root.lorebook-plain) .azur-ui-empty {
+  background: var(--background-primary);
+  border-radius: var(--radius-m);
+}
+:where(:root.lorebook-plain) .azur-faction {
+  padding-inline: var(--az-ui-inset);
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar {
+  padding-inline: 0;
+  margin-block-end: 0.75rem;
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar > .azur-view-title {
+  margin-inline-end: 0;
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar > .azur-faction-select {
+  flex: 1 1 10rem;
+}
+:where(:root.lorebook-plain) .azur-faction .azur-faction-empty {
+  padding: 0.75rem 0;
+  border: 0;
+  box-shadow: none;
+  text-align: start;
+}
+:where(:root.lorebook-plain) .azur-faction .azur-faction-empty h3 {
+  color: var(--text-normal);
+}
+:where(:root.lorebook-plain) .azur-world-year input {
+  inline-size: calc(5ch + 1.75rem);
+  font-variant-numeric: tabular-nums;
+}

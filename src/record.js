@@ -1,7 +1,9 @@
 "use strict";
 
 const { allianceActor, canFormAlliance } = require("./alliances");
+const { loreDateValueText } = require("./calendar");
 const { parseDatedImages } = require("./dated-images");
+const { azurSchemaDateKeys } = require("./entry-schema");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
@@ -24,6 +26,7 @@ function asText(value) {
   const list = asList(value);
   return list.length ? list.join(", ") : "";
 }
+const recordDate = (value) => loreDateValueText(value) || asText(value);
 function article(word) {
   return /^[aeiou]/i.test(word) ? "an" : "a";
 }
@@ -32,6 +35,12 @@ function cleanLink(value) {
 }
 
 function recordPeriodText({ from, to }) {
+  if (typeof from === "string" || typeof to === "string") {
+    const start = loreDateValueText(from), end = loreDateValueText(to);
+    if (!start) return "through " + end + ", with no start date recorded";
+    if (!end) return "from " + start + ", with no end date recorded";
+    return start === end ? "on " + start : "from " + start + " through " + end;
+  }
   const year = (value) => "year " + String(value).padStart(4, "0");
   if (from === null) return "through " + year(to) + ", with no start year recorded";
   if (to === null) return "from " + year(from) + ", with no end year recorded";
@@ -84,6 +93,11 @@ function generate(fm, title, options = {}) {
   const names = (key) => asList(fm[key]).map(cleanLink);
   const roles = category === "character" ? factionRoles(fm) : [];
   const factionIdentity = (link) => options.resolveNote?.(periodLinkTarget(link))?.path || azurTieNorm(link);
+  for (const key of new Set([...CFG.dateKeys, ...azurSchemaDateKeys(CFG.entrySchema, fm)])) {
+    if (key === "start" || key === "end") continue;
+    const date = loreDateValueText(fm[key]);
+    if (date) lines.push(`For ${title}, the "${key}" date is ${date} in the world's calendar.`);
+  }
   for (const image of parseDatedImages(fm.dated_images)) {
     const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
       image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "for any year";
@@ -98,8 +112,7 @@ function generate(fm, title, options = {}) {
   // what the entry is
   if (isDiplomacy) {
     lines.push(`${title} is ${article(category)} ${category}.`);
-    const date = (value) => value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : asText(value);
-    const start = date(fm.start), end = date(fm.end);
+    const start = recordDate(fm.start), end = recordDate(fm.end);
     const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
     if (category === "treaty") {
       for (const party of parties) lines.push(`${party} is a party to the treaty ${title}.`);
@@ -145,8 +158,9 @@ function generate(fm, title, options = {}) {
     }
     if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) lines.push(`${title} has the status ${asText(fm.status)}.`);
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    if (asText(fm.start)) lines.push(`${title} has the start date ${asText(fm.start)} in the world's calendar.`);
-    if (asText(fm.end)) lines.push(`${title} has the end date ${asText(fm.end)} in the world's calendar.`);
+    const start = recordDate(fm.start), end = recordDate(fm.end);
+    if (start) lines.push(`${title} has the start date ${start} in the world's calendar.`);
+    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
   } else {
     let sentence = `${title} is ${article(category || "entry")} ${category || "entry"}`;
     const kinds = [asText(fm.faction_type), asText(fm.item_type), asText(fm.tech_type), asText(fm.subtype)].filter(Boolean);
@@ -174,7 +188,7 @@ function generate(fm, title, options = {}) {
     }
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
     for (const key of ["start", "end"]) {
-      const date = asText(fm[key]);
+      const date = recordDate(fm[key]);
       if (!date) continue;
       lines.push(category === "character"
         ? `For ${title}, the note lists ${date} as the "${key}" date, with no event type specified by that field.`

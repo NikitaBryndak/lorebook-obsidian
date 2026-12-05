@@ -1,6 +1,7 @@
 "use strict";
 
 const { AZUR_TEMPORARY_FACTION } = require("./alliances");
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { MEMBERSHIP, TRANSFER, TREATY } = require("./diplomacy-entry");
 
 // Default schema for worldbuilding notes.
@@ -8,8 +9,8 @@ const { MEMBERSHIP, TRANSFER, TREATY } = require("./diplomacy-entry");
 // For select fields the first option is blank ("") and means unset.
 const AZUR_EVENT_COMMON = [
   { key: "era", label: "Era", kind: "list" },
-  { key: "start", label: "Start", kind: "date", hint: "In-world date, YYYY-MM-DD. Use this for a single date." },
-  { key: "end", label: "End", kind: "date", hint: "Optional last day of an in-world date range, YYYY-MM-DD." },
+  { key: "start", label: "Start", kind: "date", hint: `Use ${LORE_DATE_FORMAT}. Use Start for a single date.` },
+  { key: "end", label: "End", kind: "date", hint: `Optional inclusive end in ${LORE_DATE_FORMAT} format.` },
   { key: "associated_locations", label: "Associated locations", kind: "links" },
 ];
 const AZUR_EVENT_FIELDS = [
@@ -287,11 +288,18 @@ function azurEntrySchema(settings) {
   return schema;
 }
 
+function azurSchemaDateKeys(schema, fm) {
+  const type = schema?.types[fm.type];
+  const fields = new Map([...(type?.common || []), ...(type?.categories[fm.category]?.fields || [])].map((field) => [field.key, field.kind]));
+  return [...fields].filter(([, kind]) => kind === "date").map(([key]) => key);
+}
+
 module.exports = {
   AZUR_DEFAULT_SCHEMA,
   AZUR_TEMPLATE_KINDS,
   azurBaseEntrySchema,
   azurConfiguredTemplates,
   azurEntrySchema,
+  azurSchemaDateKeys,
   azurTemplateProblem,
 };

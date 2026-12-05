@@ -13,7 +13,7 @@ const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
-const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurIsEntryFm, azurIsFactionCategory, azurScope } = require("./world-scope");
 const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
 const { tidyLayout } = require("./graph-layout");
 const { normalizeGraphView, openSavedGraphViews } = require("./world-graph-saved");
@@ -1107,7 +1107,7 @@ function defineView(plugin) {
           ? (entry) => openRelated((file) => plugin.azurEntryForm.edit(file).catch((error) => new obsidian.Notice("Could not open the entry editor: " + error.message)), entry) : null,
         editLeadership: isHouse && azurMayChange(app.metadataCache.getFileCache(this.fileAt(node.id))?.frontmatter)
           ? (entry) => openRelated((file) => openHouseLeadership(plugin, file), entry) : null,
-        openRanks: plugin.azurOpenFactionChart && /^(faction|house)$/i.test(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
+        openRanks: plugin.azurOpenFactionChart && azurIsFactionCategory(node.category) ? (entry) => openRelated(plugin.azurOpenFactionChart, entry) : null,
         openThreads: plugin.azurOpenStoryThreads ? (entry) => openRelated(plugin.azurOpenStoryThreads, entry) : null,
         inspectCharacter: (entry) => this.showDossier(entry.id, true),
         openNewTreaty: (entry) => startRecord(TREATY, "treaty_parties", entry),

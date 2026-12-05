@@ -87,7 +87,7 @@ function azurColours(plugin) {
     apply();
   });
 
-  // The look is optional but recommended: one switch, in the settings, the menu and the palette.
+  // The settings, menu, and palette share the same theme switch.
   plugin.setLook = async (on) => {
     plugin.settings.lookEnabled = !!on;
     await plugin.saveSettings();
@@ -99,7 +99,7 @@ function azurColours(plugin) {
     callback: async () => {
       const on = plugin.settings.lookEnabled === false;
       await plugin.setLook(on);
-      new Notice(on ? "The Lorebook look is on." : "The Lorebook look is off. Run this command again to bring it back; it is the recommended way to use Lorebook.");
+      new Notice(on ? "The Lorebook look is on." : "Lorebook is using your Obsidian theme.");
     }
   });
 
@@ -147,26 +147,11 @@ function azurMakeSettingTab(plugin) {
     { key: "foldProperties", name: "Fold Properties when a note opens" },
     { key: "foldTies", name: "Start the Ties panel folded" },
     { key: "contents", name: "Contents list" },
-    { key: "explorerMarks", name: "File explorer marks", desc: "Shows category initials on lore entries and marks for maps, other notes and images." },
+    { key: "explorerMarks", name: "File explorer marks", desc: "Shows folder icons, category initials on notes, and marks for maps, images and other attachments." },
     { key: "worldDates", name: "In-world dates beside start and end" },
     { key: "coverShape", name: "Detect cover picture shape" },
     { key: "ties", name: "Ties panel" }
   ];
-
-  class LookOffModal extends obsidian.Modal {
-    constructor(app, onConfirm) { super(app); this.onConfirm = onConfirm; }
-    onOpen() {
-      const { contentEl } = this;
-      contentEl.addClass("azur-dialog");
-      contentEl.createEl("h2", { text: "Turn the Lorebook look off?" });
-      contentEl.createEl("p", { text: "The selected Lorebook look styles Obsidian and every Lorebook view." });
-      contentEl.createEl("p", { text: "Without it, the panels borrow the colours and fonts of your own theme. All features keep working, and you can turn the look back on at any time." });
-      new obsidian.Setting(contentEl)
-        .addButton((b) => b.setButtonText("Keep the look").setCta().onClick(() => this.close()))
-        .addButton((b) => b.setButtonText("Turn it off").onClick(() => { this.close(); this.onConfirm(); }));
-    }
-    onClose() { this.contentEl.empty(); }
-  }
 
   class LorebookSettingTab extends obsidian.PluginSettingTab {
     constructor(app, pluginRef) {
@@ -192,18 +177,11 @@ function azurMakeSettingTab(plugin) {
       // Theme presets
       const themeFields = section("Theme");
       const lookOn = plugin.settings.lookEnabled !== false;
-      const banner = themeFields.createDiv({ cls: "azur-look-banner" + (lookOn ? "" : " is-off") });
-      banner.createEl("strong", { text: lookOn ? "Recommended: keep the Lorebook look on." : "The Lorebook look is off." });
-      banner.createDiv({ text: lookOn
-        ? "The selected look styles Obsidian and Lorebook together. Choose a palette or switch to the full Cyberpunk reskin below."
-        : "The panels borrow your theme's colours and fonts. Everything still works, but Lorebook is at its best with the look on." });
       new obsidian.Setting(themeFields)
         .setName("Use the Lorebook look")
-        .setDesc("On by default and highly recommended. Off keeps every feature and uses your own theme.")
+        .setDesc("Apply the selected look to your whole workspace. Turn off to follow your Obsidian theme.")
         .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
-          if (value) { await plugin.setLook(true); this.display(); return; }
-          // ask before turning it off; the switch snaps back if the person keeps the look
-          new LookOffModal(plugin.app, async () => { await plugin.setLook(false); new Notice("The Lorebook look is off. Turn it back on in the settings or from the Lorebook menu."); this.display(); }).open();
+          await plugin.setLook(value);
           this.display();
         }));
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
@@ -405,7 +383,7 @@ function azurMakeSettingTab(plugin) {
 
       new obsidian.Setting(worldFields)
         .setName("Use month names for in-world dates")
-        .setDesc("When on, a date such as 1204-03-15 is shown beside the property as 15 Month (03), 1204. When off, no extra text is added and dates appear as written.")
+        .setDesc("Show full dates with the world's month names. Year-only dates show the year and its era when configured.")
         .addToggle((t) =>
           t.setValue(plugin.settings.monthsEnabled !== false).onChange(async (value) => {
             plugin.settings.monthsEnabled = value;
@@ -425,7 +403,7 @@ function azurMakeSettingTab(plugin) {
       addListSetting({
         key: "dateKeys",
         name: "Date properties",
-        desc: "Properties that get the in-world date text. Values must be written as YYYY-MM-DD. Separate with commas.",
+      desc: "Comma-separated properties that get in-world date text. Use YYYY or YYYY-MM-DD for their values.",
         placeholder: "start, end",
       });
 

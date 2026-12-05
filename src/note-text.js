@@ -194,7 +194,7 @@ function splitFactionRole(value) {
   return match ? { title: match[1], faction: match[2] } : { title: text, faction: "" };
 }
 // In spouse annotations, "d." means divorce. Match the whole annotation before expanding it.
-const spouseDate = String.raw`\d{3,4}(?:-\d{2}(?:-\d{2})?)?`;
+const spouseDate = String.raw`\d{1,4}(?:-\d{2}(?:-\d{2})?)?`;
 const marriageMarker = String.raw`m\.\s*`;
 const divorceMarker = String.raw`(?:d\.|div\.?|divorced)\s+`;
 const spouseAnnotation = new RegExp(

@@ -4,7 +4,7 @@ const { FuzzySuggestModal, Modal } = require("obsidian");
 const { AZUR_PRIVACY, azurMayChange } = require("./privacy-model");
 const { azurAudienceControl } = require("./privacy-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { azurLoreDate } = require("./calendar");
+const { LORE_DATE_FORMAT, loreDateValueText, validLoreDate } = require("./calendar");
 const { PLOT_LABELS, PLOT_STATES, plotCompare, plotKind, plotLink, plotList, plotName, plotTarget } = require("./plot-model");
 
 const EDITOR_COPY = {
@@ -87,8 +87,8 @@ function openPlotEditor(view, kind, { item, seed = {}, body = "", original, opti
         detailsFields.set(key, input);
       }
       if (kind === "point") {
-        const date = labeled(extra, "In-world date", "input", { type: "text", placeholder: "YYYY-MM-DD" });
-        date.value = initial.plot_date instanceof Date ? initial.plot_date.toISOString().slice(0, 10) : initial.plot_date || "";
+      const date = labeled(extra, "In-world date", "input", { type: "text", placeholder: LORE_DATE_FORMAT });
+      date.value = loreDateValueText(initial.plot_date) || String(initial.plot_date ?? "");
         detailsFields.set("plot_date", date);
       }
       const fields = new Map();
@@ -180,8 +180,9 @@ function openPlotEditor(view, kind, { item, seed = {}, body = "", original, opti
         const name = title.value.trim();
         if (!name) { feedback.setText("Enter a name to continue."); title.focus(); return; }
         const date = detailsFields.get("plot_date");
-        if (date?.value.trim() && !azurLoreDate(date.value)) {
-          feedback.setText("Use an in-world date in YYYY-MM-DD format."); extra.open = true; date.focus(); return;
+        const changedDate = date && (!item || date.value.trim() !== (loreDateValueText(initial.plot_date) || String(initial.plot_date ?? "").trim()));
+        if (changedDate && date.value.trim() && !validLoreDate(date.value)) {
+          feedback.setText(`Enter a valid in-world date in ${LORE_DATE_FORMAT} format.`); extra.open = true; date.focus(); return;
         }
         save.disabled = true;
         feedback.setText("Saving…");
@@ -197,7 +198,10 @@ function openPlotEditor(view, kind, { item, seed = {}, body = "", original, opti
           values.visible_to = audience.value();
           if (!initial.author) values.author = AZUR_PRIVACY.viewer;
         }
-        for (const [key, input] of detailsFields) values[key] = input.value.trim();
+        for (const [key, input] of detailsFields) {
+          if (key !== "plot_date") values[key] = input.value.trim();
+          else if (changedDate) values[key] = loreDateValueText(input.value);
+        }
         if (payoff && (payoff.checked || initial.plot_expect_payoff != null)) values.plot_expect_payoff = payoff.checked;
         for (const [key, value] of fields) {
           const next = value();

@@ -1,6 +1,8 @@
 "use strict";
 
-const { azurAuditCalendarDays, azurLoreDate, azurLoreDateText } = require("./calendar");
+const { azurAuditCalendarDays, azurLoreDate, azurLoreDateText, LORE_DATE_FORMAT, loreDateBefore } = require("./calendar");
+const { CFG } = require("./config");
+const { azurSchemaDateKeys } = require("./entry-schema");
 const { azurPathVisible } = require("./privacy-model");
 const { azurContinuityIssues, azurLoreGraphFor } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
@@ -54,13 +56,6 @@ function azurAudit(plugin) {
     return raw
       .map((v) => String(v == null ? "" : v).trim())
       .filter((v) => v && v !== "[]");
-  }
-
-  // Returns { empty: true }, { bad: raw } or { value: "YYYY-MM-DD" }.
-  function audit_date(value) {
-    if (value == null || ["", "[]"].includes(String(value).trim())) return { empty: true };
-    const date = azurLoreDate(value);
-    return date ? { value: azurLoreDateText(date) } : { bad: String(value).trim() };
   }
 
   function audit_fm(file) {
@@ -123,19 +118,19 @@ function azurAudit(plugin) {
       }
 
       // Dates: malformed values, and an end that falls before the start.
-      const start = audit_date(fm.start);
-      const end = audit_date(fm.end);
-      if (start.bad !== undefined) {
-        issues.push({ kind: "dates", severity: "error", note: file, message: `start is not a valid date: "${start.bad}". Use YYYY-MM-DD.` });
+      const dateKeys = new Set(["start", "end", ...CFG.dateKeys, ...azurSchemaDateKeys(CFG.entrySchema, fm)]);
+      for (const key of dateKeys) {
+        const raw = String(fm[key] ?? "").trim();
+        if (raw && raw !== "[]" && !azurLoreDate(fm[key])) {
+          issues.push({ kind: "dates", severity: "error", note: file, message: `${key} has an invalid date "${raw}". Use ${LORE_DATE_FORMAT}.` });
+        }
       }
-      if (end.bad !== undefined) {
-        issues.push({ kind: "dates", severity: "error", note: file, message: `end is not a valid date: "${end.bad}". Use YYYY-MM-DD.` });
-      }
-      if (start.value && end.value && end.value < start.value) {
-        issues.push({ kind: "dates", severity: "error", note: file, message: `end (${end.value}) is earlier than start (${start.value}).` });
+      const start = azurLoreDate(fm.start), end = azurLoreDate(fm.end);
+      if (start && end && loreDateBefore(end, start)) {
+        issues.push({ kind: "dates", severity: "error", note: file, message: `end (${azurLoreDateText(end)}) is earlier than start (${azurLoreDateText(start)}).` });
       }
       // Days that do not exist in the calendar: checked only when the calendar sets the length of each month.
-      for (const message of azurAuditCalendarDays(fm)) issues.push({ kind: "dates", severity: "error", note: file, message });
+      for (const message of azurAuditCalendarDays(fm, dateKeys)) issues.push({ kind: "dates", severity: "error", note: file, message });
 
       // Unfinished entries.
       const complete = fm.complete;

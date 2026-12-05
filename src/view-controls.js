@@ -4,8 +4,7 @@ const { azurLoreDate } = require("./calendar");
 
 function azurEntryAsOf(fm, year) {
   if (year == null) return true;
-  const raw = Array.isArray(fm?.start) ? fm.start[0] : fm?.start;
-  const start = azurLoreDate(raw)?.year ?? (/^\d{1,4}$/.test(String(raw ?? "").trim()) ? Number(raw) : null);
+  const start = azurLoreDate(fm?.start)?.year;
   return start == null || start <= year;
 }
 

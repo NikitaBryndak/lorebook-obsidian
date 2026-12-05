@@ -417,17 +417,79 @@ function makeApp(files) {
     assert.ok(m && m.text === "Saltreach" && m.start === 8, "mention not found");
     assert.strictEqual(V.findMention("She met nobody", ["saltreach"]), null);
   });
-  check("parseWorldDate reads YYYY-MM-DD and rejects bad dates", () => {
+  check("parseWorldDate reads both date precisions and rejects bad dates", () => {
     assert.strictEqual(typeof V.parseWorldDate, "function");
     const d = V.parseWorldDate("1204-05-15");
     assert.ok(d && d.year === 1204 && d.month === 5 && d.day === 15, "date not parsed");
+    assert.equal(V.parseWorldDate("0000").year, 0);
+    assert.equal(V.parseWorldDate(1204).month, undefined);
     assert.strictEqual(V.parseWorldDate("1204-13-01"), null);
+  });
+  check("the timeline sorts mixed dates and keeps year-only end dates inclusive", () => {
+    const { buildTimeline, formatWorldDate, timelineOverlapsYears } = Lorebook.timelineHelpers;
+    const row = (name, start, end) => ({ path: name + ".md", name, fm: { start, end } });
+    const { items, problems } = buildTimeline([
+      row("August", "0853-08-01", "0853"), row("Year", 853), row("February", "0853-02-01"),
+      row("Reversed", "0854", "0853-12-01"),
+    ], () => null);
+    assert.deepEqual(items.map(({ name }) => name), ["Year", "February", "August", "Reversed"]);
+    assert.deepEqual(problems.map(({ path }) => path), ["Reversed.md"]);
+    assert.equal(formatWorldDate(items[2].end), "853");
+    assert.equal(timelineOverlapsYears(items[2], 854, 854), false);
+    assert.ok(items[2].end.t > items[2].start.t);
   });
   check("parseRankTable reads a Ranks table", () => {
     assert.strictEqual(typeof V.parseRankTable, "function");
     const ranks = V.parseRankTable(["### Ranks", "", "| Rank | Number of Members |", "| --- | --- |", "| Captain | 3 |", "| Sailor | 40 |", ""].join("\n"));
     assert.deepStrictEqual(ranks.map((r) => [r.rank, r.count]), [["Captain", 3], ["Sailor", 40]]);
   });
+  {
+    const originalItemView = stub.ItemView;
+    let failure;
+    try {
+      const app = makeApp({ "Houses/Kraiz.md": "", "Factions/Chancellery.md": "" });
+      const house = app.tfiles["Houses/Kraiz.md"];
+      const faction = app.tfiles["Factions/Chancellery.md"];
+      const frontmatter = new Map([
+        [house, { type: "Encyclopedia", category: "House", faction_type: "Guild" }],
+        [faction, { type: "Encyclopedia", category: [" Faction "] }],
+      ]);
+      app.metadataCache.getFileCache = (file) => ({ frontmatter: frontmatter.get(file) });
+      app.vault.getAbstractFileByPath = (filePath) => app.tfiles[filePath];
+      app.vault.cachedRead = async (file) => app.files[file.path];
+      app.workspace.on = () => {};
+      app.workspace.getActiveViewOfType = () => ({ file: house });
+      const element = () => ({ createDiv: element, createEl: element, addEventListener() {}, empty() {}, addClass() {} });
+      stub.ItemView = class {
+        constructor() { this.contentEl = element(); }
+        async setState() {}
+      };
+      const plugin = new Lorebook(app);
+      let view;
+      plugin.registerView = (_type, create) => { view = create(); };
+      require("../src/faction-chart").azurFactions(plugin);
+      let choices, selected;
+      view.buildToolbar = (_root, entries, file) => { choices = entries.map((entry) => entry.path); selected = file; };
+
+      await view.setState({ path: house.path });
+      assert.deepStrictEqual(choices, [faction.path]);
+      assert.equal(selected, null);
+      assert.equal(view.getState().path, null);
+      view.follow();
+      view.setFile(house);
+      assert.equal(view.getState().path, null);
+
+      await view.setState({ path: faction.path });
+      await view.render();
+      assert.equal(selected, faction);
+      frontmatter.get(faction).category = "House";
+      await view.render();
+      assert.deepStrictEqual(choices, []);
+      assert.equal(selected, null);
+    } catch (error) { failure = error; }
+    finally { stub.ItemView = originalItemView; }
+    check("Faction chart filters houses from the chooser and saved or active selections", () => { if (failure) throw failure; });
+  }
 
   // guided editor helpers
   const { applySongs, applySummary, readSongs, readSummary } = Lorebook.editorHelpers;
@@ -595,15 +657,23 @@ function makeApp(files) {
     assert.match(demoFiles["Canon/Private Event.md"], /1204-02-31/);
   });
   const customPath = "Scriptorium/Litany.md";
-  const customApp = makeApp({ [customPath]: "---\ntype: Tradition\ncategory: Rite\n---\n# Litany\n" });
+  const customApp = makeApp({ [customPath]: "---\ntype: Tradition\ncategory: Rite\nfirst_performed: \"0853\"\nrevised: \"0854-02-15\"\n---\n# Litany\n" });
   const customPlugin = new Lorebook(customApp);
   customPlugin._data = { entryTypes: ["Encyclopedia", "Location"], entryTemplates: [
-    { type: "Tradition", category: "Rite", folder: "Scriptorium", fields: [{ key: "rubric", label: "Rubric", kind: "text" }], body: "## Liturgy" },
+    { type: "Tradition", category: "Rite", folder: "Scriptorium", fields: [
+      { key: "rubric", label: "Rubric", kind: "text" },
+      { key: "first_performed", label: "First performed", kind: "date" },
+      { key: "revised", label: "Revised", kind: "date" },
+    ], body: "## Liturgy" },
   ] };
   await customPlugin.loadSettings();
   await customPlugin.refresh(customApp.tfiles[customPath], false);
-  check("notes of a custom template type participate in Record generation", () =>
-    assert.match(customApp.files[customPath], /Litany is a rite\./));
+  check("notes of a custom template type include both date formats in their Record", () => {
+    const content = customApp.files[customPath];
+    assert.match(content, /Litany is a rite\./);
+    assert.match(content, /"first_performed" date is 0853 in the world's calendar/);
+    assert.match(content, /"revised" date is 0854-02-15 in the world's calendar/);
+  });
 
   const editNote = ["---", "type: Location", "---", "# Town", "", "Body text.", ""].join("\n");
   check("applySongs adds a Theme song section and reads it back", () => {
@@ -1859,7 +1929,31 @@ function makeApp(files) {
         assert.match(app.files["Ada.md"], /has as parents \[\[Ben\]\] \(foster\)/);
       });
 
-
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      Object.assign(modal.values, { start: "0250-06-15", end: "0249" });
+      modal.submit();
+      check("the guided editor rejects a mixed range that ends in a prior year", () => {
+        assert.match(Notice.log.at(-1), /end date must be on or after/);
+        assert.ok(!modal.busy);
+      });
+      modal.values.end = "250";
+      modal.relationshipDrafts.push({ key: "friends", link: "[[Ben]]", periods: [{ from: "250", to: "0250-07-10" }] });
+      modal.inspirationImages.push({ from: "0250-06-15", to: "250", image: "[[Images/Shared image.png]]" });
+      modal.submit();
+      await new Promise(setImmediate);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      check("guided dates, ties and image ranges retain their respective precision after reopening", () => {
+        const saved = app.files["Ada.md"];
+        const fm = Lorebook.editorHelpers.readFrontmatter(saved);
+        assert.equal(fm.start, "0250-06-15");
+        assert.equal(fm.end, "0250");
+        assert.deepEqual(fm.relationship_periods, ["friends 0250..0250-07-10 [[Ben]]"]);
+        assert.deepEqual(fm.inspiration_images, ["0250-06-15..0250 [[Images/Shared image.png]]"]);
+        assert.match(saved, /lists 0250 as the "end" date/);
+        const tie = modal.relationshipDrafts.find(({ key }) => key === "friends");
+        assert.deepEqual(tie.periods, [{ from: 250, to: "0250-07-10" }]);
+        assert.deepEqual(modal.inspirationImages.map(({ from, to }) => [from, to]), [["0250-06-15", 250]]);
+      });
     } finally {
       Modal.prototype.open = open;
     }
@@ -2351,8 +2445,8 @@ function makeApp(files) {
     assert.equal(validateRelationshipPeriods([row("friends", 230, null), row("enemies", 240, null)], resolve), "");
     assert.match(validateRelationshipPeriods([row("friends", 230, 250), row("friends", 250, null, "[[Ben]]")], resolve), /overlaps/);
     assert.match(validateRelationshipPeriods([row("friends", 250, 230)], resolve), /ends before/);
-    assert.match(validateRelationshipPeriods([row("friends", "2e3", "")], resolve), /whole years/);
-    assert.match(validateRelationshipPeriods([row("friends", "", "")], resolve), /one year/);
+    assert.match(validateRelationshipPeriods([row("friends", "2e3", "")], resolve), /YYYY or YYYY-MM-DD/);
+    assert.match(validateRelationshipPeriods([row("friends", "", "")], resolve), /one date/);
   });
 
   check("dated character links drive the Relations Wheel, Family Tree and Record", () => {
@@ -2763,6 +2857,11 @@ function makeApp(files) {
     assert.deepStrictEqual(K.parseDate(cal, CAL_MONTHS, ""), { error: "" });
     assert.ok(K.parseDate(cal, CAL_MONTHS, "soon").error.includes("YYYY-MM-DD"));
     assert.deepStrictEqual(K.parseDate(cal, CAL_MONTHS, " 0853-09-19 "), { date: { year: 853, month: 9, day: 19 } });
+    assert.deepStrictEqual(K.parseDate(cal, CAL_MONTHS, "0853"), { date: { year: 853 } });
+    assert.strictEqual(CAL.formatDate(cal, CAL_MONTHS, { year: 853 }), "853 AS");
+    assert.strictEqual(K.addLines(cal, CAL_MONTHS, { year: 853 }, 2, "years")[2], "As a property: 0855");
+    assert.match(K.addLines(cal, CAL_MONTHS, { year: 853 }, 1, "days")[0], /Possible dates run from .*853 AS to .*854 AS/);
+    assert.match(K.ageLines(cal, CAL_MONTHS, "Mira", { year: 800 }, { year: 853, month: 1, day: 12 })[1], /about 53 years/);
     assert.ok(/leap day/.test(K.parseDate(cal, CAL_MONTHS, "0853-02-29").error));
     assert.ok(/only 30 days/.test(K.parseDate(cal, CAL_MONTHS, "0853-04-31").error));
     assert.strictEqual(K.parseAmount("-3"), -3);
@@ -2788,7 +2887,7 @@ function makeApp(files) {
     assert.ok(minus[0].startsWith("1 day before "));
     assert.ok(minus[1].includes("(12), 0"), "year zero is a plain year before the first era: " + minus[1]);
     assert.ok(minus[2].startsWith("As a property: 0000-12-31"));
-    assert.ok(K.addLines(cal, CAL_MONTHS, { year: 1, month: 1, day: 1 }, -2, "years")[2].includes("below zero"));
+    assert.ok(K.addLines(cal, CAL_MONTHS, { year: 1, month: 1, day: 1 }, -2, "years")[2].includes("0000 to 9999"));
     assert.deepStrictEqual(K.addLines(cal, CAL_MONTHS, a, 3, "weeks"), []);
     assert.ok(K.addLines(cal, CAL_MONTHS, a, 400, "days")[0].startsWith("400 days after"));
 
@@ -3489,6 +3588,21 @@ function makeApp(files) {
     assert.strictEqual(G.gateSelector(once), once, "idempotent");
     const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
     assert.strictEqual(G.transform(css), css, "styles.css is out of date: run node scripts/build.js");
+    const workspace = fs.readFileSync(path.join(__dirname, "..", "styles", "workspace.css"), "utf8").replace(/\r\n/g, "\n");
+    assert.ok(css.endsWith(G.gateBlock(workspace.trimEnd()) + "\n"), "the workspace stylesheet must also follow the Look toggle");
+    assert.match(css, /:where\(:root\.lorebook-plain\) \.azur-duplicate-inline-title[^\{]+\{\s*display:\s*none/);
+  });
+
+  check("theme-off mode hides the inline title only for a matching opening H1", () => {
+    const { hasDuplicateTitle } = require("../src/note-tags");
+    const position = (line) => ({ start: { line } });
+    const heading = { heading: "Atlas", level: 1, position: position(5) };
+    const sections = [{ type: "yaml", position: position(0) }, { type: "heading", position: position(5) }];
+    assert.ok(hasDuplicateTitle({ headings: [heading], sections }, "Atlas"));
+    assert.ok(hasDuplicateTitle({ headings: [heading], frontmatterPosition: { end: { line: 4 } } }, "Atlas"));
+    assert.ok(!hasDuplicateTitle({ headings: [heading], sections }, "World atlas"));
+    assert.ok(!hasDuplicateTitle({ headings: [{ ...heading, level: 2 }], sections }, "Atlas"));
+    assert.ok(!hasDuplicateTitle({ headings: [heading], sections: [{ type: "paragraph", position: position(4) }, ...sections] }, "Atlas"));
   });
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));

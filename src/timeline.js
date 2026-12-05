@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurCalendar, azurLoreDate } = require("./calendar");
+const { azurCalendar, azurLoreDate, loreDateBefore, loreDateEnd } = require("./calendar");
 const { CFG } = require("./config");
 const { membershipLinks } = require("./relationship-history");
 const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
@@ -13,24 +13,25 @@ const azurTimeline = (function () {
 // Lorebook Timeline module. Pure helpers are exported for tests; obsidian is required inside functions only.
 
 const VIEW_TYPE = "azur-timeline";
-const DEFAULT_MONTHS = ["Prosinets", "Sechen", "Berezozol", "Kveten", "Traven", "Cherven", "Lipets", "Serpen", "Veresen", "Listopad", "Gruden", "Studen"];
 const ROW_H = 26, BAR_H = 22, LABEL_W = 120, AXIS_H = 30, POINT = 10, MARGIN = 400, LANE_PAD = 6;
 
 // ---------- pure helpers ----------
 
-function parseWorldDate(str) {
+function parseWorldDate(str, end = false) {
   const date = azurLoreDate(str);
   if (!date) return null;
   const { year, month, day } = date;
-  return { year, month, day, t: year + (month - 1) / 12 + (day - 1) / 365 };
+  if (month === undefined) return { ...date, t: end ? year + 1 : year };
+  const cal = CFG.calendar;
+  const fraction = cal?.monthDays
+    ? (azurCalendar.toDayNumber(cal, date) - azurCalendar.toDayNumber(cal, { year, month: 1, day: 1 })) / azurCalendar.daysInYear(cal, year)
+    : (month - 1) / 12 + (day - 1) / 365;
+  return { ...date, t: year + fraction };
 }
 
 // With a calendar (the third argument) the year is shown as its era label, such as "853 AS"; without one it is the plain year.
 function formatWorldDate(d, months, calendar) {
-  if (!d) return "";
-  const names = Array.isArray(months) && months.length === 12 ? months : DEFAULT_MONTHS;
-  const year = calendar ? azurCalendar.eraLabel(calendar, d.year) : d.year;
-  return `${d.day} ${names[d.month - 1]} (${String(d.month).padStart(2, "0")}), ${year}`;
+  return d ? azurCalendar.formatDate(calendar, months, d, { weekday: false }) : "";
 }
 
 function flatList(v) {
@@ -135,18 +136,18 @@ function buildTimeline(entries, resolvePath) {
   const problems = [], recs = [], byPath = new Map();
   for (const e of entries || []) {
     const fm = e.fm || {};
-    if (fm.start == null || fm.start === "") continue;
+    if (!String(fm.start ?? "").trim()) continue;
     const start = parseWorldDate(fm.start);
     if (!start) {
       problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed start date "${fm.start}"` });
       continue;
     }
-    const hasEnd = fm.end != null && fm.end !== "";
+    const hasEnd = String(fm.end ?? "").trim() !== "";
     let end = null;
     if (hasEnd) {
-      end = parseWorldDate(fm.end);
+      end = parseWorldDate(fm.end, true);
       if (!end) problems.push({ kind: "malformed", path: e.path, message: `${e.name}: malformed end date "${fm.end}"` });
-      else if (end.t < start.t) {
+      else if (loreDateBefore(end, start)) {
         problems.push({ kind: "end-before-start", path: e.path, message: `${e.name}: end is before start` });
         end = null;
       }
@@ -161,7 +162,7 @@ function buildTimeline(entries, resolvePath) {
     recs.push({ item, fm });
     byPath.set(item.path, item);
   }
-  const items = recs.map((r) => r.item).sort((a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name));
+  const items = recs.map((r) => r.item).sort((a, b) => a.start.ordinal - b.start.ordinal || a.name.localeCompare(b.name));
   for (const r of recs) {
     const it = r.item;
     for (const l of flatList(r.fm.mentors)) {
@@ -169,7 +170,7 @@ function buildTimeline(entries, resolvePath) {
       const mentor = target && byPath.get(resolvePath(target, it.path));
       // For a character the start date is the birth date, so this only says the
       // mentor is younger than the student. Entries of other kinds are not compared.
-      if (mentor && mentor.category === "Character" && it.category === "Character" && mentor.start.t > it.start.t) {
+      if (mentor && mentor.category === "Character" && it.category === "Character" && loreDateBefore(it.start, mentor.start)) {
         problems.push({ kind: "mentor-younger-than-student", severity: "warning", path: it.path, message: `${mentor.name} is younger than ${it.name}, who lists them as a mentor` });
       }
     }
@@ -656,10 +657,10 @@ function makeView(obsidian, plugin) {
     sortItems(list) {
       const span = (it) => (it.end ? it.end.t - it.start.t : it.open ? 1e6 : 0);
       const by = {
-        packed: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
-        start: (a, b) => a.start.t - b.start.t || a.name.localeCompare(b.name),
-        "start-desc": (a, b) => b.start.t - a.start.t || a.name.localeCompare(b.name),
-        end: (a, b) => (a.end ? a.end.t : Infinity) - (b.end ? b.end.t : Infinity) || a.name.localeCompare(b.name),
+        packed: (a, b) => a.start.ordinal - b.start.ordinal || a.name.localeCompare(b.name),
+        start: (a, b) => a.start.ordinal - b.start.ordinal || a.name.localeCompare(b.name),
+        "start-desc": (a, b) => b.start.ordinal - a.start.ordinal || a.name.localeCompare(b.name),
+        end: (a, b) => (a.end ? loreDateEnd(a.end) : Infinity) - (b.end ? loreDateEnd(b.end) : Infinity) || a.name.localeCompare(b.name),
         name: (a, b) => a.name.localeCompare(b.name),
         "name-desc": (a, b) => b.name.localeCompare(a.name),
         span: (a, b) => span(b) - span(a) || a.name.localeCompare(b.name),

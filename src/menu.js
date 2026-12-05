@@ -84,7 +84,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "export-for-group", icon: "package", label: "Export for a group…", desc: "A vault folder for your players, without what they may not see" },
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
-  { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "The parchment look is recommended" },
+  { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "Use the Lorebook look or your Obsidian theme" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];

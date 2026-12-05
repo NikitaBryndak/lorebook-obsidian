@@ -2,6 +2,19 @@
 
 const { TFile } = require("obsidian");
 const { TAG_FIELDS, TAG_PREFIXES } = require("./world-history");
+const { azurIsEntryFm } = require("./world-scope");
+
+const DUPLICATE_TITLE = "azur-duplicate-inline-title";
+
+function hasDuplicateTitle(cache, basename) {
+  const heading = cache?.headings?.[0];
+  if (heading?.level !== 1 || heading.heading.trim().normalize() !== basename.trim().normalize()) return false;
+  const line = heading.position.start.line;
+  const frontmatterEnd = cache.frontmatterPosition?.end.line;
+  if (line === 0 || line === frontmatterEnd + 1) return true;
+  const content = cache.sections?.find(({ type }) => type !== "yaml" && type !== "frontmatter");
+  return content?.type === "heading" && content.position.start.line === line;
+}
 
 function slugify(value) {
   return String(value)
@@ -27,6 +40,7 @@ function tagClasses(fm) {
 
 /** Remove only the tag classes this feature adds, leaving every other class alone. */
 function clearTagClasses(el) {
+  el.classList.remove(DUPLICATE_TITLE);
   for (const cls of Array.from(el.classList)) {
     if (TAG_PREFIXES.some((prefix) => cls.startsWith(prefix))) el.classList.remove(cls);
   }
@@ -40,11 +54,14 @@ function applyTags(leaf, app) {
   clearTagClasses(el);
   const file = view.file;
   if (!(file instanceof TFile)) return;
-  const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+  const cache = app.metadataCache.getFileCache(file);
+  const fm = cache?.frontmatter;
   for (const cls of tagClasses(fm)) el.classList.add(cls);
+  if (azurIsEntryFm(fm) && hasDuplicateTitle(cache, file.basename)) el.classList.add(DUPLICATE_TITLE);
 }
 
 module.exports = {
   applyTags,
   clearTagClasses,
+  hasDuplicateTitle,
 };

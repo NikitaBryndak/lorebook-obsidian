@@ -1,7 +1,7 @@
 "use strict";
 
 const { allianceActor } = require("./alliances");
-const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { azurLoreDateText, LORE_DATE_FORMAT, validLoreDate } = require("./calendar");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
 const { azurAudienceList, azurMayChange, azurPrivNorm } = require("./privacy-model");
@@ -40,15 +40,15 @@ function openFactionMembershipForm(plugin, faction, action) {
         }
       }
       const dateLabel = form.createEl("label", { text: "In-world date" });
-      const date = dateLabel.createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
+      const date = dateLabel.createEl("input", { type: "text", attr: { required: "", placeholder: LORE_DATE_FORMAT } });
       const error = form.createEl("p", { attr: { role: "status" } });
       const actions = form.createDiv({ cls: "azur-dialog-actions" });
       actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
       const save = actions.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "submit" } });
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const day = azurLoreDate(date.value);
-        if (!day) { error.setText("Enter an in-world date in YYYY-MM-DD format."); return; }
+        const day = validLoreDate(date.value);
+        if (!day) { error.setText(`Enter a valid in-world date in ${LORE_DATE_FORMAT} format.`); return; }
         const path = person.value;
         const file = app.vault.getAbstractFileByPath(path);
         const target = path.replace(/\.md$/i, "");

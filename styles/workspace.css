@@ -1,0 +1,247 @@
+/* Native workspace surfaces and the Lorebook views that sit alongside them. */
+body:is(.theme-light, .theme-dark) {
+  --lb-shell: color-mix(in srgb, var(--az-binding) 82%, var(--az-paper-2));
+  --lb-sidebar: var(--az-paper-2);
+  --lb-toolbar: color-mix(in srgb, var(--az-card) 60%, var(--az-paper-2));
+  --lb-raised: var(--az-card);
+  --lb-edge: color-mix(in srgb, var(--az-line-2) 55%, var(--lb-toolbar));
+  --lb-mark: var(--az-rubric);
+  --lb-hover: color-mix(in srgb, var(--lb-mark) 8%, var(--lb-toolbar));
+  --lb-selected: color-mix(in srgb, var(--lb-mark) 13%, var(--lb-toolbar));
+  --lb-rule: linear-gradient(to right, var(--lb-mark), var(--az-gold) 35%, var(--lb-edge) 78%);
+  --lb-sheen: linear-gradient(180deg, var(--az-card), var(--lb-toolbar));
+  --lb-icon-invert: 0;
+
+  --titlebar-background: var(--lb-shell);
+  --titlebar-background-focused: var(--lb-shell);
+  --titlebar-border-color: var(--lb-edge);
+  --ribbon-background: var(--lb-shell);
+  --ribbon-background-collapsed: var(--lb-shell);
+  --tab-container-background: var(--lb-shell);
+  --sidebar-tab-container-background: var(--lb-shell);
+  --tab-outline-color: var(--lb-edge);
+  --tab-text-color: var(--az-muted);
+  --tab-text-color-focused-active-current: var(--az-rubric);
+  --tab-inner-background-hover: var(--lb-hover);
+  --divider-color: var(--lb-edge);
+  --file-header-background: var(--lb-toolbar);
+  --file-header-background-focused: var(--lb-toolbar);
+  --file-header-border: 1px solid var(--lb-edge);
+  --status-bar-background: var(--lb-shell);
+  --status-bar-border-color: var(--lb-edge);
+  --status-bar-text-color: var(--az-muted);
+  --mobile-sidebar-background: var(--lb-sidebar);
+  --nav-item-background-hover: var(--lb-hover);
+  --nav-item-background-active: var(--lb-selected);
+  --nav-item-background-selected: var(--lb-selected);
+  --search-result-background: var(--lb-raised);
+
+  --menu-border-color: var(--lb-edge);
+  --prompt-border-color: var(--lb-edge);
+  --modal-border-color: var(--lb-edge);
+  --modal-sidebar-background: var(--lb-sidebar);
+  --setting-items-background: var(--lb-toolbar);
+  --setting-items-divider-color: var(--lb-edge);
+  --background-modifier-form-field: var(--az-paper);
+  --interactive-normal: var(--lb-toolbar);
+  --interactive-hover: var(--lb-hover);
+}
+
+body.theme-dark { --lb-icon-invert: 1; }
+
+body.azur-theme-cyberpunk {
+  --lb-shell: var(--az-binding);
+  --lb-edge: var(--cyber-rule);
+  --lb-mark: var(--az-lapis);
+  --lb-rule: var(--cyber-trace);
+  --lb-sheen: linear-gradient(180deg, var(--az-card), var(--az-paper-2));
+}
+
+/* One surface and one selection treatment for the editor and both sidebars. */
+.workspace .workspace-tabs .workspace-tab-header-container {
+  --tab-curve: 0px;
+  --tab-radius-active: var(--tab-radius);
+  --tab-text-color-focused: var(--az-muted);
+  --tab-text-color-active: var(--az-ink);
+  --tab-text-color-focused-active: var(--az-ink);
+  --tab-text-color-focused-active-current: var(--lb-mark);
+  --tab-inner-background-active: transparent;
+  --tab-inner-background-hover: var(--lb-hover);
+  --icon-color: var(--az-muted);
+  --icon-color-hover: var(--lb-mark);
+  --icon-color-focused: var(--lb-mark);
+  background-color: var(--lb-shell);
+}
+
+.workspace .workspace-tab-header-container .workspace-tab-header.is-active {
+  --icon-color: var(--lb-mark);
+  background-color: var(--lb-selected);
+  box-shadow: inset 0 -2px var(--lb-mark);
+}
+.workspace .workspace-tab-header-inner-icon :is(img, image) {
+  filter: brightness(0) invert(var(--lb-icon-invert));
+}
+
+/* The Windows/Linux frame buttons live outside the workspace. */
+body:is(.mod-windows, .mod-linux) .titlebar-button-container.mod-right {
+  color: var(--az-muted);
+  background-color: var(--lb-shell);
+  box-shadow: inset 0 -1px var(--lb-edge);
+}
+body:is(.mod-windows, .mod-linux) .titlebar-button-container.mod-right .titlebar-button:hover:not(.mod-close) {
+  color: var(--lb-mark);
+  background-color: var(--lb-hover);
+}
+body:is(.mod-windows, .mod-linux) .titlebar-button.mod-close:hover { color: white; }
+
+/* Keep the native resize targets, with a divider that starts below the tab strip. */
+.workspace-split:is(.mod-primary-split, .mod-secondary-split) > .workspace-leaf-resize-handle {
+  --divider-vertical-height: calc(100% - var(--header-height));
+}
+
+.workspace .view-header {
+  background-image: var(--lb-sheen);
+}
+.is-focused .workspace-leaf.mod-active .view-header-title {
+  color: var(--az-rubric);
+  font-weight: var(--font-semibold);
+}
+
+.workspace-ribbon .side-dock-ribbon-action:hover,
+.workspace-ribbon .side-dock-ribbon-action:focus-visible,
+.workspace .nav-action-button.is-active,
+.workspace .nav-action-button.has-active-menu {
+  background-color: var(--lb-selected);
+  color: var(--az-rubric);
+}
+
+.workspace-split:is(.mod-primary-split, .mod-secondary-split) .view-content {
+  background-color: var(--lb-sidebar);
+}
+.workspace :is(.nav-header, .workspace-sidedock-vault-profile),
+.workspace-drawer-header {
+  background-image: var(--lb-sheen);
+  box-shadow: inset 0 -1px var(--lb-edge);
+}
+body:not(.is-mobile) .workspace .nav-header { min-block-size: var(--header-height); }
+.workspace-sidedock-vault-profile { border-block-start-color: var(--lb-edge); }
+.workspace .nav-files-container .nav-folder-title {
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.015em;
+  text-transform: none;
+}
+
+.workspace :is(.tree-item-self, .nav-file-title, .nav-folder-title).is-active {
+  background-color: var(--lb-selected);
+  background-image: linear-gradient(var(--lb-mark), var(--lb-mark));
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 2px 65%;
+}
+.workspace :is(.tree-item-self, .nav-file-title, .nav-folder-title).is-active:dir(rtl) {
+  background-position: right center;
+}
+.workspace :is(.backlink-pane, .outgoing-link-pane, .outline) .tree-item-flair {
+  border: 1px solid var(--lb-edge);
+}
+
+.workspace .search-result-file-matches { box-shadow: inset 0 0 0 1px var(--lb-edge); }
+.workspace .search-result-file-matched-text {
+  color: var(--az-ink);
+  background-color: color-mix(in srgb, var(--az-gold) 25%, var(--lb-raised));
+  border-radius: var(--radius-s);
+}
+.workspace :is(.search-info-container, .search-empty-state) { color: var(--az-muted); }
+
+/* Settings, command palette, menus, notices, and hover previews. */
+:is(.modal, .prompt) {
+  background-image: var(--lb-rule);
+  background-repeat: no-repeat;
+  background-size: 100% 2px;
+}
+.modal.mod-settings .vertical-tab-header { background-image: var(--lb-sheen); }
+.modal.mod-settings .vertical-tab-nav-item.is-active {
+  background-color: var(--lb-selected);
+  outline: 1px solid var(--lb-edge);
+  outline-offset: -1px;
+}
+.prompt .prompt-input-container { box-shadow: inset 0 -1px var(--lb-edge); }
+.prompt .prompt-instructions {
+  background-color: var(--lb-toolbar);
+  border-block-start-color: var(--lb-edge);
+}
+.menu .menu-item.is-label { color: var(--az-muted); }
+.menu .menu-item:is(.selected, :hover):not(.is-disabled, .is-label),
+.prompt .suggestion-item.is-selected {
+  background-color: var(--lb-selected);
+  color: var(--az-ink);
+}
+.prompt .suggestion-item.is-selected .suggestion-prefix { color: var(--az-rubric); }
+.popover.hover-popover { outline: 1px solid var(--lb-edge); outline-offset: -1px; }
+.notice { --notice-border: 1px solid color-mix(in srgb, currentColor 36%, transparent); }
+
+/* Carry the same surfaces into core views and the shared Lorebook toolbars. */
+.workspace .empty-state-title {
+  color: var(--az-rubric);
+  font-family: var(--az-display);
+  font-size: var(--font-ui-large);
+  font-weight: 600;
+}
+.workspace :is(.empty-state-hotkey, .suggestion-hotkey),
+.prompt .suggestion-hotkey {
+  background-color: var(--lb-toolbar);
+  box-shadow: inset 0 0 0 1px var(--lb-edge);
+}
+.workspace :is(.pdf-toolbar, .bases-header),
+.azur-view-bar {
+  background-image: var(--lb-sheen);
+  border-block-end-color: var(--lb-edge);
+}
+.workspace :is(.canvas-control-group, .graph-controls:not(.is-close)) {
+  background-color: var(--lb-raised);
+  border-color: var(--lb-edge);
+  box-shadow: var(--az-shadow);
+}
+.workspace .graph-control-section-header { color: var(--az-rubric); }
+.azur-view-bar { box-shadow: inset 0 1px var(--lb-edge); }
+.azur-view-bar .azur-view-title { color: var(--az-rubric); }
+.azur-settings-section[open] > summary { background-image: var(--lb-sheen); }
+.azur-hub-head { border-block-end-color: var(--lb-edge); }
+
+/* Align the chart header with the file toolbar and note breadcrumbs. */
+body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction {
+  --lb-faction-gutter: 0.75rem;
+  padding-block-start: 0;
+  padding-inline: var(--lb-faction-gutter);
+}
+body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction-toolbar {
+  min-block-size: var(--header-height);
+  max-inline-size: none;
+  box-sizing: border-box;
+  margin-inline: calc(-1 * var(--lb-faction-gutter));
+  padding: 3px var(--lb-faction-gutter);
+  box-shadow: none;
+}
+body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction-toolbar > .azur-faction-select {
+  flex: 1 1 8rem;
+  min-block-size: min(var(--az-ui-control-size), calc(var(--header-height) - 7px));
+  max-inline-size: 100%;
+}
+.azur-faction .azur-faction-bar {
+  background-color: var(--lb-raised);
+  border-color: var(--lb-edge);
+  box-shadow: none;
+}
+.azur-faction .azur-faction-bar.is-alt {
+  background-color: color-mix(in srgb, var(--lb-raised) 82%, var(--lb-sidebar));
+}
+.azur-faction .azur-faction-link { background-color: var(--lb-edge); }
+
+/* Mobile uses the same palette without resizing the native touch targets. */
+.is-mobile .mobile-navbar,
+.is-mobile .workspace-drawer-header {
+  --raised-background: var(--lb-toolbar);
+  background-color: var(--lb-toolbar);
+}

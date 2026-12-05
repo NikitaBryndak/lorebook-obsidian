@@ -259,6 +259,17 @@ async function run() {
     const worldRecords = [plainPlan, dated].map((file) => ({ file, fm: store.fmOf(file) }));
     assert.deepEqual(chronicleWithPlots([], worldRecords, store.resolve).map(({ path, plotOnly, fm }) => [path, plotOnly, fm.start, fm.status]),
       [[dated.path, true, "1201-04-06", "Planned plot point"]]);
+    await store.edit(store.snapshot("").byPath.get(dated.path), { plot_date: "1201" });
+    assert.equal(readFrontmatter(contents.get(dated.path)).plot_date, "1201");
+    assert.match(contents.get(dated.path), /proposed in-world date 1201 in the plan/);
+    worldRecords[1].fm = store.fmOf(dated);
+    assert.equal(chronicleWithPlots([], worldRecords, store.resolve)[0].fm.start, "1201");
+    const linked = getDemo().points.find(({ path }) => path === reveal.path);
+    const linkedYear = String(linked.date.year).padStart(4, "0");
+    await store.edit(linked, { plot_date: linkedYear });
+    const updatedDemo = store.snapshot(planPath);
+    assert.equal(updatedDemo.byPath.get(linked.path).date.ordinal, linked.date.ordinal);
+    assert.ok(!updatedDemo.issues.some(({ item, key }) => item.path === linked.path && key === "plot_date"));
 
     const plotTitle = "Sealed Ending";
     const secret = put(`${plotTitle}.md`, plotNote("arc", { title: plotTitle }, "SPOILER PROSE", ""));

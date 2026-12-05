@@ -28,7 +28,7 @@ Either of these opens it:
 | List | Words separated by commas. Written as a YAML list. |
 | Links | Search for a note by title, alias or path and add it. You can also enter a name for a note that does not exist yet. Remove selections individually. |
 | Link | Works the same way but takes one note. |
-| Date | An in-world date as `YYYY-MM-DD`, or nothing. Any other format is refused with a message. |
+| Date | An in-world year (`YYYY`) or full date (`YYYY-MM-DD`). Leave it blank if unknown. |
 | Number | Stored as written. |
 | Choice | Pick from the list. The first, blank choice leaves it unset. |
 

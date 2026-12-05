@@ -23,6 +23,11 @@ assert.deepStrictEqual(datedImagesForYear(["0651..0600 [[Invalid.png]]"], 640), 
 const captionedPortrait = { from: 600, to: 650, image: "[[Images/Winter guard.png|Portrait]]", description: "Winter uniform\nWorn at [[Citadel]]." };
 assert.deepStrictEqual(datedImagesForYear([datedImageLine(captionedPortrait)], 640), [captionedPortrait]);
 assert.deepStrictEqual(parseDatedImages([".. Images/Old portrait.png"]), [{ from: null, to: null, image: "Images/Old portrait.png", description: "" }]);
+const datedPortrait = { ...captionedPortrait, from: "0640-06-07", to: 640 };
+const portraitRow = datedImageLine(datedPortrait);
+assert.deepStrictEqual(datedImagesForYear([portraitRow], 640), [datedPortrait]);
+assert.deepStrictEqual(datedImagesForYear([portraitRow], "0640-06-06"), []);
+assert.deepStrictEqual(datedImagesForYear([portraitRow], "0640-06-07"), [datedPortrait]);
 const { diplomacyHistory } = require("../src/diplomacy-history");
 const nodes = new Map([["P", { id: "P", actor: "character" }], ...["A", "B", "C"].map((id) => [id, { id, actor: "organization" }])]);
 const flat = (v) => Array.isArray(v) ? v : v == null || v === "" ? [] : [v];
@@ -43,6 +48,10 @@ assert.deepStrictEqual(periods(result, "A"), [], "simultaneous ambiguous transit
 assert.strictEqual(result.byNode.get("P").length, 2, "ambiguous records remain visible in history");
 result = build([membership("0100-13-01"), membership("0100-03-02", "0100-03-01"), transfer("bad", "A", "B", "0100-00-01")]);
 assert.strictEqual(result.records.length, 0, "invalid and reversed dates are rejected");
+result = build([membership("0100-03-02", 100), transfer("leave", "A", "B", "0101")]);
+assert.deepStrictEqual(periods(result, "A"), [[100, 100]], "a year-only end includes full dates within the year");
+assert.deepStrictEqual(periods(result, "B"), [[101, null]]);
+assert.strictEqual(result.byNode.get("P")[1].start, "0101");
 result = build([row("private", "Treaty", { treaty_parties: ["A", "hidden"], start: "0100-01-01" })]);
 assert.strictEqual(result.byNode.size, 0, "unresolved participants do not leak history");
 console.log("diplomacy history tests passed");
@@ -91,6 +100,18 @@ assert.deepStrictEqual(logged.diplomacyHistory.get("P").map((record) => record.k
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 105)[0].entries.length, 1);
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, 111)[0].entries.length, 0);
 assert.strictEqual(W.rosterInRange(logged.nodes.get("A").roster, null, null, true)[0].entries.length, 0);
+const mixedLog = W.diplomacyFilter(W.buildWorldGraph([
+  entry("P", "Character"),
+  entry("A", "Faction", { membership_log: ["joined 0100-06-01 [[P]]", "left 0100 [[P]]"] }),
+], (x) => x));
+assert.strictEqual(W.rosterInRange(mixedLog.nodes.get("A").roster, 100)[0].entries.length, 1);
+assert.strictEqual(W.rosterInRange(mixedLog.nodes.get("A").roster, 101)[0].entries.length, 0);
+const { houseLeadership, leadershipInRange } = require("../src/house-leadership");
+const [mixedLeadership] = houseLeadership(["head 0100-06-01 0100 [[P]]"]);
+assert.ok(leadershipInRange(mixedLeadership, { from: 100, to: 100 }));
+assert.ok(!leadershipInRange(mixedLeadership, { from: "0100-05-01", to: "0100-05-31" }));
+const { membershipLog } = require("../src/faction-membership-log");
+assert.deepStrictEqual(membershipLog(["joined 0100 [[P]]", "left 0101-06-01 [[P]]"]).map(({ day }) => day.month), [undefined, 6]);
 
 const datedTies = W.buildWorldGraph([
   entry("P", "Character", { members: ["[[A]]", "[[Missing]]"], allies: ["[[B]]"], relationship_periods: [

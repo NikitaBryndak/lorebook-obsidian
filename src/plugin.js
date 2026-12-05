@@ -94,6 +94,7 @@ function lorebookApplyConfig(settings) {
     months: months.length === 12 ? months : LOREBOOK_DEFAULT_MONTHS.slice(),
     monthsEnabled: st.monthsEnabled !== false,
     dateKeys: lbStrings(st.dateKeys),
+    entrySchema: azurEntrySchema(st),
     calendar: azurCalendar.clean(st.calendar),
     relations: Object.assign({}, RELATION_PHRASES, lbCleanRelations(st.extraRelations) || {}),
     worldName: typeof st.worldName === "string" ? st.worldName.trim() : "",

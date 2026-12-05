@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate } = require("./calendar");
+const { azurLoreDate, azurLoreDateText, loreDateBefore, loreDateEnd } = require("./calendar");
 const { MEMBERSHIP_LOG, membershipLog } = require("./faction-membership-log");
 
 // Only fully resolved records are exposed: an omitted participant may be outside the visible scope.
@@ -38,11 +38,11 @@ function diplomacyHistory(entries, nodes, resolve, flat, targetOf) {
     if (kind === "treaty" && (parties.length < 2 || !parties.some((p) => p.actor === "organization") || parties.some((p) => !p.actor) || parties.filter((p) => p.actor === "character").length > 1)) continue;
     if (kind === "membership" && (parties[0]?.actor !== "character" || parties[1]?.actor !== "organization")) continue;
     if (kind === "transfer" && (parties[0]?.actor !== "character" || parties[1]?.actor !== "organization" || parties[2]?.actor !== "organization")) continue;
-    const startDate = azurLoreDate(fm.start), endDate = fm.end ? azurLoreDate(fm.end) : null;
-    if (!startDate || (fm.end && !endDate) || (endDate && endDate.ordinal < startDate.ordinal) || (kind === "transfer" && fm.end)) continue;
+    const startDate = azurLoreDate(fm.start), endDate = azurLoreDate(fm.end);
+    if (!startDate || (String(fm.end ?? "").trim() && !endDate) || (endDate && (loreDateBefore(endDate, startDate) || kind === "transfer"))) continue;
     const startYear = startDate.year, endYear = endDate ? endDate.year : null;
-    const display = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(Array.isArray(v) ? v[0] || "" : v || "");
-    const record = { path: entry.path, name: entry.name, kind, start: display(fm.start), end: display(fm.end), parties, startYear, endYear, startOrdinal: startDate.ordinal, endOrdinal: endDate?.ordinal ?? null };
+    const record = { path: entry.path, name: entry.name, kind, start: azurLoreDateText(startDate), end: endDate ? azurLoreDateText(endDate) : "",
+      parties, startYear, endYear, startOrdinal: startDate.ordinal, endOrdinal: endDate ? loreDateEnd(endDate) : null };
     records.push(record);
     for (const id of ids) index(id, record);
   }
@@ -53,7 +53,15 @@ function diplomacyHistory(entries, nodes, resolve, flat, targetOf) {
     const key = person.id + "\u0000" + faction.id;
     if (!events.has(key)) events.set(key, { person, faction, changes: [] });
     const changes = events.get(key).changes;
-    if (!changes.some((change) => change.arrival === arrival && change.r.startOrdinal === r.startOrdinal)) changes.push({ r, arrival });
+    if (changes.some((change) => change.arrival === arrival && change.r.startOrdinal === r.startOrdinal)) return;
+    // A year-only arrival may belong to any date in the year. A departure keeps that year in the roster.
+    const offset = r.startOrdinal % 10000;
+    const ordinal = !arrival && offset === 0 ? r.startOrdinal + 9999 : r.startOrdinal;
+    const end = arrival ? null : {
+      year: offset === 101 ? r.startYear - 1 : r.startYear,
+      ordinal: offset === 0 ? ordinal : offset === 101 ? ordinal - offset - 1 : ordinal - 1,
+    };
+    changes.push({ r, arrival, ordinal, end });
   };
   for (const record of log) addChange(...record.parties, record, record.kind === "joined");
   const transfers = records.filter((r) => r.kind === "transfer");
@@ -67,18 +75,17 @@ function diplomacyHistory(entries, nodes, resolve, flat, targetOf) {
     }
   }
   for (const { person, faction, changes } of events.values()) {
-    changes.sort((a, b) => a.r.startOrdinal - b.r.startOrdinal || Number(a.arrival) - Number(b.arrival));
+    changes.sort((a, b) => a.ordinal - b.ordinal || Number(a.arrival) - Number(b.arrival));
     const explicit = records.filter((r) => !r.synthetic && r.kind === "membership" && r.parties[0] === person && r.parties[1] === faction);
     // An explicit interval is stronger evidence than an inferred unbounded beginning.
-    let start = changes[0].arrival || explicit.some((r) => r.startOrdinal <= changes[0].r.startOrdinal)
+    let start = changes[0].arrival || explicit.some((r) => r.startOrdinal <= changes[0].ordinal)
       ? null : { year: -Infinity, ordinal: -Infinity };
-    for (const { r, arrival } of changes) {
+    for (const { r, arrival, end } of changes) {
       if (arrival) { if (!start) start = { year: r.startYear, ordinal: r.startOrdinal }; }
       else if (start) {
-        const end = /-01-01$/.test(r.start) ? r.startYear - 1 : r.startYear;
-        if (start.year <= end) records.push({
-          kind: "membership", parties: [person, faction], startYear: start.year, endYear: end,
-          startOrdinal: start.ordinal, endOrdinal: r.startOrdinal - 1, synthetic: true,
+        if (start.ordinal <= end.ordinal) records.push({
+          kind: "membership", parties: [person, faction], startYear: start.year, endYear: end.year,
+          startOrdinal: start.ordinal, endOrdinal: end.ordinal, synthetic: true,
         });
         start = null;
       }
@@ -89,11 +96,11 @@ function diplomacyHistory(entries, nodes, resolve, flat, targetOf) {
     });
     // Explicit open memberships end at the next departure.
     for (const r of explicit) {
-      const departure = changes.find((c) => !c.arrival && c.r.startOrdinal >= r.startOrdinal && (r.endOrdinal === null || c.r.startOrdinal <= r.endOrdinal));
+      const departure = changes.find((c) => !c.arrival && c.ordinal >= r.startOrdinal && (r.endOrdinal === null || c.r.startOrdinal <= r.endOrdinal));
       if (departure) {
-        const end = /-01-01$/.test(departure.r.start) ? departure.r.startYear - 1 : departure.r.startYear;
-        r.endYear = Math.min(r.endYear ?? Infinity, end);
-        r.effectiveEndOrdinal = departure.r.startOrdinal - 1;
+        const { end } = departure;
+        r.endYear = Math.min(r.endYear ?? Infinity, end.year);
+        r.effectiveEndOrdinal = Math.min(r.endOrdinal ?? Infinity, end.ordinal);
       }
     }
   }

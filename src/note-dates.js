@@ -180,18 +180,22 @@ function azurWorldDates(plugin) {
       return;
     }
     const lead = parts.weekday ? parts.weekday + ", " : "";
-    const text = `${lead}${parts.day} ${parts.month} (${parts.mm}), ${parts.year}`;
+    const text = parts.day === undefined ? parts.year : `${lead}${parts.day} ${parts.month} (${parts.mm}), ${parts.year}`;
     if (existing && existing.textContent === text) return;
 
     // Build a new span rather than edit the old one, so our own changes do not re-trigger the observer.
     const span = document.createElement("span");
     span.className = "azur-world-date";
-    span.appendChild(document.createTextNode(`${lead}${parts.day} ${parts.month} `));
-    const num = document.createElement("span");
-    num.className = "azur-world-date-num";
-    num.textContent = `(${parts.mm})`;
-    span.appendChild(num);
-    span.appendChild(document.createTextNode(`, ${parts.year}`));
+    if (parts.day === undefined) {
+      span.textContent = text;
+    } else {
+      span.appendChild(document.createTextNode(`${lead}${parts.day} ${parts.month} `));
+      const num = document.createElement("span");
+      num.className = "azur-world-date-num";
+      num.textContent = `(${parts.mm})`;
+      span.appendChild(num);
+      span.appendChild(document.createTextNode(`, ${parts.year}`));
+    }
 
     if (existing) existing.replaceWith(span);
     else valueEl.appendChild(span);

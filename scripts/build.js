@@ -3,7 +3,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { transform: gateLook } = require("./gate-look");
+const { gateBlock, transform: gateLook } = require("./gate-look");
 
 const root = path.join(__dirname, "..");
 
@@ -66,8 +66,11 @@ function buildJavaScript() {
 }
 
 function build({ check = false } = {}) {
-  const css = stylesheets.map((file) => readSource(path.join(root, "styles", file)).trimEnd()).join("\n\n") + "\n";
-  const outputs = { "main.js": buildJavaScript(), "styles.css": gateLook(css) };
+  const readStyle = (file) => readSource(path.join(root, "styles", file)).trimEnd();
+  const css = gateLook(stylesheets.map(readStyle).join("\n\n"));
+  // The workspace is themed as a whole and follows the same Look toggle as the notes.
+  const workspace = gateBlock(readStyle("workspace.css"));
+  const outputs = { "main.js": buildJavaScript(), "styles.css": css + "\n\n" + workspace + "\n" };
   for (const [name, content] of Object.entries(outputs)) {
     const destination = path.join(root, name);
     if (check) {

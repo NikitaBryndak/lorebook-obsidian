@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { azurLoreDate, azurLoreDateText, loreDateBefore } = require("./calendar");
 const { TFile } = require("obsidian");
 const { asText } = require("./record");
 const { characterCategory, parseRelationshipPeriod, relationshipRows, validateRelationshipPeriods } = require("./relationship-history");
@@ -80,7 +80,7 @@ function azurContinuityIssues(graph) {
   const range = (entry) => {
     if (!dates.has(entry.path)) {
       const start = azurLoreDate(entry.fm.start), end = azurLoreDate(entry.fm.end);
-      dates.set(entry.path, { start, end, valid: !start || !end || end.ordinal >= start.ordinal });
+    dates.set(entry.path, { start, end, valid: !start || !end || !loreDateBefore(end, start) });
     }
     return dates.get(entry.path);
   };
@@ -111,7 +111,7 @@ function azurContinuityIssues(graph) {
         warn("event-causes-itself", event, [], `${event.name} is listed as its own cause.`);
       } else {
         const prior = range(cause);
-        if (time.start && prior.start && prior.valid && time.start.ordinal < prior.start.ordinal) {
+        if (time.start && prior.start && prior.valid && loreDateBefore(time.start, prior.start)) {
           warn("cause-starts-later", event, [cause], `${event.name} starts on ${azurLoreDateText(time.start)}, before its cause ${cause.name} (${azurLoreDateText(prior.start)}).`);
         }
       }
@@ -122,9 +122,9 @@ function azurContinuityIssues(graph) {
       const life = range(person);
       if (!life.valid) continue;
       const last = time.end || (asText(event.fm.end) ? null : time.start);
-      if (life.end && time.start.ordinal > life.end.ordinal) {
+      if (life.end && loreDateBefore(life.end, time.start)) {
         warn("participant-after-death", event, [person], `${person.name} takes part in ${event.name} (${azurLoreDateText(time.start)}), after their recorded death (${azurLoreDateText(life.end)}).`);
-      } else if (life.start && last && last.ordinal < life.start.ordinal) {
+      } else if (life.start && last && loreDateBefore(last, life.start)) {
         warn("participant-before-birth", event, [person], `${person.name} takes part in ${event.name} before their recorded birth (${azurLoreDateText(life.start)}).`);
       }
     }
@@ -233,7 +233,7 @@ function azurStoryThreads(plugin) {
   const eventDate = (record) => {
     const start = azurLoreDate(record.fm.start), end = azurLoreDate(record.fm.end);
     if (!start) return "Undated";
-    return end && end.ordinal > start.ordinal ? `${azurLoreDateText(start)} – ${azurLoreDateText(end)}` : azurLoreDateText(start);
+  return end && end.ordinal !== start.ordinal && !loreDateBefore(end, start) ? `${azurLoreDateText(start)} - ${azurLoreDateText(end)}` : azurLoreDateText(start);
   };
 
   class StoryThreadsView extends ItemView {

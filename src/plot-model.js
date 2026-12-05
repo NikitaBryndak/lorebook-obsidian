@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate } = require("./calendar");
+const { azurLoreDate, loreDateBefore } = require("./calendar");
 
 const PLOT_TYPES = { plan: "Plot Plan", arc: "Plot Arc", thread: "Plot Thread", point: "Plot Point", possibility: "Plot Possibility" };
 const PLOT_STATES = {
@@ -124,8 +124,10 @@ function buildPlotIndex(records, resolve) {
       if (fm.plot_event && !event && !linked?.hidden) issues.push({ item, key: "plot_event", reason: linked ? "wrong kind" : "missing" });
       const ownDate = azurLoreDate(fm.plot_date);
       const eventDate = azurLoreDate(event?.fm.start);
-      if (fm.plot_date && !ownDate) issues.push({ item, key: "plot_date", reason: "invalid date" });
-      if (ownDate && eventDate && ownDate.ordinal !== eventDate.ordinal) issues.push({ item, key: "plot_date", reason: "differs from linked event" });
+      if (String(fm.plot_date ?? "").trim() && !ownDate) issues.push({ item, key: "plot_date", reason: "invalid date" });
+      if (ownDate && eventDate && (loreDateBefore(ownDate, eventDate) || loreDateBefore(eventDate, ownDate))) {
+        issues.push({ item, key: "plot_date", reason: "differs from linked event" });
+      }
       item.date = eventDate || ownDate;
       project.points.push(item);
       for (const thread of item.threads) {

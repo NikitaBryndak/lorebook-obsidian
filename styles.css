@@ -3307,52 +3307,49 @@ settings:
 /* ==========================================================================
    26  CATEGORY MARKS IN THE FILE LIST (Azur Record plugin)
    ========================================================================== */
-/* Category marks in the File Explorer. The mark is drawn from a data attribute, so the file names stay as Obsidian wrote them. */
-
-/* Default mark: a small square box with the letter, in muted ink. */
-.nav-file-title[data-azur-mark]::before,
-.tree-item-self[data-azur-mark]::before {
-  --azur-mark: var(--az-muted);
-  content: attr(data-azur-mark);
+.azur-explorer-mark {
+  --azur-mark: var(--az-muted, var(--text-muted));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
+  flex: 0 0 1.4em;
+  inline-size: 1.4em;
+  block-size: 1.4em;
+  margin-inline-end: 0.45rem;
+  align-self: center;
   box-sizing: border-box;
-  width: 1.3em;
-  height: 1.3em;
-  margin-right: 0.45em;
-  font-family: var(--az-label);
-  font-size: 0.75em;
+  font-family: var(--az-label, var(--font-interface));
+  font-size: 0.78em;
   line-height: 1;
   color: var(--azur-mark);
-  border: 1px solid var(--azur-mark);
-  border-radius: 0;
+  pointer-events: none;
+}
+
+.azur-explorer-mark[data-azur-initial]:not([data-azur-initial=""]) {
+  border: 1px solid color-mix(in srgb, var(--azur-mark) 65%, transparent);
+  border-radius: var(--radius-s);
   background: color-mix(in srgb, var(--azur-mark) 10%, transparent);
-  transition: background-color 0.15s ease;
 }
 
-/* Colour by category. These come after the default, so they win at the same specificity. */
-.nav-file-title[data-azur-category="character"],
-.tree-item-self[data-azur-category="character"] {
-  --azur-mark: var(--az-rubric);
+.azur-explorer-mark .svg-icon {
+  inline-size: 100%;
+  block-size: 100%;
 }
 
-.nav-file-title[data-azur-category="faction"],
-.tree-item-self[data-azur-category="faction"] {
-  --azur-mark: var(--az-lapis);
+.azur-explorer-mark[data-azur-category="character"] {
+  --azur-mark: var(--az-rubric, var(--text-accent));
 }
 
-.nav-file-title[data-azur-category="location"],
-.tree-item-self[data-azur-category="location"] {
-  --azur-mark: var(--az-verdigris);
+.azur-explorer-mark:is([data-azur-category="faction"], [data-azur-category="map"]) {
+  --azur-mark: var(--az-lapis, var(--text-accent));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .nav-file-title[data-azur-mark]::before,
-  .tree-item-self[data-azur-mark]::before {
-    transition: none;
-  }
+.azur-explorer-mark[data-azur-category="location"] {
+  --azur-mark: var(--az-verdigris, var(--text-accent));
+}
+
+:where(.nav-folder:not(.is-collapsed) > .nav-folder-title) .azur-explorer-mark[data-azur-category="folder"] {
+  --azur-mark: var(--az-rubric, var(--text-accent));
 }
 
 /* ==========================================================================
@@ -6470,20 +6467,6 @@ body.is-phone .azur-radio { left: 8px; right: 8px; width: auto; }
   --az-shadow-l: var(--shadow-l);
 }
 
-/* the note at the top of the settings page that recommends the look */
-.azur-look-banner {
-  margin: 0 0 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--background-modifier-border);
-  border-inline-start: 4px solid var(--interactive-accent);
-  background: var(--background-secondary);
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  line-height: 1.45;
-}
-.azur-look-banner strong { display: block; margin-bottom: 2px; color: var(--text-normal); font-size: var(--font-ui-medium); }
-.azur-look-banner.is-off { border-inline-start-color: var(--text-faint); }
-
 /* ==========================================================================
    40  NEW ENTRY AND EDIT ENTRY FORM
    A stable header, section tabs, and a scrolling panel above the save bar.
@@ -7855,7 +7838,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   background-color: var(--az-card);
   box-shadow: inset 0 -1px var(--cyber-rule);
 }
-:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(.bases-cards-item, .azur-hub-item, .azur-radio, .azur-dossier, .azur-wg-card, .azur-timeline-card, .azur-look-banner) {
+:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(.bases-cards-item, .azur-hub-item, .azur-radio, .azur-dossier, .azur-wg-card, .azur-timeline-card) {
   border-radius: 0;
   border-inline-start: 2px solid var(--cyber-rule);
 }
@@ -7895,7 +7878,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-entry-image-status { color: var(--text-error); font-size: .85em; }
 .azur-entry-image-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-top: .55rem; }
 .azur-entry-image-controls label, .azur-entry-image-description { display: flex; flex-direction: column; gap: .2rem; color: var(--az-muted, var(--text-muted)); font-size: .85em; }
-.azur-entry-image-controls input { width: 6.25rem; max-width: 100%; }
+.azur-entry-image-controls input { width: 11rem; max-width: 100%; font-variant-numeric: tabular-nums; }
 .azur-entry-image-description { margin-top: .55rem; }
 .azur-entry-image-description textarea { width: 100%; resize: vertical; }
 .azur-entry-image-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
@@ -8078,8 +8061,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .azur-relationship-card-head > .azur-relationship-icon { margin-inline-start: auto; }
 .azur-relationship-editor :is(input, select, button) { min-height: 34px; font-size: .95em; }
 .azur-relationship-dates { display: grid; grid-template-columns: max-content auto; align-items: end; gap: 8px; max-width: 100%; }
-.azur-relationship-period { display: flex; align-items: end; gap: 8px; grid-column: 1; }
-.azur-relationship-period input { width: 5em; font-variant-numeric: tabular-nums; }
+.azur-relationship-period { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; grid-column: 1; }
+.azur-relationship-period input { width: 11em; max-width: 100%; font-variant-numeric: tabular-nums; }
 .azur-faction-role-list { display: grid; flex-basis: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
 .azur-faction-role { flex-wrap: wrap; width: 100%; }
 .azur-faction-role-title { flex: 1 1 10em; min-width: 0; }
@@ -8642,4 +8625,316 @@ body {
 @media (pointer: coarse) {
   body { --az-ui-control-size: 2.5rem; }
   .azur-settings-section > summary { min-block-size: 2.75rem; }
+}
+
+/* Light layout polish for Lorebook when the active Obsidian theme supplies the look. */
+:where(:root.lorebook-plain) .azur-duplicate-inline-title .markdown-preview-view .inline-title:not(.markdown-embed .inline-title) {
+  display: none;
+}
+:where(:root.lorebook-plain) .callout[data-callout="azur-auto"] {
+  --callout-icon: lucide-list-checks;
+}
+
+:where(:root.lorebook-plain) .azur-contents:not(.is-compact) {
+  inset-block-start: 5rem;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-title {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold, 600);
+  color: var(--text-muted);
+  letter-spacing: normal;
+  text-transform: none;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-num {
+  display: none;
+}
+:where(:root.lorebook-plain) .azur-contents .azur-contents-item {
+  padding-block: 0.32em;
+}
+
+:where(:root.lorebook-plain) .azur-view-bar {
+  background: var(--background-primary);
+}
+:where(:root.lorebook-plain) .azur-view-bar .azur-view-title,
+:where(:root.lorebook-plain) .azur-ui-empty :is(h2, h3),
+:where(:root.lorebook-plain) .azur-dialog > h2:first-of-type {
+  color: var(--text-normal);
+}
+:where(:root.lorebook-plain) .azur-ui-empty {
+  background: var(--background-primary);
+  border-radius: var(--radius-m);
+}
+:where(:root.lorebook-plain) .azur-faction {
+  padding-inline: var(--az-ui-inset);
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar {
+  padding-inline: 0;
+  margin-block-end: 0.75rem;
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar > .azur-view-title {
+  margin-inline-end: 0;
+}
+:where(:root.lorebook-plain) .azur-faction-toolbar > .azur-faction-select {
+  flex: 1 1 10rem;
+}
+:where(:root.lorebook-plain) .azur-faction .azur-faction-empty {
+  padding: 0.75rem 0;
+  border: 0;
+  box-shadow: none;
+  text-align: start;
+}
+:where(:root.lorebook-plain) .azur-faction .azur-faction-empty h3 {
+  color: var(--text-normal);
+}
+:where(:root.lorebook-plain) .azur-world-year input {
+  inline-size: calc(5ch + 1.75rem);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native workspace surfaces and the Lorebook views that sit alongside them. */
+:where(:root:not(.lorebook-plain)) body:is(.theme-light, .theme-dark) {
+  --lb-shell: color-mix(in srgb, var(--az-binding) 82%, var(--az-paper-2));
+  --lb-sidebar: var(--az-paper-2);
+  --lb-toolbar: color-mix(in srgb, var(--az-card) 60%, var(--az-paper-2));
+  --lb-raised: var(--az-card);
+  --lb-edge: color-mix(in srgb, var(--az-line-2) 55%, var(--lb-toolbar));
+  --lb-mark: var(--az-rubric);
+  --lb-hover: color-mix(in srgb, var(--lb-mark) 8%, var(--lb-toolbar));
+  --lb-selected: color-mix(in srgb, var(--lb-mark) 13%, var(--lb-toolbar));
+  --lb-rule: linear-gradient(to right, var(--lb-mark), var(--az-gold) 35%, var(--lb-edge) 78%);
+  --lb-sheen: linear-gradient(180deg, var(--az-card), var(--lb-toolbar));
+  --lb-icon-invert: 0;
+
+  --titlebar-background: var(--lb-shell);
+  --titlebar-background-focused: var(--lb-shell);
+  --titlebar-border-color: var(--lb-edge);
+  --ribbon-background: var(--lb-shell);
+  --ribbon-background-collapsed: var(--lb-shell);
+  --tab-container-background: var(--lb-shell);
+  --sidebar-tab-container-background: var(--lb-shell);
+  --tab-outline-color: var(--lb-edge);
+  --tab-text-color: var(--az-muted);
+  --tab-text-color-focused-active-current: var(--az-rubric);
+  --tab-inner-background-hover: var(--lb-hover);
+  --divider-color: var(--lb-edge);
+  --file-header-background: var(--lb-toolbar);
+  --file-header-background-focused: var(--lb-toolbar);
+  --file-header-border: 1px solid var(--lb-edge);
+  --status-bar-background: var(--lb-shell);
+  --status-bar-border-color: var(--lb-edge);
+  --status-bar-text-color: var(--az-muted);
+  --mobile-sidebar-background: var(--lb-sidebar);
+  --nav-item-background-hover: var(--lb-hover);
+  --nav-item-background-active: var(--lb-selected);
+  --nav-item-background-selected: var(--lb-selected);
+  --search-result-background: var(--lb-raised);
+
+  --menu-border-color: var(--lb-edge);
+  --prompt-border-color: var(--lb-edge);
+  --modal-border-color: var(--lb-edge);
+  --modal-sidebar-background: var(--lb-sidebar);
+  --setting-items-background: var(--lb-toolbar);
+  --setting-items-divider-color: var(--lb-edge);
+  --background-modifier-form-field: var(--az-paper);
+  --interactive-normal: var(--lb-toolbar);
+  --interactive-hover: var(--lb-hover);
+}
+
+:where(:root:not(.lorebook-plain)) body.theme-dark { --lb-icon-invert: 1; }
+
+:where(:root:not(.lorebook-plain)) body.azur-theme-cyberpunk {
+  --lb-shell: var(--az-binding);
+  --lb-edge: var(--cyber-rule);
+  --lb-mark: var(--az-lapis);
+  --lb-rule: var(--cyber-trace);
+  --lb-sheen: linear-gradient(180deg, var(--az-card), var(--az-paper-2));
+}
+
+/* One surface and one selection treatment for the editor and both sidebars. */
+:where(:root:not(.lorebook-plain)) .workspace .workspace-tabs .workspace-tab-header-container {
+  --tab-curve: 0px;
+  --tab-radius-active: var(--tab-radius);
+  --tab-text-color-focused: var(--az-muted);
+  --tab-text-color-active: var(--az-ink);
+  --tab-text-color-focused-active: var(--az-ink);
+  --tab-text-color-focused-active-current: var(--lb-mark);
+  --tab-inner-background-active: transparent;
+  --tab-inner-background-hover: var(--lb-hover);
+  --icon-color: var(--az-muted);
+  --icon-color-hover: var(--lb-mark);
+  --icon-color-focused: var(--lb-mark);
+  background-color: var(--lb-shell);
+}
+
+:where(:root:not(.lorebook-plain)) .workspace .workspace-tab-header-container .workspace-tab-header.is-active {
+  --icon-color: var(--lb-mark);
+  background-color: var(--lb-selected);
+  box-shadow: inset 0 -2px var(--lb-mark);
+}
+:where(:root:not(.lorebook-plain)) .workspace .workspace-tab-header-inner-icon :is(img, image) {
+  filter: brightness(0) invert(var(--lb-icon-invert));
+}
+
+/* The Windows/Linux frame buttons live outside the workspace. */
+:where(:root:not(.lorebook-plain)) body:is(.mod-windows, .mod-linux) .titlebar-button-container.mod-right {
+  color: var(--az-muted);
+  background-color: var(--lb-shell);
+  box-shadow: inset 0 -1px var(--lb-edge);
+}
+:where(:root:not(.lorebook-plain)) body:is(.mod-windows, .mod-linux) .titlebar-button-container.mod-right .titlebar-button:hover:not(.mod-close) {
+  color: var(--lb-mark);
+  background-color: var(--lb-hover);
+}
+:where(:root:not(.lorebook-plain)) body:is(.mod-windows, .mod-linux) .titlebar-button.mod-close:hover { color: white; }
+
+/* Keep the native resize targets, with a divider that starts below the tab strip. */
+:where(:root:not(.lorebook-plain)) .workspace-split:is(.mod-primary-split, .mod-secondary-split) > .workspace-leaf-resize-handle {
+  --divider-vertical-height: calc(100% - var(--header-height));
+}
+
+:where(:root:not(.lorebook-plain)) .workspace .view-header {
+  background-image: var(--lb-sheen);
+}
+:where(:root:not(.lorebook-plain)) .is-focused .workspace-leaf.mod-active .view-header-title {
+  color: var(--az-rubric);
+  font-weight: var(--font-semibold);
+}
+
+:where(:root:not(.lorebook-plain)) .workspace-ribbon .side-dock-ribbon-action:hover,
+:where(:root:not(.lorebook-plain)) .workspace-ribbon .side-dock-ribbon-action:focus-visible,
+:where(:root:not(.lorebook-plain)) .workspace .nav-action-button.is-active,
+:where(:root:not(.lorebook-plain)) .workspace .nav-action-button.has-active-menu {
+  background-color: var(--lb-selected);
+  color: var(--az-rubric);
+}
+
+:where(:root:not(.lorebook-plain)) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .view-content {
+  background-color: var(--lb-sidebar);
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.nav-header, .workspace-sidedock-vault-profile),
+:where(:root:not(.lorebook-plain)) .workspace-drawer-header {
+  background-image: var(--lb-sheen);
+  box-shadow: inset 0 -1px var(--lb-edge);
+}
+:where(:root:not(.lorebook-plain)) body:not(.is-mobile) .workspace .nav-header { min-block-size: var(--header-height); }
+:where(:root:not(.lorebook-plain)) .workspace-sidedock-vault-profile { border-block-start-color: var(--lb-edge); }
+:where(:root:not(.lorebook-plain)) .workspace .nav-files-container .nav-folder-title {
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.015em;
+  text-transform: none;
+}
+
+:where(:root:not(.lorebook-plain)) .workspace :is(.tree-item-self, .nav-file-title, .nav-folder-title).is-active {
+  background-color: var(--lb-selected);
+  background-image: linear-gradient(var(--lb-mark), var(--lb-mark));
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 2px 65%;
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.tree-item-self, .nav-file-title, .nav-folder-title).is-active:dir(rtl) {
+  background-position: right center;
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.backlink-pane, .outgoing-link-pane, .outline) .tree-item-flair {
+  border: 1px solid var(--lb-edge);
+}
+
+:where(:root:not(.lorebook-plain)) .workspace .search-result-file-matches { box-shadow: inset 0 0 0 1px var(--lb-edge); }
+:where(:root:not(.lorebook-plain)) .workspace .search-result-file-matched-text {
+  color: var(--az-ink);
+  background-color: color-mix(in srgb, var(--az-gold) 25%, var(--lb-raised));
+  border-radius: var(--radius-s);
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.search-info-container, .search-empty-state) { color: var(--az-muted); }
+
+/* Settings, command palette, menus, notices, and hover previews. */
+:where(:root:not(.lorebook-plain)) :is(.modal, .prompt) {
+  background-image: var(--lb-rule);
+  background-repeat: no-repeat;
+  background-size: 100% 2px;
+}
+:where(:root:not(.lorebook-plain)) .modal.mod-settings .vertical-tab-header { background-image: var(--lb-sheen); }
+:where(:root:not(.lorebook-plain)) .modal.mod-settings .vertical-tab-nav-item.is-active {
+  background-color: var(--lb-selected);
+  outline: 1px solid var(--lb-edge);
+  outline-offset: -1px;
+}
+:where(:root:not(.lorebook-plain)) .prompt .prompt-input-container { box-shadow: inset 0 -1px var(--lb-edge); }
+:where(:root:not(.lorebook-plain)) .prompt .prompt-instructions {
+  background-color: var(--lb-toolbar);
+  border-block-start-color: var(--lb-edge);
+}
+:where(:root:not(.lorebook-plain)) .menu .menu-item.is-label { color: var(--az-muted); }
+:where(:root:not(.lorebook-plain)) .menu .menu-item:is(.selected, :hover):not(.is-disabled, .is-label),
+:where(:root:not(.lorebook-plain)) .prompt .suggestion-item.is-selected {
+  background-color: var(--lb-selected);
+  color: var(--az-ink);
+}
+:where(:root:not(.lorebook-plain)) .prompt .suggestion-item.is-selected .suggestion-prefix { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .popover.hover-popover { outline: 1px solid var(--lb-edge); outline-offset: -1px; }
+:where(:root:not(.lorebook-plain)) .notice { --notice-border: 1px solid color-mix(in srgb, currentColor 36%, transparent); }
+
+/* Carry the same surfaces into core views and the shared Lorebook toolbars. */
+:where(:root:not(.lorebook-plain)) .workspace .empty-state-title {
+  color: var(--az-rubric);
+  font-family: var(--az-display);
+  font-size: var(--font-ui-large);
+  font-weight: 600;
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.empty-state-hotkey, .suggestion-hotkey),
+:where(:root:not(.lorebook-plain)) .prompt .suggestion-hotkey {
+  background-color: var(--lb-toolbar);
+  box-shadow: inset 0 0 0 1px var(--lb-edge);
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.pdf-toolbar, .bases-header),
+:where(:root:not(.lorebook-plain)) .azur-view-bar {
+  background-image: var(--lb-sheen);
+  border-block-end-color: var(--lb-edge);
+}
+:where(:root:not(.lorebook-plain)) .workspace :is(.canvas-control-group, .graph-controls:not(.is-close)) {
+  background-color: var(--lb-raised);
+  border-color: var(--lb-edge);
+  box-shadow: var(--az-shadow);
+}
+:where(:root:not(.lorebook-plain)) .workspace .graph-control-section-header { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .azur-view-bar { box-shadow: inset 0 1px var(--lb-edge); }
+:where(:root:not(.lorebook-plain)) .azur-view-bar .azur-view-title { color: var(--az-rubric); }
+:where(:root:not(.lorebook-plain)) .azur-settings-section[open] > summary { background-image: var(--lb-sheen); }
+:where(:root:not(.lorebook-plain)) .azur-hub-head { border-block-end-color: var(--lb-edge); }
+
+/* Align the chart header with the file toolbar and note breadcrumbs. */
+:where(:root:not(.lorebook-plain)) body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction {
+  --lb-faction-gutter: 0.75rem;
+  padding-block-start: 0;
+  padding-inline: var(--lb-faction-gutter);
+}
+:where(:root:not(.lorebook-plain)) body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction-toolbar {
+  min-block-size: var(--header-height);
+  max-inline-size: none;
+  box-sizing: border-box;
+  margin-inline: calc(-1 * var(--lb-faction-gutter));
+  padding: 3px var(--lb-faction-gutter);
+  box-shadow: none;
+}
+:where(:root:not(.lorebook-plain)) body:not(.is-mobile) .workspace-split:is(.mod-primary-split, .mod-secondary-split) .azur-faction-toolbar > .azur-faction-select {
+  flex: 1 1 8rem;
+  min-block-size: min(var(--az-ui-control-size), calc(var(--header-height) - 7px));
+  max-inline-size: 100%;
+}
+:where(:root:not(.lorebook-plain)) .azur-faction .azur-faction-bar {
+  background-color: var(--lb-raised);
+  border-color: var(--lb-edge);
+  box-shadow: none;
+}
+:where(:root:not(.lorebook-plain)) .azur-faction .azur-faction-bar.is-alt {
+  background-color: color-mix(in srgb, var(--lb-raised) 82%, var(--lb-sidebar));
+}
+:where(:root:not(.lorebook-plain)) .azur-faction .azur-faction-link { background-color: var(--lb-edge); }
+
+/* Mobile uses the same palette without resizing the native touch targets. */
+:where(:root:not(.lorebook-plain)) .is-mobile .mobile-navbar,
+:where(:root:not(.lorebook-plain)) .is-mobile .workspace-drawer-header {
+  --raised-background: var(--lb-toolbar);
+  background-color: var(--lb-toolbar);
 }

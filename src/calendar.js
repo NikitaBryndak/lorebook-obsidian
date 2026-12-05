@@ -2,28 +2,72 @@
 
 const { CFG, LOREBOOK_DEFAULT_MONTHS } = require("./config");
 
+const LORE_DATE_FORMAT = "YYYY or YYYY-MM-DD";
+const LORE_DATE_TOKEN = String.raw`\d{1,4}(?:-\d{2}-\d{2})?`;
+const LORE_DATE_RE = new RegExp(`^(${LORE_DATE_TOKEN})$`);
+
 // Read the fictional date components without applying Gregorian month lengths.
-function azurLoreDate(value) {
+function azurLoreDate(value, calendar = CFG.calendar) {
+  if (Array.isArray(value)) value = value[0];
   if (value instanceof Date) {
     if (!Number.isFinite(value.getTime())) return null;
     value = value.toISOString().slice(0, 10);
   }
-  const m = /^(\d{3,4})-(\d{2})-(\d{2})$/.exec(String(value ?? "").trim());
-  if (!m) return null;
-  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > (CFG.calendar?.monthDays ? azurCalendar.maxDay(CFG.calendar) : 31)) return null;
+  const match = LORE_DATE_RE.exec(String(value ?? "").trim());
+  if (!match) return null;
+  const [year, month, day] = match[1].split("-").map(Number);
+  if (month === undefined) return { year, ordinal: year * 10000 };
+  if (month < 1 || month > 12 || day < 1 || day > azurCalendar.maxDay(calendar)) return null;
   return { year, month, day, ordinal: year * 10000 + month * 100 + day };
 }
 
 function azurLoreDateText(date) {
-  return [date.year, date.month, date.day].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-");
+  const year = String(date.year).padStart(4, "0");
+  return date.month === undefined ? year : [year, date.month, date.day].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
+// Ordinals order entries. A year without a month or day spans the entire year for comparisons.
+function loreDateEnd(date) {
+  return date.month === undefined ? date.ordinal + 9999 : date.ordinal;
+}
+
+function loreDateBefore(a, b) {
+  return loreDateEnd(a) < b.ordinal;
+}
+
+function validLoreDate(value, calendar = CFG.calendar) {
+  const date = azurLoreDate(value, calendar);
+  return date && !azurCalendar.dayProblem(calendar, date) ? date : null;
+}
+
+// Existing range properties expose years as numbers. Full dates use their canonical text.
+function loreDateValue(value) {
+  const date = azurLoreDate(value);
+  return !date ? null : date.month === undefined ? date.year : azurLoreDateText(date);
+}
+
+function loreDateValueText(value) {
+  const date = azurLoreDate(value);
+  return date ? azurLoreDateText(date) : "";
+}
+
+function loreRangeStart(value) {
+  return azurLoreDate(value)?.ordinal ?? -Infinity;
+}
+
+function loreRangeEnd(value) {
+  const date = azurLoreDate(value);
+  return date ? loreDateEnd(date) : Infinity;
+}
+
+function loreRangeOverlaps(period, from, to = from) {
+  return loreRangeStart(period.from) <= loreRangeEnd(to) && loreRangeEnd(period.to) >= loreRangeStart(from);
 }
 
 // ===== calendar and eras =====
 // An optional in-world calendar: weekday names, month lengths, a leap rule and eras. Pure helpers, no Obsidian.
 // With nothing configured every helper behaves as before: no weekday, no era, any day 1-31, and the plain
-// "D Month (MM), Y" text. A date is { year, month, day }. The year may be zero or negative here (an era can
-// start before year 1); the YYYY-MM-DD property format itself is unchanged.
+// "D Month (MM), Y" text. A date has a year and, at day precision, a month and day.
 // Day numbers count days from year 1, month 1, day 1 (which is day 0). The leap rule only applies to years
 // above zero; years zero and below use the plain month lengths. While no month lengths are set, arithmetic
 // assumes 30 days a month (the date text and the audit still accept any day 1-31).
@@ -204,8 +248,10 @@ const azurCalendar = (function () {
 
   function addYears(cal, date, n) {
     const c = norm(cal);
-    if (!validDate(date) || !Number.isSafeInteger(n)) return null;
+    if (!Number.isSafeInteger(date?.year) || !Number.isSafeInteger(n) || !Number.isSafeInteger(date.year + n)) return null;
     const year = date.year + n;
+    if (date.month === undefined && date.day === undefined) return { year };
+    if (!validDate(date)) return null;
     return { year, month: date.month, day: Math.min(date.day, daysInMonth(c, year, date.month)) };
   }
 
@@ -250,7 +296,7 @@ const azurCalendar = (function () {
       weekday: weekday ? weekday.name : "",
       day: date.day,
       month: names[date.month - 1],
-      mm: String(date.month).padStart(2, "0"),
+      mm: date.month === undefined ? "" : String(date.month).padStart(2, "0"),
       year: o.era === false ? String(date.year) : eraLabel(c, date.year),
     };
   }
@@ -258,7 +304,7 @@ const azurCalendar = (function () {
   /** "Quintday, 19 Veresen (09), 853 AS". With nothing configured: "19 Veresen (09), 853", the text used until now. */
   function formatDate(cal, months, date, opts) {
     const p = formatDateParts(cal, months, date, opts);
-    return `${p.weekday ? p.weekday + ", " : ""}${p.day} ${p.month} (${p.mm}), ${p.year}`;
+    return p.day === undefined ? p.year : `${p.weekday ? p.weekday + ", " : ""}${p.day} ${p.month} (${p.mm}), ${p.year}`;
   }
 
   /**
@@ -316,10 +362,10 @@ const azurCalendar = (function () {
 })();
 
 /** Audit messages for the start and end of a note whose day does not exist in the configured calendar. Empty unless month lengths are set. */
-function azurAuditCalendarDays(fm) {
+function azurAuditCalendarDays(fm, keys = ["start", "end"]) {
   const out = [];
   if (!CFG.calendar || !CFG.calendar.monthDays || !fm) return out;
-  for (const key of ["start", "end"]) {
+  for (const key of keys) {
     const date = azurLoreDate(fm[key]);
     const problem = date && azurCalendar.dayProblem(CFG.calendar, date);
     if (!problem) continue;
@@ -336,4 +382,14 @@ module.exports = {
   azurCalendar,
   azurLoreDate,
   azurLoreDateText,
+  LORE_DATE_FORMAT,
+  LORE_DATE_TOKEN,
+  loreDateBefore,
+  loreDateEnd,
+  loreDateValue,
+  loreDateValueText,
+  loreRangeEnd,
+  loreRangeOverlaps,
+  loreRangeStart,
+  validLoreDate,
 };

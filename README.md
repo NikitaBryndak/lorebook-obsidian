@@ -57,9 +57,9 @@ The `.obsidian` folder is hidden on some systems. Show hidden files in your file
 
 ## A note on the look
 
-The look overrides the colours and fonts of whatever theme you have chosen, because it is a plugin stylesheet that loads on top of it. In **Settings → Lorebook → Theme → Look**, choose Azur vellum, one of the six chronicle palettes, or **Cyberpunk**. Cyberpunk restyles the Obsidian workspace and Lorebook views with angular panels, bundled Unbounded and Manrope fonts, and cyan and magenta accents. It follows Obsidian's light and dark modes. The background and accent pickers customise the selected look. See the [Cyberpunk design guidelines](docs/cyberpunk-design.md).
+Lorebook's look styles the whole workspace, including tabs, sidebars, search, settings, the command palette, and Lorebook's own views. In **Settings → Lorebook → Theme → Look**, choose Azur vellum, one of the six alternate chronicle palettes, or **Cyberpunk**. The chronicle presets carry the selected paper and ink colours through the workspace. Cyberpunk uses angular panels, bundled Unbounded and Manrope fonts, and cyan and magenta accents. Each look follows Obsidian's light and dark modes, and you can customise its paper and accent colours. See the [Cyberpunk design guidelines](docs/cyberpunk-design.md).
 
-The look is optional but highly recommended: Lorebook is designed around it, and every view is drawn to match. If you prefer your own theme, turn off **Use the Lorebook look** in the settings (or run **Switch the Lorebook look on or off** from the Lorebook menu). Every feature keeps working; the panels then borrow your theme's colours and fonts. The plugin asks once before turning the look off, and a note at the top of the settings recommends keeping it on. Disabling the plugin removes the look and returns your own theme. The plugin adds CSS classes and a callout type with the prefix `azur`, for example `azur-auto`. The styling depends on those names, so they are kept.
+Turn off **Use the Lorebook look** in settings to keep your active Obsidian theme and use its colours and fonts in Lorebook. This mode keeps small layout adjustments in Lorebook’s panels and reading view. You can also switch from the Lorebook menu. The plugin uses the `azur` prefix for its CSS classes and generated Record callouts.
 
 ## Fonts
 
@@ -281,9 +281,9 @@ Eras:             Age of Sails | AS | 1
                   Age of Ash | AA | 700
 ```
 
-The date beside `start` and `end`, and the dates on a timeline card, then read "Windday, 19 Veresen (09), 853 AS". The properties themselves stay as written, `YYYY-MM-DD`; nothing in your notes changes. An entry that is not valid is not saved, and a short message says what is wrong.
+A full date such as `0853-09-19` displays the day, month and era from your calendar. A year-only date such as `0853` displays just the year and its era. Lorebook preserves that precision when saving and allows either format at either end of an inclusive date range.
 
-**Date calculator.** In the Lorebook menu under Tools (command **Date calculator**). Three small tools: the difference between two dates (in days, and in years, months and days); a date plus or minus some days, months or years, shown with its weekday and era (the day is cut back to the length of the month it lands in); and the age of an entry on a date, read from its `start`. The results are text; no note is changed.
+**Date calculator.** Open **Date calculator** under Tools. It compares dates, adds or subtracts time, and calculates an entry's age from its `start`. With a year-only input, differences and ages are approximate. Adding days or months can return a range of possible dates.
 
 ## Lorebook menu
 
@@ -343,7 +343,7 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 - Built-in forms cover Encyclopedia, Location and History. Use **Manage entry templates** to add categories or types and choose their fields; specialized views still use their documented property names.
 - The built-in relation properties are fixed. Add your own with the Extra relations setting.
 - There are always twelve months.
-- File explorer marks use an internal part of Obsidian's file explorer. Map notes show **M**, images **I**, and uncategorized notes use their type's initial or **N**. A future Obsidian update could affect the marks without affecting the notes.
+- File explorer marks show folder icons, category initials on lore entries, **M** for maps and **I** for images. Other notes show their type's initial or **N**. Other attachments show a file icon.
 - The contents list appears in reading view only, and only for notes with at least three level-2 headings.
 - Changes to the Record sentences, such as the world name, reach existing notes only when you run "Refresh record blocks in all notes".
 - The excluded folders setting does not stop the Record writer. Notes of an entry type get a Record block wherever they are.

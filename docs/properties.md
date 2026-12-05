@@ -13,8 +13,8 @@ Only `type` is required. Every other property is optional, and a missing propert
 | `aliases` | No | Standard Obsidian list of alternative names, such as nicknames or names in another language. The generated Record identifies them in one sentence. |
 | `status` | No | The entry's current state, for example `Alive` or `Active`. |
 | `threat_level` | No | A rating from `Low` to `Extreme`. It appears in the theme and the generated Record. |
-| `start` | No | In-world start date, written `YYYY-MM-DD`. Character age and family views use it as a birth-date input. The Record reports the field and date. |
-| `end` | No | In-world end date, written `YYYY-MM-DD`. |
+| `start` | No | In-world start date (`YYYY` or `YYYY-MM-DD`). Character age and family views use it as a birth date. The Record reports the field and date. |
+| `end` | No | Inclusive in-world end date (`YYYY` or `YYYY-MM-DD`). |
 | `era` | No | One or more era names, as a list. |
 | `cover_focus` | No | Where the face is in the cover picture, as `"x% y%"`, with an optional third value for the zoom, `"x% y% 200%"` (100% fits the picture, up to 400%). Small square crops centre on it and zoom in as far as you set. When empty, the plugin finds the face itself. |
 | `cover_image` | No | The entry's picture, as a link such as `"[[cover.png]]"`. The plugin measures it to choose a landscape, portrait or square layout. When empty, the first image embedded in the note is used. |
@@ -49,7 +49,7 @@ In the `spouses` field and its associated `tie_details`, `m.` records a marriage
 
 ## In-world dates
 
-`start` and `end` hold dates in your world's calendar. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are outside this format and entries whose end is earlier than their start. Character age and family views use the two dates to model a lifespan. In a character's Record, the dates are attributed to their original fields. State the event explicitly in the note when its type matters to the story.
+`start` and `end` hold dates in your world's calendar. Use `1204` when only the year is known, or `1204-05-15` for a specific day. Full dates use months 01 to 12 and the day limits from Calendar settings. Lorebook stores both formats as text and uses the world calendar for display. A year-only boundary covers the whole year, so an entry can start on `1204-05-15` and end in `1204`. The audit flags invalid dates and ranges that end before they begin. Character Records attribute each date to its original field.
 
 You can change the month names, switch the month text off, or apply it to other properties in the plugin settings (see the README).
 
@@ -124,7 +124,7 @@ In the guided editor and World graph, an `allies` link joins two organizations o
 
 ### Dated diplomacy records
 
-For ordinary membership changes, select a faction in Diplomacy and use **Joined** or **Left**. Lorebook appends one line to the faction's `membership_log`, such as `joined 0690-02-15 [[Character]]`. The dossier, Year filter, and Record use these lines. Use **History** notes for treaties or transfers that need their own event and links to its causes and consequences. Dates use `YYYY-MM-DD` form.
+For ordinary membership changes, select a faction in Diplomacy and use **Joined** or **Left**. Lorebook appends one line to the faction's `membership_log`, such as `joined 0690-02-15 [[Character]]` or `left 0700 [[Character]]`. The dossier, Year filter, and Record use these lines. Use **History** notes for treaties or transfers that need their own event and links to its causes and consequences.
 
 For a house, **Edit leadership history** in its Diplomacy dossier records dated heads and heirs directly on the house note. Each period has a start and an optional inclusive end; multiple heirs and overlapping periods are allowed. The selected Year range shows overlapping periods, while the full history remains visible below. An open end means no end has been recorded, not that a succession has been inferred. Existing `house_head` and `house_heirs` fields remain undated. The `house_leadership` property stores entries such as `head 0690-02-15 0700-01-01 [[Character]]` or `heir 0695-01-01 * [[Character]]`; the generated Record describes each period for Hindsight.
 
@@ -142,13 +142,13 @@ The Record block puts the parties, dates, and related events in readable sentenc
 
 The guided entry form's **Images** section holds the cover and additional images. Choose **Year-specific portrait** for images with optional inclusive start and end years. Uploads use the entry name and a number when needed. In World graph and Diplomacy, the selected window's ending year chooses the portrait. Overlapping ranges are allowed and the first match is shown by default. Move an image up to make it the default. The selected faction or character dossier also offers a choice when several images match. Without a matching dated image, Lorebook uses the entry's cover. Other views use the normal cover image.
 
-Choose **Inspiration** for reference images you can manage in the entry editor. Each image can have an optional year range, and Lorebook includes the image and range in its generated Record. Removing an image in the entry editor moves the file to the vault trash when you save, provided it has no other references.
+Choose **Inspiration** for reference images you can manage in the entry editor. Both inspiration images and dated portraits accept optional ranges with year-only or full date endpoints. Lorebook includes the saved range in the generated Record. Removing an image in the entry editor moves the file to the vault trash when you save, provided it has no other references.
 
 ### Relationships
 
 On a Character entry, open **Edit relationships** in the command palette or use **Edit this entry → Relationships**. Each relationship card contains all the periods for one type and one linked entry. Filter by name or type, group by type or character, and sort by name or year. Use **Faction ties** in the same section for alliances and memberships.
 
-- Start and end years are inclusive. Use the same year on both ends for a one-year relationship. Leave both years blank for an undated tie or leave one blank for an open end. **Add period** gives the same relationship another date range. Use a separate card for a different type with the same character.
+- Start and end dates are inclusive. Use a year or full date for either endpoint. Leave both blank for an undated tie, or leave one blank for an open range. **Add period** gives the same relationship another date range. Use a separate card for a different type with the same character.
 - Record a period on one character’s note. Reciprocal dates saved on the other character’s note appear with their source. Remove a card to remove the relationship and all its periods from the note you’re editing.
 - In World Graph, select one year for a snapshot or a range to show every relationship that overlaps the window. Paths use the visible relationships in that window. Use a single year to find relationships that coexisted. The Relations Wheel and Family Tree also offer a year field. Clear it for the historical overview.
 - Add **Siblings** on either character's note to show **Sibling** for both characters. On the World Graph, an active parent, child, sibling, spouse or partner tie takes precedence over **Kin** for that pair.
@@ -156,7 +156,7 @@ On a Character entry, open **Edit relationships** in the command palette or use 
 
 Periods are saved on the source character’s note in `relationship_periods`. For example, `friends 0230..0250 [[Characters/Ben]]` is a friendship from year 230 through 250, and `rivals 0251.. [[Characters/Ben]]` starts a rivalry in year 251.
 
-Under **Faction ties**, set **From year** and **To year** for allies and memberships, including unresolved faction links. For example, `members 0250..0260 [[Guild]]` records membership from year 250 through 260. Use **Add period** for separate stretches with the same faction. Leave either year blank for an open end or both blank for an undated tie.
+Under **Faction ties**, set **From** and **To** for allies and memberships, including unresolved faction links. For example, `members 0250-04-15..0260 [[Guild]]` records membership from that day in 250 through year 260. Leave either date blank for an open range or both blank for an undated tie.
 
 The Relations wheel uses a colour for each kind. These include Enemies (with `rivals`), Deep hatred, Friends (with `allies`), Family, Afraid of, Romantic, Complicated (with `creators` and `counterparts`), Respect (with `mentors`, `subordinates`, `parent_factions` and `members`), and Ownership (from `owners` on Items).
 

@@ -1,5 +1,6 @@
 "use strict";
 
+const { azurLoreDate, LORE_DATE_TOKEN, loreDateEnd, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
@@ -40,20 +41,24 @@ function makeDebounce(fn, ms) {
   f.cancel = () => { clearTimeout(t); t = null; };
   return f;
 }
-// "0912-05-03" / "912-05" / "912" -> sortable number (year*10000 + month*100 + day), else null
-function dateKey(v) {
-  if (v instanceof Date && !isNaN(v)) v = v.toISOString().slice(0, 10);
-  const m = v === null || v === undefined ? null : /^\s*(\d{3,4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/.exec(String(v));
-  return m ? parseInt(m[1], 10) * 10000 + (m[2] ? parseInt(m[2], 10) : 0) * 100 + (m[3] ? parseInt(m[3], 10) : 0) : null;
+function dateKey(value, end = false) {
+  const date = azurLoreDate(value);
+  if (date) return end ? loreDateEnd(date) : date.ordinal;
+  // Older trees also accepted month-only dates and unpadded month or day.
+  const raw = Array.isArray(value) ? value[0] : value;
+  const legacy = /^(\d{3,4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(String(raw ?? "").trim());
+  if (!legacy || Number(legacy[2]) < 1 || Number(legacy[2]) > 12 || Number(legacy[3]) > 31) return null;
+  return Number(legacy[1]) * 10000 + Number(legacy[2]) * 100 + Number(legacy[3] ?? (end ? 31 : 0));
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
 function deceasedInYear(fm, year) {
-  const death = yearOf(flat(fm.end)[0]);
+  const death = yearOf(fm.end);
   if (year !== null) return death !== null && death <= year;
   return death !== null || /^dead$/i.test(String(flat(fm.status)[0] || "").trim());
 }
-function dateLabel(fm, kind) {
-  const b = yearOf(flat(fm && fm.start)[0]), d = yearOf(flat(fm && fm.end)[0]);
+function dateLabel(fm, kind, detailed = false) {
+  const label = (value) => (detailed && loreDateValueText(value)) || yearOf(value);
+  const b = label(fm?.start), d = label(fm?.end);
   // outside the family a card may be a group: "912 to 990", not "b. 912"
   if (isKindTree(kind)) return b !== null && d !== null ? b + " to " + d : b !== null ? "from " + b : d !== null ? "until " + d : "";
   return [b !== null ? "b. " + b : "", d !== null ? "d. " + d : ""].filter(Boolean).join("  ");
@@ -70,7 +75,7 @@ function wrapName(name, max, maxLines) {
   const fit = out.map((l) => (l.length > max ? l.slice(0, max - 1) + ELL : l));
   return fit.length ? fit : [""];
 }
-const birthOf = (graph, p) => dateKey(flat(graph.nodes.get(p).fm.start)[0]);
+const birthOf = (graph, p) => dateKey(graph.nodes.get(p).fm.start);
 function cmpPeople(graph, a, b) {
   const ka = birthOf(graph, a), kb = birthOf(graph, b);
   if (ka !== kb) return ka === null ? 1 : kb === null ? -1 : ka - kb;
@@ -85,12 +90,12 @@ function splitItem(raw) {
   if (!m) return { link: s, text: "" };
   return { link: m[0], text: s.slice(m.index + m[0].length).trim() };
 }
-// Dates of a marriage written after the link. A year of 3 or 4 digits (or YYYY-MM-DD) after "m." or on its own
+// Dates of a marriage written after the link. A year or a full date after "m." or on its own
 // is the start; a second year, or one after "div.", "d.", "end", "ended" or "until", is the end. The word
 // "div" or "divorced" says the marriage ended by divorce.
 function parseMarriageText(text) {
   const out = { start: null, end: null, startKey: null, endKey: null, divorced: false };
-  const re = /(\bdivorced\b|\bdiv\b\.?|\bended\b|\bend\b|\buntil\b|\bd\.|\bm\.|\bmarried\b)|(?<!\d)(\d{3,4})(?:-(\d{2})-(\d{2}))?(?!\d)/gi;
+  const re = new RegExp(String.raw`(\bdivorced\b|\bdiv\b\.?|\bended\b|\bend\b|\buntil\b|\bd\.|\bm\.|\bmarried\b)|(?<!\d)(${LORE_DATE_TOKEN})(?!\d)`, "gi");
   let mode = null, m;
   const s = String(text === null || text === undefined ? "" : text);
   while ((m = re.exec(s))) {
@@ -100,9 +105,11 @@ function parseMarriageText(text) {
       else { if (w.indexOf("div") === 0) out.divorced = true; mode = "end"; }
       continue;
     }
-    const y = parseInt(m[2], 10), key = y * 10000 + (m[3] ? parseInt(m[3], 10) * 100 : 0) + (m[4] ? parseInt(m[4], 10) : 0);
-    if (mode === "end" || (out.startKey !== null && out.endKey === null)) { if (out.endKey === null) { out.end = y; out.endKey = key; } }
-    else if (out.startKey === null) { out.start = y; out.startKey = key; }
+    const date = azurLoreDate(m[2]);
+    if (!date || (m[2].length < 3 && mode === null)) continue;
+    if (mode === "end" || (out.startKey !== null && out.endKey === null)) {
+      if (out.endKey === null) { out.end = date.year; out.endKey = loreDateEnd(date); }
+    } else if (out.startKey === null) { out.start = date.year; out.startKey = date.ordinal; }
     mode = null;
   }
   return out;
@@ -288,14 +295,14 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   }
   for (const item of unions.values()) {
     if (!item.periods) continue;
-    item.periods.sort((a, b) => (a.from ?? -1) - (b.from ?? -1));
+    item.periods.sort((a, b) => loreRangeStart(a.from) - loreRangeStart(b.from) || loreRangeEnd(a.to) - loreRangeEnd(b.to));
     const key = item.kind === "marriage" ? "spouses" : item.kind === "partner" ? "partners" : "lovers";
     const period = item.periods.find((reference) => reference.key === key);
     if (!period) continue;
-    item.start = period.from;
-    item.end = period.to;
-    item.startKey = period.from === null ? null : period.from * 10000;
-    item.endKey = period.to === null ? null : period.to * 10000 + 1299;
+    item.start = yearOf(period.from);
+    item.end = yearOf(period.to);
+    item.startKey = period.from === null ? null : loreRangeStart(period.from);
+    item.endKey = period.to === null ? null : loreRangeEnd(period.to);
     item.divorced = false;
   }
   for (const [id, g] of ghosts) nodes.set(id, g);
@@ -322,7 +329,7 @@ function orderPartners(graph, p, only) {
   slots.forEach((i, k) => { list[i] = dated[k]; });
   const yr = (k) => (k === null ? null : Math.floor(k / 10000));
   return list.map((q, i) => {
-    const u = unionOf(graph, p, q) || {}, death = dateKey(flat(graph.nodes.get(q).fm.end)[0]);
+    const u = unionOf(graph, p, q) || {}, death = dateKey(graph.nodes.get(q).fm.end, true);
     let endKey = u.endKey === undefined ? null : u.endKey, endKind = null;
     if (u.divorced) endKind = "divorce";
     else if (endKey !== null) endKind = death !== null && yr(death) === yr(endKey) ? "death" : "end";
@@ -1594,7 +1601,7 @@ function defineView(plugin) {
         class: "azur-family-card" + (isFocus ? " is-focus" : "") + (b.kin ? " is-kin" : "") + (n.missing ? " is-missing" : "") + (mutedPortrait ? " is-dead" : ""),
         transform: "translate(" + b.x + " " + b.y + ")", tabindex: "0", role: "link", "aria-label": [n.name, rel, deceased ? "Deceased" : ""].filter(Boolean).join(", "),
       });
-      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", half && half.length ? "Half-sibling of " + half.join(", ") : "", dates, deceased ? "Deceased" : flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
+      svg(g, "title", {}, [n.name + (rel && !isFocus ? ": " + rel : ""), n.missing ? "No note yet" : "", half && half.length ? "Half-sibling of " + half.join(", ") : "", dateLabel(n.fm, kind, true), deceased ? "Deceased" : flat(n.fm.status)[0] || ""].filter(Boolean).join("\n"));
       svg(g, "rect", { class: "azur-family-card-bg", width: b.w, height: b.h });
       if (isFocus) svg(g, "rect", { class: "azur-family-card-inner", x: 3, y: 3, width: b.w - 6, height: b.h - 6 });
       const box = { x: 9, y: 8, width: 36, height: 36 };

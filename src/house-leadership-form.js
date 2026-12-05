@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate, azurLoreDateText } = require("./calendar");
+const { azurLoreDateText, LORE_DATE_FORMAT, loreDateBefore, validLoreDate } = require("./calendar");
 const { HOUSE_LEADERSHIP, houseLeadership } = require("./house-leadership");
 const { readFrontmatter, applyFrontmatter } = require("./frontmatter");
 const { azurAudienceList, azurMayChange, azurPrivNorm } = require("./privacy-model");
@@ -44,8 +44,8 @@ function openHouseLeadership(plugin, house) {
         const meta = app.metadataCache.getFileCache(file)?.frontmatter;
         if (scope(file.path) && allianceActor(meta?.category, meta?.faction_type) === "character" && permitted(meta, fm)) choices.createEl("option", { value: file.path.replace(/\.md$/i, "") });
       }
-      const from = field("From").createEl("input", { type: "text", attr: { required: "", placeholder: "YYYY-MM-DD" } });
-      const to = field("Until (optional)").createEl("input", { type: "text", attr: { placeholder: "YYYY-MM-DD" } });
+      const from = field("From").createEl("input", { type: "text", attr: { required: "", placeholder: LORE_DATE_FORMAT } });
+      const to = field("Until (optional)").createEl("input", { type: "text", attr: { placeholder: LORE_DATE_FORMAT } });
       form.createEl("p", { cls: "azur-leadership-hint", text: "Leave the end blank when it is unknown. Existing undated head and heir fields remain separate." });
       const actions = form.createDiv({ cls: "azur-leadership-actions" });
       const cancel = actions.createEl("button", { text: "Cancel edit", attr: { type: "button" } });
@@ -90,10 +90,10 @@ function openHouseLeadership(plugin, house) {
       }
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const start = azurLoreDate(from.value), end = to.value.trim() ? azurLoreDate(to.value) : null;
+        const start = validLoreDate(from.value), end = validLoreDate(to.value);
         const target = person.value.trim().replace(/^\[\[|\]\]$/g, "").replace(/\.md$/i, "");
         if (!target || /[\[\]|#\r\n]/.test(target)) { status.setText("Enter a character name or note path."); return; }
-        if (!start || (to.value.trim() && !end) || (end && end.ordinal < start.ordinal)) { status.setText("Enter valid dates; the end must not be before the start."); return; }
+        if (!start || (to.value.trim() && !end) || (end && loreDateBefore(end, start))) { status.setText(`Use ${LORE_DATE_FORMAT} with an end on or after the start.`); return; }
         save.disabled = true;
         try { await write(editing, `${role.value} ${azurLoreDateText(start)} ${end ? azurLoreDateText(end) : "*"} [[${target}]]`); this.close(); new Notice("House leadership history saved."); }
         catch (e) { status.setText(e.message); save.disabled = false; }
