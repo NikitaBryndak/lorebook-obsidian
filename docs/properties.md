@@ -9,12 +9,12 @@ Only `type` is required. Every other property is optional, and a missing propert
 | Property | Required | Meaning |
 | --- | --- | --- |
 | `type` | Yes | Marks a note as an entry. The defaults are `Encyclopedia`, `Location` and `History`. History and custom template types are recognized automatically; other types can be allowed in settings. |
-| `category` | Recommended | What kind of entry it is. The theme uses it for layout (a Character gets a dossier layout, a Faction and a Location get their own), and the Record block uses it in its first sentence. Free text, but the guided form offers the values below. |
+| `category` | Recommended | What kind of entry it is. The theme uses it for layout (a Character gets a dossier layout, a Faction and a Location get their own), and the Record block uses it to describe the entry. Free text, but the guided form offers the values below. |
 | `aliases` | No | Standard Obsidian list of alternative names, such as nicknames or names in another language. The generated Record identifies them in one sentence. |
 | `status` | No | The entry's current state, for example `Alive` or `Active`. |
 | `threat_level` | No | A rating from `Low` to `Extreme`. It appears in the theme and the generated Record. |
-| `start` | No | In-world start date (`YYYY` or `YYYY-MM-DD`). Character age and family views use it as a birth date. The Record reports the field and date. |
-| `end` | No | Inclusive in-world end date (`YYYY` or `YYYY-MM-DD`). |
+| `start` | No | In-world start date (`YYYY` or `YYYY-MM-DD`). The Record describes it according to the entry category, such as birth for a Character or founding for a Faction. |
+| `end` | No | Inclusive in-world end date (`YYYY` or `YYYY-MM-DD`). The Record describes it according to the entry category, such as death for a Character or the end of a historical event. |
 | `era` | No | One or more era names, as a list. |
 | `cover_focus` | No | Where the face is in the cover picture, as `"x% y%"`, with an optional third value for the zoom, `"x% y% 200%"` (100% fits the picture, up to 400%). Small square crops centre on it and zoom in as far as you set. When empty, the plugin finds the face itself. |
 | `cover_image` | No | The entry's picture, as a link such as `"[[cover.png]]"`. The plugin measures it to choose a landscape, portrait or square layout. When empty, the first image embedded in the note is used. |
@@ -49,7 +49,7 @@ In the `spouses` field and its associated `tie_details`, `m.` records a marriage
 
 ## In-world dates
 
-`start` and `end` hold dates in your world's calendar. Use `1204` when only the year is known, or `1204-05-15` for a specific day. Full dates use months 01 to 12 and the day limits from Calendar settings. Lorebook stores both formats as text and uses the world calendar for display. A year-only boundary covers the whole year, so an entry can start on `1204-05-15` and end in `1204`. The audit flags invalid dates and ranges that end before they begin. Character Records attribute each date to its original field.
+`start` and `end` hold dates in your world's calendar. Use `1204` when only the year is known, or `1204-05-15` for a specific day. Full dates use months 01 to 12 and the day limits from Calendar settings. Lorebook stores both formats as text and uses the world calendar for display. A year-only boundary covers the whole year, so an entry can start on `1204-05-15` and end in `1204`. The audit flags invalid dates and ranges that end before they begin. Generated Records preserve the date's precision. If the category has no specific meaning for a boundary, the Record describes the beginning or ending of the entry's recorded timeline.
 
 You can change the month names, switch the month text off, or apply it to other properties in the plugin settings (see the README).
 
@@ -149,6 +149,7 @@ Choose **Inspiration** for reference images you can manage in the entry editor. 
 On a Character entry, open **Edit relationships** in the command palette or use **Edit this entry → Relationships**. Each relationship card contains all the periods for one type and one linked entry. Filter by name or type, group by type or character, and sort by name or year. Use **Faction ties** in the same section for alliances and memberships.
 
 - Start and end dates are inclusive. Use a year or full date for either endpoint. Leave both blank for an undated tie, or leave one blank for an open range. **Add period** gives the same relationship another date range. Use a separate card for a different type with the same character.
+- The editor shows dates from the other character's note for reference. Paste dates into the current note's **From** and **To** fields to record its character's perspective. Each character can give the same relationship a different start or end.
 - Record a period on one character’s note. Reciprocal dates saved on the other character’s note appear with their source. Remove a card to remove the relationship and all its periods from the note you’re editing.
 - In World Graph, select one year for a snapshot or a range to show every relationship that overlaps the window. Paths use the visible relationships in that window. Use a single year to find relationships that coexisted. The Relations Wheel and Family Tree also offer a year field. Clear it for the historical overview.
 - Add **Siblings** on either character's note to show **Sibling** for both characters. On the World Graph, an active parent, child, sibling, spouse or partner tie takes precedence over **Kin** for that pair.
@@ -300,10 +301,10 @@ For API filters, add a `name` entity label with type `multi-text` and tagging en
 
 Add these instructions to the bank's **Retain mission** for lore notes:
 
-> Keep the literal field names and dates in generated Records. Treat `start` and `end` as property names. Extract a birth, death, or other event only from wording that explicitly identifies it. Keep each declared relationship type as a separate fact, including when the same people are both family and friends. Preserve attribution, uncertainty, quantities and limits such as “only part of.” Give separate facts to distinct actions in dated prose and preserve their order and stated causes.
+> Extract one event, relationship, or source-attributed link per fact. Carry only the date stated for that fact and keep its precision. Interpret each date from the Record's wording, including explicit birth, death, founding and cessation events. Treat a generic timeline boundary as just a boundary. Keep a creator credit separate from a membership change. Preserve each dated interval and leave any unstated date boundary unset. Keep legacy links marked pending migration and attribute undated links to the note that lists them. Keep a witness and a person who discloses a secret separate unless the source identifies them as the same person. Keep uncertainty, quantities, partial effects, sequence and stated causes. Treat ingestion, file creation and modification timestamps as document metadata. Use explicit in-world dates for lore events.
 
 For a bank with an **Observations mission**, include these instructions in it. When introducing a mission, review the existing consolidation rules because setting a mission replaces Hindsight's built-in consolidation rules. [Hindsight bank configuration](https://hindsight.ai/oss/developer/api/memory-banks#bank-configuration)
 
-> Synthesize observations from the supporting facts. Combine facts only when the subject, action or relationship type, dates, attribution and qualifiers agree. Preserve partial effects and separate them from later actions or effects. Keep conflicting source claims separate and identify them as unresolved unless a source resolves the conflict.
+> Synthesize observations only from facts about the same event or relationship, with matching subjects, event or relationship types, date boundaries, attribution and qualifiers. Keep distinct relationships between the same characters in separate observations. Populate date fields from the facts supporting that specific observation and leave an unspecified boundary unset. Preserve partial effects separately from later actions. Keep conflicting claims separate and identify them as unresolved unless a source resolves the conflict.
 
-Re-ingest a small sample and inspect the retained facts and consolidated observations independently. A start field should remain a start field, family and friendship should both survive, and a partial effect followed by a second action should retain its original scope and sequence. Check raw Recall for superseded claims after re-ingesting.
+Refresh the Records before re-ingesting a small sample. Inspect the fact, observation and Recall text and their date fields independently. Check that an undated creator credit has empty date fields beside a dated membership change. For a friendship that starts in year `0675` alongside a lovers period that ends in `0680`, the friendship's `occurred_end` should stay unset and the lovers observation should retain its end year. Ask for the date of each relationship by both character names to catch facts that are present but ranked below an unsupported result.

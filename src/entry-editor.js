@@ -1178,7 +1178,7 @@ function azurNewEntry(plugin) {
         unreadable: relationshipRows(this.relationshipBaseline).some((raw) => !parseRelationshipPeriod(raw)),
         sourceName: this.file?.basename, incoming,
         incomingFor: (card) => {
-          if (!incoming.length || card.periods.some(hasYears)) return [];
+          if (!incoming.length) return [];
           const id = relationshipId({ key: card.key, from: source, to: this.relationshipIdentity(card.link) });
           return incoming.filter((item) => item.id === id);
         },

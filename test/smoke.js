@@ -279,15 +279,20 @@ function makeApp(files) {
   const qualifiedNote = ["---", "type: Encyclopedia", "category: Character",
     "start: 0658-08-24", "end: 0690-01-01", 'family: "[[Mira]]"', "friends:", '  - "[[Rin]]"', '  - "[[Mira]]"',
     "role:", '  - "Ghost @ [[Groups/Chancellery|the Chancellery]]"', '  - "Observer @ [[Church of Vale]]"', "  - Cartographer",
-    "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed."].join("\n");
+    "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed.", "",
+    "> [!azur-auto]- Record (auto-generated)", '> - For Ari, the note lists 0658-08-24 as the "start" date, with no event type specified by that field.',
+    '> - For Ari, the note lists 0690-01-01 as the "end" date, with no event type specified by that field.'].join("\n");
   const qualifiedApp = makeApp({ "Ari.md": qualifiedNote });
   const qualifiedPlugin = new Lorebook(qualifiedApp);
   await qualifiedPlugin.loadSettings();
   await qualifiedPlugin.refresh(qualifiedApp.tfiles["Ari.md"], false);
   check("Record: character dates and multiple ties keep their source meanings", () => {
     const text = qualifiedApp.files["Ari.md"];
-    assert.ok(text.includes('For Ari, the note lists 0658-08-24 as the "start" date, with no event type specified by that field.'));
-    assert.ok(text.includes('For Ari, the note lists 0690-01-01 as the "end" date, with no event type specified by that field.'));
+    assert.match(text, /^> - Ari was born on 0658-08-24 in the world's calendar\.$/m);
+    assert.match(text, /^> - Ari died on 0690-01-01 in the world's calendar\.$/m);
+    assert.doesNotMatch(text, /^> - .*"(?:start|end)" date/m);
+    assert.match(text, /^start: 0658-08-24$/m);
+    assert.match(text, /^end: 0690-01-01$/m);
     assert.ok(text.includes("> - Ari is family of [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Rin]]."));
@@ -1952,6 +1957,22 @@ function makeApp(files) {
         assert.match(app.files["Ada.md"], /has as parents \[\[Ben\]\] \(foster\)/);
       });
 
+      const adaBefore = app.files["Ada.md"], benBefore = app.files["Ben.md"];
+      app.files["Ben.md"] = note("Ben", "Character", ["relationship_periods:", '  - "friends 0240.. [[Ada]]"']);
+      app.files["Ada.md"] = note("Ada", "Character", ["friends:", '  - "[[Ben]]"']);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.relationshipDrafts[0].periods[0].from = "0250-06-15";
+      assert.equal(modal.relationshipProblem("Ada.md"), "");
+      await modal.saveNote(fields.own, fields.common);
+      check("each note can save its own dates for the same friendship", () => {
+        const saved = app.files["Ada.md"];
+        assert.deepEqual(Lorebook.editorHelpers.readFrontmatter(saved).relationship_periods, ["friends 0250-06-15.. [[Ben]]"]);
+        assert.match(saved, /Ada is friends with \[\[Ben\]\] from 0250-06-15/);
+        assert.match(app.files["Ben.md"], /friends 0240\.\. \[\[Ada\]\]/);
+      });
+      app.files["Ada.md"] = adaBefore;
+      app.files["Ben.md"] = benBefore;
+
       await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
       Object.assign(modal.values, { start: "0250-06-15", end: "0249" });
       modal.submit();
@@ -1972,7 +1993,7 @@ function makeApp(files) {
         assert.equal(fm.end, "0250");
         assert.deepEqual(fm.relationship_periods, ["friends 0250..0250-07-10 [[Ben]]"]);
         assert.deepEqual(fm.inspiration_images, ["0250-06-15..0250 [[Images/Shared image.png]]"]);
-        assert.match(saved, /lists 0250 as the "end" date/);
+        assert.match(saved, /^> - Ada died in year 0250 of the world's calendar\.$/m);
         const tie = modal.relationshipDrafts.find(({ key }) => key === "friends");
         assert.deepEqual(tie.periods, [{ from: 250, to: "0250-07-10" }]);
         assert.deepEqual(modal.inspirationImages.map(({ from, to }) => [from, to]), [["0250-06-15", 250]]);

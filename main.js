@@ -3957,7 +3957,7 @@ function azurNewEntry(plugin) {
         unreadable: relationshipRows(this.relationshipBaseline).some((raw) => !parseRelationshipPeriod(raw)),
         sourceName: this.file?.basename, incoming,
         incomingFor: (card) => {
-          if (!incoming.length || card.periods.some(hasYears)) return [];
+          if (!incoming.length) return [];
           const id = relationshipId({ key: card.key, from: source, to: this.relationshipIdentity(card.link) });
           return incoming.filter((item) => item.id === id);
         },
@@ -19334,7 +19334,39 @@ function asText(value) {
   const list = asList(value);
   return list.length ? list.join(", ") : "";
 }
-const recordDate = (value) => loreDateValueText(value) || asText(value);
+const timelinePhrases = new Map([
+  ["character", { start: "was born", end: "died" }],
+  ["faction", { start: "was founded", end: "ceased to be active" }],
+  ["house", { start: "was founded", end: "ceased to be active" }],
+  ["city", { start: "was founded" }],
+  ["kingdom", { start: "was established", end: "ended as a kingdom" }],
+  ["item", { start: "was created" }],
+  ["species", { start: "emerged" }],
+  ["language", { start: "emerged" }],
+  ["word", { start: "came into use" }],
+  ["event", { start: "began", end: "ended" }],
+  ["historical event", { start: "began", end: "ended" }],
+  ["treaty", { start: "took effect", end: "ceased to be in effect" }],
+  ["faction membership", { start: "records a faction membership that began", end: "records a faction membership that ended" }],
+]);
+
+function recordTimelineDate(value, title, category, boundary) {
+  const date = loreDateValueText(value);
+  const phase = boundary === "start" ? "beginning" : "ending";
+  if (!date) {
+    const written = asText(value);
+    return written ? `${title} has "${written}" recorded as the ${phase} of its timeline.` : "";
+  }
+  if (boundary === "start" && category === "faction transfer") return `${title} has the effective date ${date} in the world's calendar.`;
+  const phrase = timelinePhrases.get(category)?.[boundary] ?? `has a recorded timeline ${phase}`;
+  const when = date.includes("-") ? `on ${date} in the world's calendar` : `in year ${date} of the world's calendar`;
+  return `${title} ${phrase} ${when}.`;
+}
+
+function recordTimelineDates(fm, title, category) {
+  return ["start", "end"].map((key) => recordTimelineDate(fm[key], title, category, key)).filter(Boolean);
+}
+
 function article(word) {
   return /^[aeiou]/i.test(word) ? "an" : "a";
 }
@@ -19406,6 +19438,7 @@ function generate(fm, title, options = {}) {
     const date = loreDateValueText(fm[key]);
     if (date) lines.push(`For ${title}, the "${key}" date is ${date} in the world's calendar.`);
   }
+  lines.push(...recordTimelineDates(fm, title, category));
   for (const image of parseDatedImages(fm.dated_images)) {
     const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
       image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "for any year";
@@ -19420,7 +19453,6 @@ function generate(fm, title, options = {}) {
   // what the entry is
   if (isDiplomacy) {
     lines.push(`${title} is ${article(category)} ${category}.`);
-    const start = recordDate(fm.start), end = recordDate(fm.end);
     const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
     if (category === "treaty") {
       for (const party of parties) lines.push(`${party} is a party to the treaty ${title}.`);
@@ -19433,8 +19465,6 @@ function generate(fm, title, options = {}) {
     if (category === "faction transfer" && source.length && faction.length) {
       for (const member of person) lines.push(`${title} records ${member} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
     }
-    if (start) lines.push(`${title} has the ${category === "faction transfer" ? "effective" : "start"} date ${start} in the world's calendar.`);
-    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
   } else if (isLocation) {
     let sentence = `${title} is ${article(category || "place")} ${category || "place"} location`;
     if (CFG.worldName) sentence += ` in ${CFG.worldName}`;
@@ -19466,9 +19496,6 @@ function generate(fm, title, options = {}) {
     }
     if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) lines.push(`${title} has the status ${asText(fm.status)}.`);
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    const start = recordDate(fm.start), end = recordDate(fm.end);
-    if (start) lines.push(`${title} has the start date ${start} in the world's calendar.`);
-    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
   } else {
     let sentence = `${title} is ${article(category || "entry")} ${category || "entry"}`;
     const kinds = [asText(fm.faction_type), asText(fm.item_type), asText(fm.tech_type), asText(fm.subtype)].filter(Boolean);
@@ -19495,13 +19522,6 @@ function generate(fm, title, options = {}) {
       lines.push(`${title} has the status ${status}.`);
     }
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    for (const key of ["start", "end"]) {
-      const date = recordDate(fm[key]);
-      if (!date) continue;
-      lines.push(category === "character"
-        ? `For ${title}, the note lists ${date} as the "${key}" date, with no event type specified by that field.`
-        : `${title} has the ${key} date ${date} in the world's calendar.`);
-    }
   }
 
   // location structure
@@ -19532,23 +19552,23 @@ function generate(fm, title, options = {}) {
   const resolve = options.resolveNote || (() => null);
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
   const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
-  const hasDates = (key, link) => {
+  const dateSource = (key, link) => {
     const ownership = key === OWNERSHIP_KEY;
     const factionTie = isFactionRelationship(key);
-    if (!ownership && !factionTie && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
+    if (!ownership && !factionTie && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return "";
     const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
     const target = resolve(rawTarget || azurTieSplit(link).link);
-    if (tiesWithDates.has(datedKey(key, link, target))) return true;
-    if (ownership || !target || target.path === options.sourcePath) return false;
+    if (tiesWithDates.has(datedKey(key, link, target))) return "local";
+    if (ownership || !target || target.path === options.sourcePath) return "";
     const otherFm = options.noteFrontmatter?.(target);
-    if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return false;
+    if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return "";
     const id = relationshipId({ key, from: options.sourcePath, to: target.path });
     return entryRelationshipPeriods(otherFm).some((period) => {
       if (relationshipId({ key: period.key, from: target.path, to: options.sourcePath }) !== id) return false;
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
-    });
+    }) ? "reciprocal" : "";
   };
-  const memberships = membershipLinks(fm).map(cleanLink).filter((link) => !hasDates("members", link));
+  const memberships = membershipLinks(fm).map(cleanLink).filter((link) => !dateSource("members", link));
   if (memberships.length) {
     const actor = allianceActor(fm.category, fm.faction_type);
     for (const member of memberships) {
@@ -19573,9 +19593,16 @@ function generate(fm, title, options = {}) {
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     if (key === "owners" && !azurIsItemCategory(category)) continue;
-    let list;
+    const list = [];
+    const addLink = (link, detail = "") => {
+      const source = dateSource(key, link);
+      const target = link + (detail ? ` (${detail})` : "");
+      if (!source) list.push(target);
+      if (source === "reciprocal" && Object.hasOwn(CHARACTER_RELATIONSHIPS, key)) {
+        lines.push(`${title}'s note lists ${target} under ${CHARACTER_RELATIONSHIPS[key]} without dates for that link.`);
+      }
+    };
     if (AZUR_TIE_KEYS.includes(key)) {
-      list = [];
       for (const raw of names(key)) {
         const tie = azurTieSplit(raw);
         const detail = tie.text || azurTieFor(said, tie.link);
@@ -19585,22 +19612,26 @@ function generate(fm, title, options = {}) {
           if (divorced) lines.push(`${title} and ${tie.link} divorced in ${divorced} in the world's calendar.`);
           if (married || divorced) continue;
         }
-        if (!hasDates(key, tie.link)) list.push(tie.link + (detail ? ` (${detail})` : ""));
+        addLink(tie.link, detail);
       }
     } else {
-      list = names(key).filter((link) => !hasDates(key, link));
+      for (const link of names(key)) addLink(link);
     }
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {
         const status = options.classifyAlliance(item, fm);
         if (status === "undated") lines.push(`${title} lists ${item} as an ally in an undated direct link.`);
-        else if (status === "legacy") lines.push(`${title} has a legacy alliance link to ${item} pending migration to a faction.`);
+        else if (status === "legacy") lines.push(`${title}'s note lists a legacy alliance link to ${item} pending migration to a faction.`);
         else if (status === "unresolved") lines.push(`${title} lists ${item} in an unresolved alliance link pending verification.`);
         else lines.push(`${title} ${phrase} ${item}.`);
       }
       continue;
     }
-    for (const target of list) lines.push(`${title} ${phrase} ${target}.`);
+    for (const target of list) {
+      lines.push(key === "creators" && phrase === "was created by" && !loreDateValueText(fm.start)
+        ? `The creator credit for ${title} names ${target} without specifying a creation date.`
+        : `${title} ${phrase} ${target}.`);
+    }
   }
   for (const location of names("associated_locations")) lines.push(`${title} is associated with ${location}.`);
 
@@ -19618,6 +19649,7 @@ function rebuildRecord(text, title, options) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const subject = (kind && plotText(fm.title).replace(/\s*\r?\n\s*/g, " ")) || title;
   const lines = kind ? plotRecord(fm, kind, subject, options) : generate(fm, subject, options);
+  if (kind) lines.push(...recordTimelineDates(fm, `In the Chronicle plan, ${subject}`));
   if (!lines.length) return text;
   const aliases = aliasSentence(subject, fm.aliases);
   if (aliases) lines.unshift(aliases);
@@ -20458,10 +20490,11 @@ function mountRelationships(body, options) {
       const span = factionMembershipSpan(card.roles || card.periods);
       return span ? relationshipPeriodText(span) : "Undated";
     }
-    const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
-    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
+    const local = card.periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
       .filter(({ from, to }) => from !== null || to !== null);
-    return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
+    if (local.length) return local.length > 1 ? local.length + " periods" : relationshipPeriodText(local[0]);
+    if (remote.length === 1) return `${relationshipPeriodText(remote[0].period)} · Other note`;
+    return remote.length > 1 ? `${remote.length} periods · Other notes` : "Undated";
   }
 
   function renderCard(parent, card, remote) {
@@ -20516,7 +20549,9 @@ function mountRelationships(body, options) {
       for (const { file, period } of remote) {
         row.createDiv({ cls: "setting-item-description", text: `${relationshipPeriodText(period)} · Recorded on ${file.basename}` });
       }
-    } else if (membershipRoles) {
+      row.createDiv({ cls: "setting-item-description", text: "Dates for this note" });
+    }
+    if (membershipRoles) {
       const roles = card.roles ||= card.periods.map((period) => ({ ...period, title: "" }));
       const summary = row.createDiv({ cls: "setting-item-description", attr: { "aria-live": "polite" } });
       const updateSpan = () => {
