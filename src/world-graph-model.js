@@ -4,10 +4,10 @@ const { graphAdjacency, forceGraphLayout, hash, radiusOf } = require("./graph-co
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
-const { azurLoreDate } = require("./calendar");
+const { azurCalendar, azurLoreDate, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
 const { diplomacyHistory } = require("./diplomacy-history");
-const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
+const { factionRosters, isFactionNode, spanOverlaps, visibleRoster } = require("./diplomacy-roster");
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurTieDetails, azurTieFor, azurTieNorm } = require("./note-text");
@@ -290,26 +290,23 @@ function shortestPath(graph, from, to, kinds, hideFactions = false) {
 // Entries without a start date are always here; an event never departs.
 function presence(node, from, to) {
   if (from === null || from === undefined) return "here";
-  if (to === null || to === undefined) to = from;
-  if (node.born !== null && node.born !== undefined && node.born > to) return "before";
-  if (!node.isEvent && node.died !== null && node.died !== undefined && node.died < from) return "gone";
+  if (loreRangeStart(node.fm?.start ?? node.born) > loreRangeEnd(to ?? from)) return "before";
+  if (!node.isEvent && loreRangeEnd(node.fm?.end ?? node.died) < loreRangeStart(from)) return "gone";
   return "here";
 }
 
-const endedBy = (node, year) => year != null && !node.isEvent && node.died != null && node.died <= year;
+const endedBy = (node, year) => year != null && !node.isEvent && loreRangeEnd(node.fm?.end ?? node.died) <= loreRangeEnd(year);
 // A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
 function tieActive(edge, from, to) {
   if (edge.ties?.some((tie) => tie.periods || tie.historySpans || tie.legacySpans)) return edge.ties.some((tie) => tieInRange(tie, from, to));
   if (from === null || from === undefined || edge.open || !edge.spans || !edge.spans.length) return true;
-  if (to === null || to === undefined) to = from;
-  return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
+  return edge.spans.some((span) => spanOverlaps(span, from, to));
 }
 function tieInRange(tie, from, to) {
   if (tie.periods?.some((period) => periodOverlaps(period, from, to))) return true;
   const spans = tie.historySpans || tie.legacySpans;
   if (!spans) return !tie.periods;
-  if (from == null) return spans.length > 0;
-  return spans.some((s) => s.s <= (to ?? from) && (s.e === null || s.e >= from));
+  return spans.some((span) => spanOverlaps(span, from, to));
 }
 // The first and last year that anything in the world is dated, or null when nothing is.
 function yearSpan(graph) {
@@ -333,10 +330,14 @@ function yearSpan(graph) {
 }
 // "aged 23", "23 years old", "ended 0210" for the dossier in a given year; empty for an event or an undated entry.
 function ageText(node, year) {
-  if (year === null || year === undefined || node.isEvent || node.born === null || node.born === undefined) return "";
-  if (presence(node, year) === "gone") return "ended " + String(node.died).padStart(4, "0");
-  const n = year - node.born;
-  if (n === 0) return "new this year";
+  const on = azurLoreDate(year);
+  if (!on || node.isEvent || node.born == null) return "";
+  const standing = presence(node, year);
+  if (standing === "before") return "";
+  if (standing === "gone") return "ended " + loreDateValueText(on.month === undefined ? node.died : node.fm?.end ?? node.died);
+  const start = azurLoreDate(node.fm?.start ?? node.born);
+  const n = azurCalendar.age(CFG.calendar, start, on)?.years ?? on.year - node.born;
+  if (on.year === node.born) return "new this year";
   return /^character$/i.test(node.category) ? "aged " + n : n + (n === 1 ? " year old" : " years old");
 }
 

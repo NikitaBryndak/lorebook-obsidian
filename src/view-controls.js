@@ -1,11 +1,17 @@
 "use strict";
 
-const { azurLoreDate } = require("./calendar");
+const { azurLoreDate, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, validLoreDate } = require("./calendar");
 
 function azurEntryAsOf(fm, year) {
   if (year == null) return true;
-  const start = azurLoreDate(fm?.start)?.year;
-  return start == null || start <= year;
+  const start = azurLoreDate(fm?.start);
+  return !start || start.ordinal <= loreRangeEnd(year);
+}
+
+// Empty fields clear a filter. Invalid dates leave it in place.
+function azurDateFilterValue(value) {
+  if (!String(value ?? "").trim()) return null;
+  return validLoreDate(value) ? loreDateValue(value) : undefined;
 }
 
 // ---------- filters stay out of the way ----------
@@ -24,20 +30,21 @@ function azurFilterToggle(parent, panel, cls) {
   };
 }
 
-// A numeric field and a slider thumb for each end of a year window.
+// A date field and a year slider thumb for each end of a window.
 function azurYearInputs(parent) {
-  const number = (label) => {
+  const date = (label) => {
     const field = parent.createEl("label", { cls: "azur-wg-yearfield" });
     field.createSpan({ cls: "azur-wg-chiplabel", text: label });
-    return field.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } });
+    return field.createEl("input", { cls: "azur-wg-yearnum", type: "text",
+      attr: { "aria-label": label + " date", title: LORE_DATE_FORMAT, spellcheck: "false" } });
   };
-  const nFrom = number("From");
+  const nFrom = date("From");
   const dual = parent.createDiv({ cls: "azur-wg-dual" });
   dual.createDiv({ cls: "azur-wg-dualtrack" });
   const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
   const thumb = (label) => dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": label + " year slider" } });
   const lo = thumb("From"), hi = thumb("To");
-  const nTo = number("To");
+  const nTo = date("To");
   const sync = ({ min, max }, from, to) => {
     const span = Math.max(1, max - min);
     for (const slider of [lo, hi]) {
@@ -79,6 +86,7 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurEntryAsOf,
+  azurDateFilterValue,
   azurFilterToggle,
   azurYearInputs,
   azurIsTouch,

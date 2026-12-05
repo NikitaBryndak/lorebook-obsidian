@@ -1,15 +1,15 @@
 "use strict";
 
+const { loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { AZUR_PRIVACY, azurPrivNorm } = require("./privacy-model");
 
 function normalizeGraphView(value) {
   const strings = (list) => Array.isArray(list) ? [...new Set(list.filter((item) => typeof item === "string"))] : [];
   const path = (item) => typeof item === "string" ? item : "";
-  const range = value?.range;
+  const from = loreDateValue(value?.range?.from), to = loreDateValue(value?.range?.to);
   return {
     mode: value?.mode === "diplomacy" ? "diplomacy" : "world",
-    range: Number.isInteger(range?.from) && Number.isInteger(range?.to) && range.from <= range.to
-      ? { from: range.from, to: range.to } : null,
+    range: from !== null && to !== null && loreRangeStart(from) <= loreRangeEnd(to) ? { from, to } : null,
     hiddenCats: strings(value?.hiddenCats),
     hiddenKinds: strings(value?.hiddenKinds),
     everyone: value?.everyone === true,

@@ -126,7 +126,7 @@ function makeApp(files) {
     }
   });
 
-  check("shared Lorebook year broadcasts to open views and supports year zero and clearing", () => {
+  check("the shared Lorebook date broadcasts both precisions and supports year zero and clearing", () => {
     const events = [], seen = [];
     const plugin = new Lorebook({ workspace: {
       trigger: (...args) => events.push(args),
@@ -137,13 +137,18 @@ function makeApp(files) {
     plugin.setWorldYear("0680");
     plugin.setWorldYear("not a year");
     plugin.setWorldYear(680);
+    plugin.setWorldYear("0680-06-12");
+    plugin.setWorldYear("0680-13-12");
+    assert.strictEqual(plugin.settings.worldYear, "0680-06-12");
     plugin.setWorldYear(0);
     plugin.setWorldYear("");
-    assert.deepStrictEqual(seen, [680, 0, null]);
+    assert.deepStrictEqual(seen, [680, "0680-06-12", 0, null]);
     assert.deepStrictEqual(events, seen.map((year) => ["lorebook:year-change", year]));
     const { azurEntryAsOf } = require("../src/view-controls");
     assert.ok(azurEntryAsOf({ start: "0680-12-31" }, 680));
     assert.ok(!azurEntryAsOf({ start: "0681-01-01" }, 680));
+    assert.ok(!azurEntryAsOf({ start: "0680-06-13" }, "0680-06-12"));
+    assert.ok(azurEntryAsOf({ start: "0680" }, "0680-06-12"));
     assert.ok(azurEntryAsOf({}, 0));
   });
 
@@ -436,7 +441,25 @@ function makeApp(files) {
     assert.deepEqual(problems.map(({ path }) => path), ["Reversed.md"]);
     assert.equal(formatWorldDate(items[2].end), "853");
     assert.equal(timelineOverlapsYears(items[2], 854, 854), false);
+    assert.equal(timelineOverlapsYears(items[2], 853, "0853-07-31"), false);
+    assert.equal(timelineOverlapsYears(items[2], "0853-08-01", "0853-08-01"), true);
     assert.ok(items[2].end.t > items[2].start.t);
+  });
+  check("World Graph filters exact dates and saves mixed-precision ranges", () => {
+    const { buildWorldGraph, filterGraph, presence } = Lorebook.worldGraphHelpers;
+    const { normalizeGraphView } = require("../src/world-graph-saved");
+    const entry = (name, fm) => ({ path: name, name, category: "Character", fm });
+    const graph = buildWorldGraph([
+      entry("Ada", { start: "0853", end: "0853-09-01", relationship_periods: ["friends 0853-07-01..0853-07-31 [[Ben]]"] }),
+      entry("Ben", { start: "0853-06-01" }),
+    ], (name) => name);
+    assert.deepStrictEqual(normalizeGraphView({ range: { from: "0853-07-01", to: 853 } }).range, { from: "0853-07-01", to: 853 });
+    assert.strictEqual(normalizeGraphView({ range: { from: "0853-07-02", to: "0853-07-01" } }).range, null);
+    assert.strictEqual(presence(graph.nodes.get("Ben"), "0853-05-31"), "before");
+    assert.strictEqual(presence(graph.nodes.get("Ada"), "0853-09-02"), "gone");
+    assert.strictEqual(filterGraph(graph, { year: "0853-06-30" }).edges.length, 0);
+    assert.strictEqual(filterGraph(graph, { year: "0853-07-01" }).edges.length, 1);
+    assert.strictEqual(filterGraph(graph, { year: "0853-08-01" }).edges.length, 0);
   });
   check("parseRankTable reads a Ranks table", () => {
     assert.strictEqual(typeof V.parseRankTable, "function");

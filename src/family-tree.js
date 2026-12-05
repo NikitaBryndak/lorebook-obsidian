@@ -1,10 +1,11 @@
 "use strict";
 
-const { azurLoreDate, LORE_DATE_TOKEN, loreDateEnd, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurLoreDate, LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateEnd, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { spanOverlaps } = require("./diplomacy-roster");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -52,8 +53,8 @@ function dateKey(value, end = false) {
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
 function deceasedInYear(fm, year) {
-  const death = yearOf(fm.end);
-  if (year !== null) return death !== null && death <= year;
+  const death = dateKey(fm.end, true);
+  if (year !== null) return death !== null && death <= loreRangeEnd(year);
   return death !== null || /^dead$/i.test(String(flat(fm.status)[0] || "").trim());
 }
 function dateLabel(fm, kind, detailed = false) {
@@ -246,9 +247,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   const legacyUnions = new Map();
   const legacyLink = (key, a, b, text) => {
     if (year === null || !UNION_KEYS.includes(key)) { link[key](a, b, text); return; }
-    const id = relationshipId({ from: a.path, to: b.path, key }), { start, end } = parseMarriageText(text);
+    const id = relationshipId({ from: a.path, to: b.path, key }), dates = parseMarriageText(text);
     if (!legacyUnions.has(id)) legacyUnions.set(id, []);
-    legacyUnions.get(id).push({ key, a, b, text, from: start, to: end });
+    legacyUnions.get(id).push({ key, a, b, text, dates });
   };
   for (const n of Array.from(nodes.values())) {
     if (asKind) { kindLinks(n); continue; }
@@ -260,8 +261,8 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
       if (name && !p && azurHiddenLink(it.link, n.path)) continue;
       if (name && !p) {
         if (year !== null && UNION_KEYS.includes(key)) {
-          const { start, end } = parseMarriageText(text);
-          if (!periodOverlaps({ from: start, to: end }, year)) continue;
+          const { startKey, endKey } = parseMarriageText(text);
+          if (loreRangeEnd(year) < (startKey ?? -Infinity) || loreRangeStart(year) > (endKey ?? Infinity)) continue;
         }
         unresolved.push({ path: n.path, key, name });
         legacyLink(key, n, ghostFor(name), text);
@@ -270,9 +271,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   }
   for (const records of legacyUnions.values()) {
     // Merge the dates on both notes before filtering so a reciprocal link cannot reopen a union.
-    const from = records.find((item) => item.from !== null)?.from ?? null;
-    const to = records.find((item) => item.to !== null)?.to ?? null;
-    if (periodOverlaps({ from, to }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
+    const startOrdinal = records.find(({ dates }) => dates.startKey !== null)?.dates.startKey ?? -Infinity;
+    const endOrdinal = records.find(({ dates }) => dates.endKey !== null)?.dates.endKey ?? Infinity;
+    if (spanOverlaps({ startOrdinal, endOrdinal }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
   }
   for (const { from, to, key, periods } of history.values()) {
     const active = periods.filter((period) => periodOverlaps(period, year));
@@ -1127,9 +1128,8 @@ function defineView(plugin) {
       this.render();
     }
     applyYear() {
-      if (this.yearInput.validity.badInput || this.yearInput.validity.rangeOverflow || this.yearInput.validity.rangeUnderflow) return;
-      const year = relationshipYear(this.yearInput.value);
-      if ((this.yearInput.value && year === null) || year === this.relationshipYear) return;
+      const year = azurDateFilterValue(this.yearInput.value);
+      if (year === undefined || year === this.relationshipYear) return;
       this.relationshipYear = year;
       this.autoFit = true;
       this.render();
@@ -1159,7 +1159,7 @@ function defineView(plugin) {
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
         if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
-        this.relationshipYear = relationshipYear(state.year);
+        this.relationshipYear = loreDateValue(state.year);
         this.syncYear();
       }
       await super.setState(state, result);
@@ -1182,8 +1182,8 @@ function defineView(plugin) {
       this.modeBtns = {};
       [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Family tree year", title: "Show the tree in this year. Clear for all years." } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Family tree date", title: `Use ${LORE_DATE_FORMAT}. Clear for all dates.` } });
       this.syncYear();
       const applyYear = () => { this.yearSoon.cancel(); this.applyYear(); };
       year.addEventListener("input", () => this.yearSoon());

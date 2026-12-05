@@ -1,9 +1,9 @@
 "use strict";
 
-const { azurCalendar, azurLoreDate, loreDateBefore, loreDateEnd } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateEnd, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
 const { membershipLinks } = require("./relationship-history");
-const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
 const { chronicleWithPlots } = require("./plot-chronicle");
@@ -117,15 +117,9 @@ function assignLanes(entries, mode) {
   return out;
 }
 
-function timelineYear(value) {
-  if (value == null || String(value).trim() === "") return "";
-  const year = Number(value);
-  return Number.isSafeInteger(year) && year < Number.MAX_SAFE_INTEGER ? year : "";
-}
-
 function timelineOverlapsYears(item, from, to) {
-  const lastYear = item.end?.year ?? (item.open ? Infinity : item.start.year);
-  return (from === "" || lastYear >= from) && (to === "" || item.start.year <= to);
+  const end = item.end ? loreDateEnd(item.end) : item.open ? Infinity : loreDateEnd(item.start);
+  return end >= loreRangeStart(from) && item.start.ordinal <= loreRangeEnd(to);
 }
 
 function categoryRank(c) {
@@ -268,9 +262,9 @@ function makeView(obsidian, plugin) {
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
       this.scopePath = "";
       this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "", plotPoints: true }, plugin.settings.timelineState || {});
-      this.state.from = timelineYear(this.state.from);
-      this.state.to = timelineYear(this.state.to);
-      if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
+      this.state.from = loreDateValue(this.state.from) ?? "";
+      this.state.to = loreDateValue(this.state.to) ?? "";
+      if (loreRangeStart(this.state.from) > loreRangeEnd(this.state.to)) {
         [this.state.from, this.state.to] = [this.state.to, this.state.from];
       }
       this.yearOpen = this.state.from !== "" || this.state.to !== "";
@@ -377,7 +371,7 @@ function makeView(obsidian, plugin) {
         plot.toggleClass("is-on", this.state.plotPoints);
         btn(h, "Chronicle Planner", () => plugin.azurOpenPlot?.(this.scopePath));
       }
-      this.yearBtn = btn(h, "Year", () => {
+      this.yearBtn = btn(h, "Date", () => {
         this.yearOpen = !this.yearOpen;
         this.syncYearRange();
       }, "azur-timeline-yearbtn");
@@ -388,24 +382,23 @@ function makeView(obsidian, plugin) {
         this.applyYearRange();
         nFrom.focus();
       });
-      clear.setAttribute("aria-label", "Clear year range");
+      clear.setAttribute("aria-label", "Clear date range");
       this.yearUi = { lo, hi, nFrom, nTo, sync, clear };
-      const enterYear = (key, otherKey, input) => {
-        this.state[key] = timelineYear(input.value);
-        const year = this.state[key], other = this.state[otherKey];
-        if (year !== "" && other !== "" && (key === "from" ? year > other : year < other)) this.state[otherKey] = year;
-        this.applyYearRange();
+      const setBound = (key, value, sliding) => {
+        this.state[key] = value ?? "";
+        if (loreRangeStart(this.state.from) > loreRangeEnd(this.state.to)) this.state[key === "from" ? "to" : "from"] = value;
+        this.applyYearRange(sliding);
       };
-      nFrom.addEventListener("change", () => enterYear("from", "to", nFrom));
-      nTo.addEventListener("change", () => enterYear("to", "from", nTo));
-      lo.addEventListener("input", () => {
-        this.state.from = Math.min(Number(lo.value), Number(hi.value));
-        this.applyYearRange(true);
-      });
-      hi.addEventListener("input", () => {
-        this.state.to = Math.max(Number(hi.value), Number(lo.value));
-        this.applyYearRange(true);
-      });
+      for (const [key, input, slider] of [["from", nFrom, lo], ["to", nTo, hi]]) {
+        input.addEventListener("change", () => {
+          const date = azurDateFilterValue(input.value);
+          if (date === undefined) {
+            new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            input.value = String(this.state[key]);
+          } else setBound(key, date, false);
+        });
+        slider.addEventListener("input", () => setBound(key, Number(slider.value), true));
+      }
       this.syncYearRange();
       this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
       this.probBtn = btn(h, "Problems (0)", () => {
@@ -453,19 +446,20 @@ function makeView(obsidian, plugin) {
       const hasRange = from !== "" || to !== "";
       const shared = plugin.worldYear != null;
       this.yearBtn.disabled = shared;
-      this.yearBtn.setText(hasRange ? `Year · ${from === "" ? "…" : from}–${to === "" ? "…" : to}` : "Year");
-      this.yearBtn.setAttribute("aria-label", hasRange ? `Year range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Year range");
+      this.yearBtn.setText(hasRange ? `${from === "" ? "…" : from} to ${to === "" ? "…" : to}` : "Date");
+      this.yearBtn.setAttribute("aria-label", hasRange ? `Date range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Date range");
       this.yearBtn.setAttribute("aria-expanded", String(this.yearOpen));
       this.yearBtn.toggleClass("is-on", this.yearOpen || hasRange);
       this.yearRow.toggleClass("is-on", this.yearOpen && !shared);
       const { lo, hi, nFrom, nTo, sync, clear } = this.yearUi;
       nFrom.value = String(from);
       nTo.value = String(to);
-      const years = [this.yearBounds?.min, this.yearBounds?.max, from, to].filter(Number.isFinite);
+      const startYear = azurLoreDate(from)?.year, endYear = azurLoreDate(to)?.year;
+      const years = [this.yearBounds?.min, this.yearBounds?.max, startYear, endYear].filter(Number.isFinite);
       const min = years.length ? Math.min(...years) : 0;
       const max = years.length ? Math.max(...years) : 0;
       nFrom.placeholder = nTo.placeholder = "Any";
-      sync({ min, max }, from === "" ? min : from, to === "" ? max : to);
+      sync({ min, max }, startYear ?? min, endYear ?? max);
       lo.disabled = hi.disabled = min === max;
       clear.disabled = !hasRange;
     }
@@ -633,7 +627,7 @@ function makeView(obsidian, plugin) {
         if (cats.length && !cats.includes(it.category)) return false;
         if (sts.length && !sts.includes(it.status || "(none)")) return false;
         if (st.type && it.type !== st.type) return false;
-        const ended = it.end && (plugin.worldYear == null || it.end.year <= plugin.worldYear);
+        const ended = it.end && loreDateEnd(it.end) <= loreRangeEnd(plugin.worldYear);
         if (st.show === "ongoing" && ended) return false;
         if (st.show === "ended" && !ended) return false;
         if (!timelineOverlapsYears(it, from, to)) return false;
@@ -680,8 +674,10 @@ function makeView(obsidian, plugin) {
         lo = Math.min(...shown.map((i) => i.start.t));
         hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
       }
-      if (from !== "") lo = from;
-      if (to !== "") hi = to + 1;
+      const clipStart = parseWorldDate(from)?.t ?? -Infinity;
+      const clipEnd = parseWorldDate(to, true)?.t ?? Infinity;
+      if (Number.isFinite(clipStart)) lo = clipStart;
+      if (Number.isFinite(clipEnd)) hi = clipEnd;
       if (hi <= lo) {
         if (from === "" && to !== "") lo = hi - 1;
         else hi = lo + 1;
@@ -720,8 +716,6 @@ function makeView(obsidian, plugin) {
           st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
         bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
-      const clipStart = st.from === "" ? -Infinity : st.from;
-      const clipEnd = to === "" ? Infinity : to + 1;
       const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
       for (const { key, items: band } of bands) {
         const list = this.sortItems(band);
@@ -770,6 +764,13 @@ function makeView(obsidian, plugin) {
       const b = this.body;
       const lo = b.scrollLeft - LABEL_W - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
+      // The world year, drawn as a line across the lanes (only in the v2 look).
+      const wy = plugin.worldYear;
+      if (document.documentElement.classList.contains("lorebook-v2") && typeof wy === "number" && wy >= this.dMin && wy <= this.dMax) {
+        const now = this.grid.createDiv({ cls: "azur-timeline-now" });
+        now.style.left = this.sx(wy) + "px";
+        now.createSpan({ text: "Now · " + wy });
+      }
       for (const y of this.ticks) {
         const x = this.sx(y);
         if (x < lo || x > hi) continue;
@@ -894,8 +895,8 @@ async function openTimeline(plugin, scopePath = "", years) {
   await ws.revealLeaf(leaf);
   leaf.view.scopeTo?.(scopePath);
   if (years) {
-    leaf.view.state.from = years.from ?? "";
-    leaf.view.state.to = years.to ?? "";
+    leaf.view.state.from = loreDateValue(years.from) ?? "";
+    leaf.view.state.to = loreDateValue(years.to) ?? "";
     leaf.view.applyYearRange();
     leaf.view.saveSoon();
   }

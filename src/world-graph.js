@@ -1,6 +1,8 @@
 "use strict";
 
 const { azurBoards } = require("./boards");
+const { azurCalendar, azurLoreDate, azurLoreDateText, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { CFG } = require("./config");
 const { datedImagesForYear } = require("./dated-images");
 const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
   DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera } = require("./diplomacy-clusters");
@@ -12,7 +14,7 @@ const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./hous
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurIsFactionCategory, azurScope } = require("./world-scope");
 const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
 const { tidyLayout } = require("./graph-layout");
@@ -262,7 +264,7 @@ function defineView(plugin) {
       this.chipsEl.className = "azur-wg-chips";
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
-      this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a selected year or range");
+      this.yearBtn = btn("Date", () => this.toggleYear(), "", "See the world on a date or within a range");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -284,7 +286,7 @@ function defineView(plugin) {
         this.render();
         app.workspace.requestSaveLayout?.();
       }, "Hide ended entries");
-      this.hideEndedBtn.title = "In Year view, hide entries whose end year has arrived by the start of the selected range.";
+      this.hideEndedBtn.title = "In Date view, hide entries that have ended by the start of the selected range.";
       this.unresolvedBtn = vb("Unresolved links", () => {
         this.showUnresolved = !this.showUnresolved;
         this.refresh(false);
@@ -819,7 +821,7 @@ function defineView(plugin) {
       this.placeCard(ev);
     }
 
-    // ----- the world between two years -----
+    // ----- the world between two dates -----
     get range() {
       const year = plugin.worldYear;
       return year == null ? this.localRange : { from: year, to: year };
@@ -840,29 +842,37 @@ function defineView(plugin) {
     clampRange(range) {
       if (!range) return null;
       const span = yearSpan(this.graph);
-      if (!span) return null;
-      const clamp = (year) => Math.max(span.min, Math.min(span.max, Math.round(year)));
-      const to = clamp(range.to);
-      return { from: Math.min(clamp(range.from), to), to };
+      const from = loreDateValue(range.from) ?? span?.min, to = loreDateValue(range.to) ?? span?.max;
+      if (from == null || to == null) return null;
+      return { from: loreRangeStart(from) > loreRangeEnd(to) ? to : from, to };
     }
-    // from and to are kept inside the dated years, and from never passes to
+    // Dates outside the recorded years remain valid filters.
     setRange(from, to) {
       this.pathFrom = this.pathTo = this.path = null;
-      if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; this.range = null; this.render(); return; }
-      this.range = this.clampRange({ from, to: to ?? from });
+      if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; }
+      this.range = from === null ? null : this.clampRange({ from, to: to ?? from });
+      this.app.workspace.requestSaveLayout?.();
       this.render();
     }
     setYear(y) { this.setRange(y, y); }
+    setRangeBound(key, value) {
+      if (!this.range || plugin.worldYear != null) return;
+      const { from, to } = this.range;
+      if (key === "from") this.setRange(value, loreRangeStart(value) > loreRangeEnd(to) ? value : to);
+      else this.setRange(loreRangeStart(from) > loreRangeEnd(value) ? value : from, value);
+    }
     renderYear() {
       const shared = plugin.worldYear;
       const el = this.yearEl, on = !!this.range;
       this.yearBtn.disabled = shared != null;
-      this.yearBtn.setText(shared == null ? "Year" : "Year " + shared);
+      this.yearBtn.setText(shared == null ? "Date" : (typeof shared === "number" ? "Year " : "") + shared);
       this.yearBtn.toggleClass("is-on", on);
       this.yearBtn.setAttribute("aria-pressed", String(on));
       el.toggleClass("is-on", on && shared == null);
       if (!on || shared != null) { el.empty(); this.yearUi = null; return; }
-      const span = yearSpan(this.graph) || { min: this.range.from, max: this.range.to };
+      const startYear = azurLoreDate(this.range.from).year, endYear = azurLoreDate(this.range.to).year;
+      const dated = yearSpan(this.graph);
+      const span = { min: Math.min(dated?.min ?? startYear, startYear), max: Math.max(dated?.max ?? endYear, endYear) };
       if (!this.yearUi || !el.contains(this.yearUi.lo)) {
         el.empty();
         const mk = (text, fn, label) => { const b = el.createEl("button", { cls: "azur-wg-btn azur-wg-zoom", text, attr: { type: "button", "aria-label": label } }); b.addEventListener("click", fn); return b; };
@@ -874,15 +884,23 @@ function defineView(plugin) {
         const note = el.createSpan({ cls: "azur-wg-yearnote" });
         let raf = 0;
         const later = (fn) => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fn); };
-        lo.addEventListener("input", () => { const y = Number(lo.value); later(() => this.setRange(Math.min(y, this.range.to), this.range.to)); });
-        hi.addEventListener("input", () => { const y = Number(hi.value); later(() => this.setRange(this.range.from, Math.max(y, this.range.from))); });
-        nFrom.addEventListener("change", () => { if (nFrom.value !== "") this.setRange(Number(nFrom.value), Math.max(Number(nFrom.value), this.range.to)); });
-        nTo.addEventListener("change", () => { if (nTo.value !== "") this.setRange(Math.min(Number(nTo.value), this.range.from), Number(nTo.value)); });
+        for (const [key, slider, input] of [["from", lo, nFrom], ["to", hi, nTo]]) {
+          slider.addEventListener("input", () => { const year = Number(slider.value); later(() => this.setRangeBound(key, year)); });
+          input.addEventListener("change", () => {
+            const date = azurDateFilterValue(input.value);
+            if (date === undefined) {
+              new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+              input.value = String(this.range[key]);
+              return;
+            }
+            const recorded = yearSpan(this.graph);
+            this.setRangeBound(key, date ?? (key === "from" ? recorded?.min : recorded?.max) ?? this.range[key]);
+          });
+        }
         this.yearUi = { ...inputs, play, note };
       }
       const u = this.yearUi, r = this.range;
-      u.sync(span, r.from, r.to);
-      for (const input of [u.nFrom, u.nTo]) { input.min = String(span.min); input.max = String(span.max); }
+      u.sync(span, startYear, endYear);
       u.nFrom.value = String(r.from);
       u.nTo.value = String(r.to);
       u.play.setText(this.playTimer ? "Pause" : "Play");
@@ -893,19 +911,23 @@ function defineView(plugin) {
     shift(by) {
       const span = yearSpan(this.graph);
       if (!span || !this.range) return;
-      const w = this.range.to - this.range.from;
-      const from = Math.max(span.min, Math.min(span.max - w, this.range.from + by));
-      this.setRange(from, from + w);
+      const from = azurLoreDate(this.range.from), to = azurLoreDate(this.range.to);
+      const offset = Math.max(Math.min(0, span.min - from.year), Math.min(Math.max(0, span.max - to.year), by));
+      const move = (date) => {
+        if (date.month === undefined) return date.year + offset;
+        const shifted = CFG.calendar?.monthDays ? azurCalendar.addYears(CFG.calendar, date, offset) : { ...date, year: date.year + offset };
+        return azurLoreDateText(shifted);
+      };
+      this.setRange(move(from), move(to));
     }
     togglePlay() {
       if (this.playTimer) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
       const span = yearSpan(this.graph);
       if (!span || !this.range) return;
       const step = Math.max(1, Math.ceil((span.max - span.min) / 120));
-      const w = this.range.to - this.range.from;
-      if (this.range.to >= span.max) this.setRange(span.min, span.min + w);
+      if (azurLoreDate(this.range.to).year >= span.max) this.shift(span.min - azurLoreDate(this.range.from).year);
       this.playTimer = setInterval(() => {
-        if (!this.containerEl || !this.containerEl.isConnected || !this.range || this.range.to >= span.max) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
+        if (!this.containerEl || !this.containerEl.isConnected || !this.range || azurLoreDate(this.range.to).year >= span.max) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
         this.shift(step);
       }, 450);
       this.renderYear();
@@ -1033,7 +1055,7 @@ function defineView(plugin) {
       const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
       const cutoff = plugin.worldYear;
       const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id) &&
-        (cutoff == null || node.born == null || node.born <= cutoff) && !(this.hideEnded && endedBy(node, this.range?.from));
+        azurEntryAsOf(node.fm, cutoff) && !(this.hideEnded && endedBy(node, this.range?.from));
       const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
       this.dossierEl.hidden = !visible;
       for (const [id, { grp }] of this.nodeEls) {
@@ -1048,11 +1070,11 @@ function defineView(plugin) {
         this.recenterAfterDossier(previousStage);
         return;
       }
-      const history = (this.graph.diplomacyHistory?.get(node.id) || []).filter((record) => cutoff == null || record.startYear <= cutoff)
+      const history = (this.graph.diplomacyHistory?.get(node.id) || []).filter((record) => record.startOrdinal <= loreRangeEnd(cutoff))
         .sort((a, b) => b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
-      const year = (number) => String(number).padStart(4, "0");
-      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? "Year " + year(this.range.to) :
-        "Years " + year(this.range.from) + "–" + year(this.range.to);
+      const dateText = (value) => azurLoreDateText(azurLoreDate(value));
+      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? dateText(this.range.to) :
+        dateText(this.range.from) + " to " + dateText(this.range.to);
       const startRecord = (category, field, entry) => {
         if (!this.fileAt(entry.id)) return;
         plugin.azurEntryForm?.open({
@@ -1083,7 +1105,7 @@ function defineView(plugin) {
           if (links.length) houseDetails.push({ label, links });
         }
         leadershipHistory = houseLeadership(node.fm[HOUSE_LEADERSHIP]).flatMap((entry) => {
-          if (cutoff != null && entry.start.year > cutoff) return [];
+          if (entry.start.ordinal > loreRangeEnd(cutoff)) return [];
           const target = targetOf(entry.link);
           const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
           if (!file) return this.showUnresolved && target ? [{ ...entry, person: { name: target.split("/").pop(), unresolved: target } }] : [];

@@ -1,9 +1,10 @@
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
-const { azurEntryAsOf } = require("./view-controls");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { azurDateFilterValue, azurEntryAsOf } = require("./view-controls");
 
 const azurRelations = (function () {
 "use strict";
@@ -366,10 +367,11 @@ function makeViewClass() {
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
       this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Relationship date", title: LORE_DATE_FORMAT } });
       year.addEventListener("change", () => {
-        this.year = relationshipYear(year.value);
+        const value = azurDateFilterValue(year.value);
+        if (value !== undefined) this.year = value;
         year.value = this.year ?? "";
         this.render();
       });

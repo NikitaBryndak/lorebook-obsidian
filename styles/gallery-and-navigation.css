@@ -142,7 +142,7 @@
 /* Timeline uses the same year fields and dual slider as World Graph. */
 .azur-timeline-yearbtn.is-on { color: var(--az-rubric); border-color: var(--az-rubric); }
 .azur-timeline-yearrange .azur-wg-dual { flex-basis: 10rem; min-width: 6rem; }
-.azur-timeline-yearrange .azur-wg-yearnum { width: 5em; }
+.azur-timeline-yearrange .azur-wg-yearnum { width: 8em; }
 .azur-timeline-yearrange .azur-wg-range:disabled { opacity: .5; }
 @media (pointer: coarse) {
   .azur-timeline-yearrange .azur-wg-yearnum { min-height: 2.5rem; font-size: 16px; }
@@ -208,7 +208,7 @@
 .azur-relationship-empty { padding: 8px 0; color: var(--text-muted); }
 .azur-relationship-error { color: var(--text-error); margin-block: 6px; }
 .azur-relationship-error:empty { display: none; }
-.azur-relations-year { width: 7em; }
+.azur-relations-year { width: 8em; }
 .azur-relationship-incoming:not(:empty) { margin: 8px 0; }
 .azur-linked-relationships .azur-relationship-list { align-self: stretch; }
 .azur-linked-relationships .azur-relationship-toolbar { margin: 0; }
@@ -226,5 +226,5 @@
   .azur-relationship-editor :is(input, select) { font-size: 16px; }
 }
 .azur-world-year { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 4px; white-space: nowrap; font-size: var(--font-ui-small); }
-.azur-world-year input { width: 5em; min-width: 0; height: var(--input-height); }
+.azur-world-year input { width: 8em; min-width: 0; height: var(--input-height); }
 body.is-phone .azur-world-year > span { display: none; }

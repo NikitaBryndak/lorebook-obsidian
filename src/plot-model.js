@@ -1,6 +1,6 @@
 "use strict";
 
-const { azurLoreDate, loreDateBefore } = require("./calendar");
+const { azurLoreDate, loreDateBefore, loreDateEnd, loreRangeEnd, loreRangeStart } = require("./calendar");
 
 const PLOT_TYPES = { plan: "Plot Plan", arc: "Plot Arc", thread: "Plot Thread", point: "Plot Point", possibility: "Plot Possibility" };
 const PLOT_STATES = {
@@ -48,7 +48,7 @@ function plotYears(project) {
 }
 
 function plotInYears(date, { from, to, undated }) {
-  return date ? (from == null || date.year >= from) && (to == null || date.year <= to) : undated !== false;
+  return date ? loreDateEnd(date) >= loreRangeStart(from) && date.ordinal <= loreRangeEnd(to) : undated !== false;
 }
 
 function buildPlotIndex(records, resolve) {

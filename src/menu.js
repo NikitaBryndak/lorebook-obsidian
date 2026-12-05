@@ -1,6 +1,8 @@
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { AZUR_PRIVACY } = require("./privacy-model");
+const { azurDateFilterValue } = require("./view-controls");
 const { azurIsEntryFm } = require("./world-scope");
 
 // ---------- The Lorebook menu: one place for every function ----------
@@ -336,15 +338,17 @@ function azurHub(plugin) {
           const menu = view.addAction("library", "Lorebook menu", open);
           const yearControl = menu.ownerDocument.createElement("label");
           yearControl.className = "azur-world-year";
-          const label = yearControl.createSpan({ text: "Year" });
+          const label = yearControl.createSpan({ text: "Date" });
           label.setAttribute("aria-hidden", "true");
-          const yearInput = yearControl.createEl("input", { type: "number", attr: {
-            min: "0", max: "9999", step: "1", placeholder: "All", "aria-label": "Lorebook year",
-            title: "Year for Lorebook views. Clear to use each view’s own filters.",
+          const yearInput = yearControl.createEl("input", { type: "text", attr: {
+            placeholder: "All", "aria-label": "Lorebook date", spellcheck: "false",
+            title: `Use ${LORE_DATE_FORMAT}. Clear to use each view's own filters.`,
           } });
           yearInput.value = plugin.worldYear ?? "";
           const commit = () => {
-            if (yearInput.validity.valid) plugin.setWorldYear(yearInput.value);
+            const date = azurDateFilterValue(yearInput.value);
+            if (date === undefined) new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            else plugin.setWorldYear(date);
             yearInput.value = plugin.worldYear ?? "";
           };
           yearInput.addEventListener("change", commit);

@@ -283,6 +283,8 @@ Eras:             Age of Sails | AS | 1
 
 A full date such as `0853-09-19` displays the day, month and era from your calendar. A year-only date such as `0853` displays just the year and its era. Lorebook preserves that precision when saving and allows either format at either end of an inclusive date range.
 
+Enter either format in the shared **Date** field at the top of a note or Lorebook view. In World Graph, **Date** opens the **From** and **To** fields for a local range. Type a full date to filter to the day, or move the slider to choose a year.
+
 **Date calculator.** Open **Date calculator** under Tools. It compares dates, adds or subtracts time, and calculates an entry's age from its `start`. With a year-only input, differences and ages are approximate. Adding days or months can return a range of possible dates.
 
 ## Lorebook menu

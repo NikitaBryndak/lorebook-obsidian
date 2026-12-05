@@ -28,7 +28,7 @@
 
 const { azurAudit } = require("./audit");
 const { azurBoards } = require("./boards");
-const { azurAuditCalendarDays, azurCalendar } = require("./calendar");
+const { azurAuditCalendarDays, azurCalendar, loreDateValue } = require("./calendar");
 const { CFG, DEBOUNCE_MS, LOREBOOK_DEFAULT_MONTHS, LOREBOOK_DEFAULT_SETTINGS, RELATION_PHRASES, lbCleanRelations, lbStrings } = require("./config");
 const { setCoverSync } = require("./cover");
 const { azurDateCalculator } = require("./date-calculator");
@@ -60,7 +60,6 @@ const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
-const { relationshipYear } = require("./relationship-history");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
@@ -73,6 +72,7 @@ const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, a
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
 const { azurPlotPlanner } = require("./plot-planner");
+const { azurDateFilterValue } = require("./view-controls");
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
@@ -140,14 +140,13 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.settingsStorage.writeAll(this.settings);
   }
 
-  get worldYear() { return relationshipYear(this.settings?.worldYear); }
+  get worldYear() { return loreDateValue(this.settings?.worldYear); }
 
   setWorldYear(value) {
-    const year = relationshipYear(value);
-    if (year === null && String(value ?? "").trim()) return;
-    if (year === this.worldYear) return;
-    this.settings.worldYear = year;
-    this.app.workspace.trigger("lorebook:year-change", year);
+    const date = azurDateFilterValue(value);
+    if (date === undefined || date === this.worldYear) return;
+    this.settings.worldYear = date;
+    this.app.workspace.trigger("lorebook:year-change", date);
     this.app.workspace.iterateAllLeaves(({ view }) => {
       try { view?.onLorebookYearChange?.(); }
       catch (error) { console.error("Lorebook: could not update view for world year", error); }

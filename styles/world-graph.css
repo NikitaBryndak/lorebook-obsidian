@@ -194,7 +194,7 @@ body.is-phone .azur-wg-card { display: none !important; }  /* no hover on a phon
 .azur-wg-year.is-on { display: flex; }
 .azur-wg-range { flex: 1 1 14rem; min-width: 8rem; max-width: 34rem; accent-color: var(--az-rubric); }
 .azur-wg-yearnum {
-  width: 5.5em;
+  width: 8em;
   border-radius: 0;
   background: var(--az-card);
   color: var(--az-ink);
