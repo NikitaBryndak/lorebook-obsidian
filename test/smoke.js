@@ -242,8 +242,29 @@ function makeApp(files) {
   await pTie.refresh(appTie.tfiles["Tamsin.md"], false);
   check("Record: family sentences carry the tie details", () => {
     const text = appTie.files["Tamsin.md"];
-    assert.ok(text.includes("> - Tamsin has as parents [[Corvin]] (adopted) and [[Liora]]."), text);
-    assert.ok(text.includes("> - Tamsin is married to [[Dov Fenn]] (m. 0875, d. 0890) and [[Old Flame]] (m. 0100)."), text);
+    assert.ok(text.includes("> - Tamsin has as parents [[Corvin]] (adopted)."), text);
+    assert.ok(text.includes("> - Tamsin has as parents [[Liora]]."), text);
+    assert.ok(text.includes("> - Tamsin married [[Dov Fenn]] in 0875 in the world's calendar."), text);
+    assert.ok(text.includes("> - Tamsin and [[Dov Fenn]] divorced in 0890 in the world's calendar."), text);
+    assert.ok(text.includes("> - Tamsin married [[Old Flame]] in 0100 in the world's calendar."), text);
+    assert.doesNotMatch(text, /^> - .*\b(?:death|died|is married to|d\. 0890)\b/m);
+  });
+
+  const qualifiedNote = ["---", "type: Encyclopedia", "category: Character",
+    "start: 0658-08-24", "end: 0690-01-01", 'family: "[[Mira]]"', "friends:", '  - "[[Rin]]"', '  - "[[Mira]]"',
+    "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed."].join("\n");
+  const qualifiedApp = makeApp({ "Ari.md": qualifiedNote });
+  const qualifiedPlugin = new Lorebook(qualifiedApp);
+  await qualifiedPlugin.loadSettings();
+  await qualifiedPlugin.refresh(qualifiedApp.tfiles["Ari.md"], false);
+  check("Record: character dates and multiple ties keep their source meanings", () => {
+    const text = qualifiedApp.files["Ari.md"];
+    assert.ok(text.includes('For Ari, the note lists 0658-08-24 as the "start" date, with no event type specified by that field.'));
+    assert.ok(text.includes('For Ari, the note lists 0690-01-01 as the "end" date, with no event type specified by that field.'));
+    assert.ok(text.includes("> - Ari is family of [[Mira]]."));
+    assert.ok(text.includes("> - Ari is friends with [[Mira]]."));
+    assert.ok(text.includes("> - Ari is friends with [[Rin]]."));
+    assert.ok(text.includes("The lotus expelled the medicine and part of the poison. A ritual followed."));
   });
 
   // custom settings
@@ -806,7 +827,7 @@ function makeApp(files) {
     const entries = [
       q("Parent", { start: "0600", end: "0640", children: ["[[Focus]]"] }),
       q("Focus", { start: "0620", spouses: ["[[Blair]] m. 0660"], children: ["[[Child]]"], relationship_periods: ["partners 0645..0650 [[Rowan]]"] }),
-      q("Blair", { start: "0621", spouses: ["[[Focus]] div. 0680"] }),
+      q("Blair", { start: "0621", spouses: ["[[Focus]] d. 0680"] }),
       q("Rowan", { start: "0622" }),
       q("Child", { start: "0690" }),
     ];
@@ -825,6 +846,8 @@ function makeApp(files) {
     assert.ok(at(690).layout.nodes.has("Child.md"));
     assert.strictEqual(at(690).layers.length, at(689).layers.length + 1);
     assert.strictEqual(at(null).layout.nodes.size, entries.length);
+    const marriage = F.orderPartners(at(null).graph, "Focus.md").find((union) => union.path === "Blair.md");
+    assert.strictEqual(marriage.endKind, "divorce");
   });
   check("family routing: a parent conflict goes around the cards and still points at the child", () => {
     const F = Lorebook.familyHelpers;
@@ -1508,7 +1531,8 @@ function makeApp(files) {
         const owners = modal.fieldsFor().own.find((field) => field.key === "owners");
         assert.strictEqual(owners.label, "Owner");
         assert.deepStrictEqual(modal.valueFor(owners), ["[[Ada]]", "[[Guild]]"]);
-        assert.match(saved, /Lantern is owned by \[\[Ada\]\] and \[\[Guild\]\]/);
+        assert.ok(saved.includes("> - Lantern is owned by [[Ada]]."));
+        assert.ok(saved.includes("> - Lantern is owned by [[Guild]]."));
       });
       modal.relationshipDrafts = modal.relationshipDrafts.filter((card) => card.link === "[[Guild]]");
       modal.relationshipDrafts[0].periods = [{ from: "680", to: "690" }, { from: "690", to: null }];
@@ -1573,7 +1597,7 @@ function makeApp(files) {
           "members ..0280 [[Church of Vale]]", "allies 0220..0240 [[Guild]]"]);
         assert.deepStrictEqual(modal.relationshipDrafts.find((card) => card.link === "[[Church of Vale]]").periods, [{ from: null, to: 280 }]);
         assert.match(app.files["Ada.md"], /Ada is a member of \[\[Guild\]\] from year 0250 through year 0260/);
-        assert.doesNotMatch(app.files["Ada.md"], /as undated faction affiliations/);
+        assert.doesNotMatch(app.files["Ada.md"], /as an undated faction affiliation/);
         assert.strictEqual(Object.keys(app.files).length, beforeItems.length);
       });
       plugin.azurEntryForm.open({ type: "Encyclopedia", category: "Item", name: "Glass Key" });
@@ -2777,7 +2801,7 @@ function makeApp(files) {
     assert.ok(word.includes("> - kelva is pronounced /ˈkɛl.va/."), word);
     assert.ok(word.includes("> - kelva also appears as kelvan and kelvi."), word);
     assert.ok(word.includes("> - kelva has this etymology: from the old river cry."), word);
-    assert.ok(word.includes("> - kelva is related to the words [[kelvor]]."), word);
+    assert.ok(word.includes("> - kelva is related to the word [[kelvor]]."), word);
     assert.ok(bare.includes("> - ore is a word."), bare);
     assert.ok(bare.includes("> - ore is pronounced /o.re/."), "a pronunciation already in slashes is not wrapped twice: " + bare);
     assert.ok(!/ore is (?:a|an) other/.test(bare), bare);

@@ -13,7 +13,7 @@ Only `type` is required. Every other property is optional, and a missing propert
 | `aliases` | No | Standard Obsidian list of alternative names, such as nicknames or names in another language. The generated Record identifies them in one sentence. |
 | `status` | No | The entry's current state, for example `Alive` or `Active`. |
 | `threat_level` | No | A rating from `Low` to `Extreme`. It appears in the theme and the generated Record. |
-| `start` | No | In-world start date, written `YYYY-MM-DD`. For a character this is a birth, for a faction a founding, for an event its beginning. |
+| `start` | No | In-world start date, written `YYYY-MM-DD`. Character age and family views use it as a birth-date input. The Record reports the field and date. |
 | `end` | No | In-world end date, written `YYYY-MM-DD`. |
 | `era` | No | One or more era names, as a list. |
 | `cover_focus` | No | Where the face is in the cover picture, as `"x% y%"`, with an optional third value for the zoom, `"x% y% 200%"` (100% fits the picture, up to 400%). Small square crops centre on it and zoom in as far as you set. When empty, the plugin finds the face itself. |
@@ -43,11 +43,13 @@ Values for `threat_level`: `Low`, `Medium`, `High`, `Extreme`.
 
 The form is a convenience. You can write any value by hand. The theme gives `Missing` and `Unknown` entries a dimmed look, and treats the categories Character, Faction, Location, City, Region and Place specially.
 
-The Record block leaves out the statuses `Alive` and `Active`, because they are the default state and add no fact worth recording.
+The Record block includes explicit character statuses such as `Alive` and `Missing`. For other entries it omits the default statuses `Alive` and `Active`.
+
+In the `spouses` field and its associated `tie_details`, `m.` records a marriage date and `d.` records a divorce date. The Record spells out these events in separate sentences. This also works with annotations written directly after a spouse link in older notes.
 
 ## In-world dates
 
-`start` and `end` hold dates in your world's calendar, not real dates. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are not in this format, and any entry whose end is earlier than its start. For a character, `start` is the birth date and `end` the death date; for a faction, `start` is the founding and `end` the end.
+`start` and `end` hold dates in your world's calendar. Write them as `YYYY-MM-DD`, with a month from 01 to 12 and a day from 01 to 31. The plugin shows the date beside the property as, for example, `15 Traven (05), 1204`, using the month names from the settings. The audit reports values that are outside this format and entries whose end is earlier than their start. Character age and family views use the two dates to model a lifespan. In a character's Record, the dates are attributed to their original fields. State the event explicitly in the note when its type matters to the story.
 
 You can change the month names, switch the month text off, or apply it to other properties in the plugin settings (see the README).
 
@@ -113,6 +115,8 @@ Three more properties are handled in the same way with fixed wording:
 The audit treats `allies`, `rivals`, `family` and `counterparts` as symmetric. If A lists B under one of these, it reports it when B does not list A back.
 
 You can add your own relation properties with the "Extra relations" setting, as a JSON object from property name to phrase, for example `{"patrons": "is supported by"}`.
+
+The Record writes one sentence per relationship target, including links from custom relations, faction rosters, and historical events. A transfer sentence keeps its source and destination together so the direction of the transfer is clear.
 
 In the guided editor and World graph, an `allies` link joins two organizations or a character and an organization. A temporary faction is a Faction note with `faction_type: Temporary alliance` and a `members` roster. In Diplomacy, **Members** lists people and groups that belong to the faction, and **Allies** lists outside allies with their affiliations when relevant.
 
@@ -289,3 +293,15 @@ The sentences use the note's file name or the Chronicle Planner note's title. Wh
 Keep aliases in Obsidian's `aliases` property. For notes that already have a Record, use **Refresh this Record** or **Refresh every Record** in the Lorebook menu, then let Hindsight sync the updated notes. With automatic sync off, use **Ingest current note** for one entry or **Sync vault now** for a batch. Ask the same factual question using the canonical name and the alias, and check that both answers cite the expected note. If two notes share a nickname, include a location or another distinguishing detail in the question.
 
 For API filters, add a `name` entity label with type `multi-text` and tagging enabled in the Hindsight bank configuration. Describe it as the subject's canonical name and aliases explicitly identified as referring to that same subject, preserving spelling and script. Add the group alongside any existing entity labels. Hindsight extracts the label for individual facts, so reprocess existing documents whose facts need it. To find the alias fact, use `tags: ["name:Salt Gate"]` with `tags_match: "any_strict"`, copying the exact spelling and case of the tag returned by Hindsight. The Obsidian sync also sends the original alias as a tag for the whole note. Use that tag, such as `Salt Gate`, to search all facts from notes with that alias. [Hindsight entity labels](https://hindsight.ai/oss/developer/api/memory-banks#entity_labels) · [Hindsight recall filters](https://hindsight.ai/oss/developer/api/recall#tags)
+
+### Preserving qualifiers in Hindsight
+
+Add these instructions to the bank's **Retain mission** for lore notes:
+
+> Keep the literal field names and dates in generated Records. Treat `start` and `end` as property names. Extract a birth, death, or other event only from wording that explicitly identifies it. Keep each declared relationship type as a separate fact, including when the same people are both family and friends. Preserve attribution, uncertainty, quantities and limits such as “only part of.” Give separate facts to distinct actions in dated prose and preserve their order and stated causes.
+
+For a bank with an **Observations mission**, include these instructions in it. When introducing a mission, review the existing consolidation rules because setting a mission replaces Hindsight's built-in consolidation rules. [Hindsight bank configuration](https://hindsight.ai/oss/developer/api/memory-banks#bank-configuration)
+
+> Synthesize observations from the supporting facts. Combine facts only when the subject, action or relationship type, dates, attribution and qualifiers agree. Preserve partial effects and separate them from later actions or effects. Keep conflicting source claims separate and identify them as unresolved unless a source resolves the conflict.
+
+Re-ingest a small sample and inspect the retained facts and consolidated observations independently. A start field should remain a start field, family and friendship should both survive, and a partial effect followed by a second action should retain its original scope and sequence. Check raw Recall for superseded claims after re-ingesting.

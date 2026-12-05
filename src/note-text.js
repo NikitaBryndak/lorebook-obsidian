@@ -188,6 +188,16 @@ function azurTieDetails(fm) {
   return map;
 }
 const azurTieFor = (map, link) => { const n = azurTieNorm(link); return n ? map.get(n) || map.get(n.split("/").pop()) || "" : ""; };
+// In spouse annotations, "d." means divorce. Match the whole annotation before expanding it.
+const spouseDate = String.raw`\d{3,4}(?:-\d{2}(?:-\d{2})?)?`;
+const marriageMarker = String.raw`m\.\s*`;
+const divorceMarker = String.raw`(?:d\.|div\.?|divorced)\s+`;
+const spouseAnnotation = new RegExp(
+  String.raw`^(?:${marriageMarker}(${spouseDate})(?:(?:\s*,\s*|\s+)${divorceMarker}(${spouseDate}))?|${divorceMarker}(${spouseDate}))$`, "i");
+function spouseDates(text) {
+  const [, married, divorcedAfterMarriage, divorcedOnly] = spouseAnnotation.exec(String(text || "").trim()) || [];
+  return { married, divorced: divorcedAfterMarriage || divorcedOnly };
+}
 // groups: lists of links in order; details: Map(note key -> text). The "[[Link]]: text" lines to store, one per person.
 function azurTieStrings(groups, details) {
   const out = [], seen = new Set();
@@ -257,6 +267,7 @@ module.exports = {
   azurTieStrings,
   azurTieTidyText,
   azurTieYaml,
+  spouseDates,
   readSongs,
   readSummary,
   removeCover,

@@ -1,7 +1,7 @@
 "use strict";
 
 const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
-const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
+const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
@@ -201,7 +201,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     else if (kind === "partner" && u.kind === "lover") u.kind = "partner";
     if (u.startKey === null && info.startKey !== null) { u.start = info.start; u.startKey = info.startKey; }
     if (u.endKey === null && info.endKey !== null) { u.end = info.end; u.endKey = info.endKey; }
-    if (info.divorced) u.divorced = true;
+    if (info.divorced || (kind === "marriage" && spouseDates(text).divorced)) u.divorced = true;
   };
   const link = {
     parents: (a, b, t) => { a.parents.add(b.path); b.children.add(a.path); setBond(b.path, a.path, t); },

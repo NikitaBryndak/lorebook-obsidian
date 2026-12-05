@@ -5771,7 +5771,7 @@ module.exports = { MEMBERSHIP_LOG, membershipLog };
 "use strict";
 
 const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
-const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml } = require("./note-text");
+const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
 const { azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
@@ -5971,7 +5971,7 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
     else if (kind === "partner" && u.kind === "lover") u.kind = "partner";
     if (u.startKey === null && info.startKey !== null) { u.start = info.start; u.startKey = info.startKey; }
     if (u.endKey === null && info.endKey !== null) { u.end = info.end; u.endKey = info.endKey; }
-    if (info.divorced) u.divorced = true;
+    if (info.divorced || (kind === "marriage" && spouseDates(text).divorced)) u.divorced = true;
   };
   const link = {
     parents: (a, b, t) => { a.parents.add(b.path); b.children.add(a.path); setBond(b.path, a.path, t); },
@@ -12780,6 +12780,16 @@ function azurTieDetails(fm) {
   return map;
 }
 const azurTieFor = (map, link) => { const n = azurTieNorm(link); return n ? map.get(n) || map.get(n.split("/").pop()) || "" : ""; };
+// In spouse annotations, "d." means divorce. Match the whole annotation before expanding it.
+const spouseDate = String.raw`\d{3,4}(?:-\d{2}(?:-\d{2})?)?`;
+const marriageMarker = String.raw`m\.\s*`;
+const divorceMarker = String.raw`(?:d\.|div\.?|divorced)\s+`;
+const spouseAnnotation = new RegExp(
+  String.raw`^(?:${marriageMarker}(${spouseDate})(?:(?:\s*,\s*|\s+)${divorceMarker}(${spouseDate}))?|${divorceMarker}(${spouseDate}))$`, "i");
+function spouseDates(text) {
+  const [, married, divorcedAfterMarriage, divorcedOnly] = spouseAnnotation.exec(String(text || "").trim()) || [];
+  return { married, divorced: divorcedAfterMarriage || divorcedOnly };
+}
 // groups: lists of links in order; details: Map(note key -> text). The "[[Link]]: text" lines to store, one per person.
 function azurTieStrings(groups, details) {
   const out = [], seen = new Set();
@@ -12849,6 +12859,7 @@ module.exports = {
   azurTieStrings,
   azurTieTidyText,
   azurTieYaml,
+  spouseDates,
   readSongs,
   readSummary,
   removeCover,
@@ -19024,7 +19035,7 @@ const { BLOCK_RE, CFG, DEFAULT_STATUSES, TITLE } = require("./config");
 const { syncCover } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
 const { removeGeneratedInspiration } = require("./inspiration-images");
-const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
+const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, spouseDates } = require("./note-text");
 const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
 const { plotKind, plotText } = require("./plot-model");
@@ -19090,7 +19101,7 @@ function aliasSentence(title, value) {
  *
  * Written for retrieval: every sentence is complete and self-contained (the subject is always named, never
  * "it" or "this"), states one thing, uses the exact names that appear in the world, and carries no
- * bookkeeping words. Values are never reinterpreted: a start date is reported as a start date.
+ * bookkeeping words. Known notation is expanded without inferring additional facts.
  */
 function generate(fm, title, options = {}) {
   const lines = [];
@@ -19115,13 +19126,19 @@ function generate(fm, title, options = {}) {
     const date = (value) => value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : asText(value);
     const start = date(fm.start), end = date(fm.end);
     const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
-    if (category === "treaty" && parties.length) lines.push(`${title} is a treaty between ${joinNames(parties)}.`);
-    if (category === "faction membership" && person.length && faction.length) lines.push(`${title} records ${joinNames(person)} as a member of ${joinNames(faction)}.`);
-    if (category === "faction transfer" && person.length && source.length && faction.length) lines.push(`${title} records ${joinNames(person)} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
+    if (category === "treaty") {
+      for (const party of parties) lines.push(`${party} is a party to the treaty ${title}.`);
+    }
+    if (category === "faction membership") {
+      for (const member of person) {
+        for (const group of faction) lines.push(`${title} records ${member} as a member of ${group}.`);
+      }
+    }
+    if (category === "faction transfer" && source.length && faction.length) {
+      for (const member of person) lines.push(`${title} records ${member} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
+    }
     if (start) lines.push(`${title} has the ${category === "faction transfer" ? "effective" : "start"} date ${start} in the world's calendar.`);
     if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
-    if (names("caused_by").length) lines.push(`${title} was caused by ${joinNames(names("caused_by"))}.`);
-    if (names("led_to").length) lines.push(`${title} led to ${joinNames(names("led_to"))}.`);
   } else if (isLocation) {
     let sentence = `${title} is ${article(category || "place")} ${category || "place"} location`;
     if (CFG.worldName) sentence += ` in ${CFG.worldName}`;
@@ -19135,7 +19152,7 @@ function generate(fm, title, options = {}) {
       if (asText(fm.family)) lines.push(`${title} belongs to the language family ${asText(fm.family)}.`);
       if (asText(fm.script)) lines.push(`${title} is written in this script: ${asText(fm.script)}.`);
       if (asText(fm.alphabet)) lines.push(`${title} has the alphabet ${asList(fm.alphabet).join(" ")}.`);
-      if (names("speakers").length) lines.push(`${title} is spoken by ${joinNames(names("speakers"))}.`);
+    for (const speaker of names("speakers")) lines.push(`${title} is spoken by ${speaker}.`);
       if (/^no$/i.test(asText(fm.hover_definitions))) lines.push(`${title} does not show definitions on hover.`);
     } else {
       const language = names("language")[0];
@@ -19149,7 +19166,7 @@ function generate(fm, title, options = {}) {
       if (asList(fm.forms).length) lines.push(`${title} also appears as ${joinNames(asList(fm.forms))}.`);
       const origin = asText(fm.etymology).replace(/[.\s]+$/, "");
       if (origin) lines.push(`${title} has this etymology: ${origin}.`);
-      if (names("related_words").length) lines.push(`${title} is related to the words ${joinNames(names("related_words"))}.`);
+      for (const word of names("related_words")) lines.push(`${title} is related to the word ${word}.`);
     }
     if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) lines.push(`${title} has the status ${asText(fm.status)}.`);
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
@@ -19166,14 +19183,18 @@ function generate(fm, title, options = {}) {
     if (asText(fm.availability)) lines.push(`${title} has ${asText(fm.availability).toLowerCase()} availability.`);
     const threatLevel = asText(fm.threat_level);
     if (threatLevel) lines.push(`${title} has a threat level of ${threatLevel}.`);
-    // "Alive" and "Active" are the default states.
-    if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) {
-      lines.push(`${title} has the status ${asText(fm.status)}.`);
+    const status = asText(fm.status);
+    if (status && (category === "character" || !DEFAULT_STATUSES.has(status.toLowerCase()))) {
+      lines.push(`${title} has the status ${status}.`);
     }
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    // dates are reported exactly as written, in the world's own calendar
-    if (asText(fm.start)) lines.push(`${title} has the start date ${asText(fm.start)} in the world's calendar.`);
-    if (asText(fm.end)) lines.push(`${title} has the end date ${asText(fm.end)} in the world's calendar.`);
+    for (const key of ["start", "end"]) {
+      const date = asText(fm[key]);
+      if (!date) continue;
+      lines.push(category === "character"
+        ? `For ${title}, the note lists ${date} as the "${key}" date, with no event type specified by that field.`
+        : `${title} has the ${key} date ${date} in the world's calendar.`);
+    }
   }
 
   // location structure
@@ -19181,29 +19202,25 @@ function generate(fm, title, options = {}) {
     if (asText(fm.house_type)) lines.push(`${title} is a ${asText(fm.house_type)} house.`);
     if (asText(fm.house_words)) lines.push(`${title} has the words “${asText(fm.house_words)}”.`);
     if (asText(fm.heraldry)) lines.push(`${title} has this heraldry: ${asText(fm.heraldry)}.`);
-    if (names("house_seat").length) lines.push(`${title} has its seat at ${joinNames(names("house_seat"))}.`);
-    if (names("house_head").length) lines.push(`${title} lists ${joinNames(names("house_head"))} as its head without a specified date.`);
-    if (names("house_heirs").length) lines.push(`${title} lists ${joinNames(names("house_heirs"))} as its heirs without a specified date.`);
+    for (const seat of names("house_seat")) lines.push(`${title} has its seat at ${seat}.`);
+    for (const head of names("house_head")) lines.push(`${title} lists ${head} as its head without a specified date.`);
+    for (const heir of names("house_heirs")) lines.push(`${title} lists ${heir} as an heir without a specified date.`);
     for (const entry of houseLeadership(fm[HOUSE_LEADERSHIP])) {
       lines.push(`${entry.link} was ${entry.role === "head" ? "head" : "an heir"} of ${title} from ${entry.from}${entry.to ? " through " + entry.to : ", with no end date recorded"} in the world's calendar.`);
     }
-    if (names("house_founders").length) lines.push(`${title} lists ${joinNames(names("house_founders"))} as its founders.`);
+    for (const founder of names("house_founders")) lines.push(`${title} lists ${founder} as a founder.`);
   }
-  if (names("part_of").length) lines.push(`${title} is part of ${joinNames(names("part_of"))}.`);
-  if (names("governing_faction").length) lines.push(`${title} is governed by ${joinNames(names("governing_faction"))}.`);
+  for (const parent of names("part_of")) lines.push(`${title} is part of ${parent}.`);
+  for (const faction of names("governing_faction")) lines.push(`${title} is governed by ${faction}.`);
   if (asText(fm.start_point) && asText(fm.end_point)) {
     lines.push(`${title} runs from ${cleanLink(asText(fm.start_point))} to ${cleanLink(asText(fm.end_point))}.`);
   }
-  if (names("access_point").length) lines.push(`${title} can be reached from ${joinNames(names("access_point"))}.`);
+  for (const point of names("access_point")) lines.push(`${title} can be reached from ${point}.`);
 
   // typed relations: one sentence per relation, direction preserved
   // family ties carry what the note says about them (dates, adopted, step, foster) in brackets after the name:
   // from its tie_details list, or from words written after the link in an older note
   const said = azurTieDetails(fm);
-  const tieNames = (key) => asList(fm[key]).map((raw) => {
-    const sp = azurTieSplit(cleanLink(raw)), text = sp.text || azurTieFor(said, sp.link);
-    return sp.link + (text ? ` (${text})` : "");
-  });
   const periods = entryRelationshipPeriods(fm);
   const resolve = options.resolveNote || (() => null);
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
@@ -19227,13 +19244,14 @@ function generate(fm, title, options = {}) {
   const memberships = names("members").filter((link) => !hasDates("members", link));
   if (memberships.length) {
     const actor = allianceActor(fm.category, fm.faction_type);
-    const members = joinNames(memberships);
-    if (options.classifyAlliance && actor) {
-      if (actor === "organization") lines.push(`${title} lists ${members} as members in its undated roster.`);
-      else lines.push(`${title} lists ${members} as undated faction affiliations.`);
-    } else {
-      const phrase = actor === "organization" ? "has as members" : "is a member of";
-      lines.push(`${title} ${phrase} ${members}.`);
+    for (const member of memberships) {
+      if (options.classifyAlliance && actor) {
+        if (actor === "organization") lines.push(`${title} lists ${member} as a member in its undated roster.`);
+        else lines.push(`${title} lists ${member} as an undated faction affiliation.`);
+      } else {
+        const phrase = actor === "organization" ? "has as a member" : "is a member of";
+        lines.push(`${title} ${phrase} ${member}.`);
+      }
     }
   }
   for (const { action, date, link } of membershipLog(fm[MEMBERSHIP_LOG])) {
@@ -19246,10 +19264,25 @@ function generate(fm, title, options = {}) {
     if (phrase) lines.push(title + " " + phrase + " " + target + " " + recordPeriodText(period) + ".");
   }
   for (const [key, phrase] of Object.entries(CFG.relations)) {
-    if (isDiplomacy && (key === "caused_by" || key === "led_to")) continue;
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     if (key === "owners" && !azurIsItemCategory(category)) continue;
-    const list = (AZUR_TIE_KEYS.includes(key) ? tieNames(key) : names(key)).filter((link) => !hasDates(key, link));
+    let list;
+    if (AZUR_TIE_KEYS.includes(key)) {
+      list = [];
+      for (const raw of names(key)) {
+        const tie = azurTieSplit(raw);
+        const detail = tie.text || azurTieFor(said, tie.link);
+        if (key === "spouses") {
+          const { married, divorced } = spouseDates(detail);
+          if (married) lines.push(`${title} married ${tie.link} in ${married} in the world's calendar.`);
+          if (divorced) lines.push(`${title} and ${tie.link} divorced in ${divorced} in the world's calendar.`);
+          if (married || divorced) continue;
+        }
+        if (!hasDates(key, tie.link)) list.push(tie.link + (detail ? ` (${detail})` : ""));
+      }
+    } else {
+      list = names(key).filter((link) => !hasDates(key, link));
+    }
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {
         const status = options.classifyAlliance(item, fm);
@@ -19260,9 +19293,9 @@ function generate(fm, title, options = {}) {
       }
       continue;
     }
-    if (list.length) lines.push(`${title} ${phrase} ${joinNames(list)}.`);
+    for (const target of list) lines.push(`${title} ${phrase} ${target}.`);
   }
-  if (names("associated_locations").length) lines.push(`${title} is associated with ${joinNames(names("associated_locations"))}.`);
+  for (const location of names("associated_locations")) lines.push(`${title} is associated with ${location}.`);
 
   // Keep full targets for relation resolution above, then write note names into the Record.
   return lines.map((line) => line.replace(/\[\[([^\]#|\r\n]+)([#|][^\]\r\n]*)?\]\]/g, (link, target, suffix = "") => {
