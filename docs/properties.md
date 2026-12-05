@@ -173,7 +173,7 @@ These are plain facts. The Record reports them as written.
 | Property | Used for |
 | --- | --- |
 | `species` | A link. Added to the first sentence, as "of species X". |
-| `role` | A list with one Record sentence per role. Write `Ghost @ [[Chancellery]]` to link the role to a faction, or `Ghost` for a role without a faction. Faction charts use scoped roles only for the linked faction. |
+| `role` | Legacy role titles still appear in the Record. Edit character faction roles under **Faction ties**. |
 | `faction_type`, `item_type`, `tech_type`, `subtype` | Added to the first sentence, as "of type X". |
 | `rarity`, `availability` | One sentence each. |
 | `population`, `safety_rating` | For locations. A number and `Low`, `Medium` or `High`. |

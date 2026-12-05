@@ -29,6 +29,8 @@ const CATEGORY_FOLDERS = {
   Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
 };
 
+let entryTabSequence = 0;
+
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -564,7 +566,9 @@ function azurNewEntry(plugin) {
     // Category fields take precedence when a legacy schema repeats a common key.
     fieldsFor() {
       const t = this.schema.types[this.type];
-      const allowsField = (field) => field.key !== "owners" || azurIsItemCategory(this.category);
+      const allowsField = (field) =>
+        (field.key !== "owners" || azurIsItemCategory(this.category)) &&
+        (field.key !== "role" || !characterCategory(this.category));
       let own = (t.categories[this.category]?.fields || []).filter(allowsField);
       if (this.sourceAllianceActor() === "organization") {
         const factionFields = AZUR_DEFAULT_SCHEMA.types.Encyclopedia.categories.Faction.fields;
@@ -588,14 +592,18 @@ function azurNewEntry(plugin) {
       contentEl.addClass("azur-entry-form", "azur-dialog");
       const formTitle = this.temporaryFactionSource ? "New temporary faction" :
         this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
-          this.file ? "Edit entry" : "New entry";
+          this.file ? this.file.basename : "New entry";
       contentEl.createEl("h2", { text: formTitle });
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
-      const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      this.tabList = contentEl.createDiv({ cls: "azur-entry-tabs", attr: { role: "tablist", "aria-label": "Entry sections" } });
+      this.tabScroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      this.editorTabs = [];
+      this.activeEditorTab = null;
+      const props = this.propertiesSection = this.makeEditorTab("Overview");
 
       // 1. What is it: type and category as choices, then the name
-      const basics = scroll.createDiv({ cls: "azur-entry-basics" });
+      const basics = props.body.createDiv({ cls: "azur-entry-basics" });
       this.typeEl = basics.createDiv();
       this.categoryEl = basics.createDiv();
       if (this.temporaryFactionSource) {
@@ -607,11 +615,9 @@ function azurNewEntry(plugin) {
       }
 
       // Name: required, and Enter submits.
-      new obsidian.Setting(basics)
+      if (!this.file) new obsidian.Setting(basics)
         .setName("Name")
-        .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
         .addText((t) => {
-          if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
           t.setPlaceholder("Entry name");
           if (this.name) t.setValue(this.name);
           t.onChange((v) => { this.name = v; this.updatePath(); });
@@ -639,17 +645,19 @@ function azurNewEntry(plugin) {
       }
 
       // 2. The properties of this category
-      const props = this.propertiesSection = this.makeSection(scroll, "Properties", !!this.temporaryFactionSource);
-      this.fieldsEl = props.body;
+      this.fieldsEl = props.body.createDiv({ cls: "azur-entry-fields" });
       this.renderFields();
 
-      this.relationshipSection = this.makeSection(scroll, "Relationships", true);
-      this.factionTiesSection = this.makeSection(scroll, "Faction ties", false);
+      this.relationshipSection = this.makeEditorTab("Relationships");
+      this.factionTiesSection = this.makeEditorTab("Faction ties");
       const relationshipControl = this.renderRelationships();
-      if (this.focusRelationships) setTimeout(() => relationshipControl?.focus(), 0);
+      if (this.focusRelationships) {
+        this.relationshipSection.open();
+        setTimeout(() => relationshipControl?.focus(), 0);
+      }
 
       // 3. Optional extras, folded until needed (open when they already hold something)
-      const picSec = this.makeSection(scroll, "Images", false);
+      const picSec = this.imageSection = this.makeEditorTab("Images");
       const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
       const pic = new obsidian.Setting(picBody)
@@ -659,7 +667,6 @@ function azurNewEntry(plugin) {
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
-        if (typeof this.badges === "function") this.badges();
       };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
@@ -757,14 +764,14 @@ function azurNewEntry(plugin) {
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally the years it represents. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
 
-      const textSec = this.makeSection(scroll, "Summary and songs", false);
+      const textSec = this.makeEditorTab("Content");
       const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
       const argSetting = new obsidian.Setting(textBody)
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
-          ta.onChange((v) => { this.argument = v; if (this.badges) this.badges(); });
+          ta.onChange((v) => { this.argument = v; });
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
@@ -779,7 +786,6 @@ function azurNewEntry(plugin) {
       const syncSongs = () => {
         this.songs = [...songList.querySelectorAll(".azur-entry-song-input")]
           .map((input) => input.value.trim()).filter(Boolean).join("\n");
-        if (this.badges) this.badges();
       };
       const addSongRow = (value) => {
         const row = songList.createDiv({ cls: "azur-entry-song-row" });
@@ -804,15 +810,11 @@ function azurNewEntry(plugin) {
       addSong.addEventListener("click", () => { addSongRow("").focus(); });
 
 
-      this.starterSec = this.makeSection(scroll, "Starter Markdown", false);
-      this.starterEl = this.starterSec.body;
+      const starter = textBody.createEl("details", { cls: "azur-entry-starter" });
+      starter.createEl("summary", { text: "Starter Markdown" });
+      this.starterSec = { wrap: starter };
+      this.starterEl = starter.createDiv();
       this.renderStarter();
-
-      this.badges = () => {
-        picSec.setBadge(this.cover ? "added" : "");
-        textSec.setBadge([this.argument.trim() && "summary", this.songs.trim() && "songs"].filter(Boolean).join(", "));
-      };
-      this.badges();
 
       // The footer stays in view however long the form is.
       const foot = contentEl.createDiv({ cls: "azur-entry-foot" });
@@ -835,18 +837,50 @@ function azurNewEntry(plugin) {
       this.updatePath();
     }
 
-    // A folded section with a header button and a small badge.
-    makeSection(parent, title, open) {
-      const wrap = parent.createDiv({ cls: "azur-entry-section" });
-      const head = wrap.createEl("button", { cls: "azur-entry-section-head", attr: { type: "button" } });
-      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
-      head.createSpan({ cls: "azur-entry-section-title", text: title });
+    makeEditorTab(title) {
+      const id = "azur-entry-tab-" + (++entryTabSequence);
+      const head = this.tabList.createEl("button", { cls: "azur-entry-tab", attr: {
+        type: "button", role: "tab", id, "aria-controls": id + "-panel",
+      } });
+      head.createSpan({ text: title });
       const badge = head.createSpan({ cls: "azur-entry-badge" });
-      const body = wrap.createDiv({ cls: "azur-entry-section-body" });
-      const set = (on) => { wrap.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
-      set(!!open);
-      head.addEventListener("click", () => set(wrap.hasClass("is-collapsed")));
-      return { wrap, body, setBadge: (t) => badge.setText(t || ""), open: () => set(true) };
+      const body = this.tabScroll.createDiv({ cls: "azur-entry-panel", attr: {
+        role: "tabpanel", id: id + "-panel", "aria-labelledby": id, tabindex: "0",
+      } });
+      const tab = { head, body, setBadge: (text) => badge.setText(text || ""), open: () => this.openEditorTab(tab) };
+      tab.setAvailable = (available) => {
+        head.hidden = !available;
+        if (!available && this.activeEditorTab === tab) this.openEditorTab(this.editorTabs.find((item) => !item.head.hidden));
+      };
+      this.editorTabs.push(tab);
+      body.hidden = true;
+      head.setAttribute("aria-selected", "false");
+      head.tabIndex = -1;
+      if (!this.activeEditorTab) tab.open();
+      head.addEventListener("click", tab.open);
+      head.addEventListener("keydown", (event) => {
+        const visible = this.editorTabs.filter((item) => !item.head.hidden);
+        const index = visible.indexOf(tab);
+        const position = { ArrowLeft: (index + visible.length - 1) % visible.length,
+          ArrowRight: (index + 1) % visible.length, Home: 0, End: visible.length - 1 }[event.key];
+        if (position === undefined) return;
+        event.preventDefault();
+        visible[position].open();
+        visible[position].head.focus();
+      });
+      return tab;
+    }
+
+    openEditorTab(tab) {
+      if (!tab || tab.head.hidden || tab === this.activeEditorTab) return;
+      if (this.activeEditorTab) this.activeEditorTab.scrollTop = this.tabScroll.scrollTop;
+      this.activeEditorTab = tab;
+      for (const item of this.editorTabs) {
+        item.head.setAttribute("aria-selected", String(item === tab));
+        item.head.tabIndex = item === tab ? 0 : -1;
+        item.body.hidden = item !== tab;
+      }
+      this.tabScroll.scrollTop = tab.scrollTop || 0;
     }
 
     relationshipSource() {
@@ -1130,9 +1164,10 @@ function azurNewEntry(plugin) {
       const { own, common } = this.fieldsFor();
       const factions = [...own, ...common].filter((field) => this.factionRelationshipField(field));
       const keys = this.managedRelationshipKeys();
-      section.wrap.hidden = !keys.length && !characterCategory(this.category);
-      factionTies.wrap.hidden = !factions.length;
-      if (section.wrap.hidden) return;
+      const relationshipKeys = keys.filter((key) => !isFactionRelationship(key));
+      section.setAvailable(relationshipKeys.length > 0);
+      factionTies.setAvailable(factions.length > 0);
+      if (!keys.length && !factions.length) return;
       const source = this.relationshipSource();
       const incoming = this.relationshipPeriodsFromOtherNotes();
       const relationshipView = {
@@ -1157,21 +1192,18 @@ function azurNewEntry(plugin) {
         setIcon: obsidian.setIcon,
       };
       const { add, error } = mountRelationships(body, {
-        ...relationshipView, keys: keys.filter((key) => !isFactionRelationship(key)),
+        ...relationshipView, keys: relationshipKeys,
         excludeKey: isFactionRelationship,
         chooseLink: (card, selectLink) => this.chooseRelationshipTarget(card, selectLink),
       });
       this.relationshipError = error;
       if (factions.length) {
-        factionTies.body.createEl("p", { cls: "setting-item-description azur-relationship-help", text:
-          "Membership starts with the earliest role start. It ends with the latest role, or stays open when that role has no end year. A blank role means Member." });
+        this.factionRelationshipError = factionTies.body.createDiv({ cls: "azur-relationship-error", attr: { role: "alert" } });
         for (const field of factions) {
-          const setting = new obsidian.Setting(factionTies.body).setName(field.label || field.key);
-          if (field.hint) setting.setDesc(field.hint);
+          const group = factionTies.body.createEl("section", { cls: "azur-entry-faction-group" });
+          group.createEl("h3", { text: field.label || field.key });
           const isAlly = field.key === "allies";
-          setting.settingEl.addClass("azur-editor-links");
-          const controls = setting.controlEl.createDiv({ cls: "azur-editor-link-body azur-linked-relationships" });
-          const { toolbar } = mountRelationships(controls, {
+          const { toolbar } = mountRelationships(group, {
             ...relationshipView, keys: [field.key], factionKey: field.key, singleTarget: field.kind === "link",
             incoming: [], incomingFor: () => [], unreadable: false,
             addLabel: isAlly ? "Choose ally" : "Add faction",
@@ -1210,8 +1242,8 @@ function azurNewEntry(plugin) {
       ]));
     }
 
-    relationshipProblem(source) {
-      return checkRelationships(this.relationshipDrafts, {
+    relationshipProblem(source, cards = this.relationshipDrafts) {
+      return checkRelationships(cards, {
         keys: this.managedRelationshipKeys(),
         identify: (link) => this.relationshipIdentity(link, source),
         datedLink: (link) => this.datedRelationshipLink(link, source),
@@ -1636,12 +1668,11 @@ function azurNewEntry(plugin) {
     renderFields() {
       this.fieldsEl.empty();
       const { common, own } = this.fieldsFor();
-      // Era, start, end and associated locations come before the first section (Relations)
+      // Keep common fields in Overview before any category-specific groups.
       const firstSection = own.findIndex((field) => field.section);
-      const shared = common.map((field) => ({ ...field, section: field.section || "Dates and places" }));
       const managed = new Set(this.managedRelationshipKeys());
-      const ordered = (firstSection < 0 ? [...own, ...shared]
-        : [...own.slice(0, firstSection), ...shared, ...own.slice(firstSection)])
+      const ordered = (firstSection < 0 ? [...own, ...common]
+        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)])
         .filter((field) => !managed.has(field.key) && !this.factionRelationshipField(field));
       let lastSection = "";
       let body = this.fieldsEl;
@@ -1693,6 +1724,7 @@ function azurNewEntry(plugin) {
       if (this.busy) return;
       const name = this.file ? this.file.basename : cleanName(this.name);
       if (!name) {
+        this.propertiesSection?.open();
         new obsidian.Notice("Name is required");
         return;
       }
@@ -1701,6 +1733,7 @@ function azurNewEntry(plugin) {
       if ([...this.datedImages, ...this.inspirationImages].some(({ from, to, image }) => !image ||
         [from, to].some((year) => year !== null && (!Number.isInteger(year) || year < 0 || year > 9999)) ||
         (from !== null && to !== null && from > to))) {
+        this.imageSection?.open();
         new obsidian.Notice("Choose an image and a valid year range for each dated image.");
         return;
       }
@@ -1709,6 +1742,7 @@ function azurNewEntry(plugin) {
         const v = String(this.valueFor(f) ?? "").trim();
         if (this.file && !valueChanged(f, this.initialValue(f), v)) continue;
         if (v && !azurLoreDate(v)) {
+          this.propertiesSection?.open();
           new obsidian.Notice(`${f.label} must be YYYY-MM-DD or empty`);
           return;
         }
@@ -1731,10 +1765,12 @@ function azurNewEntry(plugin) {
       if (this.managedRelationshipKeys().length) {
         const problem = this.relationshipProblem(sourcePath);
         if (problem) {
-          this.relationshipSection?.open();
-          this.factionTiesSection?.open();
-          this.relationshipError?.setText(problem);
-          this.relationshipError?.scrollIntoView?.({ block: "nearest" });
+          const factionProblem = this.relationshipProblem(sourcePath, this.relationshipDrafts.filter((card) => isFactionRelationship(card.key))) === problem;
+          const section = factionProblem ? this.factionTiesSection : this.relationshipSection;
+          const error = factionProblem ? this.factionRelationshipError : this.relationshipError;
+          section?.open();
+          error?.setText(problem);
+          error?.scrollIntoView?.({ block: "nearest" });
           new obsidian.Notice(problem);
           return;
         }

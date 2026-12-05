@@ -2730,6 +2730,8 @@ const CATEGORY_FOLDERS = {
   Location: { Kingdom: "Kingdoms", Region: "Regions", City: "Cities", Landmark: "Landmarks" },
 };
 
+let entryTabSequence = 0;
+
 function azurNewEntry(plugin) {
   // Load the Obsidian API inside the function, not at file top.
   const obsidian = require("obsidian");
@@ -3265,7 +3267,9 @@ function azurNewEntry(plugin) {
     // Category fields take precedence when a legacy schema repeats a common key.
     fieldsFor() {
       const t = this.schema.types[this.type];
-      const allowsField = (field) => field.key !== "owners" || azurIsItemCategory(this.category);
+      const allowsField = (field) =>
+        (field.key !== "owners" || azurIsItemCategory(this.category)) &&
+        (field.key !== "role" || !characterCategory(this.category));
       let own = (t.categories[this.category]?.fields || []).filter(allowsField);
       if (this.sourceAllianceActor() === "organization") {
         const factionFields = AZUR_DEFAULT_SCHEMA.types.Encyclopedia.categories.Faction.fields;
@@ -3289,14 +3293,18 @@ function azurNewEntry(plugin) {
       contentEl.addClass("azur-entry-form", "azur-dialog");
       const formTitle = this.temporaryFactionSource ? "New temporary faction" :
         this.isDiplomacyEntry() ? (this.file ? "Edit " : "New ") + this.category.toLowerCase() :
-          this.file ? "Edit entry" : "New entry";
+          this.file ? this.file.basename : "New entry";
       contentEl.createEl("h2", { text: formTitle });
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
-      const scroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      this.tabList = contentEl.createDiv({ cls: "azur-entry-tabs", attr: { role: "tablist", "aria-label": "Entry sections" } });
+      this.tabScroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      this.editorTabs = [];
+      this.activeEditorTab = null;
+      const props = this.propertiesSection = this.makeEditorTab("Overview");
 
       // 1. What is it: type and category as choices, then the name
-      const basics = scroll.createDiv({ cls: "azur-entry-basics" });
+      const basics = props.body.createDiv({ cls: "azur-entry-basics" });
       this.typeEl = basics.createDiv();
       this.categoryEl = basics.createDiv();
       if (this.temporaryFactionSource) {
@@ -3308,11 +3316,9 @@ function azurNewEntry(plugin) {
       }
 
       // Name: required, and Enter submits.
-      new obsidian.Setting(basics)
+      if (!this.file) new obsidian.Setting(basics)
         .setName("Name")
-        .setDesc(this.file ? "To rename the entry, rename the note itself." : "Required. Characters illegal in file names are removed.")
         .addText((t) => {
-          if (this.file) { t.setValue(this.name); t.setDisabled(true); return; }
           t.setPlaceholder("Entry name");
           if (this.name) t.setValue(this.name);
           t.onChange((v) => { this.name = v; this.updatePath(); });
@@ -3340,17 +3346,19 @@ function azurNewEntry(plugin) {
       }
 
       // 2. The properties of this category
-      const props = this.propertiesSection = this.makeSection(scroll, "Properties", !!this.temporaryFactionSource);
-      this.fieldsEl = props.body;
+      this.fieldsEl = props.body.createDiv({ cls: "azur-entry-fields" });
       this.renderFields();
 
-      this.relationshipSection = this.makeSection(scroll, "Relationships", true);
-      this.factionTiesSection = this.makeSection(scroll, "Faction ties", false);
+      this.relationshipSection = this.makeEditorTab("Relationships");
+      this.factionTiesSection = this.makeEditorTab("Faction ties");
       const relationshipControl = this.renderRelationships();
-      if (this.focusRelationships) setTimeout(() => relationshipControl?.focus(), 0);
+      if (this.focusRelationships) {
+        this.relationshipSection.open();
+        setTimeout(() => relationshipControl?.focus(), 0);
+      }
 
       // 3. Optional extras, folded until needed (open when they already hold something)
-      const picSec = this.makeSection(scroll, "Images", false);
+      const picSec = this.imageSection = this.makeEditorTab("Images");
       const picBody = picSec.body;
       // Optional cover picture: one already in the vault, or a file from the computer.
       const pic = new obsidian.Setting(picBody)
@@ -3360,7 +3368,6 @@ function azurNewEntry(plugin) {
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
-        if (typeof this.badges === "function") this.badges();
       };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
@@ -3458,14 +3465,14 @@ function azurNewEntry(plugin) {
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally the years it represents. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
 
-      const textSec = this.makeSection(scroll, "Summary and songs", false);
+      const textSec = this.makeEditorTab("Content");
       const textBody = textSec.body;
       // Optional one or two sentence summary, written as a callout.
       const argSetting = new obsidian.Setting(textBody)
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
-          ta.onChange((v) => { this.argument = v; if (this.badges) this.badges(); });
+          ta.onChange((v) => { this.argument = v; });
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
@@ -3480,7 +3487,6 @@ function azurNewEntry(plugin) {
       const syncSongs = () => {
         this.songs = [...songList.querySelectorAll(".azur-entry-song-input")]
           .map((input) => input.value.trim()).filter(Boolean).join("\n");
-        if (this.badges) this.badges();
       };
       const addSongRow = (value) => {
         const row = songList.createDiv({ cls: "azur-entry-song-row" });
@@ -3505,15 +3511,11 @@ function azurNewEntry(plugin) {
       addSong.addEventListener("click", () => { addSongRow("").focus(); });
 
 
-      this.starterSec = this.makeSection(scroll, "Starter Markdown", false);
-      this.starterEl = this.starterSec.body;
+      const starter = textBody.createEl("details", { cls: "azur-entry-starter" });
+      starter.createEl("summary", { text: "Starter Markdown" });
+      this.starterSec = { wrap: starter };
+      this.starterEl = starter.createDiv();
       this.renderStarter();
-
-      this.badges = () => {
-        picSec.setBadge(this.cover ? "added" : "");
-        textSec.setBadge([this.argument.trim() && "summary", this.songs.trim() && "songs"].filter(Boolean).join(", "));
-      };
-      this.badges();
 
       // The footer stays in view however long the form is.
       const foot = contentEl.createDiv({ cls: "azur-entry-foot" });
@@ -3536,18 +3538,50 @@ function azurNewEntry(plugin) {
       this.updatePath();
     }
 
-    // A folded section with a header button and a small badge.
-    makeSection(parent, title, open) {
-      const wrap = parent.createDiv({ cls: "azur-entry-section" });
-      const head = wrap.createEl("button", { cls: "azur-entry-section-head", attr: { type: "button" } });
-      obsidian.setIcon(head.createSpan({ cls: "azur-entry-chevron" }), "chevron-down");
-      head.createSpan({ cls: "azur-entry-section-title", text: title });
+    makeEditorTab(title) {
+      const id = "azur-entry-tab-" + (++entryTabSequence);
+      const head = this.tabList.createEl("button", { cls: "azur-entry-tab", attr: {
+        type: "button", role: "tab", id, "aria-controls": id + "-panel",
+      } });
+      head.createSpan({ text: title });
       const badge = head.createSpan({ cls: "azur-entry-badge" });
-      const body = wrap.createDiv({ cls: "azur-entry-section-body" });
-      const set = (on) => { wrap.toggleClass("is-collapsed", !on); head.setAttribute("aria-expanded", String(on)); };
-      set(!!open);
-      head.addEventListener("click", () => set(wrap.hasClass("is-collapsed")));
-      return { wrap, body, setBadge: (t) => badge.setText(t || ""), open: () => set(true) };
+      const body = this.tabScroll.createDiv({ cls: "azur-entry-panel", attr: {
+        role: "tabpanel", id: id + "-panel", "aria-labelledby": id, tabindex: "0",
+      } });
+      const tab = { head, body, setBadge: (text) => badge.setText(text || ""), open: () => this.openEditorTab(tab) };
+      tab.setAvailable = (available) => {
+        head.hidden = !available;
+        if (!available && this.activeEditorTab === tab) this.openEditorTab(this.editorTabs.find((item) => !item.head.hidden));
+      };
+      this.editorTabs.push(tab);
+      body.hidden = true;
+      head.setAttribute("aria-selected", "false");
+      head.tabIndex = -1;
+      if (!this.activeEditorTab) tab.open();
+      head.addEventListener("click", tab.open);
+      head.addEventListener("keydown", (event) => {
+        const visible = this.editorTabs.filter((item) => !item.head.hidden);
+        const index = visible.indexOf(tab);
+        const position = { ArrowLeft: (index + visible.length - 1) % visible.length,
+          ArrowRight: (index + 1) % visible.length, Home: 0, End: visible.length - 1 }[event.key];
+        if (position === undefined) return;
+        event.preventDefault();
+        visible[position].open();
+        visible[position].head.focus();
+      });
+      return tab;
+    }
+
+    openEditorTab(tab) {
+      if (!tab || tab.head.hidden || tab === this.activeEditorTab) return;
+      if (this.activeEditorTab) this.activeEditorTab.scrollTop = this.tabScroll.scrollTop;
+      this.activeEditorTab = tab;
+      for (const item of this.editorTabs) {
+        item.head.setAttribute("aria-selected", String(item === tab));
+        item.head.tabIndex = item === tab ? 0 : -1;
+        item.body.hidden = item !== tab;
+      }
+      this.tabScroll.scrollTop = tab.scrollTop || 0;
     }
 
     relationshipSource() {
@@ -3831,9 +3865,10 @@ function azurNewEntry(plugin) {
       const { own, common } = this.fieldsFor();
       const factions = [...own, ...common].filter((field) => this.factionRelationshipField(field));
       const keys = this.managedRelationshipKeys();
-      section.wrap.hidden = !keys.length && !characterCategory(this.category);
-      factionTies.wrap.hidden = !factions.length;
-      if (section.wrap.hidden) return;
+      const relationshipKeys = keys.filter((key) => !isFactionRelationship(key));
+      section.setAvailable(relationshipKeys.length > 0);
+      factionTies.setAvailable(factions.length > 0);
+      if (!keys.length && !factions.length) return;
       const source = this.relationshipSource();
       const incoming = this.relationshipPeriodsFromOtherNotes();
       const relationshipView = {
@@ -3858,21 +3893,18 @@ function azurNewEntry(plugin) {
         setIcon: obsidian.setIcon,
       };
       const { add, error } = mountRelationships(body, {
-        ...relationshipView, keys: keys.filter((key) => !isFactionRelationship(key)),
+        ...relationshipView, keys: relationshipKeys,
         excludeKey: isFactionRelationship,
         chooseLink: (card, selectLink) => this.chooseRelationshipTarget(card, selectLink),
       });
       this.relationshipError = error;
       if (factions.length) {
-        factionTies.body.createEl("p", { cls: "setting-item-description azur-relationship-help", text:
-          "Membership starts with the earliest role start. It ends with the latest role, or stays open when that role has no end year. A blank role means Member." });
+        this.factionRelationshipError = factionTies.body.createDiv({ cls: "azur-relationship-error", attr: { role: "alert" } });
         for (const field of factions) {
-          const setting = new obsidian.Setting(factionTies.body).setName(field.label || field.key);
-          if (field.hint) setting.setDesc(field.hint);
+          const group = factionTies.body.createEl("section", { cls: "azur-entry-faction-group" });
+          group.createEl("h3", { text: field.label || field.key });
           const isAlly = field.key === "allies";
-          setting.settingEl.addClass("azur-editor-links");
-          const controls = setting.controlEl.createDiv({ cls: "azur-editor-link-body azur-linked-relationships" });
-          const { toolbar } = mountRelationships(controls, {
+          const { toolbar } = mountRelationships(group, {
             ...relationshipView, keys: [field.key], factionKey: field.key, singleTarget: field.kind === "link",
             incoming: [], incomingFor: () => [], unreadable: false,
             addLabel: isAlly ? "Choose ally" : "Add faction",
@@ -3911,8 +3943,8 @@ function azurNewEntry(plugin) {
       ]));
     }
 
-    relationshipProblem(source) {
-      return checkRelationships(this.relationshipDrafts, {
+    relationshipProblem(source, cards = this.relationshipDrafts) {
+      return checkRelationships(cards, {
         keys: this.managedRelationshipKeys(),
         identify: (link) => this.relationshipIdentity(link, source),
         datedLink: (link) => this.datedRelationshipLink(link, source),
@@ -4337,12 +4369,11 @@ function azurNewEntry(plugin) {
     renderFields() {
       this.fieldsEl.empty();
       const { common, own } = this.fieldsFor();
-      // Era, start, end and associated locations come before the first section (Relations)
+      // Keep common fields in Overview before any category-specific groups.
       const firstSection = own.findIndex((field) => field.section);
-      const shared = common.map((field) => ({ ...field, section: field.section || "Dates and places" }));
       const managed = new Set(this.managedRelationshipKeys());
-      const ordered = (firstSection < 0 ? [...own, ...shared]
-        : [...own.slice(0, firstSection), ...shared, ...own.slice(firstSection)])
+      const ordered = (firstSection < 0 ? [...own, ...common]
+        : [...own.slice(0, firstSection), ...common, ...own.slice(firstSection)])
         .filter((field) => !managed.has(field.key) && !this.factionRelationshipField(field));
       let lastSection = "";
       let body = this.fieldsEl;
@@ -4394,6 +4425,7 @@ function azurNewEntry(plugin) {
       if (this.busy) return;
       const name = this.file ? this.file.basename : cleanName(this.name);
       if (!name) {
+        this.propertiesSection?.open();
         new obsidian.Notice("Name is required");
         return;
       }
@@ -4402,6 +4434,7 @@ function azurNewEntry(plugin) {
       if ([...this.datedImages, ...this.inspirationImages].some(({ from, to, image }) => !image ||
         [from, to].some((year) => year !== null && (!Number.isInteger(year) || year < 0 || year > 9999)) ||
         (from !== null && to !== null && from > to))) {
+        this.imageSection?.open();
         new obsidian.Notice("Choose an image and a valid year range for each dated image.");
         return;
       }
@@ -4410,6 +4443,7 @@ function azurNewEntry(plugin) {
         const v = String(this.valueFor(f) ?? "").trim();
         if (this.file && !valueChanged(f, this.initialValue(f), v)) continue;
         if (v && !azurLoreDate(v)) {
+          this.propertiesSection?.open();
           new obsidian.Notice(`${f.label} must be YYYY-MM-DD or empty`);
           return;
         }
@@ -4432,10 +4466,12 @@ function azurNewEntry(plugin) {
       if (this.managedRelationshipKeys().length) {
         const problem = this.relationshipProblem(sourcePath);
         if (problem) {
-          this.relationshipSection?.open();
-          this.factionTiesSection?.open();
-          this.relationshipError?.setText(problem);
-          this.relationshipError?.scrollIntoView?.({ block: "nearest" });
+          const factionProblem = this.relationshipProblem(sourcePath, this.relationshipDrafts.filter((card) => isFactionRelationship(card.key))) === problem;
+          const section = factionProblem ? this.factionTiesSection : this.relationshipSection;
+          const error = factionProblem ? this.factionRelationshipError : this.relationshipError;
+          section?.open();
+          error?.setText(problem);
+          error?.scrollIntoView?.({ block: "nearest" });
           new obsidian.Notice(problem);
           return;
         }
@@ -4899,7 +4935,6 @@ const AZUR_DEFAULT_SCHEMA = {
       categories: {
         Character: { fields: [
           { key: "species", label: "Species", kind: "link" },
-          { key: "role", label: "Role", kind: "list", hint: "Separate roles with commas. Link a faction with Role @ [[Faction]], for example Ghost @ [[Chancellery]]." },
           { key: "status", label: "Status", kind: "select", options: ["", "Alive", "Dead", "Missing", "Unknown"] },
           { key: "threat_level", label: "Threat level", kind: "select", options: ["", "Low", "Medium", "High", "Extreme"] },
           { key: "items", label: "Items", kind: "links", hint: "Link existing items or save names for items you haven’t written yet." },
@@ -20147,7 +20182,7 @@ module.exports = {
 "use strict";
 
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
-const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -20172,26 +20207,27 @@ function mountRelationships(body, options) {
   const membershipRoles = factionKey === "members";
   const visibleCards = () => cards.filter((card) => fixedKey ? card.key === fixedKey : !options.excludeKey?.(card.key));
   const types = keys.map((key) => [key, RELATIONSHIP_LABELS[key]]).sort((a, b) => a[1].localeCompare(b[1]));
-  const view = { group: fixedKey ? "none" : "type", sort: "name", query: "", identify, nameOf };
+  const view = { group: "none", sort: "name", query: "", identify, nameOf };
   const toolbar = body.createDiv({ cls: "azur-relationship-toolbar" });
-  let search;
+  let search, openCard;
   if (!fixedKey) {
-    search = toolbar.createEl("input", { type: "search", placeholder: "Filter by name or type", attr: { "aria-label": "Filter relationships" } });
+    search = toolbar.createEl("input", { type: "search", placeholder: "Search names and relationship types", attr: { "aria-label": "Filter relationships" } });
     search.addEventListener("input", () => { view.query = search.value; render(); });
-    select(toolbar, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
-    select(toolbar, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
+    const optionsMenu = toolbar.createEl("details", { cls: "azur-relationship-options" });
+    optionsMenu.createEl("summary", { text: "View options" });
+    const settings = optionsMenu.createDiv({ cls: "azur-relationship-options-body" });
+    select(settings, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
+    select(settings, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
   }
   const add = button(toolbar, options.addLabel || (ownerMode ? "Add owner" : "Add relationship"), () => chooseLink(null, (link, periods) => {
     const card = { key: fixedKey || "", link, periods: periods || [emptyPeriod()] };
     if (membershipRoles) card.roles = [{ ...emptyPeriod(), title: "" }];
     cards.push(card);
+    openCard = card;
     if (search) search.value = view.query = "";
     const controls = render(card);
-    (controls?.type || controls?.fields[0] || controls?.target || add).focus();
+    (controls?.type || controls?.fields?.[0] || controls?.target || add).focus();
   }), "mod-cta");
-  if (!factionKey && !itemMode) body.createEl("p", { cls: "setting-item-description azur-relationship-help", text: ownerMode ?
-    "Years are inclusive. Leave both blank for undated ownership, or leave one blank for an open-ended period." :
-    "Years are inclusive. Leave both blank for an undated tie, or one blank for an open end." });
   if (options.unreadable) body.createEl("p", { cls: "setting-item-description", text: "Some saved periods could not be read and are still in the note’s properties." });
   const error = body.createDiv({ cls: "azur-relationship-error", attr: { role: "alert" } });
   const list = body.createDiv({ cls: "azur-relationship-list" });
@@ -20256,17 +20292,45 @@ function mountRelationships(body, options) {
     return { first, line, setPosition };
   }
 
+  function dateSummary(card, remote) {
+    if (membershipRoles) {
+      const span = factionMembershipSpan(card.roles || card.periods);
+      return span ? relationshipPeriodText(span) : "Undated";
+    }
+    const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
+    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: relationshipYear(from), to: relationshipYear(to) }))
+      .filter(({ from, to }) => from !== null || to !== null);
+    return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
+  }
+
   function renderCard(parent, card, remote) {
     const name = nameOf(card.link);
     const label = ownerMode || itemMode ? `ownership for ${name}` : factionKey ? `${RELATIONSHIP_LABELS[card.key]} · ${name}` :
       `${RELATIONSHIP_LABELS[card.key] || "Relationship"} with ${name}`;
-    const row = parent.createDiv({ cls: "azur-relationship-card", attr: { role: "group", "aria-label": label } });
+    const expanded = openCard === card;
+    const container = parent.createDiv({ cls: "azur-relationship-card" + (expanded ? " is-open" : "") });
+    const toggle = button(container, "", () => {
+      openCard = expanded ? null : card;
+      render(card)?.toggle.focus({ preventScroll: true });
+    }, "azur-relationship-row");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.createSpan({ cls: "azur-relationship-name", text: name });
+    const roles = card.roles || [];
+    const typeText = membershipRoles ? (roles.length > 1 ? roles.length + " roles" : factionRoleTitle(roles[0]?.title)) :
+      fixedKey ? "" : RELATIONSHIP_LABELS[card.key] || "Choose type";
+    const summaryType = toggle.createSpan({ cls: "azur-relationship-kind", text: typeText });
+    summaryType.hidden = !typeText;
+    const summaryDate = toggle.createSpan({ cls: "azur-relationship-span", text: dateSummary(card, remote) });
+    options.setIcon(toggle.createSpan({ cls: "azur-relationship-disclosure", attr: { "aria-hidden": "true" } }), "chevron-down");
+    if (!expanded) return { toggle };
+
+    const row = container.createDiv({ cls: "azur-relationship-editor", attr: { role: "group", "aria-label": label } });
     const header = row.createDiv({ cls: "azur-relationship-card-head" });
-    const target = button(header, name, () => chooseLink(card, (link, periods) => {
+    const target = button(header, factionKey ? "Change faction" : itemMode ? "Change item" : ownerMode ? "Change owner" : "Change target", () => chooseLink(card, (link, periods) => {
       card.link = link;
       if (periods) card.periods = periods;
       (render(card)?.target || search || add).focus();
-    }), "azur-relationship-character");
+    }));
     target.setAttribute("aria-label", ownerMode ? `Change owner: ${name}` : factionKey ? `Change faction: ${name}` :
       itemMode ? `Change item: ${name}` : `Change target: ${name}`);
     const type = fixedKey ? null : select(header, `Relationship type for ${name}`, [["", "Choose type"], ...types], card.key, (value) => {
@@ -20280,11 +20344,12 @@ function mountRelationships(body, options) {
       const index = visible.indexOf(card);
       const next = visible[index + 1] || visible[index - 1];
       cards.splice(cards.indexOf(card), 1);
-      (render(next)?.target || add).focus();
+      openCard = null;
+      (render(next)?.toggle || add).focus();
     });
-    if (options.targetDescription) {
-      row.createDiv({ cls: "azur-editor-note-detail azur-relationship-target-detail", text: options.targetDescription(card.link) });
-    }
+    const description = options.targetDescription?.(card.link);
+    if (description === "Unresolved") row.createDiv({ cls: "setting-item-description", text: "Faction note is unresolved." });
+    else if (description) target.title = description;
     const fields = [];
     if (remote.length) {
       for (const { file, period } of remote) {
@@ -20296,6 +20361,7 @@ function mountRelationships(body, options) {
       const updateSpan = () => {
         const span = factionMembershipSpan(roles);
         summary.setText(span ? `Membership ${relationshipPeriodText(span)}${span.to === null ? " (ongoing)" : ""}` : "Membership years unspecified");
+        summaryDate.setText(dateSummary(card, remote));
       };
       updateSpan();
       const roleList = row.createDiv({ cls: "azur-faction-role-list" });
@@ -20321,7 +20387,8 @@ function mountRelationships(body, options) {
       }));
     } else if (canDate(card.link, card.key) || card.periods.some(hasYears)) {
       const dates = row.createDiv({ cls: "azur-relationship-dates" });
-      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, card.periods, index, label).first));
+      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, card.periods, index, label,
+        () => summaryDate.setText(dateSummary(card, remote))).first));
       button(dates, "Add period", () => {
         const blank = card.periods.findIndex((period) => !hasYears(period));
         if (blank >= 0) { error.setText(`Enter a year on the current period for ${name} first.`); fields[blank]?.focus(); return; }
@@ -20333,7 +20400,7 @@ function mountRelationships(body, options) {
         factionKey ? "Choose a faction to set years." : itemMode ? "Choose an item to set ownership years." : "Years are available for character links" });
     }
     details(row, card);
-    return { target, type, fields };
+    return { toggle, target, type, fields };
   }
 
   function render(focusCard) {

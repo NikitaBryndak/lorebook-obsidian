@@ -2816,7 +2816,7 @@ function makeApp(files) {
     assert.deepStrictEqual(Object.keys(types.History.categories), ["Historical Event", "Treaty", "Faction Membership", "Faction Transfer"]);
     assert.deepStrictEqual(Object.keys(types.Location.categories), ["Kingdom", "Region", "City", "Landmark"]);
     const count = (t, c) => types[t].categories[c].fields.length;
-    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [24, 14, 2, 3, 4, 1]);
+    assert.deepStrictEqual([count("Encyclopedia", "Character"), count("Encyclopedia", "Faction"), count("Encyclopedia", "Species"), count("Encyclopedia", "Item"), count("Encyclopedia", "Event"), count("Encyclopedia", "Concept")], [23, 14, 2, 3, 4, 1]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Concept.fields.map((f) => f.key), ["related_to"]);
     assert.deepStrictEqual(types.Encyclopedia.categories.Species.fields.map((f) => f.key), ["status", "related_to"]);
     const lang = types.Encyclopedia.categories.Language.fields, word = types.Encyclopedia.categories.Word.fields;

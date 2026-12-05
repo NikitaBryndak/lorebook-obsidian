@@ -1,7 +1,7 @@
 "use strict";
 
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
-const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, relationshipPeriodText } = require("./relationship-history");
+const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText, relationshipYear } = require("./relationship-history");
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -26,26 +26,27 @@ function mountRelationships(body, options) {
   const membershipRoles = factionKey === "members";
   const visibleCards = () => cards.filter((card) => fixedKey ? card.key === fixedKey : !options.excludeKey?.(card.key));
   const types = keys.map((key) => [key, RELATIONSHIP_LABELS[key]]).sort((a, b) => a[1].localeCompare(b[1]));
-  const view = { group: fixedKey ? "none" : "type", sort: "name", query: "", identify, nameOf };
+  const view = { group: "none", sort: "name", query: "", identify, nameOf };
   const toolbar = body.createDiv({ cls: "azur-relationship-toolbar" });
-  let search;
+  let search, openCard;
   if (!fixedKey) {
-    search = toolbar.createEl("input", { type: "search", placeholder: "Filter by name or type", attr: { "aria-label": "Filter relationships" } });
+    search = toolbar.createEl("input", { type: "search", placeholder: "Search names and relationship types", attr: { "aria-label": "Filter relationships" } });
     search.addEventListener("input", () => { view.query = search.value; render(); });
-    select(toolbar, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
-    select(toolbar, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
+    const optionsMenu = toolbar.createEl("details", { cls: "azur-relationship-options" });
+    optionsMenu.createEl("summary", { text: "View options" });
+    const settings = optionsMenu.createDiv({ cls: "azur-relationship-options-body" });
+    select(settings, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
+    select(settings, "Sort by", [["name", "Name A-Z"], ["start", "First year"], ["end", "Latest year"]], view.sort, (value) => { view.sort = value; render(); }, true);
   }
   const add = button(toolbar, options.addLabel || (ownerMode ? "Add owner" : "Add relationship"), () => chooseLink(null, (link, periods) => {
     const card = { key: fixedKey || "", link, periods: periods || [emptyPeriod()] };
     if (membershipRoles) card.roles = [{ ...emptyPeriod(), title: "" }];
     cards.push(card);
+    openCard = card;
     if (search) search.value = view.query = "";
     const controls = render(card);
-    (controls?.type || controls?.fields[0] || controls?.target || add).focus();
+    (controls?.type || controls?.fields?.[0] || controls?.target || add).focus();
   }), "mod-cta");
-  if (!factionKey && !itemMode) body.createEl("p", { cls: "setting-item-description azur-relationship-help", text: ownerMode ?
-    "Years are inclusive. Leave both blank for undated ownership, or leave one blank for an open-ended period." :
-    "Years are inclusive. Leave both blank for an undated tie, or one blank for an open end." });
   if (options.unreadable) body.createEl("p", { cls: "setting-item-description", text: "Some saved periods could not be read and are still in the note’s properties." });
   const error = body.createDiv({ cls: "azur-relationship-error", attr: { role: "alert" } });
   const list = body.createDiv({ cls: "azur-relationship-list" });
@@ -110,17 +111,45 @@ function mountRelationships(body, options) {
     return { first, line, setPosition };
   }
 
+  function dateSummary(card, remote) {
+    if (membershipRoles) {
+      const span = factionMembershipSpan(card.roles || card.periods);
+      return span ? relationshipPeriodText(span) : "Undated";
+    }
+    const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
+    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: relationshipYear(from), to: relationshipYear(to) }))
+      .filter(({ from, to }) => from !== null || to !== null);
+    return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
+  }
+
   function renderCard(parent, card, remote) {
     const name = nameOf(card.link);
     const label = ownerMode || itemMode ? `ownership for ${name}` : factionKey ? `${RELATIONSHIP_LABELS[card.key]} · ${name}` :
       `${RELATIONSHIP_LABELS[card.key] || "Relationship"} with ${name}`;
-    const row = parent.createDiv({ cls: "azur-relationship-card", attr: { role: "group", "aria-label": label } });
+    const expanded = openCard === card;
+    const container = parent.createDiv({ cls: "azur-relationship-card" + (expanded ? " is-open" : "") });
+    const toggle = button(container, "", () => {
+      openCard = expanded ? null : card;
+      render(card)?.toggle.focus({ preventScroll: true });
+    }, "azur-relationship-row");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.createSpan({ cls: "azur-relationship-name", text: name });
+    const roles = card.roles || [];
+    const typeText = membershipRoles ? (roles.length > 1 ? roles.length + " roles" : factionRoleTitle(roles[0]?.title)) :
+      fixedKey ? "" : RELATIONSHIP_LABELS[card.key] || "Choose type";
+    const summaryType = toggle.createSpan({ cls: "azur-relationship-kind", text: typeText });
+    summaryType.hidden = !typeText;
+    const summaryDate = toggle.createSpan({ cls: "azur-relationship-span", text: dateSummary(card, remote) });
+    options.setIcon(toggle.createSpan({ cls: "azur-relationship-disclosure", attr: { "aria-hidden": "true" } }), "chevron-down");
+    if (!expanded) return { toggle };
+
+    const row = container.createDiv({ cls: "azur-relationship-editor", attr: { role: "group", "aria-label": label } });
     const header = row.createDiv({ cls: "azur-relationship-card-head" });
-    const target = button(header, name, () => chooseLink(card, (link, periods) => {
+    const target = button(header, factionKey ? "Change faction" : itemMode ? "Change item" : ownerMode ? "Change owner" : "Change target", () => chooseLink(card, (link, periods) => {
       card.link = link;
       if (periods) card.periods = periods;
       (render(card)?.target || search || add).focus();
-    }), "azur-relationship-character");
+    }));
     target.setAttribute("aria-label", ownerMode ? `Change owner: ${name}` : factionKey ? `Change faction: ${name}` :
       itemMode ? `Change item: ${name}` : `Change target: ${name}`);
     const type = fixedKey ? null : select(header, `Relationship type for ${name}`, [["", "Choose type"], ...types], card.key, (value) => {
@@ -134,11 +163,12 @@ function mountRelationships(body, options) {
       const index = visible.indexOf(card);
       const next = visible[index + 1] || visible[index - 1];
       cards.splice(cards.indexOf(card), 1);
-      (render(next)?.target || add).focus();
+      openCard = null;
+      (render(next)?.toggle || add).focus();
     });
-    if (options.targetDescription) {
-      row.createDiv({ cls: "azur-editor-note-detail azur-relationship-target-detail", text: options.targetDescription(card.link) });
-    }
+    const description = options.targetDescription?.(card.link);
+    if (description === "Unresolved") row.createDiv({ cls: "setting-item-description", text: "Faction note is unresolved." });
+    else if (description) target.title = description;
     const fields = [];
     if (remote.length) {
       for (const { file, period } of remote) {
@@ -150,6 +180,7 @@ function mountRelationships(body, options) {
       const updateSpan = () => {
         const span = factionMembershipSpan(roles);
         summary.setText(span ? `Membership ${relationshipPeriodText(span)}${span.to === null ? " (ongoing)" : ""}` : "Membership years unspecified");
+        summaryDate.setText(dateSummary(card, remote));
       };
       updateSpan();
       const roleList = row.createDiv({ cls: "azur-faction-role-list" });
@@ -175,7 +206,8 @@ function mountRelationships(body, options) {
       }));
     } else if (canDate(card.link, card.key) || card.periods.some(hasYears)) {
       const dates = row.createDiv({ cls: "azur-relationship-dates" });
-      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, card.periods, index, label).first));
+      card.periods.forEach((period, index) => fields.push(periodRow(dates, card, card.periods, index, label,
+        () => summaryDate.setText(dateSummary(card, remote))).first));
       button(dates, "Add period", () => {
         const blank = card.periods.findIndex((period) => !hasYears(period));
         if (blank >= 0) { error.setText(`Enter a year on the current period for ${name} first.`); fields[blank]?.focus(); return; }
@@ -187,7 +219,7 @@ function mountRelationships(body, options) {
         factionKey ? "Choose a faction to set years." : itemMode ? "Choose an item to set ownership years." : "Years are available for character links" });
     }
     details(row, card);
-    return { target, type, fields };
+    return { toggle, target, type, fields };
   }
 
   function render(focusCard) {

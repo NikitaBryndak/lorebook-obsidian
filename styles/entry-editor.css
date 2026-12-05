@@ -1,17 +1,44 @@
 /* ==========================================================================
    40  NEW ENTRY AND EDIT ENTRY FORM
-   Type and category as choices, the properties, then folded extras, with the
-   buttons always in view at the foot.
+   A stable header, section tabs, and a scrolling panel above the save bar.
    ========================================================================== */
-.modal:has(.azur-entry-form) { width: min(720px, 96vw); max-width: 96vw; }
-.azur-entry-form { min-width: 0; }
+.modal:has(.azur-entry-form) { width: min(900px, 95vw); max-width: 95vw; }
+.azur-entry-form { min-width: 0; font-size: 15px; }
 .azur-entry-form > h2 { margin: 0 0 4px; font-family: var(--az-display); color: var(--az-rubric); }
 .azur-entry-path {
   margin: 0 0 10px; font-family: var(--az-label); font-size: .82em; color: var(--az-muted);
   overflow-wrap: anywhere;
 }
 .azur-entry-path.is-warn { color: var(--az-rubric); }
-.azur-entry-body { max-height: 62vh; overflow-y: auto; overflow-x: hidden; padding: 0 6px 4px 0; }
+.azur-entry-tabs {
+  display: flex; gap: 6px; margin-block: 12px 0; overflow-x: auto;
+  border-bottom: 1px solid var(--az-line, var(--background-modifier-border));
+}
+.azur-entry-form .azur-entry-tab {
+  display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
+  min-height: 42px; height: auto; padding: 7px 12px; white-space: nowrap;
+  color: var(--az-muted, var(--text-muted)); background: transparent;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none;
+  font-size: .95em;
+}
+.azur-entry-form .azur-entry-tab[aria-selected="true"] {
+  color: var(--az-rubric, var(--text-accent)); border-bottom-color: currentColor; font-weight: 650;
+  background: var(--az-card, var(--background-secondary));
+}
+.azur-entry-form .azur-entry-tab:hover { color: var(--az-ink, var(--text-normal)); }
+.azur-entry-form .azur-entry-tab[hidden], .azur-entry-panel[hidden], .azur-entry-starter.is-hidden { display: none; }
+.azur-entry-tab .azur-entry-badge:empty { display: none; }
+.azur-entry-tab .azur-entry-badge { padding: 1px 6px; border-radius: 9px; background: var(--background-modifier-hover); }
+.azur-entry-body {
+  block-size: clamp(18rem, 57vh, 40rem); overflow: auto; scrollbar-gutter: stable;
+  padding: 14px 6px 8px 0;
+}
+.azur-entry-panel { min-width: 0; }
+.azur-entry-panel > :first-child { margin-block-start: 0; }
+.azur-entry-starter { margin-top: 16px; }
+.azur-entry-starter > summary { cursor: pointer; font-weight: 600; }
+.azur-entry-faction-group + .azur-entry-faction-group { margin-top: 20px; }
+.azur-entry-faction-group > h3 { font-size: 1rem; margin: 0 0 6px; color: var(--az-ink, var(--text-normal)); }
 .azur-entry-basics { padding-bottom: 6px; border-bottom: 1px solid var(--az-hair); margin-bottom: 8px; }
 .azur-entry-row { display: flex; align-items: baseline; gap: 12px; padding: 8px 0 2px; }
 .azur-entry-rowlabel { flex: 0 0 5.5em; font-family: var(--az-label); font-size: .78em; letter-spacing: .1em; text-transform: uppercase; color: var(--az-faint); }
@@ -25,17 +52,8 @@
 .azur-entry-chip.is-on { background: var(--az-rubric); color: var(--az-card); border-color: var(--az-rubric); }
 .azur-entry-chip:disabled { cursor: default; opacity: .6; }
 .azur-entry-chip.is-on:disabled { opacity: 1; }
-.azur-entry-section { border-top: 1px solid var(--az-hair); margin-top: 6px; }
-.azur-entry-section.is-hidden { display: none; }
-.azur-entry-section-head {
-  display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; height: auto; padding: 8px 10px; border: 0; border-radius: 0;
-  background: transparent; box-shadow: none; cursor: pointer; text-align: left; color: var(--az-ink);
-}
-.azur-entry-section-title { font-family: var(--az-display); font-size: .95em; }
 .azur-entry-chevron { display: inline-flex; color: var(--az-faint); transition: transform .15s; }
 .azur-entry-chevron svg { width: 1em; height: 1em; }
-.azur-entry-section.is-collapsed .azur-entry-chevron { transform: rotate(-90deg); }
-.azur-entry-section.is-collapsed .azur-entry-section-body { display: none; }
 .azur-entry-badge { margin-left: auto; font-family: var(--az-label); font-size: .78em; color: var(--az-muted); }
 /* wide rows: label and description on top, the control across the whole row */
 .azur-entry-wide { flex-direction: column; align-items: stretch; }
@@ -65,9 +83,9 @@
 .azur-entry-finished { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--az-muted); }
 .azur-entry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 body.is-phone .azur-entry-row { flex-direction: column; gap: 4px; }
-body.is-phone .azur-entry-body { max-height: 55vh; }
+body.is-phone .azur-entry-body { block-size: 54vh; }
 body.is-phone .azur-entry-actions { width: 100%; justify-content: flex-end; }
-@media (pointer: coarse) { .azur-entry-chip, .azur-entry-section-head, .azur-entry-actions button { min-block-size: 2.5rem; } }
+@media (pointer: coarse) { .azur-entry-chip, .azur-entry-tab, .azur-entry-actions button { min-block-size: 2.75rem; } }
 
 
 /* lovers in the family tree: a dotted rose line with a small heart */
