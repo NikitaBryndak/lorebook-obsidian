@@ -1515,6 +1515,11 @@ function azurRadio(plugin) {
         h("span", "azur-radio-item-note", radioNoteName(song.sourcePath || song.source))
       );
       b.append(num, text);
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        // Lorebook v2 only: the kind of note the song comes from, as a small tag at the end of the row.
+        const kind = categoryOfPath(song.sourcePath || song.source);
+        if (kind) { const tag = h("span", "azur-radio-kind", kind); tag.dataset.kind = kind.toLowerCase(); b.append(tag); }
+      }
       const target = state.pos + 1 + i;
       b.addEventListener("click", safe(() => jumpTo(target), "jump failed"));
       li.appendChild(b);

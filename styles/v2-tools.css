@@ -1,0 +1,251 @@
+/* Lorebook v2: tools views (World statistics, Dictionary, Date calculator, Chronicle Planner lists).
+   Every rule starts with :root.lorebook-v2 body[class*="lb2-"] (see v2.css for the palette variables, --lb2-*).
+   The layouts follow the approved boards: LbStats, LbDictionary, LbCalendar (the calculator), LbPlanner. */
+
+/* ---- shared: numbered heads, panels, buttons ------------------------------------------------ */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wstats-two > * > .azur-wstats-sub:first-child, .azur-wstats-card > .azur-wstats-card-title,
+  .azur-dict-nav-head, .azur-datecalc-title, .azur-pg-list > h2) {
+  display: block;
+  margin: 0 0 12px;
+  padding: 0 0 6px;
+  border: 0;
+  border-block-end: 1px solid var(--lb2-rule);
+  font-family: var(--lb2-label);
+  font-weight: var(--lb2-label-weight);
+  font-size: .8rem;
+  line-height: 1.3;
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+  font-variant: normal;
+  color: var(--lb2-acc);
+  counter-increment: lb2t;
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wstats-cards, .azur-dict-body, .azur-datecalc, .azur-pg-main) { counter-reset: lb2t; }
+:root.lorebook-v2 body[class*="lb2-"].lb2-chronicle :is(.azur-wstats-two > * > .azur-wstats-sub:first-child, .azur-wstats-card > .azur-wstats-card-title, .azur-dict-nav-head, .azur-datecalc-title, .azur-pg-list > h2)::before {
+  content: counter(lb2t, azur-cyrillic) "\0483\00A0\00A0";
+  font-family: var(--lb2-display);
+  font-size: 1.15em;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root.lorebook-v2 body[class*="lb2-"].lb2-atlas :is(.azur-wstats-two > * > .azur-wstats-sub:first-child, .azur-wstats-card > .azur-wstats-card-title, .azur-dict-nav-head, .azur-datecalc-title, .azur-pg-list > h2)::before {
+  content: "\00A7" counter(lb2t) "\00A0\00A0";
+  color: var(--lb2-acc-2);
+}
+:root.lorebook-v2 body[class*="lb2-"].lb2-museum :is(.azur-wstats-two > * > .azur-wstats-sub:first-child, .azur-wstats-card > .azur-wstats-card-title, .azur-dict-nav-head, .azur-datecalc-title, .azur-pg-list > h2)::before {
+  content: counter(lb2t, decimal-leading-zero) "\00A0\00A0";
+  color: var(--lb2-faint);
+}
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-ornaments) :is(.azur-wstats-two > * > .azur-wstats-sub:first-child, .azur-wstats-card > .azur-wstats-card-title, .azur-dict-nav-head, .azur-datecalc-title, .azur-pg-list > h2)::before { content: none; }
+
+/* the buttons of these bars: a small-capital label in a hairline box; the primary one filled */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wstats-btn, .azur-dict-btn, .azur-pg-modes button, .azur-pg-tools button) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  box-sizing: border-box; height: 2.25rem; padding: 0 .9rem;
+  background: var(--lb2-card); color: var(--lb2-ink);
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: none;
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .75rem; font-variant: normal;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wstats-btn, .azur-dict-btn, .azur-pg-modes button, .azur-pg-tools button):hover { border-color: var(--lb2-acc); color: var(--lb2-acc); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-dict-btn, .azur-pg-modes button[aria-pressed="true"], .azur-pg-tools button[aria-pressed="true"]) {
+  background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-dict-btn, .azur-pg-modes button[aria-pressed="true"], .azur-pg-tools button[aria-pressed="true"]):hover { background: var(--lb2-acc); color: var(--lb2-on-acc); opacity: .9; }
+
+/* ---- World statistics (LbStats) ------------------------------------------------------------- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-toolbar { gap: 10px; align-items: center; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-world {
+  font-family: var(--lb2-body); font-variant: normal; font-style: italic; letter-spacing: 0; text-transform: none;
+  font-size: 1.05rem; color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-body { padding: 24px 28px 48px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-cards { gap: 20px; max-width: none; margin: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card {
+  padding: 18px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+  box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wstats-card { animation: lb2-rise 480ms var(--lb2-ease) both; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wstats-card:nth-child(2) { animation-delay: 120ms; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wstats-card:nth-child(n+3) { animation-delay: 190ms; }
+/* the totals: a strip of big numbers, then the two tallies as panels beside each other */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card.is-wide { padding: 0; background: none; border: 0; box-shadow: none; display: flex; flex-direction: column; gap: 20px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card.is-wide > .azur-wstats-card-title { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card.is-wide .azur-wstats-nums {
+  justify-content: space-between; gap: 12px 28px; padding: 20px 26px; box-sizing: border-box;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-big, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-span {
+  font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking);
+  line-height: 1.05; color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-big { font-size: 2.75rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-span { font-size: 1.9rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-numlabel, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-sub, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bar-val {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-variant: normal;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); font-size: .72rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-sub { margin: 14px 0 4px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card:not(.is-wide) .azur-wstats-numlabel {
+  font-family: var(--lb2-body); letter-spacing: 0; text-transform: none; font-size: 1rem; color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card:not(.is-wide) .azur-wstats-nums { align-items: center; gap: 14px; flex-wrap: nowrap; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card:not(.is-wide) .azur-wstats-num { display: flex; align-items: center; gap: 14px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-two { gap: 20px; flex-wrap: wrap; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-two > * {
+  flex: 1 1 22rem; padding: 18px; box-sizing: border-box;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bars { gap: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bar { gap: 12px; height: 1.75rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bar-label { flex: 0 0 7rem; font-family: var(--lb2-body); font-size: .95rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-track { height: .625rem; background: none; border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-card:not(.is-wide) .azur-wstats-track { background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-fill { background: var(--lb2-acc); border-radius: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bar:not(:first-child) .azur-wstats-fill { opacity: .65; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-bar-val { min-width: 2.6em; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-list li { padding: 4px 0; border-block-end: 1px dotted var(--lb2-rule); font-size: .95rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-link { color: var(--lb2-teach); border-block-end: 1px dotted var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-link:hover { color: var(--lb2-acc); border-block-end-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-aside, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-more { font-family: var(--lb2-label); letter-spacing: var(--lb2-label-tracking); font-size: .72rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-ok, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-note { font-family: var(--lb2-body); font-style: italic; font-size: .95rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-warn {
+  display: block; padding: 10px 0; border-block-end: 1px dotted var(--lb2-rule); font-family: var(--lb2-body); font-size: .95rem; line-height: 1.4; color: var(--lb2-ink);
+  border-inline-start: 3px solid var(--lb2-enemy); padding-inline-start: 10px;
+}
+:root.lorebook-v2 body[class*="lb2-"].lb2-museum .azur-wstats-warn { border-inline-start-color: var(--lb2-acc); }
+
+/* ---- Date calculator (LbCalendar, the right-hand panel) ------------------------------------- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-note { font-family: var(--lb2-body); font-style: italic; font-size: .9rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-tool { padding: 14px 0 12px; border-top: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-tool:first-of-type { padding-top: 4px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-title { margin-top: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-field label {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc :is(input, select, .azur-datecalc-pick) {
+  box-sizing: border-box; height: 2.25rem; padding: 0 .75rem; background: var(--lb2-card); color: var(--lb2-ink);
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: none;
+  font-family: var(--lb2-body); font-size: .95rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result { margin-top: 10px; font-family: var(--lb2-body); font-size: 1rem; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result > div:first-child:not(:only-child) { color: var(--lb2-acc); font-size: 1em; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result.is-error { color: var(--lb2-enemy); font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc-months { margin-top: 12px; padding: 14px; border: 1px dashed var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc-months-label {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc-months-list { margin-top: 4px; font-size: .95rem; line-height: 1.7; color: var(--lb2-ink); }
+
+/* ---- Dictionary (LbDictionary): languages | words in two columns | definition card ----------- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict { container-type: inline-size; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-toolbar { gap: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-toolbar .azur-dict-select { width: 200px; flex: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-toolbar .azur-dict-search { flex: 0 1 300px; max-width: 300px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-btn { margin-inline-start: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-body { display: flex; align-items: flex-start; gap: 30px; padding: 26px 36px 48px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-body > .azur-dict-note { flex: 1 1 auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav { flex: none; width: 230px; position: sticky; top: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav-item {
+  display: block; width: 100%; height: auto; box-sizing: border-box; margin: 0 0 6px; padding: 10px 12px; text-align: start;
+  background: none; border: 1px solid transparent; border-radius: var(--lb2-radius); box-shadow: none; cursor: pointer; color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav-item:hover { border-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav-item.is-active { background: var(--lb2-card); border-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav-name { font-family: var(--lb2-body); font-size: 1.05rem; line-height: 1.3; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav-count, :root.lorebook-v2 body[class*="lb2-"] .azur-dict-card-label, :root.lorebook-v2 body[class*="lb2-"] .azur-dict-count {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-variant: normal; font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-tip { margin-top: 16px; font-style: italic; font-size: .88rem; line-height: 1.45; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-main { flex: 1 1 0; min-width: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang { max-width: none; margin: 0 0 22px; column-count: 2; column-gap: 36px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-head { column-span: all; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--lb2-rule); gap: 4px 14px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-name {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .8rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-about { font-style: italic; font-family: var(--lb2-body); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-letter {
+  margin: 6px 0 2px; padding: 0; border: 0; break-after: avoid;
+  font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking);
+  font-size: 2.1rem; line-height: 1.05; color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-row {
+  break-inside: avoid; padding: 6px 0 8px; gap: 0 10px; border-bottom: 1px dotted var(--lb2-rule); background: none; align-items: baseline;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-row:hover, :root.lorebook-v2 body[class*="lb2-"] .azur-dict-row:focus-visible { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-word { order: 0; font-size: 1.2rem; font-weight: 700; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-tag {
+  order: 1; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .62rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-teach);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-tag.is-alt { color: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-pron { order: 2; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-pos { order: 3; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-meaning { order: 4; flex: 1 1 100%; margin-top: 2px; font-size: .95rem; line-height: 1.4; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-side { flex: none; width: 360px; position: sticky; top: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-card {
+  box-sizing: border-box; padding: 16px; background: var(--lb2-card); border: 1px solid var(--lb2-edge);
+  border-radius: var(--lb2-radius); box-shadow: var(--lb2-float);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-card-word {
+  margin-top: 4px; font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking);
+  font-size: 2.2rem; line-height: 1.05; color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-card-pron { font-style: italic; font-size: .95rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-card-meaning { margin-top: 6px; font-size: .95rem; line-height: 1.45; color: var(--lb2-ink); }
+@container (max-width: 64rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-dict-side { display: none; }
+}
+@container (max-width: 44rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-dict-body { flex-direction: column; padding-inline: 16px; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-dict-nav { position: static; width: 100%; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang { column-count: 1; }
+}
+
+/* ---- Chronicle Planner (LbPlanner): the Notes and Chronology lists become the columns of a board ---- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-modes button { min-width: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-main[aria-label="Plot notes"] {
+  display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 18px; padding: 24px; box-sizing: border-box;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-main[aria-label="Plot notes"] > .azur-pg-list {
+  display: block; flex: 1 1 15rem; min-width: 0; min-height: 22rem; box-sizing: border-box; padding: 16px;
+  background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-main[aria-label="Plot notes"] > .azur-pg-checks { flex: 1 1 100%; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list > p { margin: 0; font-style: italic; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row {
+  --pg-card-c: var(--lb2-muted);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; height: auto; min-height: 0;
+  box-sizing: border-box; margin: 0 0 12px; padding: 14px; text-align: start;
+  background: var(--lb2-card); color: var(--lb2-ink); border: 1px dashed var(--pg-card-c); border-radius: var(--lb2-radius); box-shadow: none;
+  font-family: var(--lb2-body); font-size: 1.05rem; line-height: 1.35;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-source="note"] { --pg-card-c: var(--lb2-edge); border-style: solid; box-shadow: var(--lb2-shadow); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-kind="possibility"] { --pg-card-c: var(--lb2-rival); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row:hover { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[aria-pressed="true"] { border-color: var(--lb2-acc); background: var(--lb2-card); color: var(--lb2-ink); outline: 1px solid var(--lb2-acc); outline-offset: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row > .azur-pg-icon { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row > .azur-plot-muted {
+  order: -1; margin: 0; display: inline-flex; align-items: center; height: 1.5rem; padding: 0 .5rem; box-sizing: border-box;
+  border: 1px solid var(--pg-card-c); color: var(--pg-card-c);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .68rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-source="note"] > .azur-plot-muted { --pg-card-c: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-face {
+  order: 2; width: 1.9rem; height: 1.9rem; flex: none; object-fit: cover; object-position: 50% 20%;
+  border-radius: var(--lb2-portrait-radius); box-shadow: var(--lb2-frame); margin: var(--lb2-frame-gap);
+}
+:root.lorebook-v2 body[class*="lb2-"].lb2-atlas .azur-pg-list .azur-pg-face { filter: sepia(.25); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-key {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 10px 14px; box-sizing: border-box;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-key-item { display: inline-flex; align-items: center; gap: 6px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch { display: inline-block; width: 1.1rem; height: .75rem; border: 1px dashed var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch.is-fact { border: 1px solid var(--lb2-line); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch.is-possibility { border-color: var(--lb2-rival); }

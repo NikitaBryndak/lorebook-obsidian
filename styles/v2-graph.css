@@ -1,0 +1,254 @@
+/* Lorebook v2: graph views. Every rule starts with :root.lorebook-v2 body[class*="lb2-"] (see v2.css for the palette variables, --lb2-*).
+   Boards: LbGraph (World graph), LbAtlas (Living Atlas + location tree), LbThreads (Story Threads). */
+
+/* ---- 00  per-look glyphs the three views share ------------------------------------------------ */
+:root.lorebook-v2 body[class*="lb2-"] { --lb2g-line-h: 36px; }
+:root.lorebook-v2 body.lb2-chronicle { --lb2g-arrow: "❯"; --lb2g-num1: "\0430\0483\A0 "; --lb2g-mark-place: "◇\A0"; --lb2g-bar: var(--lb2-paper-2); }
+:root.lorebook-v2 body.lb2-atlas { --lb2g-arrow: "⟶"; --lb2g-num1: "§1\A0"; --lb2g-mark-place: "⌖\A0"; --lb2g-bar: var(--lb2-paper-2); }
+:root.lorebook-v2 body.lb2-museum { --lb2g-arrow: "→"; --lb2g-num1: "01\A0\A0"; --lb2g-mark-place: ""; --lb2g-bar: var(--lb2-card); }
+
+/* ---- 01  WORLD GRAPH (LbGraph) ----------------------------------------------------------------- */
+/* the thread colours are the look's own: heart, kin, friends, rivals, enemies, membership */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg {
+  --azr-enemies: var(--lb2-enemy); --azr-deep_hatred: var(--lb2-enemy);
+  --azr-respect: var(--lb2-kin); --azr-family: var(--lb2-kin);
+  --azr-friends: var(--lb2-friend);
+  --azr-afraid_of: var(--lb2-rival); --azr-complicated: var(--lb2-teach);
+  --azr-romantic: var(--lb2-heart); --azr-ownership: var(--lb2-member);
+}
+/* the bar: title, search, mode pair, buttons; the zoom group sits at the right like the board's year chip */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar { min-height: 60px; padding: 8px 20px; gap: 8px 10px; background: var(--lb2g-bar); border-bottom: 1px solid var(--lb2-line); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-title { font-size: 1.75rem; line-height: 1.05; margin-right: 8px; letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-search { flex: 0 1 220px; height: var(--lb2g-line-h); padding: 0 12px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-btn { height: var(--lb2g-line-h); padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-variant: normal; background: var(--lb2-card); color: var(--lb2-ink); border: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-btn.is-on { background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-btn:hover:not(.is-on) { background: var(--lb2-card-2); border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-modes { border: 0; gap: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-modes .azur-wg-btn { border: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-modes .azur-wg-btn.is-on { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-modes .azur-wg-btn + .azur-wg-btn { margin-inline-start: -1px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-zoom { min-width: var(--lb2g-line-h); padding: 0 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-btn .azur-filter-count { background: var(--lb2-acc); color: var(--lb2-on-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-toolbar .azur-wg-btn.is-on .azur-filter-count { background: var(--lb2-on-acc); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips { background: var(--lb2-card); border-bottom: 1px solid var(--lb2-line); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chip { border-color: var(--lb2-edge); background: var(--lb2-card-2); font-family: var(--lb2-label); font-size: .8rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chip .azur-wg-line { height: 4px; border-top: 0; background: var(--azr-c); }
+
+/* the stage: a quiet vellum in Chronicle, plain paper in the others (Atlas keeps v2.css's survey grid) */
+:root.lorebook-v2 body.lb2-chronicle .azur-wg-stage {
+  background-image:
+    radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--lb2-card-2) 60%, transparent), transparent 60%),
+    radial-gradient(ellipse at 50% 50%, transparent 62%, var(--lb2-vignette) 100%);
+}
+
+/* medallions: the portrait sits in the look's own frame (Chronicle a hairline ring a little off the picture,
+   Atlas a ruled disc inside a dashed ring, Museum a plain picture) */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-frame { fill: transparent; stroke: var(--lb2-acc-2); stroke-width: 1; filter: none; }
+:root.lorebook-v2 body.lb2-atlas .azur-wg-frame { stroke: var(--lb2-acc-2); stroke-width: 1; stroke-dasharray: 3 3; }
+:root.lorebook-v2 body.lb2-atlas .azur-wg-edge-line { stroke: var(--lb2-edge); stroke-width: 2; }
+:root.lorebook-v2 body.lb2-museum .azur-wg-frame { stroke: var(--lb2-line); stroke-width: 1; }
+:root.lorebook-v2 body.lb2-museum .azur-wg-edge-line { stroke: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-node:is(:hover, :focus-visible) .azur-wg-frame,
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-node.is-match .azur-wg-frame,
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-node.is-path .azur-wg-frame,
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-node.is-from .azur-wg-frame { stroke: var(--lb2-acc); stroke-width: 2.5; stroke-dasharray: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-label { font-family: var(--lb2-body); font-size: 13px; fill: var(--lb2-ink); stroke: var(--lb2-paper); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-initial { fill: var(--wgc, var(--lb2-member)); }
+/* the world steps back from what is in focus, a little less than the old wash */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-hot .azur-wg-node:not(.is-hot) { opacity: .35; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-hot .azur-wg-edge:not(.is-hot) { opacity: .22; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-hot .azur-wg-edge.is-hot .azur-wg-thread { stroke-width: 2.6; }
+/* the words on the threads in focus: a small tag in the thread's colour */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-elabel rect { fill: var(--lb2-paper); stroke: var(--azr-c); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-elabel text { fill: var(--azr-c); font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: .02em; }
+
+/* In focus: the dossier card is pinned to the top right of the stage instead of following the pointer */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) {
+  left: auto !important; top: 24px !important; right: 24px;
+  width: 280px; padding: 16px; z-index: 6;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); outline: 0; border-radius: var(--lb2-radius); box-shadow: var(--lb2-float);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster)::before {
+  content: "In focus"; display: block; margin-bottom: 4px;
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardname { font-size: 2rem; line-height: 1.05; letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardcat { font-family: var(--lb2-body); font-style: italic; font-size: .95rem; margin: 4px 0 8px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardcount { font-family: var(--lb2-label); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardsum { font-size: 15px; margin-top: 8px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardrel { border-top-color: var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster) .azur-wg-cardrow .azur-wg-line { height: 4px; border-top: 0; background: var(--azr-c); }
+
+/* the key (drawn by src/world-graph.js while Lorebook v2 is on): one swatch for each kind of tie in the picture */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-legend {
+  position: absolute; left: 24px; bottom: 22px; z-index: 4; max-width: calc(100% - 48px);
+  display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; pointer-events: none;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-legend-sw { display: inline-block; width: 20px; height: 4px; background: var(--azr-c); }
+:root.lorebook-v2 body.is-phone .azur-wg-legend { display: none; }
+
+/* ---- 02  LIVING ATLAS (LbAtlas) ---------------------------------------------------------------- */
+/* one bar: title, the map, the actions; "Add pin" at the right */
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-shell { max-inline-size: none; padding: 0 0 2rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-header.azur-view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 60px; padding: 8px 20px; background: var(--lb2g-bar); border-bottom: 1px solid var(--lb2-line); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-header .azur-view-title { font-size: 1.75rem; line-height: 1.05; margin: 0 8px 0 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-header > .azur-view-title + div { margin-block-start: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar { display: contents; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar .azur-atlas-field { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar .azur-atlas-field select { width: 180px; height: var(--lb2g-line-h); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar .azur-atlas-label { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar button { height: var(--lb2g-line-h); min-block-size: 0; padding: 0 14px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar button.mod-cta { margin-inline-start: auto; background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-toolbar > .azur-atlas-link { font-family: var(--lb2-label); font-size: .8rem; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-editor { margin: 20px 30px 0; box-shadow: var(--lb2-shadow); border-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-empty { margin: 30px; }
+/* the map folio, then the side: the place card first and the list of places under it */
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-body { margin-block-start: 0; padding: 30px; gap: 30px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-surface { padding: 0; background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); box-shadow: var(--lb2-shadow); overflow: hidden; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-surface .azur-atlas-map-status { padding: 12px 16px; font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-map-tools { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--lb2-line); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-map-tools button { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-viewport { border: 0; background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-rail { display: flex; flex-direction: column; gap: 22px; background: none; border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-details { order: -1; padding: 16px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); box-shadow: var(--lb2-float); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-details:empty { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-details:not(:empty) { border-block-start: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-details h2 { margin: 0 0 6px; font-size: 2.4rem; line-height: 1.05; color: var(--lb2-acc); letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-details p { font-size: .95rem; line-height: 1.5; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-location-meta { font-family: var(--lb2-label); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-locations { padding: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-locations h2 {
+  margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--lb2-rule);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 12px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-locations h2::before { content: var(--lb2g-num1); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-pin-list { max-block-size: none; padding: 0; gap: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas .azur-atlas-row { padding: 6px 0; min-block-size: 0; border: 0; border-bottom: 1px dotted var(--lb2-rule); font-size: 16px; gap: 8px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas .azur-atlas-row:hover { background: transparent; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas .azur-atlas-row[aria-pressed="true"] { border-color: transparent; border-bottom: 1px dotted var(--lb2-rule); background: transparent; color: var(--lb2-acc); font-weight: inherit; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-index { min-inline-size: 16px; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; color: var(--lb2-friend); }
+/* pins: a dot with its name on a small tag */
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker {
+  width: 18px; height: 18px; border: 2px solid var(--lb2-paper); background: var(--lb2-acc); color: var(--lb2-on-acc);
+  border-radius: var(--lb2-portrait-radius); box-shadow: 0 0 0 1px var(--lb2-acc);
+  font-family: var(--lb2-label); font-size: 9px; font-weight: 600;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker::after {
+  content: attr(title); position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); z-index: 1; pointer-events: none;
+  padding: 2px 6px; white-space: nowrap; background: var(--lb2-paper); border: 1px solid var(--lb2-acc); color: var(--lb2-acc);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: .02em; text-transform: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker:is(:hover, [aria-pressed="true"]) { background: var(--lb2-acc-2); border-color: var(--lb2-paper); box-shadow: 0 0 0 1px var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker[aria-pressed="true"] { width: 22px; height: 22px; border-width: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker[aria-pressed="true"]::after { border-color: var(--lb2-acc-2); color: var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-board .azur-atlas-marker:disabled::after { opacity: .6; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-launch { border-inline-start-color: var(--lb2-acc); }
+
+/* the location tree: a mark, the name, the kind of place at the right, a dotted rule under each line */
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-item { border-bottom: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-name { font-family: var(--lb2-body); font-weight: normal; font-size: 16px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-name::before { content: var(--lb2g-mark-place); font-family: var(--lb2-label); font-size: 11px; color: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-cat-label { font-family: var(--lb2-label); font-variant: normal; font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-portrait { border-radius: var(--lb2-portrait-radius); border-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-portrait img { border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-locations-summary { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 12px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); }
+
+@container azur-atlas (min-width: 56rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-body { grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr); }
+}
+
+/* ---- 03  STORY THREADS (LbThreads) ------------------------------------------------------------- */
+/* narrow (a side pane): the event, then each group as a column of cards, one under the other */
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view { container: lb2-story / inline-size; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 14px 60px; padding: 24px 18px 32px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view > * { flex: 0 0 100%; box-sizing: border-box; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-group + .azur-story-group { margin-block-start: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-head { margin: 0; padding: 18px 20px 20px; background: var(--lb2-card); border: 2px solid var(--lb2-acc); box-shadow: var(--lb2-float); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-label { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-head .azur-story-title { margin: 6px 0 8px; font-size: clamp(1.6rem, 6cqi, 2.25rem); line-height: 1.05; letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-head .azur-story-date { font-family: var(--lb2-label); font-size: 12px; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-title { margin: 0 0 12px; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-list { border-block-start: 0; display: flex; flex-direction: column; gap: 12px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-list > li { border: 1px solid var(--lb2-edge); background: var(--lb2-card); box-shadow: var(--lb2-shadow); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view button.azur-story-link { padding: 12px 16px; min-block-size: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view button.azur-story-link:hover { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-name { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.3rem; line-height: 1.15; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-list .azur-story-date { font-family: var(--lb2-label); font-size: 11px; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
+/* the entry itself, not an event: its related events become a thread, a rule with a mark and a year for each */
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-group-title { padding-bottom: 6px; border-bottom: 1px solid var(--lb2-rule); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-group-title::before { content: var(--lb2g-num1); }
+
+/* wide (a tab): Caused by, the event and Led to side by side with an arrow between; the rest of the cast beneath */
+@container lb2-story (min-width: 70rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > * { order: 3; flex: 1 1 14rem; max-inline-size: none; margin-inline: 0; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-head { order: 2; flex: 1 1 22rem; min-width: 0; align-self: flex-start; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"]) { order: 1; flex: 0 0 20.6rem; position: relative; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"]) { order: 3; flex: 0 0 20.6rem; position: relative; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Cast"], [data-azur-story-group="Factions"], [data-azur-story-group="Locations"]) { order: 5; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"])::after,
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"])::before {
+    content: var(--lb2g-arrow); position: absolute; top: 50%; width: 60px; text-align: center; font-size: 30px; line-height: 1; color: var(--lb2-acc); transform: translateY(-50%);
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"])::after { left: 100%; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"])::before { right: 100%; }
+}
+/* the thread of an entry's related events: a rule with a mark and a year for each, once there is room */
+@container lb2-story (min-width: 40rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-group:has([data-azur-story-group="Related events"]) { order: 4; flex: 1 1 100%; max-inline-size: none; margin-inline: 0; padding-top: 2.4rem; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list { flex-direction: row; flex-wrap: wrap; gap: 0; margin-top: 3rem; border-top: 2px solid var(--lb2-rule); }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list > li { position: relative; flex: 1 1 9rem; border: 0; background: none; box-shadow: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) button.azur-story-link { flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 18px 12px 0 0; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) button.azur-story-link:hover { background: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-name { flex: 0 0 auto; font-family: var(--lb2-body); font-size: 15px; line-height: 1.3; color: var(--lb2-ink); }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-date { position: absolute; top: -2rem; left: 0; font-size: 12px; color: var(--lb2-acc); }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list > li::before { content: ""; position: absolute; top: -8px; left: 0; width: 12px; height: 12px; background: var(--lb2-acc); border-radius: var(--lb2-portrait-radius); }
+}
+
+/* World graph side panel: sections with a ruled heading, rows with a swatch and a count, switches with a tick box, actions last */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-workspace > .azur-wg-chips {
+  flex-basis: 14.5rem; gap: 26px; padding: 18px 16px 20px;
+  background: var(--lb2-card); border-block-end: 0; border-inline-end: 1px solid var(--lb2-line);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chipgroup { gap: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chiplabel {
+  display: block; margin: 0 0 6px; padding-block-end: 6px; border-block-end: 1px solid var(--lb2-rule);
+  font-family: var(--lb2-label); font-size: .66rem; font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case); color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip {
+  gap: 10px; min-height: 2rem; padding: 5px 4px; border: 0; border-block-end: 1px dotted var(--lb2-rule); border-radius: 0; background: transparent;
+  font-family: var(--lb2-body); font-size: .95rem; letter-spacing: 0; text-transform: none; color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip:hover:not(:disabled) { background: var(--lb2-card-2); border-block-end-color: var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-off { opacity: .42; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-count {
+  font-family: var(--lb2-label); font-size: .72rem; letter-spacing: .04em; color: var(--lb2-faint); text-decoration: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-swatch { width: 12px; height: 12px; border: 0; background: var(--wgc); }
+:root.lorebook-v2 body.lb2-atlas .azur-wg-chips .azur-wg-swatch { border-radius: 50%; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip .azur-wg-line { width: 20px; height: 3px; flex: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.azur-relations-k-afraid_of .azur-wg-line { background: repeating-linear-gradient(90deg, var(--azr-c) 0 5px, transparent 5px 8px); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.azur-relations-k-complicated .azur-wg-line { background: repeating-linear-gradient(90deg, var(--azr-c) 0 2px, transparent 2px 5px); }
+
+/* switches */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-switch::before {
+  content: ""; flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 1px solid var(--lb2-edge); background: var(--lb2-paper);
+  border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-switch[aria-pressed="true"]::before {
+  background: var(--lb2-acc) radial-gradient(circle at 50% 50%, var(--lb2-on-acc) 0 28%, transparent 30%); border-color: var(--lb2-acc);
+}
+/* the two that cycle through values */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.azur-wg-labelbtn { color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.azur-wg-labelbtn::after { content: "\21BB"; margin-inline-start: auto; color: var(--lb2-faint); font-size: .85rem; }
+/* actions: small outlined buttons below the list */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-action {
+  justify-content: center; margin-block-start: 8px; min-height: 2.1rem; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); background: var(--lb2-card-2);
+  font-family: var(--lb2-label); font-size: .72rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); text-align: center;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-action:hover:not(:disabled) { border-color: var(--lb2-acc); color: var(--lb2-acc); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-first-action { margin-block-start: 18px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip:not(.is-action) { box-shadow: none; background-image: none; outline-offset: -2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip:not(.is-action):not(:hover) { background-color: transparent; }

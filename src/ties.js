@@ -430,6 +430,8 @@ function azurTies(plugin) {
     ties_schedule();
   }
 
+  // The codex page (Lorebook v2) shows the same ties in its margin.
+  plugin.azurTiesApi = { groups: ties_groups, makeLink: ties_makeLink };
   app.workspace.onLayoutReady(() => ties_schedule());
   plugin.registerEvent(app.workspace.on("lorebook:year-change", ties_schedule));
   plugin.registerEvent(app.workspace.on("file-open", ties_schedule));

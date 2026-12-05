@@ -1,12 +1,14 @@
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { AZUR_PRIVACY } = require("./privacy-model");
+const { azurDateFilterValue } = require("./view-controls");
 const { azurIsEntryFm } = require("./world-scope");
 
 // ---------- The Lorebook menu: one place for every function ----------
 // Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point", "cycle-styling", "cycle-v2-look"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -85,6 +87,8 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
   { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "Use the Lorebook look or your Obsidian theme" },
+  { sec: "Set up", id: "cycle-styling", icon: "layers", label: "Switch styling", desc: "Obsidian, Lorebook classic or Lorebook v2" },
+  { sec: "Set up", id: "cycle-v2-look", icon: "palette", label: "Switch the v2 look", desc: "Chronicle, Atlas or Museum" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];
@@ -189,7 +193,12 @@ function azurHub(plugin) {
         const icon = button.createSpan({ cls: "azur-hub-icon", attr: { "aria-hidden": "true" } });
         obsidian.setIcon(icon, action.icon);
         if (action.side && !named) obsidian.setIcon(icon.createSpan({ cls: "azur-hub-side-marker" }), "panel-right");
-        if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
+        if (named && document.documentElement.classList.contains("lorebook-v2") && action.desc && !searchResult) {
+          // Lorebook v2 only: the name with its one-line description under it, as a card.
+          const words = button.createSpan({ cls: "azur-hub-words" });
+          words.createSpan({ cls: "azur-hub-label", text: action.label });
+          words.createSpan({ cls: "azur-hub-desc", text: action.desc });
+        } else if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
         if (searchResult) button.createSpan({ cls: "azur-hub-meta", text: action.section });
         if (active !== undefined) button.setAttribute("aria-pressed", String(active));
         const explain = () => hint.setText(action.desc ? action.label + " · " + action.desc : action.label);
@@ -336,15 +345,17 @@ function azurHub(plugin) {
           const menu = view.addAction("library", "Lorebook menu", open);
           const yearControl = menu.ownerDocument.createElement("label");
           yearControl.className = "azur-world-year";
-          const label = yearControl.createSpan({ text: "Year" });
+          const label = yearControl.createSpan({ text: "Date" });
           label.setAttribute("aria-hidden", "true");
-          const yearInput = yearControl.createEl("input", { type: "number", attr: {
-            min: "0", max: "9999", step: "1", placeholder: "All", "aria-label": "Lorebook year",
-            title: "Year for Lorebook views. Clear to use each view’s own filters.",
+          const yearInput = yearControl.createEl("input", { type: "text", attr: {
+            placeholder: "All", "aria-label": "Lorebook date", spellcheck: "false",
+            title: `Use ${LORE_DATE_FORMAT}. Clear to use each view's own filters.`,
           } });
           yearInput.value = plugin.worldYear ?? "";
           const commit = () => {
-            if (yearInput.validity.valid) plugin.setWorldYear(yearInput.value);
+            const date = azurDateFilterValue(yearInput.value);
+            if (date === undefined) new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            else plugin.setWorldYear(date);
             yearInput.value = plugin.worldYear ?? "";
           };
           yearInput.addEventListener("change", commit);

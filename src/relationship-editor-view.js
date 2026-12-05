@@ -117,10 +117,11 @@ function mountRelationships(body, options) {
       const span = factionMembershipSpan(card.roles || card.periods);
       return span ? relationshipPeriodText(span) : "Undated";
     }
-    const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
-    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
+    const local = card.periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
       .filter(({ from, to }) => from !== null || to !== null);
-    return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
+    if (local.length) return local.length > 1 ? local.length + " periods" : relationshipPeriodText(local[0]);
+    if (remote.length === 1) return `${relationshipPeriodText(remote[0].period)} · Other note`;
+    return remote.length > 1 ? `${remote.length} periods · Other notes` : "Undated";
   }
 
   function renderCard(parent, card, remote) {
@@ -175,7 +176,9 @@ function mountRelationships(body, options) {
       for (const { file, period } of remote) {
         row.createDiv({ cls: "setting-item-description", text: `${relationshipPeriodText(period)} · Recorded on ${file.basename}` });
       }
-    } else if (membershipRoles) {
+      row.createDiv({ cls: "setting-item-description", text: "Dates for this note" });
+    }
+    if (membershipRoles) {
       const roles = card.roles ||= card.periods.map((period) => ({ ...period, title: "" }));
       const summary = row.createDiv({ cls: "setting-item-description", attr: { "aria-live": "polite" } });
       const updateSpan = () => {

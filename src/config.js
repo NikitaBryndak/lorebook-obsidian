@@ -90,7 +90,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true, stylingVersion: "classic", v2Look: "chronicle", v2Motion: true, v2Ornaments: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,

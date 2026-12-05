@@ -55,6 +55,16 @@ Once Lorebook is listed in the directory, open Settings, Community plugins, Brow
 
 The `.obsidian` folder is hidden on some systems. Show hidden files in your file manager to find it.
 
+## Lorebook v2 styling
+
+**Settings → Lorebook → Theme → Styling** chooses between three stylings, and your choices for each are kept when you switch:
+
+- **Obsidian (your theme)** leaves your own theme in charge.
+- **Lorebook classic** is the original look and its presets and colour pickers.
+- **Lorebook v2** is a redesign of the whole workspace that comes in three looks. **Chronicle** is vellum, cinnabar and Church Slavonic section numerals. **Atlas** is chart paper under a survey grid, blue ink, section signs and round portraits. **Museum** is white space, a light serif and small capital labels.
+
+Each look has a light and a dark mode that follow Obsidian's colour scheme. In v2, **Ornaments** switches the section numerals on and off, and **Motion** switches the rise of views and the glide of hovers (always off when your system asks for reduced motion). The command palette and the Lorebook menu have **Switch styling** and **Switch the v2 look**.
+
 ## A note on the look
 
 Lorebook's look styles the whole workspace, including tabs, sidebars, search, settings, the command palette, and Lorebook's own views. In **Settings → Lorebook → Theme → Look**, choose Azur vellum, one of the six alternate chronicle palettes, or **Cyberpunk**. The chronicle presets carry the selected paper and ink colours through the workspace. Cyberpunk uses angular panels, bundled Unbounded and Manrope fonts, and cyan and magenta accents. Each look follows Obsidian's light and dark modes, and you can customise its paper and accent colours. See the [Cyberpunk design guidelines](docs/cyberpunk-design.md).
@@ -282,6 +292,8 @@ Eras:             Age of Sails | AS | 1
 ```
 
 A full date such as `0853-09-19` displays the day, month and era from your calendar. A year-only date such as `0853` displays just the year and its era. Lorebook preserves that precision when saving and allows either format at either end of an inclusive date range.
+
+Enter either format in the shared **Date** field at the top of a note or Lorebook view. In World Graph, **Date** opens the **From** and **To** fields for a local range. Type a full date to filter to the day, or move the slider to choose a year.
 
 **Date calculator.** Open **Date calculator** under Tools. It compares dates, adds or subtracts time, and calculates an entry's age from its `start`. With a year-only input, differences and ages are approximate. Adding days or months can return a range of possible dates.
 

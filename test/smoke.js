@@ -126,7 +126,7 @@ function makeApp(files) {
     }
   });
 
-  check("shared Lorebook year broadcasts to open views and supports year zero and clearing", () => {
+  check("the shared Lorebook date broadcasts both precisions and supports year zero and clearing", () => {
     const events = [], seen = [];
     const plugin = new Lorebook({ workspace: {
       trigger: (...args) => events.push(args),
@@ -137,13 +137,18 @@ function makeApp(files) {
     plugin.setWorldYear("0680");
     plugin.setWorldYear("not a year");
     plugin.setWorldYear(680);
+    plugin.setWorldYear("0680-06-12");
+    plugin.setWorldYear("0680-13-12");
+    assert.strictEqual(plugin.settings.worldYear, "0680-06-12");
     plugin.setWorldYear(0);
     plugin.setWorldYear("");
-    assert.deepStrictEqual(seen, [680, 0, null]);
+    assert.deepStrictEqual(seen, [680, "0680-06-12", 0, null]);
     assert.deepStrictEqual(events, seen.map((year) => ["lorebook:year-change", year]));
     const { azurEntryAsOf } = require("../src/view-controls");
     assert.ok(azurEntryAsOf({ start: "0680-12-31" }, 680));
     assert.ok(!azurEntryAsOf({ start: "0681-01-01" }, 680));
+    assert.ok(!azurEntryAsOf({ start: "0680-06-13" }, "0680-06-12"));
+    assert.ok(azurEntryAsOf({ start: "0680" }, "0680-06-12"));
     assert.ok(azurEntryAsOf({}, 0));
   });
 
@@ -274,15 +279,20 @@ function makeApp(files) {
   const qualifiedNote = ["---", "type: Encyclopedia", "category: Character",
     "start: 0658-08-24", "end: 0690-01-01", 'family: "[[Mira]]"', "friends:", '  - "[[Rin]]"', '  - "[[Mira]]"',
     "role:", '  - "Ghost @ [[Groups/Chancellery|the Chancellery]]"', '  - "Observer @ [[Church of Vale]]"', "  - Cartographer",
-    "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed."].join("\n");
+    "---", "# Ari", "", "The lotus expelled the medicine and part of the poison. A ritual followed.", "",
+    "> [!azur-auto]- Record (auto-generated)", '> - For Ari, the note lists 0658-08-24 as the "start" date, with no event type specified by that field.',
+    '> - For Ari, the note lists 0690-01-01 as the "end" date, with no event type specified by that field.'].join("\n");
   const qualifiedApp = makeApp({ "Ari.md": qualifiedNote });
   const qualifiedPlugin = new Lorebook(qualifiedApp);
   await qualifiedPlugin.loadSettings();
   await qualifiedPlugin.refresh(qualifiedApp.tfiles["Ari.md"], false);
   check("Record: character dates and multiple ties keep their source meanings", () => {
     const text = qualifiedApp.files["Ari.md"];
-    assert.ok(text.includes('For Ari, the note lists 0658-08-24 as the "start" date, with no event type specified by that field.'));
-    assert.ok(text.includes('For Ari, the note lists 0690-01-01 as the "end" date, with no event type specified by that field.'));
+    assert.match(text, /^> - Ari was born on 0658-08-24 in the world's calendar\.$/m);
+    assert.match(text, /^> - Ari died on 0690-01-01 in the world's calendar\.$/m);
+    assert.doesNotMatch(text, /^> - .*"(?:start|end)" date/m);
+    assert.match(text, /^start: 0658-08-24$/m);
+    assert.match(text, /^end: 0690-01-01$/m);
     assert.ok(text.includes("> - Ari is family of [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Mira]]."));
     assert.ok(text.includes("> - Ari is friends with [[Rin]]."));
@@ -436,7 +446,25 @@ function makeApp(files) {
     assert.deepEqual(problems.map(({ path }) => path), ["Reversed.md"]);
     assert.equal(formatWorldDate(items[2].end), "853");
     assert.equal(timelineOverlapsYears(items[2], 854, 854), false);
+    assert.equal(timelineOverlapsYears(items[2], 853, "0853-07-31"), false);
+    assert.equal(timelineOverlapsYears(items[2], "0853-08-01", "0853-08-01"), true);
     assert.ok(items[2].end.t > items[2].start.t);
+  });
+  check("World Graph filters exact dates and saves mixed-precision ranges", () => {
+    const { buildWorldGraph, filterGraph, presence } = Lorebook.worldGraphHelpers;
+    const { normalizeGraphView } = require("../src/world-graph-saved");
+    const entry = (name, fm) => ({ path: name, name, category: "Character", fm });
+    const graph = buildWorldGraph([
+      entry("Ada", { start: "0853", end: "0853-09-01", relationship_periods: ["friends 0853-07-01..0853-07-31 [[Ben]]"] }),
+      entry("Ben", { start: "0853-06-01" }),
+    ], (name) => name);
+    assert.deepStrictEqual(normalizeGraphView({ range: { from: "0853-07-01", to: 853 } }).range, { from: "0853-07-01", to: 853 });
+    assert.strictEqual(normalizeGraphView({ range: { from: "0853-07-02", to: "0853-07-01" } }).range, null);
+    assert.strictEqual(presence(graph.nodes.get("Ben"), "0853-05-31"), "before");
+    assert.strictEqual(presence(graph.nodes.get("Ada"), "0853-09-02"), "gone");
+    assert.strictEqual(filterGraph(graph, { year: "0853-06-30" }).edges.length, 0);
+    assert.strictEqual(filterGraph(graph, { year: "0853-07-01" }).edges.length, 1);
+    assert.strictEqual(filterGraph(graph, { year: "0853-08-01" }).edges.length, 0);
   });
   check("parseRankTable reads a Ranks table", () => {
     assert.strictEqual(typeof V.parseRankTable, "function");
@@ -1929,6 +1957,22 @@ function makeApp(files) {
         assert.match(app.files["Ada.md"], /has as parents \[\[Ben\]\] \(foster\)/);
       });
 
+      const adaBefore = app.files["Ada.md"], benBefore = app.files["Ben.md"];
+      app.files["Ben.md"] = note("Ben", "Character", ["relationship_periods:", '  - "friends 0240.. [[Ada]]"']);
+      app.files["Ada.md"] = note("Ada", "Character", ["friends:", '  - "[[Ben]]"']);
+      await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
+      modal.relationshipDrafts[0].periods[0].from = "0250-06-15";
+      assert.equal(modal.relationshipProblem("Ada.md"), "");
+      await modal.saveNote(fields.own, fields.common);
+      check("each note can save its own dates for the same friendship", () => {
+        const saved = app.files["Ada.md"];
+        assert.deepEqual(Lorebook.editorHelpers.readFrontmatter(saved).relationship_periods, ["friends 0250-06-15.. [[Ben]]"]);
+        assert.match(saved, /Ada is friends with \[\[Ben\]\] from 0250-06-15/);
+        assert.match(app.files["Ben.md"], /friends 0240\.\. \[\[Ada\]\]/);
+      });
+      app.files["Ada.md"] = adaBefore;
+      app.files["Ben.md"] = benBefore;
+
       await plugin.azurEntryForm.edit(app.tfiles["Ada.md"]);
       Object.assign(modal.values, { start: "0250-06-15", end: "0249" });
       modal.submit();
@@ -1949,7 +1993,7 @@ function makeApp(files) {
         assert.equal(fm.end, "0250");
         assert.deepEqual(fm.relationship_periods, ["friends 0250..0250-07-10 [[Ben]]"]);
         assert.deepEqual(fm.inspiration_images, ["0250-06-15..0250 [[Images/Shared image.png]]"]);
-        assert.match(saved, /lists 0250 as the "end" date/);
+        assert.match(saved, /^> - Ada died in year 0250 of the world's calendar\.$/m);
         const tie = modal.relationshipDrafts.find(({ key }) => key === "friends");
         assert.deepEqual(tie.periods, [{ from: 250, to: "0250-07-10" }]);
         assert.deepEqual(modal.inspirationImages.map(({ from, to }) => [from, to]), [["0250-06-15", 250]]);
@@ -3604,6 +3648,73 @@ function makeApp(files) {
     assert.ok(!hasDuplicateTitle({ headings: [{ ...heading, level: 2 }], sections }, "Atlas"));
     assert.ok(!hasDuplicateTitle({ headings: [heading], sections: [{ type: "paragraph", position: position(4) }, ...sections] }, "Atlas"));
   });
+
+  // Lorebook v2 is a second styling beside the classic look: a setting chooses between Obsidian, classic and v2,
+  // and v2 has three looks. Nothing of v2 may reach a user who has not chosen it.
+  {
+    const { azurColours } = require("../src/settings.js");
+    const makeClasses = () => { const set = new Set(); return { set, add: (...c) => c.forEach((x) => set.add(x)), remove: (...c) => c.forEach((x) => set.delete(x)), toggle: (c, on) => { (on === undefined ? !set.has(c) : on) ? set.add(c) : set.delete(c); return set.has(c); }, contains: (c) => set.has(c) }; };
+    const run = (settings) => {
+      const html = makeClasses(), body = makeClasses(), props = new Map();
+      const doc = { documentElement: { classList: html }, body: { classList: body, style: { setProperty: (k, v) => props.set(k, v), removeProperty: (k) => props.delete(k) } } };
+      const had = Object.getOwnPropertyDescriptor(global, "document");
+      global.document = doc;
+      const commands = [];
+      const plugin = { settings, app: { workspace: { on: () => ({}), onLayoutReady: () => {}, iterateAllLeaves: () => {} } }, registerEvent() {}, register() {}, addCommand: (c) => commands.push(c), saveSettings: async () => {} };
+      try { azurColours(plugin); } finally { if (had) Object.defineProperty(global, "document", had); else delete global.document; }
+      return { html: html.set, body: body.set, plugin, commands };
+    };
+    check("v2 styling: classic users see no v2 class, and the classic preset still applies", () => {
+      const r = run({ lookEnabled: true, themePreset: "birch" });
+      assert.ok(![...r.html].includes("lorebook-v2"));
+      assert.ok(![...r.body].some((c) => c.startsWith("lb2-")));
+      assert.ok(r.body.has("azur-theme-birch"));
+      assert.strictEqual(r.plugin.stylingMode(), "classic");
+    });
+    check("v2 styling: one look at a time, and the classic preset and colours stand down", () => {
+      const r = run({ lookEnabled: true, stylingVersion: "v2", v2Look: "atlas", themePreset: "birch", paperLight: "#112233" });
+      assert.ok(r.html.has("lorebook-v2") && !r.html.has("lorebook-plain"));
+      assert.deepStrictEqual([...r.body].filter((c) => /^lb2-(chronicle|atlas|museum)$/.test(c)), ["lb2-atlas"]);
+      assert.ok(![...r.body].some((c) => c.startsWith("azur-theme-")) && !r.body.has("azur-custom-paper-light"));
+      assert.ok(r.body.has("lb2-ornaments") && !r.body.has("lb2-still"));
+      assert.strictEqual(run({ lookEnabled: true, stylingVersion: "v2", v2Look: "nonsense" }).body.has("lb2-chronicle"), true);
+      const calm = run({ lookEnabled: true, stylingVersion: "v2", v2Motion: false, v2Ornaments: false });
+      assert.ok(calm.body.has("lb2-still") && !calm.body.has("lb2-ornaments"));
+    });
+    check("v2 styling: Obsidian's own theme wins over both", () => {
+      const r = run({ lookEnabled: false, stylingVersion: "v2", v2Look: "museum" });
+      assert.ok(r.html.has("lorebook-plain") && !r.html.has("lorebook-v2"));
+      assert.ok(![...r.body].some((c) => c.startsWith("lb2-")));
+      assert.strictEqual(r.plugin.stylingMode(), "native");
+    });
+    check("v2 styling: the stylings are switched by commands and the version choice is kept", () => {
+      const r = run({ lookEnabled: true });
+      assert.ok(r.commands.find((c) => c.id === "cycle-styling") && r.commands.find((c) => c.id === "cycle-v2-look"));
+      r.plugin.setStyling("v2");
+      assert.deepStrictEqual([r.plugin.settings.lookEnabled, r.plugin.settings.stylingVersion], [true, "v2"]);
+      r.plugin.setStyling("native");
+      assert.strictEqual(r.plugin.settings.lookEnabled, false);
+      assert.strictEqual(r.plugin.settings.stylingVersion, "v2");
+      r.plugin.setStyling("classic");
+      assert.strictEqual(r.plugin.stylingMode(), "classic");
+    });
+    check("styles.css: every rule of Lorebook v2 is scoped to the v2 switch", () => {
+      const dir = path.join(__dirname, "..", "styles");
+      const css = fs.readdirSync(dir).filter((f) => /^v2(-[a-z]+)?\.css$/.test(f) && f !== "v2-fonts.css")
+        .map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n").replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+      let depth = 0, scoped = 0, inMedia = false;
+      for (const m of css.matchAll(/([^{}]*)([{}])/g)) {
+        if (m[2] === "}") { depth--; if (depth === 0) inMedia = false; continue; }
+        const prelude = m[1].trim();
+        if (depth === 0 && /^@(media|container)/.test(prelude)) inMedia = true;
+        else if (depth === 0 || (depth === 1 && inMedia)) {
+          if (!/^@(keyframes|font-face)/.test(prelude)) for (const sel of prelude.split(/,(?![^(]*\))/)) { assert.ok(sel.trim().startsWith(":root.lorebook-v2"), "unscoped selector: " + sel.trim().slice(0, 80)); scoped++; }
+        }
+        depth++;
+      }
+      assert.ok(scoped > 40, "found " + scoped + " selectors");
+    });
+  }
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {

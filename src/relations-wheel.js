@@ -1,9 +1,10 @@
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
-const { azurEntryAsOf } = require("./view-controls");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { azurDateFilterValue, azurEntryAsOf } = require("./view-controls");
 
 const azurRelations = (function () {
 "use strict";
@@ -24,6 +25,8 @@ const radioKinds = [
   { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
+// Lorebook v2 is checked every time the wheel is drawn, so switching the styling on needs no reload.
+const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
 
 // Single place where relation property keys map to a colour kind.
@@ -366,10 +369,11 @@ function makeViewClass() {
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
       this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Relationship date", title: LORE_DATE_FORMAT } });
       year.addEventListener("change", () => {
-        this.year = relationshipYear(year.value);
+        const value = azurDateFilterValue(year.value);
+        if (value !== undefined) this.year = value;
         year.value = this.year ?? "";
         this.render();
       });
@@ -480,6 +484,7 @@ function makeViewClass() {
       svgEl("rect", { class: "azur-relations-frame-inner", x: -h - 2, y: -h - 2, width: size + 4, height: size + 4 }, g);
       if (url) {
         const s = svgEl("svg", { x: -h, y: -h, width: size, height: size }, g);
+        s.style.setProperty("--lb2-clip", `url(#azur-relations-clip-${size})`);
         // Crop on the face: a manual cover_focus, a detected face, or a default
         // that keeps the top of tall pictures.
         let img = { href: url, width: size, height: size, preserveAspectRatio: "xMidYMid slice" };
@@ -544,7 +549,12 @@ function makeViewClass() {
         const mk = svgEl("marker", { id: `azur-relations-mk-${k.id}`, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: "userSpaceOnUse", orient: "auto" }, defs);
         svgEl("path", { d: "M0,0 L10,5 L0,10 z", class: `azur-relations-arrowhead azur-relations-k-${k.id}` }, mk);
       }
+      if (v2On()) {
+        // round clips for the Atlas look; the dotted rings are hidden until the v2 style sheet shows them
+        for (const size of [150, 62, 40]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
+      }
       svgEl("rect", { class: "azur-relations-bg", x: 0, y: 0, width: W, height: H }, svg);
+      if (v2On()) for (const r of [R, R * 0.6]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 14, y: 14, width: W - 28, height: H - 28 }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 22, y: 22, width: W - 44, height: H - 44 }, svg);
       svgEl("text", { class: "azur-relations-title", x: W / 2, y: 68, "text-anchor": "middle" }, svg, clip(`Relations of ${c.name}`, 44));
@@ -576,8 +586,10 @@ function makeViewClass() {
         const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
         svgEl("title", {}, g, title);
         // The arrows come from the centre, so the name goes on the outer side of the portrait.
-        const above = pos[i].y < cy - 40;
-        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? -41 : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        const above = pos[i].y < cy - 40, word = KIND_LABEL[n.out || n.in];
+        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2On() && word ? -55 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        // v2 names the tie in its colour under the name; hidden until the v2 style sheet shows it
+        if (v2On() && word) svgEl("text", { class: `azur-relations-word azur-relations-k-${n.out || n.in}`, display: "none", x: 0, y: above ? -42 : 62, "text-anchor": "middle" }, g, word);
         this.wire(g, n.path, title.replace(/\n/g, ". "), true);
       });
 

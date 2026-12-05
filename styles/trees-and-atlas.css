@@ -983,3 +983,6 @@ button.azur-locations-faction:hover { border-color: var(--az-gold); color: var(-
 }
 .azur-focus-crop { position: relative; width: 96px; height: 96px; overflow: hidden; border: 1px solid var(--az-hair); background: var(--az-card-2); flex: none; }
 .azur-focus-crop img { max-width: none; max-height: none; border-radius: 0; }
+
+/* the view tools sit in one wrapper that takes no box of its own, so the classic toolbar lays out as before */
+.azur-family-tools { display: contents; }

@@ -1,10 +1,11 @@
 "use strict";
 
-const { azurLoreDate, LORE_DATE_TOKEN, loreDateEnd, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurLoreDate, LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateEnd, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { spanOverlaps } = require("./diplomacy-roster");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -52,8 +53,8 @@ function dateKey(value, end = false) {
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
 function deceasedInYear(fm, year) {
-  const death = yearOf(fm.end);
-  if (year !== null) return death !== null && death <= year;
+  const death = dateKey(fm.end, true);
+  if (year !== null) return death !== null && death <= loreRangeEnd(year);
   return death !== null || /^dead$/i.test(String(flat(fm.status)[0] || "").trim());
 }
 function dateLabel(fm, kind, detailed = false) {
@@ -246,9 +247,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   const legacyUnions = new Map();
   const legacyLink = (key, a, b, text) => {
     if (year === null || !UNION_KEYS.includes(key)) { link[key](a, b, text); return; }
-    const id = relationshipId({ from: a.path, to: b.path, key }), { start, end } = parseMarriageText(text);
+    const id = relationshipId({ from: a.path, to: b.path, key }), dates = parseMarriageText(text);
     if (!legacyUnions.has(id)) legacyUnions.set(id, []);
-    legacyUnions.get(id).push({ key, a, b, text, from: start, to: end });
+    legacyUnions.get(id).push({ key, a, b, text, dates });
   };
   for (const n of Array.from(nodes.values())) {
     if (asKind) { kindLinks(n); continue; }
@@ -260,8 +261,8 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
       if (name && !p && azurHiddenLink(it.link, n.path)) continue;
       if (name && !p) {
         if (year !== null && UNION_KEYS.includes(key)) {
-          const { start, end } = parseMarriageText(text);
-          if (!periodOverlaps({ from: start, to: end }, year)) continue;
+          const { startKey, endKey } = parseMarriageText(text);
+          if (loreRangeEnd(year) < (startKey ?? -Infinity) || loreRangeStart(year) > (endKey ?? Infinity)) continue;
         }
         unresolved.push({ path: n.path, key, name });
         legacyLink(key, n, ghostFor(name), text);
@@ -270,9 +271,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   }
   for (const records of legacyUnions.values()) {
     // Merge the dates on both notes before filtering so a reciprocal link cannot reopen a union.
-    const from = records.find((item) => item.from !== null)?.from ?? null;
-    const to = records.find((item) => item.to !== null)?.to ?? null;
-    if (periodOverlaps({ from, to }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
+    const startOrdinal = records.find(({ dates }) => dates.startKey !== null)?.dates.startKey ?? -Infinity;
+    const endOrdinal = records.find(({ dates }) => dates.endKey !== null)?.dates.endKey ?? Infinity;
+    if (spanOverlaps({ startOrdinal, endOrdinal }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
   }
   for (const { from, to, key, periods } of history.values()) {
     const active = periods.filter((period) => periodOverlaps(period, year));
@@ -513,6 +514,8 @@ function arrangeCluster(comp, graph, pref) {
   return best || comp.slice().sort(pref);
 }
 const TREE_SPACING = { w: 124, gapX: 36, siblingGap: 18, coupleGap: 64 };
+// Lorebook v2 draws the sign on a bar larger, so partners sit a little further apart
+const treeSpacing = () => (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2") ? Object.assign({}, TREE_SPACING, { coupleGap: 76 }) : TREE_SPACING);
 
 // Once sorted by the position at one end, reversed endpoint order means a crossing.
 // Ties do not count: children can share a branch and parents can share an anchor.
@@ -662,7 +665,7 @@ function orderGenerations(layers, graph, opts) {
   if (order.length) order[0].sort((a, b) => cmp(a.items[0].a, b.items[0].a));
   const strips = layers.slice(1).map((layer, i) => layer.flatMap((child) =>
     parentSources(above(child, i + 1), graph).map((parents) => ({ parents, child }))));
-  const { w, gapX, siblingGap, coupleGap } = TREE_SPACING;
+  const { w, gapX, siblingGap, coupleGap } = treeSpacing();
   const pos = new Map();
   const reindex = (li) => {
     let x = 0;
@@ -745,7 +748,7 @@ function orderGenerations(layers, graph, opts) {
 // Partners sit in a cluster (a run of cards in a row). Partners of a person with three or more partners are joined
 // by brackets at growing depth, so bars never cross each other or a card. A row gets taller by its deepest bracket.
 function layoutTree(layers, opts) {
-  const o = Object.assign({ h: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 8, lvl0: 16, lvlH: 14, railH: 12 }, TREE_SPACING, opts || {});
+  const o = Object.assign({ h: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 8, lvl0: 16, lvlH: 14, railH: 12 }, treeSpacing(), opts || {});
   const g = o.graph, step = o.w + o.coupleGap;
   const isSp = (a, b) => !!(g && g.nodes.has(a) && g.nodes.get(a).spouses.has(b));
   const layerOf = new Map(), clOf = new Map();
@@ -1067,6 +1070,8 @@ function defineView(plugin) {
     parent.appendChild(e);
     return e;
   };
+  // Lorebook v2 is checked every time something is drawn, so switching the styling on needs no reload.
+  const v2On = () => document.documentElement.classList.contains("lorebook-v2");
   const pathD = (pts) => pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
   function deceasedMark(parent, x, y) {
     const mark = svg(parent, "g", { transform: "translate(" + x + " " + y + ")", "aria-hidden": "true" });
@@ -1127,9 +1132,8 @@ function defineView(plugin) {
       this.render();
     }
     applyYear() {
-      if (this.yearInput.validity.badInput || this.yearInput.validity.rangeOverflow || this.yearInput.validity.rangeUnderflow) return;
-      const year = relationshipYear(this.yearInput.value);
-      if ((this.yearInput.value && year === null) || year === this.relationshipYear) return;
+      const year = azurDateFilterValue(this.yearInput.value);
+      if (year === undefined || year === this.relationshipYear) return;
       this.relationshipYear = year;
       this.autoFit = true;
       this.render();
@@ -1159,7 +1163,7 @@ function defineView(plugin) {
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
         if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
-        this.relationshipYear = relationshipYear(state.year);
+        this.relationshipYear = loreDateValue(state.year);
         this.syncYear();
       }
       await super.setState(state, result);
@@ -1172,28 +1176,33 @@ function defineView(plugin) {
       const btn = (parent, text, fn) => { const b = parent.createEl("button", { cls: "azur-family-btn", text }); b.addEventListener("click", fn); return b; };
       this.backBtn = btn(bar, "Back", () => this.goBack());
       this.titleEl = bar.createEl("h2", { cls: "azur-family-title azur-view-title" });
-      this.kindSel = bar.createEl("select", { cls: "azur-family-select" });
+      this.kindSel = bar.createEl("select", { cls: "azur-family-select azur-family-kindsel" });
       this.kindSel.setAttribute("aria-label", "Kind of tree");
       this.kindSel.addEventListener("change", () => {
         this.setKind(this.kindSel.value);
         try { app.workspace.requestSaveLayout(); } catch (e) { /* the kind is kept for this session */ }
       });
-      const seg = bar.createDiv({ cls: "azur-family-seg" });
+      // Lorebook v2 shows the kinds of tree as a row of buttons; the style sheet of v2 swaps them for the select.
+      this.kindSeg = bar.createDiv({ cls: "azur-family-seg azur-family-kindseg" });
+      this.kindSeg.style.display = "none";
+      this.kindBtns = {};
+      const seg = bar.createDiv({ cls: "azur-family-seg azur-family-modeseg" });
       this.modeBtns = {};
       [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Family tree year", title: "Show the tree in this year. Clear for all years." } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Family tree date", title: `Use ${LORE_DATE_FORMAT}. Clear for all dates.` } });
       this.syncYear();
       const applyYear = () => { this.yearSoon.cancel(); this.applyYear(); };
       year.addEventListener("input", () => this.yearSoon());
       year.addEventListener("change", applyYear);
       year.addEventListener("keydown", (event) => { if (event.key === "Enter") applyYear(); });
-      this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
-      btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
-      this.saveBtn = btn(bar, "Save picture", () => this.savePicture());
-      const zoomOut = btn(bar, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
-      const zoomIn = btn(bar, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
+      const tools = bar.createDiv({ cls: "azur-family-tools" });
+      this.legendBtn = btn(tools, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
+      btn(tools, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
+      this.saveBtn = btn(tools, (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2")) ? "Save" : "Save picture", () => this.savePicture()); this.saveBtn.setAttribute("title", "Save picture");
+      const zoomOut = btn(tools, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
+      const zoomIn = btn(tools, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
       if (azurIsTouch()) bar.createSpan({ cls: "azur-family-hint", text: "Pinch to zoom, drag to pan" });
       this.areaEl = root.createDiv({ cls: "azur-family-area" });
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
@@ -1403,6 +1412,20 @@ function defineView(plugin) {
         this.kindSig = sig;
       }
       if (this.kindSel) this.kindSel.value = kd.id;
+      if (this.kindSeg && this.kindSigSeg !== sig) {
+        this.kindSeg.empty();
+        this.kindBtns = {};
+        this.kinds().forEach((k) => {
+          const b = this.kindSeg.createEl("button", { cls: "azur-family-btn", text: k.label });
+          b.addEventListener("click", () => {
+            this.setKind(k.id);
+            try { app.workspace.requestSaveLayout(); } catch (e) { /* the kind is kept for this session */ }
+          });
+          this.kindBtns[k.id] = b;
+        });
+        this.kindSigSeg = sig;
+      }
+      for (const id in this.kindBtns || {}) pressed(this.kindBtns[id], id === kd.id);
       for (const k in this.modeBtns) { pressed(this.modeBtns[k], this.mode === k); this.modeBtns[k].setText(words[k]); }
       this.kinBtn.toggleClass("is-hidden", isKindTree(kd));
       pressed(this.kinBtn, this.showKin);
@@ -1516,6 +1539,9 @@ function defineView(plugin) {
     draw(t) {
       const L = t.layout, focus = this.file.path;
       const el = this.svgEl = svg(this.canvasEl, "svg", { class: "azur-family-svg", viewBox: "0 0 " + L.width + " " + L.height, role: "group", "aria-label": this.kind().label + " of " + this.file.basename });
+      // a round clip in the portrait's own coordinates, used only by the Atlas look (through --lb2-clip on the picture)
+      const clip = svg(svg(el, "defs"), "clipPath", { id: "azur-family-round-clip" });
+      svg(clip, "circle", { cx: 18, cy: 18, r: 18 });
       const eg = svg(el, "g", { class: "azur-family-edges" });
       L.edges.forEach((e) => { try { this.edge(eg, e, t.graph); } catch (err) { console.error("Lorebook Family: line failed", err); } });
       const cg = svg(el, "g", { class: "azur-family-cards" });
@@ -1554,11 +1580,12 @@ function defineView(plugin) {
       svg(gm, "title", {}, describeEdge(graph, e));
       const bracket = e.style === "bracket", left = (bracket ? e.pts[1][0] : e.pts[0][0]) - mx, right = (bracket ? e.pts[2][0] : e.pts[1][0]) - mx;
       if (u && u.endKind === "death") svg(gm, "path", { class: "azur-family-break", d: "M9.5 6 L13.5 -6" });
-      glyph(gm, kind);
+      // Lorebook v2 draws the same sign larger (rings, a dot, a heart); the legend names them
+      if (v2On()) glyph(svg(gm, "g", { class: "azur-family-glyph" }), kind); else glyph(gm, kind);
       const lines = unionYears(u);
       if (lines.length) {
         if (bracket) svg(gm, "text", { class: "azur-family-years", x: 12, y: -4 }, lines.join(" "));
-        else lines.forEach((l, i) => svg(gm, "text", { class: "azur-family-years", x: 0, y: -9 - (lines.length - 1 - i) * 9, "text-anchor": "middle" }, l));
+        else lines.forEach((l, i) => svg(gm, "text", { class: "azur-family-years", x: 0, y: (v2On() ? -14 : -9) - (lines.length - 1 - i) * (v2On() ? 12 : 9), "text-anchor": "middle" }, l));
       }
       const box = (n, cx) => {
         const txt = roman(n), bw = Math.max(11, 3.3 * txt.length + 5);
@@ -1578,6 +1605,7 @@ function defineView(plugin) {
     // the picture is asked for once per drawing and never waited for.
     portrait(g, n, box, src) {
       const inner = svg(g, "svg", box), af = plugin.azurFocus;
+      inner.style.setProperty("--lb2-clip", "url(#azur-family-round-clip)");
       let placed = false;
       try {
         const sz = af && typeof af.size === "function" ? af.size(n.fm, n.path) : null;

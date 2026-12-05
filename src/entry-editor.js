@@ -1178,7 +1178,7 @@ function azurNewEntry(plugin) {
         unreadable: relationshipRows(this.relationshipBaseline).some((raw) => !parseRelationshipPeriod(raw)),
         sourceName: this.file?.basename, incoming,
         incomingFor: (card) => {
-          if (!incoming.length || card.periods.some(hasYears)) return [];
+          if (!incoming.length) return [];
           const id = relationshipId({ key: card.key, from: source, to: this.relationshipIdentity(card.link) });
           return incoming.filter((item) => item.id === id);
         },
@@ -1572,7 +1572,7 @@ function azurNewEntry(plugin) {
           const label = alias || file?.basename || path || String(raw ?? "");
           const row = list.createEl("li", { cls: "azur-editor-link-row" });
           const text = row.createDiv();
-          text.createDiv({ text: label });
+          text.createDiv({ cls: "azur-editor-link-name" + (file ? "" : " is-unresolved"), text: label });
           text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
           if (isAllies && file && !canFormAlliance(this.sourceAllianceActor(), this.actorOf(file))) {
             text.createDiv({ cls: "azur-editor-note-detail", text: "Legacy alliance · choose an organization or create a temporary faction" });

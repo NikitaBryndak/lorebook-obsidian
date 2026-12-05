@@ -46,6 +46,26 @@ function azurAudienceControl(plugin, parent, initial) {
   const select = wrap.createEl("select", { cls: "dropdown azur-audience-mode", attr: { "aria-label": "Visible to" } });
   for (const [v, t] of [["everyone", "Everyone"], ["me", "Only me"], ["chosen", "Chosen groups and people"]]) select.createEl("option", { value: v, text: t });
   select.value = mode;
+  // Lorebook v2 only: the three choices as cards (the select stays underneath, hidden, and still holds the value).
+  let cards = null;
+  if (document.documentElement.classList.contains("lorebook-v2")) {
+    wrap.addClass("is-cards");
+    cards = wrap.createDiv({ cls: "azur-audience-cards", attr: { role: "radiogroup", "aria-label": "Visible to" } });
+    const desc = { everyone: "Anyone who opens the vault", me: AZUR_PRIVACY.viewer ? AZUR_PRIVACY.viewer + ", the author" : "The author", chosen: "Groups and people you tick below" };
+    const groupName = "azur-audience-" + Math.random().toString(36).slice(2, 7);
+    for (const [v, t] of [["everyone", "Everyone"], ["me", "Only me"], ["chosen", "Chosen groups and people"]]) {
+      const card = cards.createEl("label", { cls: "azur-audience-card" + (v === mode ? " is-on" : "") });
+      const radio = card.createEl("input", { type: "radio", attr: { name: groupName, value: v } });
+      radio.checked = v === mode;
+      radio.addEventListener("change", () => {
+        select.value = v; select.dispatchEvent(new Event("change"));
+        cards.querySelectorAll(".azur-audience-card").forEach((c) => c.toggleClass("is-on", c === card));
+      });
+      const text = card.createSpan({ cls: "azur-audience-card-text" });
+      text.createSpan({ cls: "azur-audience-card-name", text: t });
+      text.createSpan({ cls: "azur-audience-card-desc", text: desc[v] });
+    }
+  }
   const list = wrap.createDiv({ cls: "azur-audience-list" });
   const groups = Object.keys(AZUR_PRIVACY.groupsRaw || {});
   const me = azurPrivNorm(AZUR_PRIVACY.viewer);

@@ -992,6 +992,350 @@ module.exports = {
   validLoreDate,
 };
 },
+"codex": function (require, module, exports) {
+"use strict";
+
+const { characterCategory, entryRelationshipPeriods, factionRoles, periodLinkTarget } = require("./relationship-history");
+const { loreDateValueText } = require("./calendar");
+const { azurFmVisible } = require("./privacy-model");
+const { azurIsEntryFm } = require("./world-scope");
+
+// ===== module: codex =====
+/*
+ * The codex page (Lorebook v2).
+ *
+ * In Reading view an entry gets four things around its own text, all of them read from its properties and never
+ * written back to the note:
+ *   a kicker above the title            "Character · Changelling · NIS"
+ *   an epithet and seals under it       "Ghost of the Chancellery · Root of the Blue Blossom", one seal per faction
+ *   a life line                         one lane per faction and per tie that has dates, on a shared axis
+ *   a "Bound to" margin                 the entry's ties, each with a portrait and the word for the tie
+ *
+ * It only draws while Lorebook v2 is on (the class lorebook-v2 on <html>), and removes itself otherwise.
+ */
+function azurCodex(plugin) {
+  const obsidian = require("obsidian");
+  const { MarkdownView, TFile } = obsidian;
+  const app = plugin.app;
+
+  const ROOT = "lb2-codex";
+  const DEBOUNCE_MS = 250;
+  const MAX_SEALS = 5, MAX_LANES = 7, MAX_MARGIN = 14;
+  let timer = null;
+  const observers = new WeakMap();
+
+  const isOn = () => document.documentElement.classList.contains("lorebook-v2");
+  const yearOf = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "number") return value;
+    const match = /^(\d{1,4})/.exec(String(loreDateValueText(value) || ""));
+    return match ? Number(match[1]) : null;
+  };
+  const plainName = (value) => String(Array.isArray(value) ? value[0] ?? "" : value ?? "").replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].split("/").pop().trim();
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  function picture(target) {
+    const fm = target && app.metadataCache.getFileCache(target)?.frontmatter;
+    const raw = fm && (Array.isArray(fm.cover_image) ? fm.cover_image[0] : fm.cover_image);
+    const name = String(raw ?? "").replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
+    if (!name) return "";
+    const dest = app.metadataCache.getFirstLinkpathDest(name, target.path);
+    return dest ? app.vault.getResourcePath(dest) : "";
+  }
+
+  // A portrait, or the first letter of the name when the entry has none (or has no note at all).
+  function face(name, target, size) {
+    const src = picture(target);
+    if (src) {
+      const img = el("img", "lb2-face");
+      img.src = src;
+      img.alt = "";
+      img.style.setProperty("--lb2-face", size + "px");
+      return img;
+    }
+    const tile = el("span", "lb2-face lb2-face-tile", (name.trim()[0] || "?").toUpperCase());
+    tile.style.setProperty("--lb2-face", size + "px");
+    return tile;
+  }
+
+  function build(file, fm) {
+    const year = yearOf(plugin.worldYear);
+    const resolve = (linkpath) => app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+    const isCharacter = characterCategory(fm.category);
+
+    // ---- roles in factions: one group per faction
+    const groups = new Map();
+    for (const role of isCharacter ? factionRoles(fm) : []) {
+      const path = periodLinkTarget(role.link);
+      if (!path) continue;
+      const target = resolve(path);
+      const key = target ? target.path : "?" + path;
+      if (!groups.has(key)) groups.set(key, { name: target ? target.basename : path.split("/").pop(), target, roles: [] });
+      groups.get(key).roles.push({ title: String(role.title || "").trim() || "Member", from: yearOf(role.from), to: yearOf(role.to) });
+    }
+    const active = (r) => year === null ? r.to === null : (r.from === null || r.from <= year) && (r.to === null || r.to >= year);
+    for (const g of groups.values()) g.roles.sort((a, b) => (a.from ?? -Infinity) - (b.from ?? -Infinity));
+    const factionList = [...groups.values()];
+
+    // ---- epithet: what the entry is now, leaving out the plain "Member"
+    const current = [];
+    for (const g of factionList) for (const r of g.roles) if (active(r) && r.title !== "Member") current.push({ r, g });
+    current.sort((a, b) => (a.r.from ?? -Infinity) - (b.r.from ?? -Infinity));
+    const epithet = current.slice(-2).map(({ r, g }) => r.title + " of the " + g.name).join(" · ");
+
+    // ---- seals
+    const seals = factionList.map((g) => {
+      const last = g.roles[g.roles.length - 1];
+      const open = last.to === null || active(last);
+      const word = last.from === null ? last.title : open ? last.title + " since " + last.from : last.title + " " + last.from + "–" + last.to;
+      return { name: g.name, target: g.target, word, at: last.from ?? -Infinity };
+    }).sort((a, b) => b.at - a.at).slice(0, MAX_SEALS);
+
+    // ---- kicker
+    const species = plainName(fm.species);
+    const place = plainName([].concat(fm.associated_locations ?? [])[0]);
+    const kicker = [fm.category, species, place].filter(Boolean).join(" · ");
+
+    // ---- life line: factions first, then every dated tie, grouped by who it is with
+    const lanes = [];
+    for (const g of factionList) lanes.push({ name: g.name, segs: g.roles.map((r) => ({ kind: /^(root|leader|head|chief|founder)$/i.test(r.title) ? "lead" : "role", word: r.title, from: r.from, to: r.to })) });
+    const byWho = new Map();
+    for (const p of isCharacter ? entryRelationshipPeriods(fm) : []) {
+      const path = periodLinkTarget(p.link);
+      if (!path || /^members$/.test(p.key)) continue;
+      const name = (resolve(path)?.basename) || path.split("/").pop();
+      if (!byWho.has(name)) byWho.set(name, []);
+      byWho.get(name).push({ kind: p.key, word: p.key.replace(/_/g, " "), from: yearOf(p.from), to: yearOf(p.to) });
+    }
+    for (const [name, segs] of byWho) lanes.push({ name, segs });
+    const shown = lanes.slice(0, MAX_LANES);
+    const years = shown.flatMap((l) => l.segs.flatMap((s) => [s.from, s.to])).filter((y) => y !== null);
+    if (year !== null) years.push(year);
+    // the axis shows the last stretch of the story: at most WINDOW years, ending a little after the latest date
+    const WINDOW = 120;
+    let span = null;
+    if (years.length) {
+      const hi = Math.floor(Math.max(...years) / 10) * 10 + 10;
+      span = { lo: Math.max(Math.floor(Math.min(...years) / 10) * 10, hi - WINDOW), hi };
+    }
+
+    // ---- margin: the Ties panel's own list, so both always agree
+    const tieGroups = plugin.azurTiesApi ? plugin.azurTiesApi.groups(file, fm) : new Map();
+    const margin = [];
+    for (const [label, group] of tieGroups) {
+      for (const item of group.items) {
+        if (margin.length >= MAX_MARGIN) break;
+        const m = /^(.*?)\s*\(([^)]*)\)$/.exec(label);
+        margin.push({ item, word: m ? m[1] : label, span: m ? m[2] : "" });
+      }
+    }
+    return { year, kicker, epithet, seals, lanes: shown, span, margin };
+  }
+
+  function drawHead(model, sourcePath) {
+    const head = el("div", ROOT + " lb2-codex-head");
+    if (model.epithet) head.appendChild(el("div", "lb2-epithet", model.epithet));
+    if (model.seals.length) {
+      const row = el("div", "lb2-seals");
+      for (const s of model.seals) {
+        const seal = el("div", "lb2-seal");
+        seal.appendChild(face(s.name, s.target, 42));
+        const text = el("div", "lb2-seal-text");
+        text.append(el("div", "lb2-seal-name", s.name), el("div", "lb2-label", s.word));
+        seal.appendChild(text);
+        row.appendChild(seal);
+      }
+      head.appendChild(row);
+    }
+    return head;
+  }
+
+  function drawYears(model) {
+    if (!model.span || model.lanes.length < 1) return null;
+    const { lo, hi } = model.span, range = hi - lo || 1;
+    const pct = (y) => Math.max(0, Math.min(100, ((y - lo) / range) * 100));
+    const box = el("section", ROOT + " lb2-years");
+    box.setAttribute("aria-label", "Years");
+    box.appendChild(el("div", "lb2-section-label", "Years"));
+    const grid = el("div", "lb2-years-grid");
+    for (const lane of model.lanes) {
+      const row = el("div", "lb2-lane");
+      row.appendChild(el("span", "lb2-lane-name", lane.name));
+      const track = el("div", "lb2-lane-track");
+      for (const seg of lane.segs) {
+        const from = Math.max(lo, seg.from === null ? lo : seg.from), to = Math.min(hi, seg.to === null ? hi : seg.to);
+        if (to < lo) continue;
+        const bar = el("span", "lb2-seg is-" + seg.kind.replace(/[^a-z]/gi, ""), pct(to) - pct(from) >= 9 ? seg.word : "");
+        bar.style.left = pct(from) + "%";
+        bar.style.width = Math.max(1.2, pct(Math.max(to, from)) - pct(from)) + "%";
+        bar.title = seg.word + " " + (seg.from ?? "") + "–" + (seg.to ?? "");
+        track.appendChild(bar);
+      }
+      row.appendChild(track);
+      grid.appendChild(row);
+    }
+    if (model.year !== null && model.year >= lo && model.year <= hi) {
+      const cursor = el("span", "lb2-cursor");
+      cursor.style.left = "calc(var(--lb2-lane-label) + (100% - var(--lb2-lane-label)) * " + (pct(model.year) / 100) + ")";
+      grid.appendChild(cursor);
+    }
+    box.appendChild(grid);
+    const axis = el("div", "lb2-axis");
+    for (let i = 0; i <= 5; i++) axis.appendChild(el("span", "", String(Math.round(lo + (range * i) / 5))));
+    box.appendChild(axis);
+    return box;
+  }
+
+  function drawMargin(model, sourcePath) {
+    if (!model.margin.length) return null;
+    const aside = el("aside", ROOT + " lb2-margin");
+    aside.setAttribute("aria-label", "Bound to");
+    aside.appendChild(el("div", "lb2-section-label", "Bound to"));
+    const make = plugin.azurTiesApi && plugin.azurTiesApi.makeLink;
+    for (const { item, word, span } of model.margin) {
+      const row = el("div", "lb2-bound");
+      const name = item.target ? item.target.basename : String(item.linkpath).split("/").pop();
+      row.appendChild(face(name, item.target, 42));
+      const text = el("div", "lb2-bound-text");
+      const link = make ? make(item, sourcePath) : el("span", "", name);
+      link.classList.add("lb2-bound-name");
+      text.appendChild(link);
+      const note = el("div", "lb2-label", (word + (span ? " · " + span : "") + (item.target || item.plain ? "" : " · no note yet")));
+      text.appendChild(note);
+      row.appendChild(text);
+      aside.appendChild(row);
+    }
+    return aside;
+  }
+
+  const clear = (container) => {
+    container.querySelectorAll("." + ROOT).forEach((n) => n.remove());
+    container.querySelectorAll(".lb2-has-title").forEach((n) => n.classList.remove("lb2-has-title"));
+  };
+
+  function renderView(view) {
+    const container = view.containerEl;
+    if (!container) return;
+    const file = view.file;
+    const reading = view.getMode() === "preview";
+    const preview = container.querySelector(".markdown-preview-view");
+    // Live Preview: the head goes above the editor's own content, next to the properties Obsidian keeps there.
+    const sizer = reading ? preview && preview.querySelector(".markdown-preview-sizer") : container.querySelector(".markdown-source-view.mod-cm6 .cm-sizer");
+    if (!isOn() || !sizer || !(file instanceof TFile) || file.extension !== "md") { clear(container); return; }
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) { clear(container); return; }
+
+    const cache = app.metadataCache.getFileCache(file);
+    const h = (cache?.headings || [])[0];
+    const bodyStart = cache?.frontmatterPosition ? cache.frontmatterPosition.end.line + 1 : 0;
+    const own = !reading && h && h.level === 1 && h.position.start.line <= bodyStart + 2 ? h.heading : "";
+    const model = build(file, fm);
+    const sig = [reading ? "r" : "e", file.path, file.stat && file.stat.mtime, model.year, model.margin.length, model.lanes.length, own,
+      document.body.className.match(/lb2-(chronicle|atlas|museum)/)?.[0]].join("|");
+    const mounted = sizer.querySelectorAll("." + ROOT);
+    if (mounted.length && sizer.dataset.lb2Sig === sig) return;
+    clear(container);
+    sizer.dataset.lb2Sig = sig;
+
+    // the kicker sits above the title, everything else follows it
+    if (!reading) {
+      clear(container);
+      sizer.dataset.lb2Sig = sig;
+      const before = sizer.querySelector(".cm-contentContainer");
+      const kick = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
+      const top = drawHead(model, file.path);
+      // A note that opens with its own "# Title" line: draw that title here, between the kicker and the epithet,
+      // and hide the editor's copy (it would otherwise land below the head).
+      sizer.classList.toggle("lb2-has-title", !!own);
+      sizer.dataset.lb2Own = own;
+      const hideDup = () => {
+        const want = (sizer.dataset.lb2Own || "").trim();
+        if (!want) return;
+        for (const line of sizer.querySelectorAll(".cm-content .cm-line.HyperMD-header-1")) {
+          if (line.textContent.replace(/^#+\s*/, "").trim() === want) { line.classList.add("lb2-title-dup"); break; }
+        }
+      };
+      hideDup();
+      if (!observers.has(sizer)) {
+        // the editor builds its lines lazily and again after edits
+        const dup = new MutationObserver(hideDup);
+        dup.observe(sizer, { childList: true, subtree: true });
+        observers.set(sizer, dup);
+      }
+      if (own) top.insertBefore(el("h1", "lb2-title", own), top.firstChild);
+      if (before) { if (kick) sizer.insertBefore(kick, before); sizer.insertBefore(top, before); }
+      else { if (kick) sizer.appendChild(kick); sizer.appendChild(top); }
+      if (!observers.has(sizer.parentNode || sizer)) {
+        const watcher = new MutationObserver(() => { if (!sizer.querySelector("." + ROOT)) schedule(); });
+        watcher.observe(sizer, { childList: true });
+        observers.set(sizer.parentNode || sizer, watcher);
+      }
+      return;
+    }
+    // The visible title is the note's own "# Title" line (the inline title is hidden when the note has one).
+    const inline = preview.querySelector(".inline-title");
+    const h1 = sizer.querySelector("h1");
+    let title = inline && inline.offsetParent !== null ? inline : h1 || inline;
+    if (title === h1 && h1) title = h1.closest(".markdown-preview-section > div") || h1;
+    const kicker = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
+    const head = drawHead(model, file.path);
+    const years = drawYears(model);
+    const margin = drawMargin(model, file.path);
+    if (title && title.parentNode) {
+      if (kicker) title.parentNode.insertBefore(kicker, title);
+      title.parentNode.insertBefore(head, title.nextSibling);
+    } else {
+      if (kicker) sizer.insertBefore(kicker, sizer.firstChild);
+      sizer.insertBefore(head, kicker ? kicker.nextSibling : sizer.firstChild);
+    }
+    if (years) {
+      const callout = sizer.querySelector(".callout");
+      const block = callout && callout.closest(".markdown-preview-section > div");
+      if (block) block.parentNode.insertBefore(years, block.nextSibling);
+      else head.parentNode.insertBefore(years, head.nextSibling);
+    }
+    if (margin) sizer.appendChild(margin);
+
+    // Obsidian draws the sections of a long note lazily and may drop the nodes: put them back
+    if (!observers.has(sizer)) {
+      const watcher = new MutationObserver(() => { if (!sizer.querySelector("." + ROOT)) schedule(); });
+      watcher.observe(sizer, { childList: true });
+      observers.set(sizer, watcher);
+    }
+  }
+
+  function renderAll() {
+    try {
+      for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view instanceof MarkdownView) renderView(leaf.view);
+    } catch (e) {
+      console.error("Lorebook codex: render failed", e);
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; renderAll(); }, DEBOUNCE_MS);
+  }
+
+  plugin.azurCodexRefresh = schedule;
+  app.workspace.onLayoutReady(schedule);
+  for (const name of ["lorebook:year-change", "file-open", "active-leaf-change", "layout-change"]) plugin.registerEvent(app.workspace.on(name, schedule));
+  plugin.registerEvent(app.metadataCache.on("changed", schedule));
+  plugin.registerEvent(app.metadataCache.on("resolved", schedule));
+  plugin.register(() => {
+    clearTimeout(timer);
+    delete plugin.azurCodexRefresh;
+    for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view && leaf.view.containerEl) clear(leaf.view.containerEl);
+  });
+}
+
+module.exports = { azurCodex };
+},
 "config": function (require, module, exports) {
 "use strict";
 
@@ -1085,7 +1429,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   paperLight: "", paperDark: "", accentLight: "", accentDark: "",   // "" = theme default
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
-  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true,
+  menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true, stylingVersion: "classic", v2Look: "chronicle", v2Motion: true, v2Ornaments: true,
   coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
@@ -1420,6 +1764,13 @@ function azurDateCalculator(plugin) {
       });
       ageOn.addEventListener("input", updateAge);
       updateAge();
+      // Lorebook v2 lists the months of the calendar under the tools, as the board does.
+      const names = (months() || []).filter(Boolean);
+      if (CFG.monthsEnabled !== false && names.length && document.documentElement.classList.contains("lorebook-v2")) {
+        const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
+        box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
+        box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
+      }
     }
     onClose() { this.contentEl.empty(); }
   }
@@ -1817,8 +2168,41 @@ function defineView(plugin, api) {
         body.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
         return;
       }
-      for (const g of found) {
-        const lang = g.language, sec = body.createDiv({ cls: "azur-dict-lang" });
+      // Lorebook v2 draws the board's three columns: the languages, the words, a definition card. In the classic
+      // look none of this exists and the words keep their single column.
+      const v2 = document.documentElement.classList.contains("lorebook-v2");
+      let host = body, card = null;
+      if (v2) {
+        const nav = body.createEl("nav", { cls: "azur-dict-nav", attr: { "aria-label": "Languages" } });
+        nav.createDiv({ cls: "azur-dict-nav-head", text: "Languages" });
+        const all = api.groups(dict, "", "");
+        const item = (key, name, count) => {
+          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (this.language === key ? " is-active" : ""), attr: { type: "button" } });
+          b.createDiv({ cls: "azur-dict-nav-name", text: name });
+          b.createDiv({ cls: "azur-dict-nav-count", text: count + (count === 1 ? " word" : " words") });
+          b.addEventListener("click", () => { this.language = key; this.selectEl.value = key; this.draw(); });
+        };
+        item("", "All languages", all.reduce((n, g) => n + g.words.length, 0));
+        for (const g of all) item(g.language.key, g.language.name, g.words.length);
+        nav.createDiv({ cls: "azur-dict-tip", text: "The words of a language sort by its own alphabet when you set one." });
+        host = body.createDiv({ cls: "azur-dict-main" });
+        const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition" } });
+        side.createDiv({ cls: "azur-dict-nav-head", text: "Definition" });
+        card = side.createDiv({ cls: "azur-dict-card" });
+        side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+      }
+      const showCard = (lang, w) => {
+        if (!card) return;
+        card.empty();
+        card.createDiv({ cls: "azur-dict-card-label", text: "Word · " + lang.name });
+        card.createDiv({ cls: "azur-dict-card-word", text: w.name });
+        const sub = [w.pronunciation ? slashed(w.pronunciation) : "", w.partOfSpeech].filter(Boolean).join(" · ");
+        if (sub) card.createDiv({ cls: "azur-dict-card-pron", text: sub });
+        if (w.meaning) card.createDiv({ cls: "azur-dict-card-meaning", text: w.meaning });
+      };
+      let shown = false;
+      found.forEach((g, gi) => {
+        const lang = g.language, sec = host.createDiv({ cls: "azur-dict-lang" });
         const head = sec.createDiv({ cls: "azur-dict-lang-head" });
         const title = head.createSpan({ cls: "azur-dict-lang-name", text: lang.name });
         if (lang.path) {
@@ -1837,13 +2221,19 @@ function defineView(plugin, api) {
           if (l !== letter) { letter = l; sec.createDiv({ cls: "azur-dict-letter", text: l }); }
           const row = sec.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
           row.createSpan({ cls: "azur-dict-word", text: w.name });
+          if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (gi % 2 ? " is-alt" : ""), text: lang.name });
           if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
           if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
           if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
           row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
           row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
+          if (v2) {
+            row.addEventListener("mouseenter", () => showCard(lang, w));
+            row.addEventListener("focus", () => showCard(lang, w));
+            if (!shown) { shown = true; showCard(lang, w); }
+          }
         }
-      }
+      });
     }
   }
   return { DictionaryView };
@@ -2275,6 +2665,14 @@ function renderDiplomacyDossier(element, options) {
   make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : isHouse ? "House dossier" : "Faction dossier");
   make(heading, "h2", "azur-dossier-title", node.name || (isHouse ? "Untitled house" : "Untitled faction"));
   if (range && !isCharacter) make(heading, "p", "azur-dossier-range", range);
+  if (document.documentElement.classList.contains("lorebook-v2") && typeof renderPortrait === "function") {
+    // Lorebook v2 puts the faction's seal before its name; hidden until the v2 style sheet shows it
+    const seal = make(header, "span", "azur-dossier-seal");
+    seal.style.display = "none";
+    seal.setAttribute("aria-hidden", "true");
+    try { renderPortrait(seal, node); } catch (e) { seal.remove(); }
+    header.insertBefore(seal, heading);
+  }
   const closeButton = button(header, "×", close, node, "azur-dossier-close");
   if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : isHouse ? "Close house dossier" : "Close faction dossier");
 
@@ -2748,21 +3146,18 @@ function factionRosters(graph) {
   }
   return out;
 }
-function overlaps(spans, from, to) {
-  if (from === null || from === undefined) return spans.length > 0;
-  if (to === null || to === undefined) to = from;
-  return spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
-}
+const start = (span) => span.startOrdinal ?? span.s * 10000;
+const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+const spanOverlaps = (span, from, to = from) =>
+  start(span) <= loreRangeEnd(to ?? from) && end(span) >= loreRangeStart(from);
+
 function routesOverlap(route, from, to) {
-  if (from === null || from === undefined) { from = -Infinity; to = Infinity; }
-  else if (to === null || to === undefined) to = from;
-  const start = (span) => span.startOrdinal ?? span.s * 10000;
-  const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+  const lo = loreRangeStart(from), hi = loreRangeEnd(to ?? from);
   return route.alliance.some((a) => route.membership.some((m) =>
-    Math.max(start(a), start(m), from * 10000) <= Math.min(end(a), end(m), to * 10000 + 9999)));
+    Math.max(start(a), start(m), lo) <= Math.min(end(a), end(m), hi)));
 }
 function visibleRoster(roster, isPresent, from, to, current = false) {
-  const active = (spans) => current ? spans.some((span) => span.e === null) : overlaps(spans, from, to);
+  const active = (spans) => spans.some((span) => current ? span.e === null : spanOverlaps(span, from, to));
   const members = roster.members.filter((e) => isPresent(e.node) && active(e.spans)).map(({ node }) => ({ node }));
   const occupied = new Set(members.map((e) => e.node.id));
   const allies = roster.allies.filter((e) => isPresent(e.node) && !occupied.has(e.node.id) && active(e.spans)).map(({ node }) => ({ node }));
@@ -2777,7 +3172,7 @@ function visibleRoster(roster, isPresent, from, to, current = false) {
   allies.sort((a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id));
   return [{ label: "Members", entries: members }, { label: "Allies", entries: allies }];
 }
-module.exports = { factionRosters, isFactionNode, visibleRoster };
+module.exports = { factionRosters, isFactionNode, spanOverlaps, visibleRoster };
 },
 "entry-editor": function (require, module, exports) {
 "use strict";
@@ -3960,7 +4355,7 @@ function azurNewEntry(plugin) {
         unreadable: relationshipRows(this.relationshipBaseline).some((raw) => !parseRelationshipPeriod(raw)),
         sourceName: this.file?.basename, incoming,
         incomingFor: (card) => {
-          if (!incoming.length || card.periods.some(hasYears)) return [];
+          if (!incoming.length) return [];
           const id = relationshipId({ key: card.key, from: source, to: this.relationshipIdentity(card.link) });
           return incoming.filter((item) => item.id === id);
         },
@@ -4354,7 +4749,7 @@ function azurNewEntry(plugin) {
           const label = alias || file?.basename || path || String(raw ?? "");
           const row = list.createEl("li", { cls: "azur-editor-link-row" });
           const text = row.createDiv();
-          text.createDiv({ text: label });
+          text.createDiv({ cls: "azur-editor-link-name" + (file ? "" : " is-unresolved"), text: label });
           text.createDiv({ cls: "azur-editor-note-detail", text: file ? file.path : "Unresolved" });
           if (isAllies && file && !canFormAlliance(this.sourceAllianceActor(), this.actorOf(file))) {
             text.createDiv({ cls: "azur-editor-note-detail", text: "Legacy alliance · choose an organization or create a temporary faction" });
@@ -5491,6 +5886,9 @@ function makeDebounce(fn, ms) {
   return f;
 }
 
+// Lorebook v2 is checked every time the chart is drawn, so switching the styling on needs no reload.
+const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
+
 function fmtCount(n) {
   return typeof n === "number" ? n.toLocaleString("en-US") : "?";
 }
@@ -5695,6 +6093,14 @@ function defineView(plugin) {
             a.addEventListener("click", (ev) => this.gotoFaction(c.path, ev));
           });
         }
+        if (v2On()) {
+          // the crest beside the name; it is hidden until the v2 style sheet shows it
+          const crest = head.createDiv({ cls: "azur-faction-crest" });
+          crest.style.display = "none";
+          const src = this.coverUrl({ cover: flat(fm.cover_image)[0] || "", path: file.path });
+          if (src) crest.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
+          else crest.createSpan({ text: (file.basename.trim()[0] || "?").toUpperCase() });
+        }
         const title = head.createEl("h2", { cls: "azur-faction-title", text: file.basename });
         title.addEventListener("click", (ev) => this.openNote(file.path, ev));
         const meta = [fm.faction_type, fm.status].filter((x) => x).map(String);
@@ -5706,6 +6112,14 @@ function defineView(plugin) {
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
         } else {
+          const toolbar = root.querySelector(".azur-faction-toolbar");
+          if (v2On() && toolbar) {
+            const counted = rows.every((r) => typeof r.count === "number");
+            const sum = rows.reduce((t, r) => t + (typeof r.count === "number" ? r.count : 0), 0);
+            const note = toolbar.createSpan({ cls: "azur-faction-summary",
+              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · about " + fmtCount(sum) + " members" : "") });
+            note.style.display = "none";
+          }
           const pyr = root.createDiv({ cls: "azur-faction-pyramid" });
           rows.forEach((r, i) => {
             if (i > 0) pyr.createDiv({ cls: "azur-faction-link" });
@@ -5720,6 +6134,12 @@ function defineView(plugin) {
               const chips = bar.createDiv({ cls: "azur-faction-chips" });
               r.shown.forEach((m) => this.chip(chips, m));
               if (r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
+              if (v2On() && r.shown.length + r.more > 1) {
+                // v2 shows the first member and this line instead of the whole row of portraits
+                const rest = bar.createDiv({ cls: "azur-faction-andmore", text: "and " + (r.shown.length + r.more - 1) + " more",
+                  attr: { title: r.shown.map((m) => m.name).join(", ") + (r.more ? " and " + r.more + " more" : "") } });
+                rest.style.display = "none";
+              }
             }
           });
         }
@@ -5948,11 +6368,12 @@ module.exports = { MEMBERSHIP_LOG, membershipLog };
 "family-tree": function (require, module, exports) {
 "use strict";
 
-const { azurLoreDate, LORE_DATE_TOKEN, loreDateEnd, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
-const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
+const { azurLoreDate, LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateEnd, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { spanOverlaps } = require("./diplomacy-roster");
+const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -6000,8 +6421,8 @@ function dateKey(value, end = false) {
 }
 const yearOf = (v) => { const k = dateKey(v); return k === null ? null : Math.floor(k / 10000); };
 function deceasedInYear(fm, year) {
-  const death = yearOf(fm.end);
-  if (year !== null) return death !== null && death <= year;
+  const death = dateKey(fm.end, true);
+  if (year !== null) return death !== null && death <= loreRangeEnd(year);
   return death !== null || /^dead$/i.test(String(flat(fm.status)[0] || "").trim());
 }
 function dateLabel(fm, kind, detailed = false) {
@@ -6194,9 +6615,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   const legacyUnions = new Map();
   const legacyLink = (key, a, b, text) => {
     if (year === null || !UNION_KEYS.includes(key)) { link[key](a, b, text); return; }
-    const id = relationshipId({ from: a.path, to: b.path, key }), { start, end } = parseMarriageText(text);
+    const id = relationshipId({ from: a.path, to: b.path, key }), dates = parseMarriageText(text);
     if (!legacyUnions.has(id)) legacyUnions.set(id, []);
-    legacyUnions.get(id).push({ key, a, b, text, from: start, to: end });
+    legacyUnions.get(id).push({ key, a, b, text, dates });
   };
   for (const n of Array.from(nodes.values())) {
     if (asKind) { kindLinks(n); continue; }
@@ -6208,8 +6629,8 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
       if (name && !p && azurHiddenLink(it.link, n.path)) continue;
       if (name && !p) {
         if (year !== null && UNION_KEYS.includes(key)) {
-          const { start, end } = parseMarriageText(text);
-          if (!periodOverlaps({ from: start, to: end }, year)) continue;
+          const { startKey, endKey } = parseMarriageText(text);
+          if (loreRangeEnd(year) < (startKey ?? -Infinity) || loreRangeStart(year) > (endKey ?? Infinity)) continue;
         }
         unresolved.push({ path: n.path, key, name });
         legacyLink(key, n, ghostFor(name), text);
@@ -6218,9 +6639,9 @@ function buildFamilyGraph(entries, kind, { year = null, resolvePath } = {}) {
   }
   for (const records of legacyUnions.values()) {
     // Merge the dates on both notes before filtering so a reciprocal link cannot reopen a union.
-    const from = records.find((item) => item.from !== null)?.from ?? null;
-    const to = records.find((item) => item.to !== null)?.to ?? null;
-    if (periodOverlaps({ from, to }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
+    const startOrdinal = records.find(({ dates }) => dates.startKey !== null)?.dates.startKey ?? -Infinity;
+    const endOrdinal = records.find(({ dates }) => dates.endKey !== null)?.dates.endKey ?? Infinity;
+    if (spanOverlaps({ startOrdinal, endOrdinal }, year)) for (const item of records) link[item.key](item.a, item.b, item.text);
   }
   for (const { from, to, key, periods } of history.values()) {
     const active = periods.filter((period) => periodOverlaps(period, year));
@@ -6461,6 +6882,8 @@ function arrangeCluster(comp, graph, pref) {
   return best || comp.slice().sort(pref);
 }
 const TREE_SPACING = { w: 124, gapX: 36, siblingGap: 18, coupleGap: 64 };
+// Lorebook v2 draws the sign on a bar larger, so partners sit a little further apart
+const treeSpacing = () => (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2") ? Object.assign({}, TREE_SPACING, { coupleGap: 76 }) : TREE_SPACING);
 
 // Once sorted by the position at one end, reversed endpoint order means a crossing.
 // Ties do not count: children can share a branch and parents can share an anchor.
@@ -6610,7 +7033,7 @@ function orderGenerations(layers, graph, opts) {
   if (order.length) order[0].sort((a, b) => cmp(a.items[0].a, b.items[0].a));
   const strips = layers.slice(1).map((layer, i) => layer.flatMap((child) =>
     parentSources(above(child, i + 1), graph).map((parents) => ({ parents, child }))));
-  const { w, gapX, siblingGap, coupleGap } = TREE_SPACING;
+  const { w, gapX, siblingGap, coupleGap } = treeSpacing();
   const pos = new Map();
   const reindex = (li) => {
     let x = 0;
@@ -6693,7 +7116,7 @@ function orderGenerations(layers, graph, opts) {
 // Partners sit in a cluster (a run of cards in a row). Partners of a person with three or more partners are joined
 // by brackets at growing depth, so bars never cross each other or a card. A row gets taller by its deepest bracket.
 function layoutTree(layers, opts) {
-  const o = Object.assign({ h: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 8, lvl0: 16, lvlH: 14, railH: 12 }, TREE_SPACING, opts || {});
+  const o = Object.assign({ h: 64, gapY: 64, pad: 24, graph: null, kin: null, rounds: 8, lvl0: 16, lvlH: 14, railH: 12 }, treeSpacing(), opts || {});
   const g = o.graph, step = o.w + o.coupleGap;
   const isSp = (a, b) => !!(g && g.nodes.has(a) && g.nodes.get(a).spouses.has(b));
   const layerOf = new Map(), clOf = new Map();
@@ -7015,6 +7438,8 @@ function defineView(plugin) {
     parent.appendChild(e);
     return e;
   };
+  // Lorebook v2 is checked every time something is drawn, so switching the styling on needs no reload.
+  const v2On = () => document.documentElement.classList.contains("lorebook-v2");
   const pathD = (pts) => pts.map((p, i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
   function deceasedMark(parent, x, y) {
     const mark = svg(parent, "g", { transform: "translate(" + x + " " + y + ")", "aria-hidden": "true" });
@@ -7075,9 +7500,8 @@ function defineView(plugin) {
       this.render();
     }
     applyYear() {
-      if (this.yearInput.validity.badInput || this.yearInput.validity.rangeOverflow || this.yearInput.validity.rangeUnderflow) return;
-      const year = relationshipYear(this.yearInput.value);
-      if ((this.yearInput.value && year === null) || year === this.relationshipYear) return;
+      const year = azurDateFilterValue(this.yearInput.value);
+      if (year === undefined || year === this.relationshipYear) return;
       this.relationshipYear = year;
       this.autoFit = true;
       this.render();
@@ -7107,7 +7531,7 @@ function defineView(plugin) {
         if (typeof state.kin === "boolean") this.showKin = state.kin;
         if (typeof state.legend === "boolean") this.legend = state.legend;
         if (typeof state.kind === "string" && state.kind) this.kindId = state.kind;
-        this.relationshipYear = relationshipYear(state.year);
+        this.relationshipYear = loreDateValue(state.year);
         this.syncYear();
       }
       await super.setState(state, result);
@@ -7120,28 +7544,33 @@ function defineView(plugin) {
       const btn = (parent, text, fn) => { const b = parent.createEl("button", { cls: "azur-family-btn", text }); b.addEventListener("click", fn); return b; };
       this.backBtn = btn(bar, "Back", () => this.goBack());
       this.titleEl = bar.createEl("h2", { cls: "azur-family-title azur-view-title" });
-      this.kindSel = bar.createEl("select", { cls: "azur-family-select" });
+      this.kindSel = bar.createEl("select", { cls: "azur-family-select azur-family-kindsel" });
       this.kindSel.setAttribute("aria-label", "Kind of tree");
       this.kindSel.addEventListener("change", () => {
         this.setKind(this.kindSel.value);
         try { app.workspace.requestSaveLayout(); } catch (e) { /* the kind is kept for this session */ }
       });
-      const seg = bar.createDiv({ cls: "azur-family-seg" });
+      // Lorebook v2 shows the kinds of tree as a row of buttons; the style sheet of v2 swaps them for the select.
+      this.kindSeg = bar.createDiv({ cls: "azur-family-seg azur-family-kindseg" });
+      this.kindSeg.style.display = "none";
+      this.kindBtns = {};
+      const seg = bar.createDiv({ cls: "azur-family-seg azur-family-modeseg" });
       this.modeBtns = {};
       [["lineage", MODE_WORDS.family.lineage], ["ancestors", MODE_WORDS.family.ancestors], ["descendants", MODE_WORDS.family.descendants], ["whole", MODE_WORDS.family.whole]].forEach(([k, t]) => { this.modeBtns[k] = btn(seg, t, () => { this.mode = k; this.autoFit = true; this.render(); }); });
       this.kinBtn = btn(bar, "Show kin", () => { this.showKin = !this.showKin; this.autoFit = true; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Family tree year", title: "Show the tree in this year. Clear for all years." } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-family-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Family tree date", title: `Use ${LORE_DATE_FORMAT}. Clear for all dates.` } });
       this.syncYear();
       const applyYear = () => { this.yearSoon.cancel(); this.applyYear(); };
       year.addEventListener("input", () => this.yearSoon());
       year.addEventListener("change", applyYear);
       year.addEventListener("keydown", (event) => { if (event.key === "Enter") applyYear(); });
-      this.legendBtn = btn(bar, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
-      btn(bar, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
-      this.saveBtn = btn(bar, "Save picture", () => this.savePicture());
-      const zoomOut = btn(bar, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
-      const zoomIn = btn(bar, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
+      const tools = bar.createDiv({ cls: "azur-family-tools" });
+      this.legendBtn = btn(tools, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
+      btn(tools, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
+      this.saveBtn = btn(tools, (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2")) ? "Save" : "Save picture", () => this.savePicture()); this.saveBtn.setAttribute("title", "Save picture");
+      const zoomOut = btn(tools, "−", () => this.zoomStep(1 / 1.25)); zoomOut.setAttribute("aria-label", "Zoom out"); zoomOut.addClass("azur-family-zoom");
+      const zoomIn = btn(tools, "+", () => this.zoomStep(1.25)); zoomIn.setAttribute("aria-label", "Zoom in"); zoomIn.addClass("azur-family-zoom");
       if (azurIsTouch()) bar.createSpan({ cls: "azur-family-hint", text: "Pinch to zoom, drag to pan" });
       this.areaEl = root.createDiv({ cls: "azur-family-area" });
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
@@ -7351,6 +7780,20 @@ function defineView(plugin) {
         this.kindSig = sig;
       }
       if (this.kindSel) this.kindSel.value = kd.id;
+      if (this.kindSeg && this.kindSigSeg !== sig) {
+        this.kindSeg.empty();
+        this.kindBtns = {};
+        this.kinds().forEach((k) => {
+          const b = this.kindSeg.createEl("button", { cls: "azur-family-btn", text: k.label });
+          b.addEventListener("click", () => {
+            this.setKind(k.id);
+            try { app.workspace.requestSaveLayout(); } catch (e) { /* the kind is kept for this session */ }
+          });
+          this.kindBtns[k.id] = b;
+        });
+        this.kindSigSeg = sig;
+      }
+      for (const id in this.kindBtns || {}) pressed(this.kindBtns[id], id === kd.id);
       for (const k in this.modeBtns) { pressed(this.modeBtns[k], this.mode === k); this.modeBtns[k].setText(words[k]); }
       this.kinBtn.toggleClass("is-hidden", isKindTree(kd));
       pressed(this.kinBtn, this.showKin);
@@ -7464,6 +7907,9 @@ function defineView(plugin) {
     draw(t) {
       const L = t.layout, focus = this.file.path;
       const el = this.svgEl = svg(this.canvasEl, "svg", { class: "azur-family-svg", viewBox: "0 0 " + L.width + " " + L.height, role: "group", "aria-label": this.kind().label + " of " + this.file.basename });
+      // a round clip in the portrait's own coordinates, used only by the Atlas look (through --lb2-clip on the picture)
+      const clip = svg(svg(el, "defs"), "clipPath", { id: "azur-family-round-clip" });
+      svg(clip, "circle", { cx: 18, cy: 18, r: 18 });
       const eg = svg(el, "g", { class: "azur-family-edges" });
       L.edges.forEach((e) => { try { this.edge(eg, e, t.graph); } catch (err) { console.error("Lorebook Family: line failed", err); } });
       const cg = svg(el, "g", { class: "azur-family-cards" });
@@ -7502,11 +7948,12 @@ function defineView(plugin) {
       svg(gm, "title", {}, describeEdge(graph, e));
       const bracket = e.style === "bracket", left = (bracket ? e.pts[1][0] : e.pts[0][0]) - mx, right = (bracket ? e.pts[2][0] : e.pts[1][0]) - mx;
       if (u && u.endKind === "death") svg(gm, "path", { class: "azur-family-break", d: "M9.5 6 L13.5 -6" });
-      glyph(gm, kind);
+      // Lorebook v2 draws the same sign larger (rings, a dot, a heart); the legend names them
+      if (v2On()) glyph(svg(gm, "g", { class: "azur-family-glyph" }), kind); else glyph(gm, kind);
       const lines = unionYears(u);
       if (lines.length) {
         if (bracket) svg(gm, "text", { class: "azur-family-years", x: 12, y: -4 }, lines.join(" "));
-        else lines.forEach((l, i) => svg(gm, "text", { class: "azur-family-years", x: 0, y: -9 - (lines.length - 1 - i) * 9, "text-anchor": "middle" }, l));
+        else lines.forEach((l, i) => svg(gm, "text", { class: "azur-family-years", x: 0, y: (v2On() ? -14 : -9) - (lines.length - 1 - i) * (v2On() ? 12 : 9), "text-anchor": "middle" }, l));
       }
       const box = (n, cx) => {
         const txt = roman(n), bw = Math.max(11, 3.3 * txt.length + 5);
@@ -7526,6 +7973,7 @@ function defineView(plugin) {
     // the picture is asked for once per drawing and never waited for.
     portrait(g, n, box, src) {
       const inner = svg(g, "svg", box), af = plugin.azurFocus;
+      inner.style.setProperty("--lb2-clip", "url(#azur-family-round-clip)");
       let placed = false;
       try {
         const sz = af && typeof af.size === "function" ? af.size(n.fm, n.path) : null;
@@ -11220,6 +11668,8 @@ function azurManuscriptSetup(plugin) {
       el.empty();
       el.createEl("h2", { text: "Compile manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
+      // Lorebook v2 only: the first two pages of the book, drawn from the same model the compile uses.
+      this.spreadEl = document.documentElement.classList.contains("lorebook-v2") ? el.createDiv({ cls: "azur-ms-spread" }) : null;
       this.listEl = el.createDiv({ cls: "azur-ms-chapters" });
       this.totalEl = el.createDiv({ cls: "azur-privacy-note azur-ms-total" });
       const group = (title) => { const box = el.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
@@ -11277,8 +11727,25 @@ function azurManuscriptSetup(plugin) {
         k++;
       }
       if (!k) this.listEl.createDiv({ cls: "azur-audience-empty", text: "This manuscript lists no chapters yet. Add [[links]] under chapters in its properties." });
+      if (this.spreadEl) this.paintSpread();
       const t = this.model.totals;
       this.totalEl.setText(t.chapters + " chapters, " + t.words + " words" + (t.skipped ? ", " + t.skipped + " skipped" : "") + (AZUR_PRIVACY.viewer ? "" : ". Privacy is off: no name is set on this device, so nothing is hidden by it."));
+    }
+    paintSpread() {
+      const box = this.spreadEl, m = this.model;
+      box.empty();
+      const left = box.createDiv({ cls: "azur-ms-page azur-ms-page-l" });
+      left.createDiv({ cls: "azur-ms-book-title", text: m.title });
+      if (m.subtitle) left.createDiv({ cls: "azur-ms-book-sub", text: m.subtitle });
+      left.createDiv({ cls: "azur-ms-orn", attr: { "aria-hidden": "true" } });
+      if (m.author) left.createDiv({ cls: "azur-ms-byline", text: m.author });
+      const right = box.createDiv({ cls: "azur-ms-page azur-ms-page-r" });
+      const c = m.chapters[0];
+      if (!c) { right.createDiv({ cls: "azur-ms-chap-sub", text: "No chapters yet" }); return; }
+      if (c.kicker) right.createDiv({ cls: "azur-ms-chap-kicker", text: c.kicker });
+      right.createDiv({ cls: "azur-ms-chap-title", text: c.title });
+      const plain = String(c.scenes[0] || "").replace(/^#+\s.*$/gm, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`>]/g, "").replace(/\s+/g, " ").trim();
+      if (plain) right.createEl("p", { cls: "azur-ms-prose", text: plain.length > 360 ? plain.slice(0, 360).replace(/\s+\S*$/, "") + "…" : plain });
     }
     sync() {
       const any = this.opts.md || this.opts.html || this.opts.epub;
@@ -11663,13 +12130,15 @@ module.exports = {
 "menu": function (require, module, exports) {
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { AZUR_PRIVACY } = require("./privacy-model");
+const { azurDateFilterValue } = require("./view-controls");
 const { azurIsEntryFm } = require("./world-scope");
 
 // ---------- The Lorebook menu: one place for every function ----------
 // Common commands have palette shortcuts. The Lorebook menu reaches all actions.
 
-const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point"]);
+const LOREBOOK_PALETTE = new Set(["menu", "new-entry", "edit-entry", "edit-relationship-history", "toggle-radio", "open-living-atlas", "look-up-word", "open-plot-planner", "new-plot-plan", "new-plot-point", "cycle-styling", "cycle-v2-look"]);
 
 // Called first in onload: keeps a record of every command and ribbon icon, and
 // hands only the chosen few on to Obsidian.
@@ -11748,6 +12217,8 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Tools", id: "toggle-ties-panel", icon: "eye", label: "Show or hide Ties", desc: "The two-way relations panel" },
   { sec: "Set up", id: "colour-graph", icon: "palette", label: "Colour the graph by category", desc: "Colours Obsidian’s own graph view by entry category" },
   { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "Use the Lorebook look or your Obsidian theme" },
+  { sec: "Set up", id: "cycle-styling", icon: "layers", label: "Switch styling", desc: "Obsidian, Lorebook classic or Lorebook v2" },
+  { sec: "Set up", id: "cycle-v2-look", icon: "palette", label: "Switch the v2 look", desc: "Chronicle, Atlas or Museum" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];
@@ -11852,7 +12323,12 @@ function azurHub(plugin) {
         const icon = button.createSpan({ cls: "azur-hub-icon", attr: { "aria-hidden": "true" } });
         obsidian.setIcon(icon, action.icon);
         if (action.side && !named) obsidian.setIcon(icon.createSpan({ cls: "azur-hub-side-marker" }), "panel-right");
-        if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
+        if (named && document.documentElement.classList.contains("lorebook-v2") && action.desc && !searchResult) {
+          // Lorebook v2 only: the name with its one-line description under it, as a card.
+          const words = button.createSpan({ cls: "azur-hub-words" });
+          words.createSpan({ cls: "azur-hub-label", text: action.label });
+          words.createSpan({ cls: "azur-hub-desc", text: action.desc });
+        } else if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
         if (searchResult) button.createSpan({ cls: "azur-hub-meta", text: action.section });
         if (active !== undefined) button.setAttribute("aria-pressed", String(active));
         const explain = () => hint.setText(action.desc ? action.label + " · " + action.desc : action.label);
@@ -11999,15 +12475,17 @@ function azurHub(plugin) {
           const menu = view.addAction("library", "Lorebook menu", open);
           const yearControl = menu.ownerDocument.createElement("label");
           yearControl.className = "azur-world-year";
-          const label = yearControl.createSpan({ text: "Year" });
+          const label = yearControl.createSpan({ text: "Date" });
           label.setAttribute("aria-hidden", "true");
-          const yearInput = yearControl.createEl("input", { type: "number", attr: {
-            min: "0", max: "9999", step: "1", placeholder: "All", "aria-label": "Lorebook year",
-            title: "Year for Lorebook views. Clear to use each view’s own filters.",
+          const yearInput = yearControl.createEl("input", { type: "text", attr: {
+            placeholder: "All", "aria-label": "Lorebook date", spellcheck: "false",
+            title: `Use ${LORE_DATE_FORMAT}. Clear to use each view's own filters.`,
           } });
           yearInput.value = plugin.worldYear ?? "";
           const commit = () => {
-            if (yearInput.validity.valid) plugin.setWorldYear(yearInput.value);
+            const date = azurDateFilterValue(yearInput.value);
+            if (date === undefined) new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            else plugin.setWorldYear(date);
             yearInput.value = plugin.worldYear ?? "";
           };
           yearInput.addEventListener("change", commit);
@@ -12168,6 +12646,17 @@ function azurMarginContents(plugin) {
       }
     }
     return out + "҃";
+  }
+
+  // The number before a heading follows the look: Lorebook v2 writes section signs (Atlas) or two digits (Museum),
+  // and nothing at all when its Ornaments are off. The notes' own headings are numbered by the stylesheet.
+  function marker(n) {
+    const cls = document.body.classList;
+    if (cls.contains("lb2-atlas") || cls.contains("lb2-museum")) {
+      if (!cls.contains("lb2-ornaments")) return "";
+      return cls.contains("lb2-atlas") ? "§" + n : String(n).padStart(2, "0");
+    }
+    return numeral(n);
   }
 
   // Heading text as the reader sees it, with whitespace collapsed.
@@ -12370,7 +12859,7 @@ function azurMarginContents(plugin) {
 
         const num = document.createElement("span");
         num.className = "azur-contents-num";
-        num.textContent = numeral(i + 1);
+        num.textContent = marker(i + 1);
 
         const label = document.createElement("span");
         label.className = "azur-contents-text";
@@ -13123,7 +13612,7 @@ const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
 
 const AZUR_EXPORT_MARKER = ".lorebook-export.json";
 const AZUR_EXPORT_WORLD_KEYS = ["entryTypes", "entryTemplates", "schema", "entryFolders", "months", "monthsEnabled", "dateKeys", "extraRelations", "worldName",
-  "lookEnabled", "themePreset", "paperLight", "paperDark", "accentLight", "accentDark"];
+  "lookEnabled", "stylingVersion", "v2Look", "v2Motion", "v2Ornaments", "themePreset", "paperLight", "paperDark", "accentLight", "accentDark"];
 
 function azurNodeFs() {
   try {
@@ -13353,6 +13842,15 @@ function azurExportSetup(plugin) {
       const choices = Object.keys(groups).map((g) => ({ type: "group", name: g, text: g + " (group)" }))
         .concat(azurKnownPeople(plugin).map((p) => ({ type: "person", name: p, text: p })));
       if (!choices.length) { el.createDiv({ cls: "azur-audience-empty", text: "There are no groups yet. Add them in the Lorebook settings, under Privacy." }); return; }
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        // Lorebook v2 only: what the export does, as the plan the board shows. These are the rules the export already follows.
+        const plan = el.createEl("ul", { cls: "azur-export-steps" });
+        for (const s of ["Notes the chosen group may not read are left out", "Secret callouts meant for others are taken out", "Links to left-out notes become plain words", "Your own notes are never changed"]) {
+          const li = plan.createEl("li");
+          li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
+          li.createSpan({ text: s });
+        }
+      }
       const row = el.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Export for" });
       const select = row.createEl("select", { cls: "dropdown azur-export-audience" });
@@ -14161,7 +14659,7 @@ module.exports = { NODE_TYPES, PLOT_CONNECTIONS, RELATION_TONES, plotNodeKind, p
 "plot-model": function (require, module, exports) {
 "use strict";
 
-const { azurLoreDate, loreDateBefore } = require("./calendar");
+const { azurLoreDate, loreDateBefore, loreDateEnd, loreRangeEnd, loreRangeStart } = require("./calendar");
 
 const PLOT_TYPES = { plan: "Plot Plan", arc: "Plot Arc", thread: "Plot Thread", point: "Plot Point", possibility: "Plot Possibility" };
 const PLOT_STATES = {
@@ -14209,7 +14707,7 @@ function plotYears(project) {
 }
 
 function plotInYears(date, { from, to, undated }) {
-  return date ? (from == null || date.year >= from) && (to == null || date.year <= to) : undated !== false;
+  return date ? loreDateEnd(date) >= loreRangeStart(from) && date.ordinal <= loreRangeEnd(to) : undated !== false;
 }
 
 function buildPlotIndex(records, resolve) {
@@ -14372,7 +14870,7 @@ module.exports = { PLOT_TYPES, PLOT_STATES, PLOT_LABELS, PLOT_FOLDER, PLOT_FIELD
 
 const { Component, ItemView, MarkdownRenderer, Menu, Modal, Notice, debounce, setIcon } = require("obsidian");
 const { azurHideSecretsFor, azurMayChange, azurRewriteLinks, azurSplitMd } = require("./privacy-model");
-const { azurCalendar, azurLoreDateText } = require("./calendar");
+const { azurCalendar, azurLoreDateText, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { BLOCK_RE, CFG } = require("./config");
 const { COVER_IMAGE_RE, coverName } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -14383,6 +14881,7 @@ const { PlotCanvas } = require("./plot-canvas");
 const { tidyLayout } = require("./graph-layout");
 const { makePlotStore } = require("./plot-store");
 const { filePicker, openPlotEditor, plotButton, statusLabel, TEXT_FIELDS } = require("./plot-editor");
+const { azurDateFilterValue } = require("./view-controls");
 
 const VIEW_TYPE = "azur-plot-planner";
 const MODES = [["graph", "Graph"], ["notes", "Notes"], ["chronology", "Chronology"]];
@@ -14436,7 +14935,8 @@ function makePlotView(plugin, store) {
       this.selectionPath = state?.selectionPath;
       this.selectionId = state?.selected;
       this.mode = MODES.some(([mode]) => mode === state?.mode) ? state.mode : "graph";
-      this.years = state?.years || {};
+      const years = state?.years || {};
+      this.years = { from: loreDateValue(years.from), to: loreDateValue(years.to), undated: years.undated };
       for (const [id, positions] of Array.isArray(state?.pins) ? state.pins : []) {
         if (Array.isArray(positions)) this.pins.set(id, new Map(positions.filter(([, p]) => Number.isFinite(p?.x) && Number.isFinite(p?.y))));
       }
@@ -14885,15 +15385,20 @@ function makePlotView(plugin, store) {
         tools.createSpan({ text: "Through " + plugin.worldYear });
         return;
       }
-      const button = plotButton(tools, "Years", () => { this.yearOpen = !this.yearOpen; sync(); });
-      const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle year range" } });
+      const button = plotButton(tools, "Dates", () => { this.yearOpen = !this.yearOpen; sync(); });
+      const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle date range" } });
       const inputs = {};
-      for (const [key, label] of [["from", "From year"], ["to", "To year"]]) {
-        inputs[key] = row.createEl("label", { text: label }).createEl("input", { type: "number", attr: { min: "0", max: "9999", step: "1" } });
+      for (const [key, label] of [["from", "From"], ["to", "To"]]) {
+        inputs[key] = row.createEl("label", { text: label }).createEl("input", { type: "text", attr: { title: LORE_DATE_FORMAT, placeholder: "Any" } });
         inputs[key].addEventListener("change", () => {
-          const value = inputs[key].valueAsNumber;
-          this.years[key] = Number.isInteger(value) ? Math.max(0, Math.min(9999, value)) : undefined;
-          if (this.years.from > this.years.to) this.years[key === "from" ? "to" : "from"] = this.years[key];
+          const value = azurDateFilterValue(inputs[key].value);
+          if (value === undefined) {
+            inputs[key].value = this.years[key] ?? "";
+            new Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            return;
+          }
+          this.years[key] = value;
+          if (loreRangeStart(this.years.from) > loreRangeEnd(this.years.to)) this.years[key === "from" ? "to" : "from"] = value;
           apply();
         });
       }
@@ -14907,7 +15412,7 @@ function makePlotView(plugin, store) {
         inputs.from.value = from ?? "";
         inputs.to.value = to ?? "";
         checkbox.checked = undated !== false;
-        button.setText(from == null && to == null ? "Years" : `Years ${from ?? "…"}–${to ?? "…"}`);
+        button.setText(from == null && to == null ? "Dates" : `${from ?? "…"} to ${to ?? "…"}`);
         button.setAttribute("aria-expanded", String(!!this.yearOpen));
         row.hidden = !this.yearOpen;
       };
@@ -15052,6 +15557,17 @@ function makePlotView(plugin, store) {
         this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item));
       }
       this.showChecks(this.main);
+      if (document.documentElement.classList.contains("lorebook-v2")) this.boardLegend();
+    }
+
+    // Lorebook v2 draws the lists as the columns of a board; its key says what the card edges mean.
+    boardLegend() {
+      const key = this.main.createDiv({ cls: "azur-pg-board-key", attr: { "aria-label": "Card key" } });
+      for (const [cls, text] of [["is-fact", "Fact from your notes"], ["is-possibility", "Possibility"], ["is-yours", "Yours to write"]]) {
+        const item = key.createSpan({ cls: "azur-pg-board-key-item" });
+        item.createSpan({ cls: "azur-pg-board-swatch " + cls, attr: { "aria-hidden": "true" } });
+        item.createSpan({ text });
+      }
     }
 
     listSection(label, items, position) {
@@ -15070,8 +15586,18 @@ function makePlotView(plugin, store) {
     noteButton(parent, node, cls) {
       const button = plotButton(parent, "", () => this.selectNode(node), cls);
       button.dataset.plotPath = node.path;
+      button.dataset.plotKind = node.kind;
+      if (!node.item) button.dataset.plotSource = "note";
       button.setAttribute("aria-pressed", String(node.path === this.selectionPath));
       icon(button, NODE_TYPES[node.kind].icon);
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        const face = this.portrait(node);
+        if (face) {
+          button.addClass("has-face");
+          const img = button.createEl("img", { cls: "azur-pg-face", attr: { src: face, alt: "" } });
+          img.addEventListener("error", () => { img.remove(); button.removeClass("has-face"); }, { once: true });
+        }
+      }
       button.createSpan({ text: node.title });
       button.addEventListener("dblclick", () => { if (!this.linkSource) this.openFile(node.file); });
       return button;
@@ -15628,7 +16154,7 @@ module.exports = { makePlotStore, plotField, plotNote, plotFileName };
 
 const { azurAudit } = require("./audit");
 const { azurBoards } = require("./boards");
-const { azurAuditCalendarDays, azurCalendar } = require("./calendar");
+const { azurAuditCalendarDays, azurCalendar, loreDateValue } = require("./calendar");
 const { CFG, DEBOUNCE_MS, LOREBOOK_DEFAULT_MONTHS, LOREBOOK_DEFAULT_SETTINGS, RELATION_PHRASES, lbCleanRelations, lbStrings } = require("./config");
 const { setCoverSync } = require("./cover");
 const { azurDateCalculator } = require("./date-calculator");
@@ -15660,11 +16186,11 @@ const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
-const { relationshipYear } = require("./relationship-history");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
 const { azurTies } = require("./ties");
+const { azurCodex } = require("./codex");
 const { azurTimeline } = require("./timeline");
 const { azurSetupVaultCommand } = require("./vault-setup");
 const { azurWanted } = require("./wanted");
@@ -15673,6 +16199,7 @@ const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, a
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
 const { azurPlotPlanner } = require("./plot-planner");
+const { azurDateFilterValue } = require("./view-controls");
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
@@ -15740,14 +16267,13 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.settingsStorage.writeAll(this.settings);
   }
 
-  get worldYear() { return relationshipYear(this.settings?.worldYear); }
+  get worldYear() { return loreDateValue(this.settings?.worldYear); }
 
   setWorldYear(value) {
-    const year = relationshipYear(value);
-    if (year === null && String(value ?? "").trim()) return;
-    if (year === this.worldYear) return;
-    this.settings.worldYear = year;
-    this.app.workspace.trigger("lorebook:year-change", year);
+    const date = azurDateFilterValue(value);
+    if (date === undefined || date === this.worldYear) return;
+    this.settings.worldYear = date;
+    this.app.workspace.trigger("lorebook:year-change", date);
     this.app.workspace.iterateAllLeaves(({ view }) => {
       try { view?.onLorebookYearChange?.(); }
       catch (error) { console.error("Lorebook: could not update view for world year", error); }
@@ -15792,6 +16318,7 @@ module.exports = class LorebookPlugin extends Plugin {
 
     // Round 3 features: display only, they never write to note files.
     if (this.settings.ties !== false) try { azurTies(this); } catch (e) { console.error("Lorebook: azurTies failed to start", e); }
+    try { azurCodex(this); } catch (e) { console.error("Lorebook: azurCodex failed to start", e); }
     try { azurAudit(this); } catch (e) { console.error("Lorebook: azurAudit failed to start", e); }
     if (this.settings.coverShape !== false) try { azurCoverShape(this); } catch (e) { console.error("Lorebook: azurCoverShape failed to start", e); }
     if (this.settings.worldDates !== false) try { azurWorldDates(this); } catch (e) { console.error("Lorebook: azurWorldDates failed to start", e); }
@@ -15893,7 +16420,7 @@ module.exports = class LorebookPlugin extends Plugin {
     );
   }
 
-  // A dated link can replace a reciprocal undated sentence on its target note.
+  // The target Record attributes its undated link to its own note when the reciprocal link is dated.
   trackRecordTargets(file, deleted = false) {
     if (!(file instanceof TFile) || file.extension !== "md") return;
     const previous = this.recordRelationshipTargets.get(file) || new Map();
@@ -16246,6 +16773,26 @@ function azurAudienceControl(plugin, parent, initial) {
   const select = wrap.createEl("select", { cls: "dropdown azur-audience-mode", attr: { "aria-label": "Visible to" } });
   for (const [v, t] of [["everyone", "Everyone"], ["me", "Only me"], ["chosen", "Chosen groups and people"]]) select.createEl("option", { value: v, text: t });
   select.value = mode;
+  // Lorebook v2 only: the three choices as cards (the select stays underneath, hidden, and still holds the value).
+  let cards = null;
+  if (document.documentElement.classList.contains("lorebook-v2")) {
+    wrap.addClass("is-cards");
+    cards = wrap.createDiv({ cls: "azur-audience-cards", attr: { role: "radiogroup", "aria-label": "Visible to" } });
+    const desc = { everyone: "Anyone who opens the vault", me: AZUR_PRIVACY.viewer ? AZUR_PRIVACY.viewer + ", the author" : "The author", chosen: "Groups and people you tick below" };
+    const groupName = "azur-audience-" + Math.random().toString(36).slice(2, 7);
+    for (const [v, t] of [["everyone", "Everyone"], ["me", "Only me"], ["chosen", "Chosen groups and people"]]) {
+      const card = cards.createEl("label", { cls: "azur-audience-card" + (v === mode ? " is-on" : "") });
+      const radio = card.createEl("input", { type: "radio", attr: { name: groupName, value: v } });
+      radio.checked = v === mode;
+      radio.addEventListener("change", () => {
+        select.value = v; select.dispatchEvent(new Event("change"));
+        cards.querySelectorAll(".azur-audience-card").forEach((c) => c.toggleClass("is-on", c === card));
+      });
+      const text = card.createSpan({ cls: "azur-audience-card-text" });
+      text.createSpan({ cls: "azur-audience-card-name", text: t });
+      text.createSpan({ cls: "azur-audience-card-desc", text: desc[v] });
+    }
+  }
   const list = wrap.createDiv({ cls: "azur-audience-list" });
   const groups = Object.keys(AZUR_PRIVACY.groupsRaw || {});
   const me = azurPrivNorm(AZUR_PRIVACY.viewer);
@@ -19075,6 +19622,11 @@ function azurRadio(plugin) {
         h("span", "azur-radio-item-note", radioNoteName(song.sourcePath || song.source))
       );
       b.append(num, text);
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        // Lorebook v2 only: the kind of note the song comes from, as a small tag at the end of the row.
+        const kind = categoryOfPath(song.sourcePath || song.source);
+        if (kind) { const tag = h("span", "azur-radio-kind", kind); tag.dataset.kind = kind.toLowerCase(); b.append(tag); }
+      }
       const target = state.pos + 1 + i;
       b.addEventListener("click", safe(() => jumpTo(target), "jump failed"));
       li.appendChild(b);
@@ -19327,7 +19879,39 @@ function asText(value) {
   const list = asList(value);
   return list.length ? list.join(", ") : "";
 }
-const recordDate = (value) => loreDateValueText(value) || asText(value);
+const timelinePhrases = new Map([
+  ["character", { start: "was born", end: "died" }],
+  ["faction", { start: "was founded", end: "ceased to be active" }],
+  ["house", { start: "was founded", end: "ceased to be active" }],
+  ["city", { start: "was founded" }],
+  ["kingdom", { start: "was established", end: "ended as a kingdom" }],
+  ["item", { start: "was created" }],
+  ["species", { start: "emerged" }],
+  ["language", { start: "emerged" }],
+  ["word", { start: "came into use" }],
+  ["event", { start: "began", end: "ended" }],
+  ["historical event", { start: "began", end: "ended" }],
+  ["treaty", { start: "took effect", end: "ceased to be in effect" }],
+  ["faction membership", { start: "records a faction membership that began", end: "records a faction membership that ended" }],
+]);
+
+function recordTimelineDate(value, title, category, boundary) {
+  const date = loreDateValueText(value);
+  const phase = boundary === "start" ? "beginning" : "ending";
+  if (!date) {
+    const written = asText(value);
+    return written ? `${title} has "${written}" recorded as the ${phase} of its timeline.` : "";
+  }
+  if (boundary === "start" && category === "faction transfer") return `${title} has the effective date ${date} in the world's calendar.`;
+  const phrase = timelinePhrases.get(category)?.[boundary] ?? `has a recorded timeline ${phase}`;
+  const when = date.includes("-") ? `on ${date} in the world's calendar` : `in year ${date} of the world's calendar`;
+  return `${title} ${phrase} ${when}.`;
+}
+
+function recordTimelineDates(fm, title, category) {
+  return ["start", "end"].map((key) => recordTimelineDate(fm[key], title, category, key)).filter(Boolean);
+}
+
 function article(word) {
   return /^[aeiou]/i.test(word) ? "an" : "a";
 }
@@ -19399,6 +19983,7 @@ function generate(fm, title, options = {}) {
     const date = loreDateValueText(fm[key]);
     if (date) lines.push(`For ${title}, the "${key}" date is ${date} in the world's calendar.`);
   }
+  lines.push(...recordTimelineDates(fm, title, category));
   for (const image of parseDatedImages(fm.dated_images)) {
     const span = image.from !== null && image.to !== null ? "from " + image.from + " to " + image.to :
       image.from !== null ? "from " + image.from : image.to !== null ? "until " + image.to : "for any year";
@@ -19413,7 +19998,6 @@ function generate(fm, title, options = {}) {
   // what the entry is
   if (isDiplomacy) {
     lines.push(`${title} is ${article(category)} ${category}.`);
-    const start = recordDate(fm.start), end = recordDate(fm.end);
     const person = names("membership_character"), faction = names("membership_faction"), source = names("membership_from"), parties = names("treaty_parties");
     if (category === "treaty") {
       for (const party of parties) lines.push(`${party} is a party to the treaty ${title}.`);
@@ -19426,8 +20010,6 @@ function generate(fm, title, options = {}) {
     if (category === "faction transfer" && source.length && faction.length) {
       for (const member of person) lines.push(`${title} records ${member} transferring from ${joinNames(source)} to ${joinNames(faction)}.`);
     }
-    if (start) lines.push(`${title} has the ${category === "faction transfer" ? "effective" : "start"} date ${start} in the world's calendar.`);
-    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
   } else if (isLocation) {
     let sentence = `${title} is ${article(category || "place")} ${category || "place"} location`;
     if (CFG.worldName) sentence += ` in ${CFG.worldName}`;
@@ -19459,9 +20041,6 @@ function generate(fm, title, options = {}) {
     }
     if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) lines.push(`${title} has the status ${asText(fm.status)}.`);
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    const start = recordDate(fm.start), end = recordDate(fm.end);
-    if (start) lines.push(`${title} has the start date ${start} in the world's calendar.`);
-    if (end) lines.push(`${title} has the end date ${end} in the world's calendar.`);
   } else {
     let sentence = `${title} is ${article(category || "entry")} ${category || "entry"}`;
     const kinds = [asText(fm.faction_type), asText(fm.item_type), asText(fm.tech_type), asText(fm.subtype)].filter(Boolean);
@@ -19488,13 +20067,6 @@ function generate(fm, title, options = {}) {
       lines.push(`${title} has the status ${status}.`);
     }
     if (asText(fm.era)) lines.push(`${title} belongs to the era ${joinNames(asList(fm.era))}.`);
-    for (const key of ["start", "end"]) {
-      const date = recordDate(fm[key]);
-      if (!date) continue;
-      lines.push(category === "character"
-        ? `For ${title}, the note lists ${date} as the "${key}" date, with no event type specified by that field.`
-        : `${title} has the ${key} date ${date} in the world's calendar.`);
-    }
   }
 
   // location structure
@@ -19525,23 +20097,23 @@ function generate(fm, title, options = {}) {
   const resolve = options.resolveNote || (() => null);
   const datedKey = (key, link, target) => JSON.stringify([key, target?.path || azurTieNorm(link)]);
   const tiesWithDates = new Set(periods.map(({ key, link }) => datedKey(key, link, resolve(periodLinkTarget(link)))));
-  const hasDates = (key, link) => {
+  const dateSource = (key, link) => {
     const ownership = key === OWNERSHIP_KEY;
     const factionTie = isFactionRelationship(key);
-    if (!ownership && !factionTie && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return false;
+    if (!ownership && !factionTie && (category !== "character" || !Object.hasOwn(CHARACTER_RELATIONSHIPS, key))) return "";
     const rawTarget = /^\[\[([^\]|#]+)/.exec(link)?.[1]?.trim();
     const target = resolve(rawTarget || azurTieSplit(link).link);
-    if (tiesWithDates.has(datedKey(key, link, target))) return true;
-    if (ownership || !target || target.path === options.sourcePath) return false;
+    if (tiesWithDates.has(datedKey(key, link, target))) return "local";
+    if (ownership || !target || target.path === options.sourcePath) return "";
     const otherFm = options.noteFrontmatter?.(target);
-    if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return false;
+    if (!azurIsEntryFm(otherFm) || !characterCategory(otherFm.category)) return "";
     const id = relationshipId({ key, from: options.sourcePath, to: target.path });
     return entryRelationshipPeriods(otherFm).some((period) => {
       if (relationshipId({ key: period.key, from: target.path, to: options.sourcePath }) !== id) return false;
       return options.resolveNote(periodLinkTarget(period.link), target.path)?.path === options.sourcePath;
-    });
+    }) ? "reciprocal" : "";
   };
-  const memberships = membershipLinks(fm).map(cleanLink).filter((link) => !hasDates("members", link));
+  const memberships = membershipLinks(fm).map(cleanLink).filter((link) => !dateSource("members", link));
   if (memberships.length) {
     const actor = allianceActor(fm.category, fm.faction_type);
     for (const member of memberships) {
@@ -19566,9 +20138,16 @@ function generate(fm, title, options = {}) {
   for (const [key, phrase] of Object.entries(CFG.relations)) {
     if (key === "family" && category === "language") continue; // a language's family is text, not a tie
     if (key === "owners" && !azurIsItemCategory(category)) continue;
-    let list;
+    const list = [];
+    const addLink = (link, detail = "") => {
+      const source = dateSource(key, link);
+      const target = link + (detail ? ` (${detail})` : "");
+      if (!source) list.push(target);
+      if (source === "reciprocal" && Object.hasOwn(CHARACTER_RELATIONSHIPS, key)) {
+        lines.push(`${title}'s note lists ${target} under ${CHARACTER_RELATIONSHIPS[key]} without dates for that link.`);
+      }
+    };
     if (AZUR_TIE_KEYS.includes(key)) {
-      list = [];
       for (const raw of names(key)) {
         const tie = azurTieSplit(raw);
         const detail = tie.text || azurTieFor(said, tie.link);
@@ -19578,22 +20157,26 @@ function generate(fm, title, options = {}) {
           if (divorced) lines.push(`${title} and ${tie.link} divorced in ${divorced} in the world's calendar.`);
           if (married || divorced) continue;
         }
-        if (!hasDates(key, tie.link)) list.push(tie.link + (detail ? ` (${detail})` : ""));
+        addLink(tie.link, detail);
       }
     } else {
-      list = names(key).filter((link) => !hasDates(key, link));
+      for (const link of names(key)) addLink(link);
     }
     if (key === "allies" && options.classifyAlliance) {
       for (const item of list) {
         const status = options.classifyAlliance(item, fm);
         if (status === "undated") lines.push(`${title} lists ${item} as an ally in an undated direct link.`);
-        else if (status === "legacy") lines.push(`${title} has a legacy alliance link to ${item} pending migration to a faction.`);
+        else if (status === "legacy") lines.push(`${title}'s note lists a legacy alliance link to ${item} pending migration to a faction.`);
         else if (status === "unresolved") lines.push(`${title} lists ${item} in an unresolved alliance link pending verification.`);
         else lines.push(`${title} ${phrase} ${item}.`);
       }
       continue;
     }
-    for (const target of list) lines.push(`${title} ${phrase} ${target}.`);
+    for (const target of list) {
+      lines.push(key === "creators" && phrase === "was created by" && !loreDateValueText(fm.start)
+        ? `The creator credit for ${title} names ${target} without specifying a creation date.`
+        : `${title} ${phrase} ${target}.`);
+    }
   }
   for (const location of names("associated_locations")) lines.push(`${title} is associated with ${location}.`);
 
@@ -19611,6 +20194,7 @@ function rebuildRecord(text, title, options) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const subject = (kind && plotText(fm.title).replace(/\s*\r?\n\s*/g, " ")) || title;
   const lines = kind ? plotRecord(fm, kind, subject, options) : generate(fm, subject, options);
+  if (kind) lines.push(...recordTimelineDates(fm, `In the Chronicle plan, ${subject}`));
   if (!lines.length) return text;
   const aliases = aliasSentence(subject, fm.aliases);
   if (aliases) lines.unshift(aliases);
@@ -19662,10 +20246,11 @@ module.exports = {
 "relations-wheel": function (require, module, exports) {
 "use strict";
 
+const { LORE_DATE_FORMAT } = require("./calendar");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText, relationshipYear } = require("./relationship-history");
-const { azurEntryAsOf } = require("./view-controls");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
+const { azurDateFilterValue, azurEntryAsOf } = require("./view-controls");
 
 const azurRelations = (function () {
 "use strict";
@@ -19686,6 +20271,8 @@ const radioKinds = [
   { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
+// Lorebook v2 is checked every time the wheel is drawn, so switching the styling on needs no reload.
+const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
 
 // Single place where relation property keys map to a colour kind.
@@ -20028,10 +20615,11 @@ function makeViewClass() {
       cb.addEventListener("change", () => { this.showAll = cb.checked; this.render(); });
       this.catSel = bar.createEl("select", { cls: "azur-relations-select", attr: { "aria-label": "Category" } });
       this.catSel.addEventListener("change", () => { this.category = this.catSel.value; this.render(); });
-      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "number",
-        attr: { min: "0", max: "9999", placeholder: "All years", "aria-label": "Relationship year" } });
+      const year = this.yearInput = bar.createEl("input", { cls: "azur-relations-select azur-relations-year", type: "text",
+        attr: { placeholder: "All dates", "aria-label": "Relationship date", title: LORE_DATE_FORMAT } });
       year.addEventListener("change", () => {
-        this.year = relationshipYear(year.value);
+        const value = azurDateFilterValue(year.value);
+        if (value !== undefined) this.year = value;
         year.value = this.year ?? "";
         this.render();
       });
@@ -20142,6 +20730,7 @@ function makeViewClass() {
       svgEl("rect", { class: "azur-relations-frame-inner", x: -h - 2, y: -h - 2, width: size + 4, height: size + 4 }, g);
       if (url) {
         const s = svgEl("svg", { x: -h, y: -h, width: size, height: size }, g);
+        s.style.setProperty("--lb2-clip", `url(#azur-relations-clip-${size})`);
         // Crop on the face: a manual cover_focus, a detected face, or a default
         // that keeps the top of tall pictures.
         let img = { href: url, width: size, height: size, preserveAspectRatio: "xMidYMid slice" };
@@ -20206,7 +20795,12 @@ function makeViewClass() {
         const mk = svgEl("marker", { id: `azur-relations-mk-${k.id}`, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: "userSpaceOnUse", orient: "auto" }, defs);
         svgEl("path", { d: "M0,0 L10,5 L0,10 z", class: `azur-relations-arrowhead azur-relations-k-${k.id}` }, mk);
       }
+      if (v2On()) {
+        // round clips for the Atlas look; the dotted rings are hidden until the v2 style sheet shows them
+        for (const size of [150, 62, 40]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
+      }
       svgEl("rect", { class: "azur-relations-bg", x: 0, y: 0, width: W, height: H }, svg);
+      if (v2On()) for (const r of [R, R * 0.6]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 14, y: 14, width: W - 28, height: H - 28 }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 22, y: 22, width: W - 44, height: H - 44 }, svg);
       svgEl("text", { class: "azur-relations-title", x: W / 2, y: 68, "text-anchor": "middle" }, svg, clip(`Relations of ${c.name}`, 44));
@@ -20238,8 +20832,10 @@ function makeViewClass() {
         const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
         svgEl("title", {}, g, title);
         // The arrows come from the centre, so the name goes on the outer side of the portrait.
-        const above = pos[i].y < cy - 40;
-        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? -41 : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        const above = pos[i].y < cy - 40, word = KIND_LABEL[n.out || n.in];
+        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2On() && word ? -55 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        // v2 names the tie in its colour under the name; hidden until the v2 style sheet shows it
+        if (v2On() && word) svgEl("text", { class: `azur-relations-word azur-relations-k-${n.out || n.in}`, display: "none", x: 0, y: above ? -42 : 62, "text-anchor": "middle" }, g, word);
         this.wire(g, n.path, title.replace(/\n/g, ". "), true);
       });
 
@@ -20449,10 +21045,11 @@ function mountRelationships(body, options) {
       const span = factionMembershipSpan(card.roles || card.periods);
       return span ? relationshipPeriodText(span) : "Undated";
     }
-    const periods = remote.length ? remote.map(({ period }) => period) : card.periods;
-    const dated = periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
+    const local = card.periods.filter(hasYears).map(({ from, to }) => ({ from: loreDateValue(from), to: loreDateValue(to) }))
       .filter(({ from, to }) => from !== null || to !== null);
-    return dated.length > 1 ? dated.length + " periods" : dated.length ? relationshipPeriodText(dated[0]) : "Undated";
+    if (local.length) return local.length > 1 ? local.length + " periods" : relationshipPeriodText(local[0]);
+    if (remote.length === 1) return `${relationshipPeriodText(remote[0].period)} · Other note`;
+    return remote.length > 1 ? `${remote.length} periods · Other notes` : "Undated";
   }
 
   function renderCard(parent, card, remote) {
@@ -20507,7 +21104,9 @@ function mountRelationships(body, options) {
       for (const { file, period } of remote) {
         row.createDiv({ cls: "setting-item-description", text: `${relationshipPeriodText(period)} · Recorded on ${file.basename}` });
       }
-    } else if (membershipRoles) {
+      row.createDiv({ cls: "setting-item-description", text: "Dates for this note" });
+    }
+    if (membershipRoles) {
       const roles = card.roles ||= card.periods.map((period) => ({ ...period, title: "" }));
       const summary = row.createDiv({ cls: "setting-item-description", attr: { "aria-live": "polite" } });
       const updateSpan = () => {
@@ -21101,6 +21700,15 @@ const AZUR_PRESETS = {
   cyberpunk: { name: "Cyberpunk", desc: "A full interface reskin with angular panels, terminal typography, and cyan and magenta accents.", paperLight: "#eef3fa", paperDark: "#0b0e18", accentLight: "#8b165e", accentDark: "#ff72c6" },
 };
 
+// Lorebook v2: one structural stylesheet, three looks. Each look is a body class (lb2-<id>) that supplies the pigments,
+// typefaces and edge treatment; the layout is shared, so every view looks like the same book. The swatches are
+// paper, accent and second accent, light mode then dark mode, for the picker in the settings.
+const LB2_LOOKS = {
+  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#8a6118", "#16110c", "#e0654a", "#d4a94a"] },
+  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#b5562b", "#101a22", "#7fb4d4", "#e08a58"] },
+  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e0554c", "#f2f2ee"] }
+};
+
 function azurColours(plugin) {
   const workspace = plugin.app.workspace;
   const documents = new Set([document]);
@@ -21113,12 +21721,20 @@ function azurColours(plugin) {
     // Keep the class used by older Azur stylesheets for the same setting.
     body.classList.toggle("azur-lp-no-float", settings.livePreviewCover === false);
     doc.documentElement.classList.toggle("lorebook-plain", !lookOn);
+    // Lorebook v2 is a second look layered over the same views. The classic presets and the colour pickers belong to
+    // the classic look, so they stand down while v2 is on.
+    const v2 = lookOn && settings.stylingVersion === "v2";
+    const v2Look = Object.hasOwn(LB2_LOOKS, settings.v2Look) ? settings.v2Look : "chronicle";
+    doc.documentElement.classList.toggle("lorebook-v2", v2);
+    for (const id of Object.keys(LB2_LOOKS)) body.classList.toggle("lb2-" + id, v2 && id === v2Look);
+    body.classList.toggle("lb2-still", v2 && settings.v2Motion === false);
+    body.classList.toggle("lb2-ornaments", v2 && settings.v2Ornaments !== false);
     const preset = settings.themePreset;
-    const chosen = lookOn && typeof preset === "string" && preset !== "azur" && Object.hasOwn(AZUR_PRESETS, preset) ? preset : "";
+    const chosen = lookOn && !v2 && typeof preset === "string" && preset !== "azur" && Object.hasOwn(AZUR_PRESETS, preset) ? preset : "";
     for (const id of Object.keys(AZUR_PRESETS)) body.classList.toggle("azur-theme-" + id, id === chosen);
     for (const { key, cls, prop } of AZUR_COLOUR_KEYS) {
       const value = settings[key];
-      if (azurIsHex(value)) {
+      if (!v2 && azurIsHex(value)) {
         body.classList.add(cls);
         body.style.setProperty(prop, value);
       } else {
@@ -21128,7 +21744,7 @@ function azurColours(plugin) {
     }
   };
 
-  const apply = () => documents.forEach(applyTo);
+  const apply = () => { documents.forEach(applyTo); if (plugin.azurCodexRefresh) plugin.azurCodexRefresh(); };
   plugin.applyColours = apply;
   apply();
 
@@ -21155,6 +21771,41 @@ function azurColours(plugin) {
     await plugin.saveSettings();
     apply();
   };
+  // "native" follows the Obsidian theme, "classic" is the original Lorebook look and its presets, "v2" is the redesign.
+  plugin.stylingMode = () => plugin.settings.lookEnabled === false ? "native" : plugin.settings.stylingVersion === "v2" ? "v2" : "classic";
+  plugin.setStyling = async (mode) => {
+    plugin.settings.lookEnabled = mode !== "native";
+    if (mode !== "native") plugin.settings.stylingVersion = mode === "v2" ? "v2" : "classic";
+    await plugin.saveSettings();
+    apply();
+  };
+  plugin.setV2Look = async (id) => {
+    if (!Object.hasOwn(LB2_LOOKS, id)) return;
+    plugin.settings.v2Look = id;
+    await plugin.saveSettings();
+    apply();
+  };
+  plugin.addCommand({
+    id: "cycle-styling",
+    name: "Switch styling: Obsidian, Lorebook classic, Lorebook v2",
+    callback: async () => {
+      const order = ["native", "classic", "v2"];
+      const next = order[(order.indexOf(plugin.stylingMode()) + 1) % order.length];
+      await plugin.setStyling(next);
+      new Notice(next === "native" ? "Lorebook is using your Obsidian theme." : next === "v2" ? "Lorebook v2 styling is on." : "The classic Lorebook look is on.");
+    }
+  });
+  plugin.addCommand({
+    id: "cycle-v2-look",
+    name: "Switch the v2 look: Chronicle, Atlas, Museum",
+    callback: async () => {
+      const ids = Object.keys(LB2_LOOKS);
+      const now = Object.hasOwn(LB2_LOOKS, plugin.settings.v2Look) ? plugin.settings.v2Look : "chronicle";
+      const next = ids[(ids.indexOf(now) + 1) % ids.length];
+      await plugin.setV2Look(next);
+      new Notice("Lorebook v2 look: " + LB2_LOOKS[next].name + (plugin.stylingMode() === "v2" ? "." : ". Turn on v2 styling in the settings to see it."));
+    }
+  });
   plugin.addCommand({
     id: "toggle-look",
     name: "Switch the Lorebook look on or off",
@@ -21167,8 +21818,9 @@ function azurColours(plugin) {
 
   plugin.register(() => {
     for (const doc of documents) {
-      doc.documentElement.classList.remove("lorebook-plain");
-      doc.body.classList.remove("azur-lp-no-float");
+      doc.documentElement.classList.remove("lorebook-plain", "lorebook-v2");
+      doc.body.classList.remove("azur-lp-no-float", "lb2-still", "lb2-ornaments");
+      for (const id of Object.keys(LB2_LOOKS)) doc.body.classList.remove("lb2-" + id);
       for (const { cls, prop } of AZUR_COLOUR_KEYS) {
         doc.body.classList.remove(cls);
         doc.body.style.removeProperty(prop);
@@ -21238,16 +21890,66 @@ function azurMakeSettingTab(plugin) {
 
       // Theme presets
       const themeFields = section("Theme");
-      const lookOn = plugin.settings.lookEnabled !== false;
+      const mode = plugin.stylingMode();
+      const lookOn = mode !== "native";
+      const v2On = mode === "v2";
       new obsidian.Setting(themeFields)
-        .setName("Use the Lorebook look")
-        .setDesc("Apply the selected look to your whole workspace. Turn off to follow your Obsidian theme.")
-        .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
-          await plugin.setLook(value);
-          this.display();
-        }));
+        .setName("Styling")
+        .setDesc("Obsidian uses your own theme and leaves the plugin's panels plain. Classic is the original Lorebook look with its presets. Version 2 is the redesign: one design language across notes, trees, the graph, the timeline and every tool, in the look you choose below. Your choices for each are kept when you switch.")
+        .addDropdown((dd) => {
+          dd.addOption("native", "Obsidian (your theme)");
+          dd.addOption("classic", "Lorebook classic");
+          dd.addOption("v2", "Lorebook v2");
+          dd.setValue(mode).onChange(async (value) => {
+            await plugin.setStyling(value);
+            this.display();
+          });
+        });
+      if (v2On) {
+        const lookNow = Object.hasOwn(LB2_LOOKS, plugin.settings.v2Look) ? plugin.settings.v2Look : "chronicle";
+        const v2Setting = new obsidian.Setting(themeFields)
+          .setName("v2 look")
+          .setDesc(LB2_LOOKS[lookNow].desc)
+          .addDropdown((dd) => {
+            for (const id of Object.keys(LB2_LOOKS)) dd.addOption(id, LB2_LOOKS[id].name);
+            dd.setValue(lookNow).onChange(async (value) => {
+              await plugin.setV2Look(value);
+              this.display();
+            });
+          });
+        const chips = v2Setting.descEl.createDiv({ cls: "azur-preset-swatches" });
+        for (const id of Object.keys(LB2_LOOKS)) {
+          const look = LB2_LOOKS[id];
+          const chip = chips.createEl("button", { cls: "azur-preset-chip" + (id === lookNow ? " is-on" : "") });
+          chip.type = "button";
+          chip.setAttribute("aria-label", look.name);
+          chip.setAttribute("aria-pressed", String(id === lookNow));
+          chip.setAttribute("title", look.name);
+          for (const c of look.swatch) chip.createSpan({ cls: "azur-preset-swatch" }).style.background = c;
+          chip.addEventListener("click", async () => {
+            await plugin.setV2Look(id);
+            this.display();
+          });
+        }
+        new obsidian.Setting(themeFields)
+          .setName("Ornaments")
+          .setDesc("Section numerals before each heading: Church Slavonic letters, section signs or two-digit numbers, by look. Turn off for plain headings.")
+          .addToggle((t) => t.setValue(plugin.settings.v2Ornaments !== false).onChange(async (value) => {
+            plugin.settings.v2Ornaments = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
+        new obsidian.Setting(themeFields)
+          .setName("Motion")
+          .setDesc("Views rise into place and hovers glide. Always off when your system asks for reduced motion.")
+          .addToggle((t) => t.setValue(plugin.settings.v2Motion !== false).onChange(async (value) => {
+            plugin.settings.v2Motion = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
+      }
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
-      if (lookOn) {
+      if (lookOn && !v2On) {
       const themeSetting = new obsidian.Setting(themeFields)
         .setName("Look")
         .setDesc(AZUR_PRESETS[presetNow].desc)
@@ -21281,7 +21983,7 @@ function azurMakeSettingTab(plugin) {
       }
       }
 
-      if (lookOn) {
+      if (lookOn && !v2On) {
       // Colours
       const coloursFields = section("Colours");
 
@@ -22458,6 +23160,8 @@ function azurTies(plugin) {
     ties_schedule();
   }
 
+  // The codex page (Lorebook v2) shows the same ties in its margin.
+  plugin.azurTiesApi = { groups: ties_groups, makeLink: ties_makeLink };
   app.workspace.onLayoutReady(() => ties_schedule());
   plugin.registerEvent(app.workspace.on("lorebook:year-change", ties_schedule));
   plugin.registerEvent(app.workspace.on("file-open", ties_schedule));
@@ -22500,10 +23204,10 @@ module.exports = {
 "timeline": function (require, module, exports) {
 "use strict";
 
-const { azurCalendar, azurLoreDate, loreDateBefore, loreDateEnd } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateEnd, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
 const { membershipLinks } = require("./relationship-history");
-const { azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
 const { chronicleWithPlots } = require("./plot-chronicle");
@@ -22617,15 +23321,9 @@ function assignLanes(entries, mode) {
   return out;
 }
 
-function timelineYear(value) {
-  if (value == null || String(value).trim() === "") return "";
-  const year = Number(value);
-  return Number.isSafeInteger(year) && year < Number.MAX_SAFE_INTEGER ? year : "";
-}
-
 function timelineOverlapsYears(item, from, to) {
-  const lastYear = item.end?.year ?? (item.open ? Infinity : item.start.year);
-  return (from === "" || lastYear >= from) && (to === "" || item.start.year <= to);
+  const end = item.end ? loreDateEnd(item.end) : item.open ? Infinity : loreDateEnd(item.start);
+  return end >= loreRangeStart(from) && item.start.ordinal <= loreRangeEnd(to);
 }
 
 function categoryRank(c) {
@@ -22768,9 +23466,9 @@ function makeView(obsidian, plugin) {
       this.showProblems = false; this.summaries = new Map(); this.cardPath = null;
       this.scopePath = "";
       this.state = Object.assign({ ppy: 0, cats: [], text: "", sort: "packed", group: "category", lanes: "none", statuses: [], type: "", show: "", from: "", to: "", related: "", plotPoints: true }, plugin.settings.timelineState || {});
-      this.state.from = timelineYear(this.state.from);
-      this.state.to = timelineYear(this.state.to);
-      if (this.state.from !== "" && this.state.to !== "" && this.state.from > this.state.to) {
+      this.state.from = loreDateValue(this.state.from) ?? "";
+      this.state.to = loreDateValue(this.state.to) ?? "";
+      if (loreRangeStart(this.state.from) > loreRangeEnd(this.state.to)) {
         [this.state.from, this.state.to] = [this.state.to, this.state.from];
       }
       this.yearOpen = this.state.from !== "" || this.state.to !== "";
@@ -22877,7 +23575,7 @@ function makeView(obsidian, plugin) {
         plot.toggleClass("is-on", this.state.plotPoints);
         btn(h, "Chronicle Planner", () => plugin.azurOpenPlot?.(this.scopePath));
       }
-      this.yearBtn = btn(h, "Year", () => {
+      this.yearBtn = btn(h, "Date", () => {
         this.yearOpen = !this.yearOpen;
         this.syncYearRange();
       }, "azur-timeline-yearbtn");
@@ -22888,24 +23586,23 @@ function makeView(obsidian, plugin) {
         this.applyYearRange();
         nFrom.focus();
       });
-      clear.setAttribute("aria-label", "Clear year range");
+      clear.setAttribute("aria-label", "Clear date range");
       this.yearUi = { lo, hi, nFrom, nTo, sync, clear };
-      const enterYear = (key, otherKey, input) => {
-        this.state[key] = timelineYear(input.value);
-        const year = this.state[key], other = this.state[otherKey];
-        if (year !== "" && other !== "" && (key === "from" ? year > other : year < other)) this.state[otherKey] = year;
-        this.applyYearRange();
+      const setBound = (key, value, sliding) => {
+        this.state[key] = value ?? "";
+        if (loreRangeStart(this.state.from) > loreRangeEnd(this.state.to)) this.state[key === "from" ? "to" : "from"] = value;
+        this.applyYearRange(sliding);
       };
-      nFrom.addEventListener("change", () => enterYear("from", "to", nFrom));
-      nTo.addEventListener("change", () => enterYear("to", "from", nTo));
-      lo.addEventListener("input", () => {
-        this.state.from = Math.min(Number(lo.value), Number(hi.value));
-        this.applyYearRange(true);
-      });
-      hi.addEventListener("input", () => {
-        this.state.to = Math.max(Number(hi.value), Number(lo.value));
-        this.applyYearRange(true);
-      });
+      for (const [key, input, slider] of [["from", nFrom, lo], ["to", nTo, hi]]) {
+        input.addEventListener("change", () => {
+          const date = azurDateFilterValue(input.value);
+          if (date === undefined) {
+            new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            input.value = String(this.state[key]);
+          } else setBound(key, date, false);
+        });
+        slider.addEventListener("input", () => setBound(key, Number(slider.value), true));
+      }
       this.syncYearRange();
       this.filterUi = azurFilterToggle(h, f, "azur-timeline-btn azur-timeline-filterbtn");
       this.probBtn = btn(h, "Problems (0)", () => {
@@ -22953,19 +23650,20 @@ function makeView(obsidian, plugin) {
       const hasRange = from !== "" || to !== "";
       const shared = plugin.worldYear != null;
       this.yearBtn.disabled = shared;
-      this.yearBtn.setText(hasRange ? `Year · ${from === "" ? "…" : from}–${to === "" ? "…" : to}` : "Year");
-      this.yearBtn.setAttribute("aria-label", hasRange ? `Year range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Year range");
+      this.yearBtn.setText(hasRange ? `${from === "" ? "…" : from} to ${to === "" ? "…" : to}` : "Date");
+      this.yearBtn.setAttribute("aria-label", hasRange ? `Date range, ${from === "" ? "any start" : from} to ${to === "" ? "any end" : to}` : "Date range");
       this.yearBtn.setAttribute("aria-expanded", String(this.yearOpen));
       this.yearBtn.toggleClass("is-on", this.yearOpen || hasRange);
       this.yearRow.toggleClass("is-on", this.yearOpen && !shared);
       const { lo, hi, nFrom, nTo, sync, clear } = this.yearUi;
       nFrom.value = String(from);
       nTo.value = String(to);
-      const years = [this.yearBounds?.min, this.yearBounds?.max, from, to].filter(Number.isFinite);
+      const startYear = azurLoreDate(from)?.year, endYear = azurLoreDate(to)?.year;
+      const years = [this.yearBounds?.min, this.yearBounds?.max, startYear, endYear].filter(Number.isFinite);
       const min = years.length ? Math.min(...years) : 0;
       const max = years.length ? Math.max(...years) : 0;
       nFrom.placeholder = nTo.placeholder = "Any";
-      sync({ min, max }, from === "" ? min : from, to === "" ? max : to);
+      sync({ min, max }, startYear ?? min, endYear ?? max);
       lo.disabled = hi.disabled = min === max;
       clear.disabled = !hasRange;
     }
@@ -23133,7 +23831,7 @@ function makeView(obsidian, plugin) {
         if (cats.length && !cats.includes(it.category)) return false;
         if (sts.length && !sts.includes(it.status || "(none)")) return false;
         if (st.type && it.type !== st.type) return false;
-        const ended = it.end && (plugin.worldYear == null || it.end.year <= plugin.worldYear);
+        const ended = it.end && loreDateEnd(it.end) <= loreRangeEnd(plugin.worldYear);
         if (st.show === "ongoing" && ended) return false;
         if (st.show === "ended" && !ended) return false;
         if (!timelineOverlapsYears(it, from, to)) return false;
@@ -23180,8 +23878,10 @@ function makeView(obsidian, plugin) {
         lo = Math.min(...shown.map((i) => i.start.t));
         hi = Math.max(...shown.map((i) => (i.end ? i.end.t : i.start.t)));
       }
-      if (from !== "") lo = from;
-      if (to !== "") hi = to + 1;
+      const clipStart = parseWorldDate(from)?.t ?? -Infinity;
+      const clipEnd = parseWorldDate(to, true)?.t ?? Infinity;
+      if (Number.isFinite(clipStart)) lo = clipStart;
+      if (Number.isFinite(clipEnd)) hi = clipEnd;
       if (hi <= lo) {
         if (from === "" && to !== "") lo = hi - 1;
         else hi = lo + 1;
@@ -23220,8 +23920,6 @@ function makeView(obsidian, plugin) {
           st.group === "category" ? categoryRank(a) - categoryRank(b) || a.localeCompare(b) : a.localeCompare(b));
         bands = keys.map((key) => ({ key, items: groups.get(key) }));
       }
-      const clipStart = st.from === "" ? -Infinity : st.from;
-      const clipEnd = to === "" ? Infinity : to + 1;
       const byCategory = laneMode === "category" || (laneMode === "none" && st.group === "category");
       for (const { key, items: band } of bands) {
         const list = this.sortItems(band);
@@ -23270,6 +23968,13 @@ function makeView(obsidian, plugin) {
       const b = this.body;
       const lo = b.scrollLeft - LABEL_W - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
+      // The world year, drawn as a line across the lanes (only in the v2 look).
+      const wy = plugin.worldYear;
+      if (document.documentElement.classList.contains("lorebook-v2") && typeof wy === "number" && wy >= this.dMin && wy <= this.dMax) {
+        const now = this.grid.createDiv({ cls: "azur-timeline-now" });
+        now.style.left = this.sx(wy) + "px";
+        now.createSpan({ text: "Now · " + wy });
+      }
       for (const y of this.ticks) {
         const x = this.sx(y);
         if (x < lo || x > hi) continue;
@@ -23394,8 +24099,8 @@ async function openTimeline(plugin, scopePath = "", years) {
   await ws.revealLeaf(leaf);
   leaf.view.scopeTo?.(scopePath);
   if (years) {
-    leaf.view.state.from = years.from ?? "";
-    leaf.view.state.to = years.to ?? "";
+    leaf.view.state.from = loreDateValue(years.from) ?? "";
+    leaf.view.state.to = loreDateValue(years.to) ?? "";
     leaf.view.applyYearRange();
     leaf.view.saveSoon();
   }
@@ -23643,12 +24348,18 @@ module.exports = {
 "view-controls": function (require, module, exports) {
 "use strict";
 
-const { azurLoreDate } = require("./calendar");
+const { azurLoreDate, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, validLoreDate } = require("./calendar");
 
 function azurEntryAsOf(fm, year) {
   if (year == null) return true;
-  const start = azurLoreDate(fm?.start)?.year;
-  return start == null || start <= year;
+  const start = azurLoreDate(fm?.start);
+  return !start || start.ordinal <= loreRangeEnd(year);
+}
+
+// Empty fields clear a filter. Invalid dates leave it in place.
+function azurDateFilterValue(value) {
+  if (!String(value ?? "").trim()) return null;
+  return validLoreDate(value) ? loreDateValue(value) : undefined;
 }
 
 // ---------- filters stay out of the way ----------
@@ -23667,20 +24378,21 @@ function azurFilterToggle(parent, panel, cls) {
   };
 }
 
-// A numeric field and a slider thumb for each end of a year window.
+// A date field and a year slider thumb for each end of a window.
 function azurYearInputs(parent) {
-  const number = (label) => {
+  const date = (label) => {
     const field = parent.createEl("label", { cls: "azur-wg-yearfield" });
     field.createSpan({ cls: "azur-wg-chiplabel", text: label });
-    return field.createEl("input", { cls: "azur-wg-yearnum", type: "number", attr: { "aria-label": label + " year" } });
+    return field.createEl("input", { cls: "azur-wg-yearnum", type: "text",
+      attr: { "aria-label": label + " date", title: LORE_DATE_FORMAT, spellcheck: "false" } });
   };
-  const nFrom = number("From");
+  const nFrom = date("From");
   const dual = parent.createDiv({ cls: "azur-wg-dual" });
   dual.createDiv({ cls: "azur-wg-dualtrack" });
   const fill = dual.createDiv({ cls: "azur-wg-dualfill" });
   const thumb = (label) => dual.createEl("input", { cls: "azur-wg-range", type: "range", attr: { "aria-label": label + " year slider" } });
   const lo = thumb("From"), hi = thumb("To");
-  const nTo = number("To");
+  const nTo = date("To");
   const sync = ({ min, max }, from, to) => {
     const span = Math.max(1, max - min);
     for (const slider of [lo, hi]) {
@@ -23722,6 +24434,7 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurEntryAsOf,
+  azurDateFilterValue,
   azurFilterToggle,
   azurYearInputs,
   azurIsTouch,
@@ -23972,10 +24685,10 @@ const { graphAdjacency, forceGraphLayout, hash, radiusOf } = require("./graph-co
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
 const { azurBoards } = require("./boards");
-const { azurLoreDate } = require("./calendar");
+const { azurCalendar, azurLoreDate, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
 const { diplomacyHistory } = require("./diplomacy-history");
-const { factionRosters, isFactionNode, visibleRoster } = require("./diplomacy-roster");
+const { factionRosters, isFactionNode, spanOverlaps, visibleRoster } = require("./diplomacy-roster");
 const { parseDatedImages } = require("./dated-images");
 const { azurFamily } = require("./family-tree");
 const { azurTieDetails, azurTieFor, azurTieNorm } = require("./note-text");
@@ -24258,26 +24971,23 @@ function shortestPath(graph, from, to, kinds, hideFactions = false) {
 // Entries without a start date are always here; an event never departs.
 function presence(node, from, to) {
   if (from === null || from === undefined) return "here";
-  if (to === null || to === undefined) to = from;
-  if (node.born !== null && node.born !== undefined && node.born > to) return "before";
-  if (!node.isEvent && node.died !== null && node.died !== undefined && node.died < from) return "gone";
+  if (loreRangeStart(node.fm?.start ?? node.born) > loreRangeEnd(to ?? from)) return "before";
+  if (!node.isEvent && loreRangeEnd(node.fm?.end ?? node.died) < loreRangeStart(from)) return "gone";
   return "here";
 }
 
-const endedBy = (node, year) => year != null && !node.isEvent && node.died != null && node.died <= year;
+const endedBy = (node, year) => year != null && !node.isEvent && loreRangeEnd(node.fm?.end ?? node.died) <= loreRangeEnd(year);
 // A tie that carries years is drawn while it lasts anywhere inside the window; every other tie is always there.
 function tieActive(edge, from, to) {
   if (edge.ties?.some((tie) => tie.periods || tie.historySpans || tie.legacySpans)) return edge.ties.some((tie) => tieInRange(tie, from, to));
   if (from === null || from === undefined || edge.open || !edge.spans || !edge.spans.length) return true;
-  if (to === null || to === undefined) to = from;
-  return edge.spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
+  return edge.spans.some((span) => spanOverlaps(span, from, to));
 }
 function tieInRange(tie, from, to) {
   if (tie.periods?.some((period) => periodOverlaps(period, from, to))) return true;
   const spans = tie.historySpans || tie.legacySpans;
   if (!spans) return !tie.periods;
-  if (from == null) return spans.length > 0;
-  return spans.some((s) => s.s <= (to ?? from) && (s.e === null || s.e >= from));
+  return spans.some((span) => spanOverlaps(span, from, to));
 }
 // The first and last year that anything in the world is dated, or null when nothing is.
 function yearSpan(graph) {
@@ -24301,10 +25011,14 @@ function yearSpan(graph) {
 }
 // "aged 23", "23 years old", "ended 0210" for the dossier in a given year; empty for an event or an undated entry.
 function ageText(node, year) {
-  if (year === null || year === undefined || node.isEvent || node.born === null || node.born === undefined) return "";
-  if (presence(node, year) === "gone") return "ended " + String(node.died).padStart(4, "0");
-  const n = year - node.born;
-  if (n === 0) return "new this year";
+  const on = azurLoreDate(year);
+  if (!on || node.isEvent || node.born == null) return "";
+  const standing = presence(node, year);
+  if (standing === "before") return "";
+  if (standing === "gone") return "ended " + loreDateValueText(on.month === undefined ? node.died : node.fm?.end ?? node.died);
+  const start = azurLoreDate(node.fm?.start ?? node.born);
+  const n = azurCalendar.age(CFG.calendar, start, on)?.years ?? on.year - node.born;
+  if (on.year === node.born) return "new this year";
   return /^character$/i.test(node.category) ? "aged " + n : n + (n === 1 ? " year old" : " years old");
 }
 
@@ -24489,16 +25203,16 @@ module.exports = {
 "world-graph-saved": function (require, module, exports) {
 "use strict";
 
+const { loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { AZUR_PRIVACY, azurPrivNorm } = require("./privacy-model");
 
 function normalizeGraphView(value) {
   const strings = (list) => Array.isArray(list) ? [...new Set(list.filter((item) => typeof item === "string"))] : [];
   const path = (item) => typeof item === "string" ? item : "";
-  const range = value?.range;
+  const from = loreDateValue(value?.range?.from), to = loreDateValue(value?.range?.to);
   return {
     mode: value?.mode === "diplomacy" ? "diplomacy" : "world",
-    range: Number.isInteger(range?.from) && Number.isInteger(range?.to) && range.from <= range.to
-      ? { from: range.from, to: range.to } : null,
+    range: from !== null && to !== null && loreRangeStart(from) <= loreRangeEnd(to) ? { from, to } : null,
     hiddenCats: strings(value?.hiddenCats),
     hiddenKinds: strings(value?.hiddenKinds),
     everyone: value?.everyone === true,
@@ -24591,6 +25305,8 @@ module.exports = { normalizeGraphView, openSavedGraphViews };
 "use strict";
 
 const { azurBoards } = require("./boards");
+const { azurCalendar, azurLoreDate, azurLoreDateText, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { CFG } = require("./config");
 const { datedImagesForYear } = require("./dated-images");
 const { layoutDiplomacyClusters, clusterRim, updateClusterContour, territoryColor, inkThread,
   DIPLOMACY_EXPANSION_SCALE, rescaleDiplomacyCamera } = require("./diplomacy-clusters");
@@ -24602,7 +25318,7 @@ const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./hous
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurIsFactionCategory, azurScope } = require("./world-scope");
 const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
 const { tidyLayout } = require("./graph-layout");
@@ -24662,10 +25378,21 @@ function defineView(plugin) {
   const kindLabel = (k) => (azurRelations.helpers.radioKinds.find((x) => x.id === k) || { label: k }).label;
   const summaries = new Map();
 
+  let portraitClipSeq = 0;
   function drawPortrait(parent, node, size, x = 0, y = 0, year = null, selections = null) {
     const frame = svg(parent, "svg", { x, y, width: size, height: size, viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" });
+    // A round clip the stylesheet can switch on (Lorebook v2, Atlas look): a clip-path on a nested <svg> would be
+    // measured against the whole drawing, so the circle is part of the portrait itself.
+    const clipId = "azur-wg-clip-" + (++portraitClipSeq);
+    const addClip = () => {
+      const clip = svg(svg(frame, "defs", {}), "clipPath", { id: clipId, clipPathUnits: "userSpaceOnUse" });
+      svg(clip, "circle", { cx: size / 2, cy: size / 2, r: size / 2 });
+    };
+    frame.style.setProperty("--wg-clip", "url(#" + clipId + ")");
+    addClip();
     const drawInitial = () => {
       frame.replaceChildren();
+      addClip();
       svg(frame, "rect", { class: "azur-wg-plain", width: size, height: size });
       svg(frame, "text", { class: "azur-wg-initial", x: size / 2, y: size * 0.68, "text-anchor": "middle", "font-size": Math.round(size * 0.55) }, (node.name.trim()[0] || "?").toUpperCase());
     };
@@ -24852,7 +25579,7 @@ function defineView(plugin) {
       this.chipsEl.className = "azur-wg-chips";
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
-      this.yearBtn = btn("Year", () => this.toggleYear(), "", "See the world in a selected year or range");
+      this.yearBtn = btn("Date", () => this.toggleYear(), "", "See the world on a date or within a range");
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -24866,20 +25593,28 @@ function defineView(plugin) {
       view.className = "azur-wg-chipgroup";
       const vl = view.appendChild(document.createElement("span"));
       vl.className = "azur-wg-chiplabel"; vl.textContent = "View";
-      const vb = (text, fn, label) => { const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label); b.addEventListener("click", fn); return b; };
-      this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet");
+      const vb = (text, fn, label, state) => {
+        const b = view.appendChild(document.createElement("button")); b.className = "azur-wg-chip"; b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label);
+        // an on/off switch carries its state, which the v2 look draws as a tick box
+        const sync = () => { if (state) b.setAttribute("aria-pressed", String(!!state())); };
+        if (state) b.classList.add("is-switch");
+        sync();
+        b.addEventListener("click", () => { fn(); sync(); });
+        return b;
+      };
+      this.everyoneBtn = vb("Show everyone", () => { this.everyone = !this.everyone; this.refresh(true); }, "Also show entries that have no relation yet", () => this.everyone);
       this.hideEndedBtn = vb("Hide ended entries", () => {
         this.hideEnded = !this.hideEnded;
         this.pathFrom = this.pathTo = this.path = null;
         this.render();
         app.workspace.requestSaveLayout?.();
-      }, "Hide ended entries");
-      this.hideEndedBtn.title = "In Year view, hide entries whose end year has arrived by the start of the selected range.";
+      }, "Hide ended entries", () => this.hideEnded);
+      this.hideEndedBtn.title = "In Date view, hide entries that have ended by the start of the selected range.";
       this.unresolvedBtn = vb("Unresolved links", () => {
         this.showUnresolved = !this.showUnresolved;
         this.refresh(false);
         app.workspace.requestSaveLayout?.();
-      }, "Show or hide unresolved links in the graph and dossier");
+      }, "Show or hide unresolved links in the graph and dossier", () => this.showUnresolved);
       // the same width whatever it says, so the panel never changes height when it is pressed
       const LABELS = { hover: "Words: on hover", auto: "Words: when zoomed in", on: "Words: always", off: "Words: never" };
       if (!LABELS[this.labelMode]) this.labelMode = "hover";
@@ -24899,10 +25634,11 @@ function defineView(plugin) {
         this.render();
       }, "A pair tied in several ways gets one thread in its strongest kind, with a coloured square for each kind, or up to three threads side by side");
       this.threadBtn.classList.add("azur-wg-labelbtn");
-      vb("Tidy the layout", () => this.tidy(), "Rearrange all visible cards, including cards you dragged, to reduce crossings and crowding.");
-      vb("Saved views", () => openSavedGraphViews(app, this.snapshot(), (state) => this.restoreSnapshot(state)), "Save or open a graph view");
+      vb("Tidy the layout", () => this.tidy(), "Rearrange all visible cards, including cards you dragged, to reduce crossings and crowding.").classList.add("is-action", "is-first-action");
+      vb("Saved views", () => openSavedGraphViews(app, this.snapshot(), (state) => this.restoreSnapshot(state)), "Save or open a graph view").classList.add("is-action");
       this.migrationBtn = vb("Review alliances", () => plugin.hubCommands?.get("review-alliance-migration")?.callback(),
         "Review legacy character alliances and unresolved names");
+      this.migrationBtn.classList.add("is-action");
       this.yearEl = root.createDiv({ cls: "azur-wg-year" });
       this.statusEl = root.createDiv({ cls: "azur-wg-status" });
       const workspace = root.createDiv({ cls: "azur-wg-workspace" });
@@ -25081,6 +25817,21 @@ function defineView(plugin) {
         b.toggleClass("is-off", this.hiddenKinds.has(k.id));
         b.addEventListener("click", () => { if (this.hiddenKinds.has(k.id)) this.hiddenKinds.delete(k.id); else this.hiddenKinds.add(k.id); b.toggleClass("is-off", this.hiddenKinds.has(k.id)); this.render(); });
       }
+      this.paintLegend(used);
+    }
+
+    // Lorebook v2 only: a small key of the thread colours in a corner of the stage (the board's legend)
+    paintLegend(used) {
+      if (this.legendEl) { this.legendEl.remove(); this.legendEl = null; }
+      if (!this.stageEl || !document.documentElement.classList.contains("lorebook-v2")) return;
+      const el = this.legendEl = this.stageEl.createDiv({ cls: "azur-wg-legend", attr: { "aria-hidden": "true" } });
+      for (const k of azurRelations.helpers.radioKinds) {
+        if (!used.has(k.id)) continue;
+        const item = el.createSpan({ cls: "azur-wg-legend-item azur-relations-k-" + k.id });
+        item.createSpan({ cls: "azur-wg-legend-sw" });
+        item.createSpan({ text: k.label });
+      }
+      if (!el.childElementCount) { el.remove(); this.legendEl = null; }
     }
 
     // ----- drawing -----
@@ -25409,7 +26160,7 @@ function defineView(plugin) {
       this.placeCard(ev);
     }
 
-    // ----- the world between two years -----
+    // ----- the world between two dates -----
     get range() {
       const year = plugin.worldYear;
       return year == null ? this.localRange : { from: year, to: year };
@@ -25430,29 +26181,37 @@ function defineView(plugin) {
     clampRange(range) {
       if (!range) return null;
       const span = yearSpan(this.graph);
-      if (!span) return null;
-      const clamp = (year) => Math.max(span.min, Math.min(span.max, Math.round(year)));
-      const to = clamp(range.to);
-      return { from: Math.min(clamp(range.from), to), to };
+      const from = loreDateValue(range.from) ?? span?.min, to = loreDateValue(range.to) ?? span?.max;
+      if (from == null || to == null) return null;
+      return { from: loreRangeStart(from) > loreRangeEnd(to) ? to : from, to };
     }
-    // from and to are kept inside the dated years, and from never passes to
+    // Dates outside the recorded years remain valid filters.
     setRange(from, to) {
       this.pathFrom = this.pathTo = this.path = null;
-      if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; this.range = null; this.render(); return; }
-      this.range = this.clampRange({ from, to: to ?? from });
+      if (from === null) { clearInterval(this.playTimer); this.playTimer = 0; }
+      this.range = from === null ? null : this.clampRange({ from, to: to ?? from });
+      this.app.workspace.requestSaveLayout?.();
       this.render();
     }
     setYear(y) { this.setRange(y, y); }
+    setRangeBound(key, value) {
+      if (!this.range || plugin.worldYear != null) return;
+      const { from, to } = this.range;
+      if (key === "from") this.setRange(value, loreRangeStart(value) > loreRangeEnd(to) ? value : to);
+      else this.setRange(loreRangeStart(from) > loreRangeEnd(value) ? value : from, value);
+    }
     renderYear() {
       const shared = plugin.worldYear;
       const el = this.yearEl, on = !!this.range;
       this.yearBtn.disabled = shared != null;
-      this.yearBtn.setText(shared == null ? "Year" : "Year " + shared);
+      this.yearBtn.setText(shared == null ? "Date" : (typeof shared === "number" ? "Year " : "") + shared);
       this.yearBtn.toggleClass("is-on", on);
       this.yearBtn.setAttribute("aria-pressed", String(on));
       el.toggleClass("is-on", on && shared == null);
       if (!on || shared != null) { el.empty(); this.yearUi = null; return; }
-      const span = yearSpan(this.graph) || { min: this.range.from, max: this.range.to };
+      const startYear = azurLoreDate(this.range.from).year, endYear = azurLoreDate(this.range.to).year;
+      const dated = yearSpan(this.graph);
+      const span = { min: Math.min(dated?.min ?? startYear, startYear), max: Math.max(dated?.max ?? endYear, endYear) };
       if (!this.yearUi || !el.contains(this.yearUi.lo)) {
         el.empty();
         const mk = (text, fn, label) => { const b = el.createEl("button", { cls: "azur-wg-btn azur-wg-zoom", text, attr: { type: "button", "aria-label": label } }); b.addEventListener("click", fn); return b; };
@@ -25464,15 +26223,23 @@ function defineView(plugin) {
         const note = el.createSpan({ cls: "azur-wg-yearnote" });
         let raf = 0;
         const later = (fn) => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fn); };
-        lo.addEventListener("input", () => { const y = Number(lo.value); later(() => this.setRange(Math.min(y, this.range.to), this.range.to)); });
-        hi.addEventListener("input", () => { const y = Number(hi.value); later(() => this.setRange(this.range.from, Math.max(y, this.range.from))); });
-        nFrom.addEventListener("change", () => { if (nFrom.value !== "") this.setRange(Number(nFrom.value), Math.max(Number(nFrom.value), this.range.to)); });
-        nTo.addEventListener("change", () => { if (nTo.value !== "") this.setRange(Math.min(Number(nTo.value), this.range.from), Number(nTo.value)); });
+        for (const [key, slider, input] of [["from", lo, nFrom], ["to", hi, nTo]]) {
+          slider.addEventListener("input", () => { const year = Number(slider.value); later(() => this.setRangeBound(key, year)); });
+          input.addEventListener("change", () => {
+            const date = azurDateFilterValue(input.value);
+            if (date === undefined) {
+              new obsidian.Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+              input.value = String(this.range[key]);
+              return;
+            }
+            const recorded = yearSpan(this.graph);
+            this.setRangeBound(key, date ?? (key === "from" ? recorded?.min : recorded?.max) ?? this.range[key]);
+          });
+        }
         this.yearUi = { ...inputs, play, note };
       }
       const u = this.yearUi, r = this.range;
-      u.sync(span, r.from, r.to);
-      for (const input of [u.nFrom, u.nTo]) { input.min = String(span.min); input.max = String(span.max); }
+      u.sync(span, startYear, endYear);
       u.nFrom.value = String(r.from);
       u.nTo.value = String(r.to);
       u.play.setText(this.playTimer ? "Pause" : "Play");
@@ -25483,19 +26250,23 @@ function defineView(plugin) {
     shift(by) {
       const span = yearSpan(this.graph);
       if (!span || !this.range) return;
-      const w = this.range.to - this.range.from;
-      const from = Math.max(span.min, Math.min(span.max - w, this.range.from + by));
-      this.setRange(from, from + w);
+      const from = azurLoreDate(this.range.from), to = azurLoreDate(this.range.to);
+      const offset = Math.max(Math.min(0, span.min - from.year), Math.min(Math.max(0, span.max - to.year), by));
+      const move = (date) => {
+        if (date.month === undefined) return date.year + offset;
+        const shifted = CFG.calendar?.monthDays ? azurCalendar.addYears(CFG.calendar, date, offset) : { ...date, year: date.year + offset };
+        return azurLoreDateText(shifted);
+      };
+      this.setRange(move(from), move(to));
     }
     togglePlay() {
       if (this.playTimer) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
       const span = yearSpan(this.graph);
       if (!span || !this.range) return;
       const step = Math.max(1, Math.ceil((span.max - span.min) / 120));
-      const w = this.range.to - this.range.from;
-      if (this.range.to >= span.max) this.setRange(span.min, span.min + w);
+      if (azurLoreDate(this.range.to).year >= span.max) this.shift(span.min - azurLoreDate(this.range.from).year);
       this.playTimer = setInterval(() => {
-        if (!this.containerEl || !this.containerEl.isConnected || !this.range || this.range.to >= span.max) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
+        if (!this.containerEl || !this.containerEl.isConnected || !this.range || azurLoreDate(this.range.to).year >= span.max) { clearInterval(this.playTimer); this.playTimer = 0; this.renderYear(); return; }
         this.shift(step);
       }, 450);
       this.renderYear();
@@ -25623,7 +26394,7 @@ function defineView(plugin) {
       const node = this.graph.nodes.get(this.selected) || this.worldNodes.get(this.selected);
       const cutoff = plugin.worldYear;
       const visible = this.mode === "diplomacy" && !!node?.actor && !!this.fileAt(node.id) &&
-        (cutoff == null || node.born == null || node.born <= cutoff) && !(this.hideEnded && endedBy(node, this.range?.from));
+        azurEntryAsOf(node.fm, cutoff) && !(this.hideEnded && endedBy(node, this.range?.from));
       const previousStage = visible === this.dossierEl.hidden ? this.stageEl.getBoundingClientRect() : null;
       this.dossierEl.hidden = !visible;
       for (const [id, { grp }] of this.nodeEls) {
@@ -25638,11 +26409,11 @@ function defineView(plugin) {
         this.recenterAfterDossier(previousStage);
         return;
       }
-      const history = (this.graph.diplomacyHistory?.get(node.id) || []).filter((record) => cutoff == null || record.startYear <= cutoff)
+      const history = (this.graph.diplomacyHistory?.get(node.id) || []).filter((record) => record.startOrdinal <= loreRangeEnd(cutoff))
         .sort((a, b) => b.startOrdinal - a.startOrdinal || a.name.localeCompare(b.name));
-      const year = (number) => String(number).padStart(4, "0");
-      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? "Year " + year(this.range.to) :
-        "Years " + year(this.range.from) + "–" + year(this.range.to);
+      const dateText = (value) => azurLoreDateText(azurLoreDate(value));
+      const range = !this.range ? "Current roster" : this.range.from === this.range.to ? dateText(this.range.to) :
+        dateText(this.range.from) + " to " + dateText(this.range.to);
       const startRecord = (category, field, entry) => {
         if (!this.fileAt(entry.id)) return;
         plugin.azurEntryForm?.open({
@@ -25673,7 +26444,7 @@ function defineView(plugin) {
           if (links.length) houseDetails.push({ label, links });
         }
         leadershipHistory = houseLeadership(node.fm[HOUSE_LEADERSHIP]).flatMap((entry) => {
-          if (cutoff != null && entry.start.year > cutoff) return [];
+          if (entry.start.ordinal > loreRangeEnd(cutoff)) return [];
           const target = targetOf(entry.link);
           const file = app.metadataCache.getFirstLinkpathDest(target, node.id);
           if (!file) return this.showUnresolved && target ? [{ ...entry, person: { name: target.split("/").pop(), unresolved: target } }] : [];

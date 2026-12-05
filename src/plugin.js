@@ -28,7 +28,7 @@
 
 const { azurAudit } = require("./audit");
 const { azurBoards } = require("./boards");
-const { azurAuditCalendarDays, azurCalendar } = require("./calendar");
+const { azurAuditCalendarDays, azurCalendar, loreDateValue } = require("./calendar");
 const { CFG, DEBOUNCE_MS, LOREBOOK_DEFAULT_MONTHS, LOREBOOK_DEFAULT_SETTINGS, RELATION_PHRASES, lbCleanRelations, lbStrings } = require("./config");
 const { setCoverSync } = require("./cover");
 const { azurDateCalculator } = require("./date-calculator");
@@ -60,11 +60,11 @@ const { azurRadio } = require("./radio");
 const { radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioMakeRng, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioShuffle, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 const { datedRelationshipTargets, rebuild, diplomacyRecordOptions } = require("./record");
 const { azurRelations } = require("./relations-wheel");
-const { relationshipYear } = require("./relationship-history");
 const { azurColours, azurMakeSettingTab } = require("./settings");
 const { createSettingsStorage } = require("./settings-storage");
 const { azurSpotify } = require("./spotify-cards");
 const { azurTies } = require("./ties");
+const { azurCodex } = require("./codex");
 const { azurTimeline } = require("./timeline");
 const { azurSetupVaultCommand } = require("./vault-setup");
 const { azurWanted } = require("./wanted");
@@ -73,6 +73,7 @@ const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, a
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
 const { azurPlotPlanner } = require("./plot-planner");
+const { azurDateFilterValue } = require("./view-controls");
 
 function lorebookApplyConfig(settings) {
   const st = settings || {};
@@ -140,14 +141,13 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.settingsStorage.writeAll(this.settings);
   }
 
-  get worldYear() { return relationshipYear(this.settings?.worldYear); }
+  get worldYear() { return loreDateValue(this.settings?.worldYear); }
 
   setWorldYear(value) {
-    const year = relationshipYear(value);
-    if (year === null && String(value ?? "").trim()) return;
-    if (year === this.worldYear) return;
-    this.settings.worldYear = year;
-    this.app.workspace.trigger("lorebook:year-change", year);
+    const date = azurDateFilterValue(value);
+    if (date === undefined || date === this.worldYear) return;
+    this.settings.worldYear = date;
+    this.app.workspace.trigger("lorebook:year-change", date);
     this.app.workspace.iterateAllLeaves(({ view }) => {
       try { view?.onLorebookYearChange?.(); }
       catch (error) { console.error("Lorebook: could not update view for world year", error); }
@@ -192,6 +192,7 @@ module.exports = class LorebookPlugin extends Plugin {
 
     // Round 3 features: display only, they never write to note files.
     if (this.settings.ties !== false) try { azurTies(this); } catch (e) { console.error("Lorebook: azurTies failed to start", e); }
+    try { azurCodex(this); } catch (e) { console.error("Lorebook: azurCodex failed to start", e); }
     try { azurAudit(this); } catch (e) { console.error("Lorebook: azurAudit failed to start", e); }
     if (this.settings.coverShape !== false) try { azurCoverShape(this); } catch (e) { console.error("Lorebook: azurCoverShape failed to start", e); }
     if (this.settings.worldDates !== false) try { azurWorldDates(this); } catch (e) { console.error("Lorebook: azurWorldDates failed to start", e); }
@@ -293,7 +294,7 @@ module.exports = class LorebookPlugin extends Plugin {
     );
   }
 
-  // A dated link can replace a reciprocal undated sentence on its target note.
+  // The target Record attributes its undated link to its own note when the reciprocal link is dated.
   trackRecordTargets(file, deleted = false) {
     if (!(file instanceof TFile) || file.extension !== "md") return;
     const previous = this.recordRelationshipTargets.get(file) || new Map();

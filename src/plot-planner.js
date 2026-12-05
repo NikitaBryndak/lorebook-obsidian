@@ -2,7 +2,7 @@
 
 const { Component, ItemView, MarkdownRenderer, Menu, Modal, Notice, debounce, setIcon } = require("obsidian");
 const { azurHideSecretsFor, azurMayChange, azurRewriteLinks, azurSplitMd } = require("./privacy-model");
-const { azurCalendar, azurLoreDateText } = require("./calendar");
+const { azurCalendar, azurLoreDateText, LORE_DATE_FORMAT, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { BLOCK_RE, CFG } = require("./config");
 const { COVER_IMAGE_RE, coverName } = require("./cover");
 const { readFrontmatter } = require("./frontmatter");
@@ -13,6 +13,7 @@ const { PlotCanvas } = require("./plot-canvas");
 const { tidyLayout } = require("./graph-layout");
 const { makePlotStore } = require("./plot-store");
 const { filePicker, openPlotEditor, plotButton, statusLabel, TEXT_FIELDS } = require("./plot-editor");
+const { azurDateFilterValue } = require("./view-controls");
 
 const VIEW_TYPE = "azur-plot-planner";
 const MODES = [["graph", "Graph"], ["notes", "Notes"], ["chronology", "Chronology"]];
@@ -66,7 +67,8 @@ function makePlotView(plugin, store) {
       this.selectionPath = state?.selectionPath;
       this.selectionId = state?.selected;
       this.mode = MODES.some(([mode]) => mode === state?.mode) ? state.mode : "graph";
-      this.years = state?.years || {};
+      const years = state?.years || {};
+      this.years = { from: loreDateValue(years.from), to: loreDateValue(years.to), undated: years.undated };
       for (const [id, positions] of Array.isArray(state?.pins) ? state.pins : []) {
         if (Array.isArray(positions)) this.pins.set(id, new Map(positions.filter(([, p]) => Number.isFinite(p?.x) && Number.isFinite(p?.y))));
       }
@@ -515,15 +517,20 @@ function makePlotView(plugin, store) {
         tools.createSpan({ text: "Through " + plugin.worldYear });
         return;
       }
-      const button = plotButton(tools, "Years", () => { this.yearOpen = !this.yearOpen; sync(); });
-      const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle year range" } });
+      const button = plotButton(tools, "Dates", () => { this.yearOpen = !this.yearOpen; sync(); });
+      const row = this.surface.createDiv({ cls: "azur-pg-years", attr: { role: "group", "aria-label": "Chronicle date range" } });
       const inputs = {};
-      for (const [key, label] of [["from", "From year"], ["to", "To year"]]) {
-        inputs[key] = row.createEl("label", { text: label }).createEl("input", { type: "number", attr: { min: "0", max: "9999", step: "1" } });
+      for (const [key, label] of [["from", "From"], ["to", "To"]]) {
+        inputs[key] = row.createEl("label", { text: label }).createEl("input", { type: "text", attr: { title: LORE_DATE_FORMAT, placeholder: "Any" } });
         inputs[key].addEventListener("change", () => {
-          const value = inputs[key].valueAsNumber;
-          this.years[key] = Number.isInteger(value) ? Math.max(0, Math.min(9999, value)) : undefined;
-          if (this.years.from > this.years.to) this.years[key === "from" ? "to" : "from"] = this.years[key];
+          const value = azurDateFilterValue(inputs[key].value);
+          if (value === undefined) {
+            inputs[key].value = this.years[key] ?? "";
+            new Notice(`Use a valid date in ${LORE_DATE_FORMAT} format.`);
+            return;
+          }
+          this.years[key] = value;
+          if (loreRangeStart(this.years.from) > loreRangeEnd(this.years.to)) this.years[key === "from" ? "to" : "from"] = value;
           apply();
         });
       }
@@ -537,7 +544,7 @@ function makePlotView(plugin, store) {
         inputs.from.value = from ?? "";
         inputs.to.value = to ?? "";
         checkbox.checked = undated !== false;
-        button.setText(from == null && to == null ? "Years" : `Years ${from ?? "…"}–${to ?? "…"}`);
+        button.setText(from == null && to == null ? "Dates" : `${from ?? "…"} to ${to ?? "…"}`);
         button.setAttribute("aria-expanded", String(!!this.yearOpen));
         row.hidden = !this.yearOpen;
       };
@@ -682,6 +689,17 @@ function makePlotView(plugin, store) {
         this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item));
       }
       this.showChecks(this.main);
+      if (document.documentElement.classList.contains("lorebook-v2")) this.boardLegend();
+    }
+
+    // Lorebook v2 draws the lists as the columns of a board; its key says what the card edges mean.
+    boardLegend() {
+      const key = this.main.createDiv({ cls: "azur-pg-board-key", attr: { "aria-label": "Card key" } });
+      for (const [cls, text] of [["is-fact", "Fact from your notes"], ["is-possibility", "Possibility"], ["is-yours", "Yours to write"]]) {
+        const item = key.createSpan({ cls: "azur-pg-board-key-item" });
+        item.createSpan({ cls: "azur-pg-board-swatch " + cls, attr: { "aria-hidden": "true" } });
+        item.createSpan({ text });
+      }
     }
 
     listSection(label, items, position) {
@@ -700,8 +718,18 @@ function makePlotView(plugin, store) {
     noteButton(parent, node, cls) {
       const button = plotButton(parent, "", () => this.selectNode(node), cls);
       button.dataset.plotPath = node.path;
+      button.dataset.plotKind = node.kind;
+      if (!node.item) button.dataset.plotSource = "note";
       button.setAttribute("aria-pressed", String(node.path === this.selectionPath));
       icon(button, NODE_TYPES[node.kind].icon);
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        const face = this.portrait(node);
+        if (face) {
+          button.addClass("has-face");
+          const img = button.createEl("img", { cls: "azur-pg-face", attr: { src: face, alt: "" } });
+          img.addEventListener("error", () => { img.remove(); button.removeClass("has-face"); }, { once: true });
+        }
+      }
       button.createSpan({ text: node.title });
       button.addEventListener("dblclick", () => { if (!this.linkSource) this.openFile(node.file); });
       return button;

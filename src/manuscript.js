@@ -987,6 +987,8 @@ function azurManuscriptSetup(plugin) {
       el.empty();
       el.createEl("h2", { text: "Compile manuscript" });
       el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
+      // Lorebook v2 only: the first two pages of the book, drawn from the same model the compile uses.
+      this.spreadEl = document.documentElement.classList.contains("lorebook-v2") ? el.createDiv({ cls: "azur-ms-spread" }) : null;
       this.listEl = el.createDiv({ cls: "azur-ms-chapters" });
       this.totalEl = el.createDiv({ cls: "azur-privacy-note azur-ms-total" });
       const group = (title) => { const box = el.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
@@ -1044,8 +1046,25 @@ function azurManuscriptSetup(plugin) {
         k++;
       }
       if (!k) this.listEl.createDiv({ cls: "azur-audience-empty", text: "This manuscript lists no chapters yet. Add [[links]] under chapters in its properties." });
+      if (this.spreadEl) this.paintSpread();
       const t = this.model.totals;
       this.totalEl.setText(t.chapters + " chapters, " + t.words + " words" + (t.skipped ? ", " + t.skipped + " skipped" : "") + (AZUR_PRIVACY.viewer ? "" : ". Privacy is off: no name is set on this device, so nothing is hidden by it."));
+    }
+    paintSpread() {
+      const box = this.spreadEl, m = this.model;
+      box.empty();
+      const left = box.createDiv({ cls: "azur-ms-page azur-ms-page-l" });
+      left.createDiv({ cls: "azur-ms-book-title", text: m.title });
+      if (m.subtitle) left.createDiv({ cls: "azur-ms-book-sub", text: m.subtitle });
+      left.createDiv({ cls: "azur-ms-orn", attr: { "aria-hidden": "true" } });
+      if (m.author) left.createDiv({ cls: "azur-ms-byline", text: m.author });
+      const right = box.createDiv({ cls: "azur-ms-page azur-ms-page-r" });
+      const c = m.chapters[0];
+      if (!c) { right.createDiv({ cls: "azur-ms-chap-sub", text: "No chapters yet" }); return; }
+      if (c.kicker) right.createDiv({ cls: "azur-ms-chap-kicker", text: c.kicker });
+      right.createDiv({ cls: "azur-ms-chap-title", text: c.title });
+      const plain = String(c.scenes[0] || "").replace(/^#+\s.*$/gm, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`>]/g, "").replace(/\s+/g, " ").trim();
+      if (plain) right.createEl("p", { cls: "azur-ms-prose", text: plain.length > 360 ? plain.slice(0, 360).replace(/\s+\S*$/, "") + "…" : plain });
     }
     sync() {
       const any = this.opts.md || this.opts.html || this.opts.epub;

@@ -36,21 +36,18 @@ function factionRosters(graph) {
   }
   return out;
 }
-function overlaps(spans, from, to) {
-  if (from === null || from === undefined) return spans.length > 0;
-  if (to === null || to === undefined) to = from;
-  return spans.some((s) => s.s <= to && (s.e === null || s.e >= from));
-}
+const start = (span) => span.startOrdinal ?? span.s * 10000;
+const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+const spanOverlaps = (span, from, to = from) =>
+  start(span) <= loreRangeEnd(to ?? from) && end(span) >= loreRangeStart(from);
+
 function routesOverlap(route, from, to) {
-  if (from === null || from === undefined) { from = -Infinity; to = Infinity; }
-  else if (to === null || to === undefined) to = from;
-  const start = (span) => span.startOrdinal ?? span.s * 10000;
-  const end = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+  const lo = loreRangeStart(from), hi = loreRangeEnd(to ?? from);
   return route.alliance.some((a) => route.membership.some((m) =>
-    Math.max(start(a), start(m), from * 10000) <= Math.min(end(a), end(m), to * 10000 + 9999)));
+    Math.max(start(a), start(m), lo) <= Math.min(end(a), end(m), hi)));
 }
 function visibleRoster(roster, isPresent, from, to, current = false) {
-  const active = (spans) => current ? spans.some((span) => span.e === null) : overlaps(spans, from, to);
+  const active = (spans) => spans.some((span) => current ? span.e === null : spanOverlaps(span, from, to));
   const members = roster.members.filter((e) => isPresent(e.node) && active(e.spans)).map(({ node }) => ({ node }));
   const occupied = new Set(members.map((e) => e.node.id));
   const allies = roster.allies.filter((e) => isPresent(e.node) && !occupied.has(e.node.id) && active(e.spans)).map(({ node }) => ({ node }));
@@ -65,4 +62,4 @@ function visibleRoster(roster, isPresent, from, to, current = false) {
   allies.sort((a, b) => a.node.name.localeCompare(b.node.name) || comparePath(a.node.id, b.node.id));
   return [{ label: "Members", entries: members }, { label: "Allies", entries: allies }];
 }
-module.exports = { factionRosters, isFactionNode, visibleRoster };
+module.exports = { factionRosters, isFactionNode, spanOverlaps, visibleRoster };

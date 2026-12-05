@@ -39,6 +39,15 @@ const AZUR_PRESETS = {
   cyberpunk: { name: "Cyberpunk", desc: "A full interface reskin with angular panels, terminal typography, and cyan and magenta accents.", paperLight: "#eef3fa", paperDark: "#0b0e18", accentLight: "#8b165e", accentDark: "#ff72c6" },
 };
 
+// Lorebook v2: one structural stylesheet, three looks. Each look is a body class (lb2-<id>) that supplies the pigments,
+// typefaces and edge treatment; the layout is shared, so every view looks like the same book. The swatches are
+// paper, accent and second accent, light mode then dark mode, for the picker in the settings.
+const LB2_LOOKS = {
+  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#8a6118", "#16110c", "#e0654a", "#d4a94a"] },
+  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#b5562b", "#101a22", "#7fb4d4", "#e08a58"] },
+  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e0554c", "#f2f2ee"] }
+};
+
 function azurColours(plugin) {
   const workspace = plugin.app.workspace;
   const documents = new Set([document]);
@@ -51,12 +60,20 @@ function azurColours(plugin) {
     // Keep the class used by older Azur stylesheets for the same setting.
     body.classList.toggle("azur-lp-no-float", settings.livePreviewCover === false);
     doc.documentElement.classList.toggle("lorebook-plain", !lookOn);
+    // Lorebook v2 is a second look layered over the same views. The classic presets and the colour pickers belong to
+    // the classic look, so they stand down while v2 is on.
+    const v2 = lookOn && settings.stylingVersion === "v2";
+    const v2Look = Object.hasOwn(LB2_LOOKS, settings.v2Look) ? settings.v2Look : "chronicle";
+    doc.documentElement.classList.toggle("lorebook-v2", v2);
+    for (const id of Object.keys(LB2_LOOKS)) body.classList.toggle("lb2-" + id, v2 && id === v2Look);
+    body.classList.toggle("lb2-still", v2 && settings.v2Motion === false);
+    body.classList.toggle("lb2-ornaments", v2 && settings.v2Ornaments !== false);
     const preset = settings.themePreset;
-    const chosen = lookOn && typeof preset === "string" && preset !== "azur" && Object.hasOwn(AZUR_PRESETS, preset) ? preset : "";
+    const chosen = lookOn && !v2 && typeof preset === "string" && preset !== "azur" && Object.hasOwn(AZUR_PRESETS, preset) ? preset : "";
     for (const id of Object.keys(AZUR_PRESETS)) body.classList.toggle("azur-theme-" + id, id === chosen);
     for (const { key, cls, prop } of AZUR_COLOUR_KEYS) {
       const value = settings[key];
-      if (azurIsHex(value)) {
+      if (!v2 && azurIsHex(value)) {
         body.classList.add(cls);
         body.style.setProperty(prop, value);
       } else {
@@ -66,7 +83,7 @@ function azurColours(plugin) {
     }
   };
 
-  const apply = () => documents.forEach(applyTo);
+  const apply = () => { documents.forEach(applyTo); if (plugin.azurCodexRefresh) plugin.azurCodexRefresh(); };
   plugin.applyColours = apply;
   apply();
 
@@ -93,6 +110,41 @@ function azurColours(plugin) {
     await plugin.saveSettings();
     apply();
   };
+  // "native" follows the Obsidian theme, "classic" is the original Lorebook look and its presets, "v2" is the redesign.
+  plugin.stylingMode = () => plugin.settings.lookEnabled === false ? "native" : plugin.settings.stylingVersion === "v2" ? "v2" : "classic";
+  plugin.setStyling = async (mode) => {
+    plugin.settings.lookEnabled = mode !== "native";
+    if (mode !== "native") plugin.settings.stylingVersion = mode === "v2" ? "v2" : "classic";
+    await plugin.saveSettings();
+    apply();
+  };
+  plugin.setV2Look = async (id) => {
+    if (!Object.hasOwn(LB2_LOOKS, id)) return;
+    plugin.settings.v2Look = id;
+    await plugin.saveSettings();
+    apply();
+  };
+  plugin.addCommand({
+    id: "cycle-styling",
+    name: "Switch styling: Obsidian, Lorebook classic, Lorebook v2",
+    callback: async () => {
+      const order = ["native", "classic", "v2"];
+      const next = order[(order.indexOf(plugin.stylingMode()) + 1) % order.length];
+      await plugin.setStyling(next);
+      new Notice(next === "native" ? "Lorebook is using your Obsidian theme." : next === "v2" ? "Lorebook v2 styling is on." : "The classic Lorebook look is on.");
+    }
+  });
+  plugin.addCommand({
+    id: "cycle-v2-look",
+    name: "Switch the v2 look: Chronicle, Atlas, Museum",
+    callback: async () => {
+      const ids = Object.keys(LB2_LOOKS);
+      const now = Object.hasOwn(LB2_LOOKS, plugin.settings.v2Look) ? plugin.settings.v2Look : "chronicle";
+      const next = ids[(ids.indexOf(now) + 1) % ids.length];
+      await plugin.setV2Look(next);
+      new Notice("Lorebook v2 look: " + LB2_LOOKS[next].name + (plugin.stylingMode() === "v2" ? "." : ". Turn on v2 styling in the settings to see it."));
+    }
+  });
   plugin.addCommand({
     id: "toggle-look",
     name: "Switch the Lorebook look on or off",
@@ -105,8 +157,9 @@ function azurColours(plugin) {
 
   plugin.register(() => {
     for (const doc of documents) {
-      doc.documentElement.classList.remove("lorebook-plain");
-      doc.body.classList.remove("azur-lp-no-float");
+      doc.documentElement.classList.remove("lorebook-plain", "lorebook-v2");
+      doc.body.classList.remove("azur-lp-no-float", "lb2-still", "lb2-ornaments");
+      for (const id of Object.keys(LB2_LOOKS)) doc.body.classList.remove("lb2-" + id);
       for (const { cls, prop } of AZUR_COLOUR_KEYS) {
         doc.body.classList.remove(cls);
         doc.body.style.removeProperty(prop);
@@ -176,16 +229,66 @@ function azurMakeSettingTab(plugin) {
 
       // Theme presets
       const themeFields = section("Theme");
-      const lookOn = plugin.settings.lookEnabled !== false;
+      const mode = plugin.stylingMode();
+      const lookOn = mode !== "native";
+      const v2On = mode === "v2";
       new obsidian.Setting(themeFields)
-        .setName("Use the Lorebook look")
-        .setDesc("Apply the selected look to your whole workspace. Turn off to follow your Obsidian theme.")
-        .addToggle((t) => t.setValue(lookOn).onChange(async (value) => {
-          await plugin.setLook(value);
-          this.display();
-        }));
+        .setName("Styling")
+        .setDesc("Obsidian uses your own theme and leaves the plugin's panels plain. Classic is the original Lorebook look with its presets. Version 2 is the redesign: one design language across notes, trees, the graph, the timeline and every tool, in the look you choose below. Your choices for each are kept when you switch.")
+        .addDropdown((dd) => {
+          dd.addOption("native", "Obsidian (your theme)");
+          dd.addOption("classic", "Lorebook classic");
+          dd.addOption("v2", "Lorebook v2");
+          dd.setValue(mode).onChange(async (value) => {
+            await plugin.setStyling(value);
+            this.display();
+          });
+        });
+      if (v2On) {
+        const lookNow = Object.hasOwn(LB2_LOOKS, plugin.settings.v2Look) ? plugin.settings.v2Look : "chronicle";
+        const v2Setting = new obsidian.Setting(themeFields)
+          .setName("v2 look")
+          .setDesc(LB2_LOOKS[lookNow].desc)
+          .addDropdown((dd) => {
+            for (const id of Object.keys(LB2_LOOKS)) dd.addOption(id, LB2_LOOKS[id].name);
+            dd.setValue(lookNow).onChange(async (value) => {
+              await plugin.setV2Look(value);
+              this.display();
+            });
+          });
+        const chips = v2Setting.descEl.createDiv({ cls: "azur-preset-swatches" });
+        for (const id of Object.keys(LB2_LOOKS)) {
+          const look = LB2_LOOKS[id];
+          const chip = chips.createEl("button", { cls: "azur-preset-chip" + (id === lookNow ? " is-on" : "") });
+          chip.type = "button";
+          chip.setAttribute("aria-label", look.name);
+          chip.setAttribute("aria-pressed", String(id === lookNow));
+          chip.setAttribute("title", look.name);
+          for (const c of look.swatch) chip.createSpan({ cls: "azur-preset-swatch" }).style.background = c;
+          chip.addEventListener("click", async () => {
+            await plugin.setV2Look(id);
+            this.display();
+          });
+        }
+        new obsidian.Setting(themeFields)
+          .setName("Ornaments")
+          .setDesc("Section numerals before each heading: Church Slavonic letters, section signs or two-digit numbers, by look. Turn off for plain headings.")
+          .addToggle((t) => t.setValue(plugin.settings.v2Ornaments !== false).onChange(async (value) => {
+            plugin.settings.v2Ornaments = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
+        new obsidian.Setting(themeFields)
+          .setName("Motion")
+          .setDesc("Views rise into place and hovers glide. Always off when your system asks for reduced motion.")
+          .addToggle((t) => t.setValue(plugin.settings.v2Motion !== false).onChange(async (value) => {
+            plugin.settings.v2Motion = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
+      }
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
-      if (lookOn) {
+      if (lookOn && !v2On) {
       const themeSetting = new obsidian.Setting(themeFields)
         .setName("Look")
         .setDesc(AZUR_PRESETS[presetNow].desc)
@@ -219,7 +322,7 @@ function azurMakeSettingTab(plugin) {
       }
       }
 
-      if (lookOn) {
+      if (lookOn && !v2On) {
       // Colours
       const coloursFields = section("Colours");
 

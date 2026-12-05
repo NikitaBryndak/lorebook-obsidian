@@ -185,6 +185,9 @@ function makeDebounce(fn, ms) {
   return f;
 }
 
+// Lorebook v2 is checked every time the chart is drawn, so switching the styling on needs no reload.
+const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
+
 function fmtCount(n) {
   return typeof n === "number" ? n.toLocaleString("en-US") : "?";
 }
@@ -389,6 +392,14 @@ function defineView(plugin) {
             a.addEventListener("click", (ev) => this.gotoFaction(c.path, ev));
           });
         }
+        if (v2On()) {
+          // the crest beside the name; it is hidden until the v2 style sheet shows it
+          const crest = head.createDiv({ cls: "azur-faction-crest" });
+          crest.style.display = "none";
+          const src = this.coverUrl({ cover: flat(fm.cover_image)[0] || "", path: file.path });
+          if (src) crest.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
+          else crest.createSpan({ text: (file.basename.trim()[0] || "?").toUpperCase() });
+        }
         const title = head.createEl("h2", { cls: "azur-faction-title", text: file.basename });
         title.addEventListener("click", (ev) => this.openNote(file.path, ev));
         const meta = [fm.faction_type, fm.status].filter((x) => x).map(String);
@@ -400,6 +411,14 @@ function defineView(plugin) {
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
         } else {
+          const toolbar = root.querySelector(".azur-faction-toolbar");
+          if (v2On() && toolbar) {
+            const counted = rows.every((r) => typeof r.count === "number");
+            const sum = rows.reduce((t, r) => t + (typeof r.count === "number" ? r.count : 0), 0);
+            const note = toolbar.createSpan({ cls: "azur-faction-summary",
+              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · about " + fmtCount(sum) + " members" : "") });
+            note.style.display = "none";
+          }
           const pyr = root.createDiv({ cls: "azur-faction-pyramid" });
           rows.forEach((r, i) => {
             if (i > 0) pyr.createDiv({ cls: "azur-faction-link" });
@@ -414,6 +433,12 @@ function defineView(plugin) {
               const chips = bar.createDiv({ cls: "azur-faction-chips" });
               r.shown.forEach((m) => this.chip(chips, m));
               if (r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
+              if (v2On() && r.shown.length + r.more > 1) {
+                // v2 shows the first member and this line instead of the whole row of portraits
+                const rest = bar.createDiv({ cls: "azur-faction-andmore", text: "and " + (r.shown.length + r.more - 1) + " more",
+                  attr: { title: r.shown.map((m) => m.name).join(", ") + (r.more ? " and " + r.more + " more" : "") } });
+                rest.style.display = "none";
+              }
             }
           });
         }

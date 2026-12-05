@@ -27,6 +27,14 @@ function renderDiplomacyDossier(element, options) {
   make(heading, "div", "azur-dossier-kicker", isCharacter ? "Character history" : isHouse ? "House dossier" : "Faction dossier");
   make(heading, "h2", "azur-dossier-title", node.name || (isHouse ? "Untitled house" : "Untitled faction"));
   if (range && !isCharacter) make(heading, "p", "azur-dossier-range", range);
+  if (document.documentElement.classList.contains("lorebook-v2") && typeof renderPortrait === "function") {
+    // Lorebook v2 puts the faction's seal before its name; hidden until the v2 style sheet shows it
+    const seal = make(header, "span", "azur-dossier-seal");
+    seal.style.display = "none";
+    seal.setAttribute("aria-hidden", "true");
+    try { renderPortrait(seal, node); } catch (e) { seal.remove(); }
+    header.insertBefore(seal, heading);
+  }
   const closeButton = button(header, "×", close, node, "azur-dossier-close");
   if (closeButton) closeButton.setAttribute("aria-label", isCharacter ? "Close character history" : isHouse ? "Close house dossier" : "Close faction dossier");
 

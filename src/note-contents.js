@@ -76,6 +76,17 @@ function azurMarginContents(plugin) {
     return out + "҃";
   }
 
+  // The number before a heading follows the look: Lorebook v2 writes section signs (Atlas) or two digits (Museum),
+  // and nothing at all when its Ornaments are off. The notes' own headings are numbered by the stylesheet.
+  function marker(n) {
+    const cls = document.body.classList;
+    if (cls.contains("lb2-atlas") || cls.contains("lb2-museum")) {
+      if (!cls.contains("lb2-ornaments")) return "";
+      return cls.contains("lb2-atlas") ? "§" + n : String(n).padStart(2, "0");
+    }
+    return numeral(n);
+  }
+
   // Heading text as the reader sees it, with whitespace collapsed.
   function domText(el) {
     return (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -276,7 +287,7 @@ function azurMarginContents(plugin) {
 
         const num = document.createElement("span");
         num.className = "azur-contents-num";
-        num.textContent = numeral(i + 1);
+        num.textContent = marker(i + 1);
 
         const label = document.createElement("span");
         label.className = "azur-contents-text";

@@ -13,7 +13,7 @@ const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
 
 const AZUR_EXPORT_MARKER = ".lorebook-export.json";
 const AZUR_EXPORT_WORLD_KEYS = ["entryTypes", "entryTemplates", "schema", "entryFolders", "months", "monthsEnabled", "dateKeys", "extraRelations", "worldName",
-  "lookEnabled", "themePreset", "paperLight", "paperDark", "accentLight", "accentDark"];
+  "lookEnabled", "stylingVersion", "v2Look", "v2Motion", "v2Ornaments", "themePreset", "paperLight", "paperDark", "accentLight", "accentDark"];
 
 function azurNodeFs() {
   try {
@@ -243,6 +243,15 @@ function azurExportSetup(plugin) {
       const choices = Object.keys(groups).map((g) => ({ type: "group", name: g, text: g + " (group)" }))
         .concat(azurKnownPeople(plugin).map((p) => ({ type: "person", name: p, text: p })));
       if (!choices.length) { el.createDiv({ cls: "azur-audience-empty", text: "There are no groups yet. Add them in the Lorebook settings, under Privacy." }); return; }
+      if (document.documentElement.classList.contains("lorebook-v2")) {
+        // Lorebook v2 only: what the export does, as the plan the board shows. These are the rules the export already follows.
+        const plan = el.createEl("ul", { cls: "azur-export-steps" });
+        for (const s of ["Notes the chosen group may not read are left out", "Secret callouts meant for others are taken out", "Links to left-out notes become plain words", "Your own notes are never changed"]) {
+          const li = plan.createEl("li");
+          li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
+          li.createSpan({ text: s });
+        }
+      }
       const row = el.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Export for" });
       const select = row.createEl("select", { cls: "dropdown azur-export-audience" });

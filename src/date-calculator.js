@@ -234,6 +234,13 @@ function azurDateCalculator(plugin) {
       });
       ageOn.addEventListener("input", updateAge);
       updateAge();
+      // Lorebook v2 lists the months of the calendar under the tools, as the board does.
+      const names = (months() || []).filter(Boolean);
+      if (CFG.monthsEnabled !== false && names.length && document.documentElement.classList.contains("lorebook-v2")) {
+        const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
+        box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
+        box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
+      }
     }
     onClose() { this.contentEl.empty(); }
   }

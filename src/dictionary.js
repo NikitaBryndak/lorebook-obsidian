@@ -347,8 +347,41 @@ function defineView(plugin, api) {
         body.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
         return;
       }
-      for (const g of found) {
-        const lang = g.language, sec = body.createDiv({ cls: "azur-dict-lang" });
+      // Lorebook v2 draws the board's three columns: the languages, the words, a definition card. In the classic
+      // look none of this exists and the words keep their single column.
+      const v2 = document.documentElement.classList.contains("lorebook-v2");
+      let host = body, card = null;
+      if (v2) {
+        const nav = body.createEl("nav", { cls: "azur-dict-nav", attr: { "aria-label": "Languages" } });
+        nav.createDiv({ cls: "azur-dict-nav-head", text: "Languages" });
+        const all = api.groups(dict, "", "");
+        const item = (key, name, count) => {
+          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (this.language === key ? " is-active" : ""), attr: { type: "button" } });
+          b.createDiv({ cls: "azur-dict-nav-name", text: name });
+          b.createDiv({ cls: "azur-dict-nav-count", text: count + (count === 1 ? " word" : " words") });
+          b.addEventListener("click", () => { this.language = key; this.selectEl.value = key; this.draw(); });
+        };
+        item("", "All languages", all.reduce((n, g) => n + g.words.length, 0));
+        for (const g of all) item(g.language.key, g.language.name, g.words.length);
+        nav.createDiv({ cls: "azur-dict-tip", text: "The words of a language sort by its own alphabet when you set one." });
+        host = body.createDiv({ cls: "azur-dict-main" });
+        const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition" } });
+        side.createDiv({ cls: "azur-dict-nav-head", text: "Definition" });
+        card = side.createDiv({ cls: "azur-dict-card" });
+        side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+      }
+      const showCard = (lang, w) => {
+        if (!card) return;
+        card.empty();
+        card.createDiv({ cls: "azur-dict-card-label", text: "Word · " + lang.name });
+        card.createDiv({ cls: "azur-dict-card-word", text: w.name });
+        const sub = [w.pronunciation ? slashed(w.pronunciation) : "", w.partOfSpeech].filter(Boolean).join(" · ");
+        if (sub) card.createDiv({ cls: "azur-dict-card-pron", text: sub });
+        if (w.meaning) card.createDiv({ cls: "azur-dict-card-meaning", text: w.meaning });
+      };
+      let shown = false;
+      found.forEach((g, gi) => {
+        const lang = g.language, sec = host.createDiv({ cls: "azur-dict-lang" });
         const head = sec.createDiv({ cls: "azur-dict-lang-head" });
         const title = head.createSpan({ cls: "azur-dict-lang-name", text: lang.name });
         if (lang.path) {
@@ -367,13 +400,19 @@ function defineView(plugin, api) {
           if (l !== letter) { letter = l; sec.createDiv({ cls: "azur-dict-letter", text: l }); }
           const row = sec.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
           row.createSpan({ cls: "azur-dict-word", text: w.name });
+          if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (gi % 2 ? " is-alt" : ""), text: lang.name });
           if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
           if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
           if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
           row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
           row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
+          if (v2) {
+            row.addEventListener("mouseenter", () => showCard(lang, w));
+            row.addEventListener("focus", () => showCard(lang, w));
+            if (!shown) { shown = true; showCard(lang, w); }
+          }
         }
-      }
+      });
     }
   }
   return { DictionaryView };
