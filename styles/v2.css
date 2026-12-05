@@ -547,26 +547,47 @@
 /* In Live Preview the head sits in the editor's own column. */
 :root.lorebook-v2 body[class*="lb2-"] .cm-sizer > .lb2-codex { box-sizing: border-box; width: 100%; max-width: var(--file-line-width, 44rem); margin-inline: auto; padding-inline: var(--file-margins, 1rem); }
 
-/* 10 Timeline. Lanes read as ruled rows, people as thin bars headed by their name, a line marks the world year. */
+/* 10 Timeline, as the board: an Era row, a gutter of lane names, a ruled heading for each lane, people as thin bars headed by portrait, name and birth year, a line for the world year. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head { column-gap: 10px; row-gap: 8px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-title { order: 0; margin-inline-end: 6px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-search { order: 1; width: 200px; flex: 0 1 200px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-lanefield { order: 2; display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-lanefield .azur-timeline-fieldlabel { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-lanefield select { width: 200px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-filterbtn, :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-wg-filterbtn { order: 3; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-spacer { order: 9; flex: 1 1 0; min-width: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-btn:not(.azur-timeline-filterbtn):not(.azur-wg-filterbtn) { order: 10; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-probbtn { margin-inline-start: 0; border-color: var(--lb2-enemy); color: var(--lb2-enemy); order: 11; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-zoom { order: 12; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-axis { background: var(--lb2-paper); border-block-end: 1px solid var(--lb2-rule); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-corner { background: var(--lb2-paper); border-inline-end: 0; font-family: var(--lb2-label); letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-corner { background: var(--lb2-paper); border-inline-end: 0; padding: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-tick { border-inline-start: 0; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-tick span { font-family: var(--lb2-label); font-size: .66rem; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-faint); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-gridline { border-inline-start: 1px dotted var(--lb2-rule); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-lane { border-block-end: 1px solid var(--lb2-rule); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-label { background: var(--lb2-paper); border-inline-start: 0; border-inline-end: 0; padding-inline-start: 4px; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-labelname { font-family: var(--lb2-label); font-size: .72rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case, uppercase); color: var(--lb2-acc); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-labelcount { color: var(--lb2-faint); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-bar .azur-timeline-mark {
-  top: 8px; height: 6px; background: var(--azt-c); border: 0; opacity: .85;
-}
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-tick span { top: auto; bottom: 3px; left: 0; transform: translateX(-50%); font-family: var(--lb2-label); font-size: .66rem; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-gridline { border-inline-start: 1px dotted var(--lb2-rule); opacity: .6; }
+/* Era row */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-era { display: flex; padding-top: 12px; box-sizing: border-box; background: var(--lb2-paper); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-eralabel { position: sticky; left: 0; z-index: 3; flex: none; box-sizing: border-box; display: flex; align-items: center; padding-inline-start: 24px; background: var(--lb2-paper); font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-eratrack { position: relative; flex: none; background: var(--lb2-card-2); border: 1px dashed var(--lb2-rule); box-sizing: border-box; overflow: hidden; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-eraseg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; padding-inline: 8px; box-sizing: border-box; white-space: nowrap; overflow: hidden; font-family: var(--lb2-body); font-style: italic; font-size: 14px; color: var(--lb2-muted); border-inline-start: 1px dashed var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-eraseg:nth-child(even) { background: color-mix(in srgb, var(--lb2-card) 70%, transparent); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-eraseg.is-hint { left: 0; border-inline-start: 0; }
+/* Lanes: the name in the gutter on a ruled heading, then the people under it */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-lane { border-block-end: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-label { box-sizing: border-box; height: 30px; align-self: flex-start; display: flex; align-items: flex-end; padding: 0 8px 4px 24px; background: var(--lb2-paper); border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-labelname { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-labelcount { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-lanehead { position: absolute; top: 0; left: 0; right: 0; height: 30px; border-block-end: 1px solid var(--lb2-rule); pointer-events: none; }
+/* People: a thin bar in the lane's colour, headed by portrait, name and the year it begins */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item { height: 28px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-bar .azur-timeline-mark { top: 11px; height: 6px; background: var(--azt-lane, var(--azt-c)); border: 0; opacity: .85; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-bar:hover .azur-timeline-mark { opacity: 1; outline: 0; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-point .azur-timeline-mark { top: 6px; border: 0; background: var(--azt-c); transform: rotate(45deg); outline: 2px solid var(--lb2-paper); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-bar.is-inside .azur-timeline-name {
-  right: auto; padding-inline-end: .5rem; background: var(--lb2-paper); max-width: 100%;
-  font-family: var(--lb2-body); font-size: .88rem; letter-spacing: 0;
-}
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-bar.is-inside .azur-timeline-name { left: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-point .azur-timeline-mark { top: 9px; border: 0; background: var(--azt-lane, var(--azt-c)); transform: rotate(45deg); outline: 2px solid var(--lb2-paper); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-who { position: absolute; left: 0; top: 0; z-index: 1; height: 28px; display: flex; align-items: center; gap: 8px; padding-inline-end: 8px; background: var(--lb2-paper); white-space: nowrap; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-who .azur-timeline-name { position: static; left: auto; right: auto; margin: 0; padding: 0; max-width: none; overflow: visible; text-overflow: clip; background: none; line-height: 1; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-pic { flex: none; box-sizing: border-box; width: 24px; height: 24px; object-fit: cover; object-position: 50% 18%; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-pic.is-initial { display: grid; place-items: center; font-family: var(--lb2-display); font-size: .8rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-born { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: none; color: var(--lb2-faint); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-flip .azur-timeline-who { left: auto; right: 100%; margin-inline-end: 6px; padding-inline-start: 8px; padding-inline-end: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-name { font-family: var(--lb2-body); font-size: .88rem; letter-spacing: 0; text-transform: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-now {
   position: absolute; top: 0; bottom: 0; z-index: 2; width: 0; border-inline-start: 2px solid var(--lb2-acc); pointer-events: none;

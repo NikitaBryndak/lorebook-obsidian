@@ -14,6 +14,11 @@ const azurTimeline = (function () {
 
 const VIEW_TYPE = "azur-timeline";
 const ROW_H = 26, BAR_H = 22, LABEL_W = 120, AXIS_H = 30, POINT = 10, MARGIN = 400, LANE_PAD = 6;
+// Lorebook v2 draws the chart as the boards do: a wider gutter, a heading row for each lane, taller rows.
+const V2_GUTTER = 180, V2_ROW = 30, V2_HEAD = 30, V2_ERA = 40;
+const V2_LANE_COLOURS = ["kin", "friend", "teach", "member", "enemy", "rival", "heart"];
+const isV2 = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
+const BORN_WORD = { Born: "b.", Founded: "f.", Start: "s.", Date: "" };
 
 // ---------- pure helpers ----------
 
@@ -150,7 +155,7 @@ function buildTimeline(entries, resolvePath) {
     const item = {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
-      type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
+      cover: String(flatList(fm.cover_image)[0] ?? ""), type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
       places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
@@ -406,13 +411,14 @@ function makeView(obsidian, plugin) {
         this.problemsEl.toggleClass("is-open", this.showProblems);
       }, "azur-timeline-probbtn");
       this.chipsEl = f.createDiv({ cls: "azur-timeline-chips" });
-      const field = (label) => {
-        const w = f.createDiv({ cls: "azur-timeline-field" });
+      const field = (label, host) => {
+        const w = (host || f).createDiv({ cls: "azur-timeline-field" });
         w.createSpan({ cls: "azur-timeline-fieldlabel", text: label });
         return w;
       };
-      const select = (label, key, options) => {
-        const w = field(label);
+      const v2 = isV2();
+      const select = (label, key, options, host) => {
+        const w = field(label, host);
         const el = w.createEl("select", { cls: "azur-timeline-select" });
         for (const [v, text] of options) el.createEl("option", { value: v, text });
         el.value = this.state[key] || options[0][0];
@@ -426,7 +432,8 @@ function makeView(obsidian, plugin) {
         ["span", "Longest span first"], ["links", "Most linked first"],
       ]);
       this.controls.group = select("Group", "group", [["category", "Category"], ["status", "Status"], ["type", "Type"], ["none", "No grouping"]]);
-      this.controls.lanes = select("Lanes", "lanes", [["none", "None"], ["category", "Category"], ["place", "Place"], ["faction", "Faction"]]);
+      this.controls.lanes = select("Lanes", "lanes", [["none", "None"], ["category", "Category"], ["place", "Place"], ["faction", v2 ? "Houses and factions" : "Faction"]], v2 ? h : f);
+      if (v2) { this.controls.lanes.parentElement.addClass("azur-timeline-lanefield"); h.createDiv({ cls: "azur-timeline-spacer" }); }
       this.controls.lanes.addEventListener("change", () => { this.syncLanes(); try { this.app.workspace.requestSaveLayout(); } catch (e) { /* the layout is saved at the next change */ } });
       this.syncLanes();
       this.controls.type = select("Type", "type", [["", "All types"]]);
@@ -668,6 +675,8 @@ function makeView(obsidian, plugin) {
       const m = this.model, st = this.state;
       const { from, to } = this.yearRange();
       if (!m || !this.body) return;
+      const v2 = this.v2 = isV2();
+      const G = this.gutter = v2 ? V2_GUTTER : LABEL_W, rowH = this.rowH = v2 ? V2_ROW : ROW_H, headH = this.headH = v2 ? V2_HEAD : 0;
       const shown = this.filtered();
       let lo = m.min, hi = m.max;
       if (shown.length) {
@@ -685,19 +694,21 @@ function makeView(obsidian, plugin) {
       const pad = Math.max((hi - lo) * 0.03, 1);
       this.dMin = lo - pad; this.dMax = hi + pad;
       const span = this.dMax - this.dMin;
-      this.fitPpy = Math.max((this.body.clientWidth || 900) - LABEL_W - 30, 200) / span;
+      this.fitPpy = Math.max((this.body.clientWidth || 900) - G - 30, 200) / span;
       this.ppy = clamp(st.ppy || this.fitPpy, this.fitPpy, Math.max(this.fitPpy, 4000));
       const ppy = this.ppy, contentW = Math.ceil(span * ppy);
       this.sx = (t) => (t - this.dMin) * ppy;
       this.inner.empty();
-      this.inner.style.width = LABEL_W + contentW + "px";
+      this.inner.style.width = G + contentW + "px";
+      const eraH = v2 ? this.drawEras(G, contentW) : 0;
       const axis = this.inner.createDiv({ cls: "azur-timeline-axis" });
       axis.style.height = AXIS_H + "px";
-      axis.createDiv({ cls: "azur-timeline-corner", text: "Year" }).style.width = LABEL_W + "px";
+      axis.createDiv({ cls: "azur-timeline-corner", text: v2 ? "" : "Year" }).style.width = G + "px";
       this.axisTrack = axis.createDiv({ cls: "azur-timeline-axistrack" });
       this.axisTrack.style.width = contentW + "px";
       this.grid = this.inner.createDiv({ cls: "azur-timeline-grid" });
-      this.grid.style.left = LABEL_W + "px";
+      this.grid.style.left = G + "px";
+      this.grid.style.top = AXIS_H + eraH + "px";
       this.grid.style.width = contentW + "px";
       this.ticks = niceTicks(this.dMin, this.dMax, Math.max(2, Math.floor(contentW / 90)));
       this.lanes = [];
@@ -726,23 +737,29 @@ function makeView(obsidian, plugin) {
           if (it.end) w = Math.max(this.sx(Math.min(it.end.t, clipEnd)) - x, 6);
           else if (it.open) w = Math.max(this.sx(Math.min(this.dMax, clipEnd)) - x, POINT);
           const lab = Math.ceil(it.name.length * 6.8) + 4;
-          const inside = bar && w >= lab + 12;
-          return { it, x, w, bar, inside, hi: inside ? x + w : x + w + 8 + lab };
+          // v2 heads each bar with the portrait, the name and the year it begins, over the start of the bar
+          const who = v2 && bar ? 24 + 8 + Math.ceil(it.name.length * 7) + 52 : 0;
+          const inside = v2 ? bar : bar && w >= lab + 12;
+          // a head that would run off the right edge goes on the left of its bar instead
+          const flip = v2 && bar && x + who > contentW - 4;
+          return { it, x, w, bar, inside, flip, lo: flip ? x - who - 6 : x, hi: v2 && bar ? (flip ? x + w + 6 : x + Math.max(w, who) + 6) : inside ? x + w : x + w + 8 + lab };
         });
         // Packed: share rows when entries do not overlap. Any other sort puts each
         // entry on its own row, in the chosen order.
-        const rows = st.sort === "packed" ? packLane(entries, (e) => [e.x, e.hi], 4) : entries.map((_, i) => i);
+        const rows = st.sort === "packed" ? packLane(entries, (e) => [e.lo, e.hi], 4) : entries.map((_, i) => i);
         entries.forEach((e, i) => { e.row = rows[i]; });
         const nrows = Math.max(1, ...rows.map((r) => r + 1));
         const el = this.inner.createDiv({ cls: "azur-timeline-lane" });
         el.dataset.ck = byCategory ? ckey(key) : "other";
-        el.style.height = nrows * ROW_H + LANE_PAD * 2 + "px";
+        el.style.height = headH + nrows * rowH + LANE_PAD * 2 + (v2 ? 10 : 0) + "px";
+        if (v2 && bands.length > 1) el.style.setProperty("--azt-lane", "var(--lb2-" + V2_LANE_COLOURS[this.lanes.length % V2_LANE_COLOURS.length] + ")");
         const label = el.createDiv({ cls: "azur-timeline-label" });
-        label.style.width = LABEL_W + "px";
+        label.style.width = G + "px";
         label.createDiv({ cls: "azur-timeline-labelname", text: key });
         label.createDiv({ cls: "azur-timeline-labelcount", text: String(list.length) });
         const track = el.createDiv({ cls: "azur-timeline-track" });
         track.style.width = contentW + "px";
+        if (v2) track.createDiv({ cls: "azur-timeline-lanehead" });
         this.lanes.push({ el, track, entries, els: new Map(), ck: ckey(key) });
       }
       if (!this.lanes.length) this.inner.createDiv({ cls: "azur-timeline-empty", text: "No entries match these filters." });
@@ -762,7 +779,7 @@ function makeView(obsidian, plugin) {
     renderVisible() {
       if (!this.lanes) return;
       const b = this.body;
-      const lo = b.scrollLeft - LABEL_W - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
+      const lo = b.scrollLeft - (this.gutter || LABEL_W) - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
       // The world year, drawn as a line across the lanes (only in the v2 look).
       const wy = plugin.worldYear;
@@ -781,7 +798,7 @@ function makeView(obsidian, plugin) {
       for (const L of this.lanes) {
         const want = new Set();
         for (const e of L.entries) {
-          if (e.hi < lo || e.x > hi) continue;
+          if (e.hi < lo || (e.lo ?? e.x) > hi) continue;
           want.add(e);
           if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
         }
@@ -791,14 +808,20 @@ function makeView(obsidian, plugin) {
 
     makeItem(L, e) {
       const it = e.it;
-      const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") });
+      const el = L.track.createDiv({ cls: "azur-timeline-item " + (e.bar ? "is-bar" : "is-point") + (e.inside ? " is-inside" : "") + (e.flip ? " is-flip" : "") });
       el.dataset.ck = ckey(it.category);
       el.toggleClass("is-plot-point", it.plotOnly);
       el.setAttribute("aria-label", it.name + (it.status ? `, ${it.status}` : ""));
       el.style.left = e.x + "px"; el.style.width = e.w + "px";
-      el.style.top = LANE_PAD + e.row * ROW_H + "px";
+      el.style.top = this.headH + LANE_PAD + e.row * this.rowH + "px";
       el.createDiv({ cls: "azur-timeline-mark" });
-      el.createSpan({ cls: "azur-timeline-name", text: it.name });
+      if (this.v2 && e.bar) {
+        const who = el.createSpan({ cls: "azur-timeline-who" });
+        who.appendChild(this.portrait(it));
+        who.createSpan({ cls: "azur-timeline-name", text: it.name });
+        const word = BORN_WORD[dateWords(it.category)[0]];
+        if (word !== "") who.createSpan({ cls: "azur-timeline-born", text: (word || "") + " " + it.start.year });
+      } else el.createSpan({ cls: "azur-timeline-name", text: it.name });
       el.addEventListener("mouseenter", (ev) => this.showCard(it, ev));
       el.addEventListener("mousemove", (ev) => this.placeCard(ev));
       el.addEventListener("mouseleave", () => { this.cardPath = null; this.cardTapped = null; this.card.removeClass("is-open"); });
@@ -811,14 +834,60 @@ function makeView(obsidian, plugin) {
       return el;
     }
 
+    // the small portrait that heads a bar (v2): the entry's cover picture, or its first letter
+    portrait(it) {
+      const initial = () => {
+        const s = document.createElement("span");
+        s.className = "azur-timeline-pic is-initial";
+        s.textContent = (it.name.trim()[0] || "?").toUpperCase();
+        return s;
+      };
+      let src = "";
+      try {
+        const m = /\[\[([^\]|#]+)/.exec(it.cover || "");
+        const target = (m ? m[1] : String(it.cover || "")).trim();
+        const dest = target && plugin.app.metadataCache.getFirstLinkpathDest(target, it.path);
+        src = dest ? plugin.app.vault.getResourcePath(dest) : "";
+      } catch (err) { src = ""; }
+      if (!src) return initial();
+      const img = document.createElement("img");
+      img.className = "azur-timeline-pic";
+      img.alt = ""; img.loading = "lazy"; img.src = src;
+      img.addEventListener("error", () => img.replaceWith(initial()), { once: true });
+      return img;
+    }
+
+    // the Era row above the axis (v2): the eras of the calendar across the years in view, or a hint to set them
+    drawEras(G, contentW) {
+      const row = this.inner.createDiv({ cls: "azur-timeline-era" });
+      row.style.height = V2_ERA + "px";
+      row.createDiv({ cls: "azur-timeline-eralabel", text: "Era" }).style.width = G + "px";
+      const track = row.createDiv({ cls: "azur-timeline-eratrack" });
+      track.style.width = contentW + "px";
+      const eras = (CFG.calendar && Array.isArray(CFG.calendar.eras) ? CFG.calendar.eras : []).slice().sort((a, b) => a.start - b.start);
+      const parts = [];
+      eras.forEach((era, i) => {
+        const to = i + 1 < eras.length ? eras[i + 1].start : Infinity;
+        if (to <= this.dMin || era.start >= this.dMax) return;
+        parts.push({ name: era.name, x0: this.sx(Math.max(era.start, this.dMin)), x1: this.sx(Math.min(to, this.dMax)) });
+      });
+      if (!parts.length) {
+        track.createDiv({ cls: "azur-timeline-eraseg is-hint", text: "Eras come from the Calendar settings and tint the chart behind every life" }).style.width = "100%";
+      } else for (const p of parts) {
+        const seg = track.createDiv({ cls: "azur-timeline-eraseg", text: p.name });
+        seg.style.left = p.x0 + "px"; seg.style.width = Math.max(0, p.x1 - p.x0) + "px";
+      }
+      return V2_ERA;
+    }
+
     zoom(factor, anchorX) {
       const b = this.body;
       if (!this.ppy) return;
       const ax = anchorX == null ? b.clientWidth / 2 : anchorX;
-      const t = this.dMin + (b.scrollLeft + ax - LABEL_W) / this.ppy;
+      const t = this.dMin + (b.scrollLeft + ax - this.gutter) / this.ppy;
       this.state.ppy = clamp(this.ppy * factor, this.fitPpy, Math.max(this.fitPpy, 4000));
       this.relayout();
-      b.scrollLeft = (t - this.dMin) * this.ppy + LABEL_W - ax;
+      b.scrollLeft = (t - this.dMin) * this.ppy + this.gutter - ax;
       this.renderVisible();
       this.saveSoon();
     }

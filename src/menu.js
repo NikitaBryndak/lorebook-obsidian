@@ -52,6 +52,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
   { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit character ties or item ownership and their dates" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
+  { sec: "Explore", id: "open-local-graph", ctx: true, icon: "target", label: "Local graph", desc: "One entry in the middle, with every tie within two steps drifting around it" },
   { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },
   { sec: "People & factions", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },

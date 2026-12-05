@@ -564,3 +564,42 @@ body.azur-privacy-on .azur-bases-hidden { display: none !important; }
    ========================================================================== */
 .azur-wg-svg.show-dipwords .azur-wg-elabel { display: block; }
 .azur-wg-svg.is-diplomacy .azur-wg-elabel text { letter-spacing: .03em; }
+
+/* ==========================================================================
+   LOCAL GRAPH
+   One entry in the middle with the entries tied to it around it. It reuses the World graph's medallions and threads;
+   the card top right says who is in focus, and the key sits bottom left.
+   ========================================================================== */
+.azur-lg .azur-wg-node { transition: opacity .3s ease; }
+.azur-lg .azur-lg-pic rect { vector-effect: non-scaling-stroke; }
+.azur-lg .azur-wg-node.is-ghost { opacity: .5; }
+.azur-lg .azur-wg-node.is-ghost .azur-lg-pic { filter: grayscale(.6); }
+.azur-lg .azur-wg-svg.has-hot .azur-wg-node.is-ghost:not(.is-hot) { opacity: .2; }
+.azur-lg .azur-wg-node.is-ghost:is(:hover, :focus-visible, .is-hot) { opacity: 1; }
+.azur-lg .azur-wg-node.is-centre .azur-wg-label { font-size: 14px; font-family: var(--az-display); fill: var(--az-rubric); }
+.azur-lg .azur-lg-edge.is-cross .azur-wg-thread { stroke-width: 1.2; }
+.azur-lg .azur-lg-edge.is-ghost .azur-wg-thread { stroke-width: 1; stroke-dasharray: none; }
+.azur-lg .azur-wg-svg.has-hot .azur-lg-edge:not(.is-hot) { opacity: .16; }
+.azur-lg .azur-wg-elabel { transition: opacity .2s; }
+.azur-lg-card {
+  display: block; top: 12px; right: 12px; left: auto; width: min(18rem, 40%);
+  pointer-events: auto;
+}
+.azur-lg-card.is-off { display: none; }
+.azur-lg-eyebrow { font-family: var(--az-label); font-size: .72em; letter-spacing: .12em; text-transform: uppercase; color: var(--az-muted); margin-bottom: 2px; }
+.azur-lg-open {
+  margin-top: 8px; padding: 0; height: auto; background: none; border: 0; box-shadow: none; cursor: pointer;
+  font-family: var(--az-label); font-size: .78em; letter-spacing: .06em; text-transform: uppercase; color: var(--az-rubric);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.azur-lg-legend {
+  position: absolute; left: 12px; bottom: 12px; z-index: 4; max-width: calc(100% - 24px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 7px 12px; pointer-events: none;
+  background: var(--az-card); border: 1px solid var(--az-hair);
+  font-family: var(--az-label); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--az-ink);
+}
+.azur-lg-legend .azur-wg-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.azur-lg-legend .azur-wg-legend-sw { display: inline-block; width: 20px; height: 4px; background: var(--azr-c); }
+.azur-lg-hint { text-transform: none; letter-spacing: 0; font-style: italic; color: var(--az-muted); font-size: 11px; }
+body.is-phone .azur-lg-card { display: none; }
+body.is-phone .azur-lg-hint { display: none; }

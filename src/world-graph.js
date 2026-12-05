@@ -1342,6 +1342,7 @@ function defineView(plugin) {
       document.addEventListener("pointercancel", up);
     }
   }
+  WorldGraphView.drawPortrait = drawPortrait;
   return WorldGraphView;
 }
 
@@ -1362,6 +1363,7 @@ function azurWorldGraph(plugin) {
   const app = plugin.app;
   const View = defineView(plugin);
   plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+  plugin.worldGraphPortrait = View.drawPortrait;   // the Local graph draws the same medallions
   const openMode = async (mode, file) => {
     try {
       const ws = app.workspace;

@@ -252,3 +252,37 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip.is-first-action { margin-block-start: 18px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip:not(.is-action) { box-shadow: none; background-image: none; outline-offset: -2px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-wg-chips .azur-wg-chip:not(.is-action):not(:hover) { background-color: transparent; }
+
+/* ---- Local graph: one entry in the middle (src/local-graph.js) ---- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card {
+  display: block; top: 24px !important; right: 24px; left: auto !important; width: 280px; padding: 16px; z-index: 6; pointer-events: auto;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); outline: 0; border-radius: var(--lb2-radius); box-shadow: var(--lb2-float);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card.is-off { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-eyebrow { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); margin-bottom: 4px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card .azur-wg-cardname { font-size: 2rem; line-height: 1.05; letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card .azur-wg-cardcat { font-family: var(--lb2-body); font-style: italic; font-size: .95rem; margin: 4px 0 8px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card .azur-wg-cardcount { font-family: var(--lb2-label); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card .azur-wg-cardsum { font-size: 15px; margin-top: 8px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-open { margin-top: 10px; padding: 0; background: none; border: 0; box-shadow: none; cursor: pointer; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc); border-bottom: 1px solid var(--lb2-rule); border-radius: 0; height: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-open::after { content: " \203A"; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-legend {
+  position: absolute; left: 24px; bottom: 22px; z-index: 4; max-width: calc(100% - 48px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 14px; pointer-events: none;
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-hint { font-family: var(--lb2-body); font-style: italic; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-lg-pic rect { vector-effect: non-scaling-stroke; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node { transition: opacity .3s ease; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node.is-ghost { opacity: .5; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node.is-ghost .azur-lg-pic { filter: grayscale(.5); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-svg.has-hot .azur-wg-node.is-ghost:not(.is-hot) { opacity: .2; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node.is-ghost:is(:hover, :focus-visible, .is-hot) { opacity: 1; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node.is-centre .azur-wg-frame { stroke: var(--lb2-acc); stroke-width: 2; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-node.is-centre .azur-wg-label { font-size: 15px; font-family: var(--lb2-display); fill: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-lg-edge.is-cross .azur-wg-thread { stroke-width: 1.1; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-lg-edge.is-ghost .azur-wg-thread { stroke-width: .9; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-svg.has-hot .azur-lg-edge:not(.is-hot) { opacity: .16; }
+:root.lorebook-v2 body.is-phone .azur-lg-card, :root.lorebook-v2 body.is-phone .azur-lg-hint { display: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-lg-card::before { content: none; }

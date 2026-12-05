@@ -1333,6 +1333,29 @@ function makeApp(files) {
     assert.ok(Date.now() - t0 < 4000, "300 entries took " + (Date.now() - t0) + " ms");
     assert.ok(Array.from(big.nodes.values()).every((n) => Number.isFinite(n.x)));
   });
+  check("local graph: shows ties within two steps of the entry in focus, and never further", () => {
+    const { localLayout, defaultFocus } = require("../src/local-graph");
+    const g = Lorebook.worldGraphHelpers.buildWorldGraph([
+      { path: "A.md", name: "A", fm: { friends: ["[[B]]", "[[C]]"] } },
+      { path: "B.md", name: "B", fm: { enemies: ["[[D]]"] } },
+      { path: "C.md", name: "C", fm: { family: ["[[A]]"] } },
+      { path: "D.md", name: "D", fm: { friends: ["[[E]]"] } },
+      { path: "E.md", name: "E" },
+    ], wgResolve);
+    const ids = (l, tier) => l.nodes.filter((p) => p.tier === tier).map((p) => p.id.replace(".md", "")).sort();
+    const two = localLayout(g, "A.md", { reach: 2 });
+    assert.deepStrictEqual(ids(two, "centre"), ["A"]);
+    assert.deepStrictEqual(ids(two, "ring1"), ["B", "C"]);
+    assert.deepStrictEqual(ids(two, "ring2"), ["D"]);
+    assert.ok(!two.nodes.some((p) => p.id === "E.md"), "three steps away is not shown");
+    assert.ok(two.edges.every(({ edge }) => two.nodes.some((p) => p.id === edge.a) && two.nodes.some((p) => p.id === edge.b)));
+    assert.deepStrictEqual(ids(localLayout(g, "A.md", { reach: 1 }), "ring2"), []);
+    const moved = localLayout(g, "D.md", { reach: 2 });
+    assert.deepStrictEqual(ids(moved, "ring1"), ["B", "E"]);
+    assert.deepStrictEqual(ids(moved, "ring2"), ["A"]);
+    assert.ok(moved.nodes.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+    assert.strictEqual(defaultFocus(g, "C.md"), "C.md");
+  });
   check("world graph: tidy untangles an entirely dragged layout and saves only visible cards", () => {
     const W = Lorebook.worldGraphHelpers;
     const g = W.buildWorldGraph([
