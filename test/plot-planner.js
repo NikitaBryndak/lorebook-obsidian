@@ -221,6 +221,8 @@ async function run() {
     assert.ok(early.includes(`[[${plainPlan.path.replace(/\.md$/, "")}|Tide / Turns]]`));
     assert.equal(readFrontmatter(early).plot_plan, plotLink(plainPlan.path));
     assert.equal(rebuild(early, dated.basename, recordOptions), early);
+    const aliasedPoint = rebuild(early.replace("title: ", 'aliases: ["Landfall", "Reach the harbour"]\ntitle: '), "Point filename", recordOptions);
+    assert.match(aliasedPoint, /> - Reach the harbour is also known as “Landfall”\./);
     const sample = plotNote("point", { title: "Test names", plot_lore: ["[[Lost notes/A different era#Origins]]", "[[World/Archivist|The witness]]", plotLink(privateCharacter.path)] }, "");
     const sampleRecord = rebuild(sample, "Test names", recordOptions);
     assert.match(sampleRecord, /> - Test names references \[\[Lost notes\/A different era#Origins\|A different era\]\]/);

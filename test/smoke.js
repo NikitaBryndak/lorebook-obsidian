@@ -188,6 +188,51 @@ function makeApp(files) {
   const again = await p1.refresh(app1.tfiles["Town.md"], false);
   check("second refresh reports no change", () => assert.strictEqual(again, false));
 
+  const factionPath = "Lantern Guild.md";
+  const factionApp = makeApp({ [factionPath]: "---\ntype: Encyclopedia\ncategory: Faction\nthreat_level: High\n---\n" });
+  const factionPlugin = new Lorebook(factionApp);
+  await factionPlugin.loadSettings();
+  await factionPlugin.refresh(factionApp.tfiles[factionPath], false);
+  check("Record includes the threat level when set", () => {
+    assert.match(factionApp.files[factionPath], /> - Lantern Guild has a threat level of High\./);
+  });
+  factionApp.files[factionPath] = factionApp.files[factionPath].replace("threat_level: High\n", "threat_level:\n");
+  await factionPlugin.refresh(factionApp.tfiles[factionPath], false);
+  check("Record drops the threat level when cleared", () => {
+    assert.doesNotMatch(factionApp.files[factionPath], /has a threat level/);
+  });
+
+  const aliasNote = ["---", "type: Encyclopedia", "category: Character", "aliases:",
+    '  - "Lantern Keeper"', '  - "  lantern keeper  "', '  - "Ione Tessermere"', '  - "Sparrow, the Elder"',
+    "---", "# Ione Tessermere", "", "> [!summary]", "> Ione keeps the night watch.", ""].join("\n");
+  const aliasPath = "Ione Tessermere.md";
+  const aliasApp = makeApp({ [aliasPath]: aliasNote });
+  const aliasPlugin = new Lorebook(aliasApp);
+  await aliasPlugin.loadSettings();
+  await aliasPlugin.refresh(aliasApp.tfiles[aliasPath], false);
+  check("Record: native aliases map to the title once and leave the summary intact", () => {
+    const text = aliasApp.files[aliasPath];
+    assert.ok(text.startsWith(aliasNote));
+    assert.equal(text.split("> [!azur-auto]- Record (auto-generated)\n")[1].split("\n")[0],
+      "> - Ione Tessermere is also known as “Lantern Keeper” and “Sparrow, the Elder”.");
+  });
+  const aliasStable = await aliasPlugin.refresh(aliasApp.tfiles[aliasPath], false);
+  check("Record: an alias refresh is stable", () => assert.equal(aliasStable, false));
+
+  aliasApp.files[aliasPath] = aliasApp.files[aliasPath].replace(/aliases:\n(?:  - .*\n)+/, "aliases: Night Watcher\n");
+  await aliasPlugin.refresh(aliasApp.tfiles[aliasPath], false);
+  check("Record: replacing aliases removes old names and supports a single value", () => {
+    const text = aliasApp.files[aliasPath];
+    assert.match(text, /> - Ione Tessermere is also known as “Night Watcher”\./);
+    assert.doesNotMatch(text, /Lantern Keeper|Sparrow, the Elder/);
+  });
+
+  aliasApp.files[aliasPath] = aliasApp.files[aliasPath].replace("aliases: Night Watcher\n", "aliases: []\n");
+  await aliasPlugin.refresh(aliasApp.tfiles[aliasPath], false);
+  check("Record: clearing aliases removes the sentence", () => {
+    assert.doesNotMatch(aliasApp.files[aliasPath], /also known as/);
+  });
+
   // family ties: the Record sentence carries the details kept in tie_details, or written after a link in an older note
   const tieNote = ["---", "type: Encyclopedia", "category: Character", "parents:", '  - "[[Corvin]]"', '  - "[[Liora]]"',
     "spouses:", '  - "[[Dov Fenn]]"', '  - "[[Old Flame]] m. 0100"', "tie_details:", '  - "[[Corvin]]: adopted"', '  - "[[Dov Fenn]]: m. 0875, d. 0890"', "---", "# Tamsin", ""].join("\n");

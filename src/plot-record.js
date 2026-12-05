@@ -29,8 +29,7 @@ function labelLinks(value, { resolveNote, noteFrontmatter }) {
   });
 }
 
-function plotRecord(fm, kind, basename, options = {}) {
-  const title = oneLine(fm.title) || basename;
+function plotRecord(fm, kind, title, options = {}) {
   const choices = PLOT_STATES[kind];
   const status = choices?.includes(fm.plot_status) ? fm.plot_status : choices?.[0];
   const lines = [`${title} is ${kinds[kind]}.`];

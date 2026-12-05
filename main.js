@@ -15047,8 +15047,7 @@ function labelLinks(value, { resolveNote, noteFrontmatter }) {
   });
 }
 
-function plotRecord(fm, kind, basename, options = {}) {
-  const title = oneLine(fm.title) || basename;
+function plotRecord(fm, kind, title, options = {}) {
   const choices = PLOT_STATES[kind];
   const status = choices?.includes(fm.plot_status) ? fm.plot_status : choices?.[0];
   const lines = [`${title} is ${kinds[kind]}.`];
@@ -19028,7 +19027,7 @@ const { removeGeneratedInspiration } = require("./inspiration-images");
 const { AZUR_TIE_KEYS, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit } = require("./note-text");
 const { CHARACTER_RELATIONSHIPS, OWNERSHIP_KEY, characterCategory, entryRelationshipPeriods, isFactionRelationship, periodLinkTarget, relationshipId } = require("./relationship-history");
 const { azurIsEntryFm, azurIsItemCategory } = require("./world-scope");
-const { plotKind } = require("./plot-model");
+const { plotKind, plotText } = require("./plot-model");
 const { plotRecord } = require("./plot-record");
 
 function asList(value) {
@@ -19069,6 +19068,21 @@ function datedRelationshipTargets(fm, resolve) {
 function joinNames(names) {
   if (names.length <= 1) return names.join("");
   return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
+function aliasSentence(title, value) {
+  const nameKey = (name) => name.trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
+  const seen = new Set(["", nameKey(title)]);
+  const names = [];
+  for (const raw of Array.isArray(value) ? value : [value]) {
+    if (typeof raw !== "string") continue;
+    const name = raw.replace(/\s*\r?\n\s*/g, " ").trim();
+    const key = nameKey(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(`“${name}”`);
+  }
+  return names.length ? `${title} is also known as ${joinNames(names)}.` : "";
 }
 
 /**
@@ -19150,8 +19164,9 @@ function generate(fm, title, options = {}) {
     if (asText(fm.role)) lines.push(`${title} has the role of ${joinNames(asList(fm.role))}.`);
     if (asText(fm.rarity)) lines.push(`${title} has ${asText(fm.rarity)} rarity.`);
     if (asText(fm.availability)) lines.push(`${title} has ${asText(fm.availability).toLowerCase()} availability.`);
-    // Only report a status that tells something: "Alive" and "Active" are the default state, and the threat
-    // level is a game-balance rating; neither adds a fact worth a memory.
+    const threatLevel = asText(fm.threat_level);
+    if (threatLevel) lines.push(`${title} has a threat level of ${threatLevel}.`);
+    // "Alive" and "Active" are the default states.
     if (asText(fm.status) && !DEFAULT_STATUSES.has(asText(fm.status).toLowerCase())) {
       lines.push(`${title} has the status ${asText(fm.status)}.`);
     }
@@ -19261,8 +19276,11 @@ function rebuildRecord(text, title, options) {
   const kind = plotKind(fm);
   if (!kind && !azurIsEntryFm(fm)) return text;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = kind ? plotRecord(fm, kind, title, options) : generate(fm, title, options);
+  const subject = (kind && plotText(fm.title).replace(/\s*\r?\n\s*/g, " ")) || title;
+  const lines = kind ? plotRecord(fm, kind, subject, options) : generate(fm, subject, options);
   if (!lines.length) return text;
+  const aliases = aliasSentence(subject, fm.aliases);
+  if (aliases) lines.unshift(aliases);
   const block = ["> [!azur-auto]- " + TITLE, ...lines.map((l) => "> - " + l)].join(eol);
 
   const existing = text.match(BLOCK_RE);

@@ -10,8 +10,9 @@ Only `type` is required. Every other property is optional, and a missing propert
 | --- | --- | --- |
 | `type` | Yes | Marks a note as an entry. The defaults are `Encyclopedia`, `Location` and `History`. History and custom template types are recognized automatically; other types can be allowed in settings. |
 | `category` | Recommended | What kind of entry it is. The theme uses it for layout (a Character gets a dossier layout, a Faction and a Location get their own), and the Record block uses it in its first sentence. Free text, but the guided form offers the values below. |
+| `aliases` | No | Standard Obsidian list of alternative names, such as nicknames or names in another language. The generated Record identifies them in one sentence. |
 | `status` | No | The entry's current state, for example `Alive` or `Active`. |
-| `threat_level` | No | A rating from `Low` to `Extreme`. It is shown by the theme and is not repeated in the Record. |
+| `threat_level` | No | A rating from `Low` to `Extreme`. It appears in the theme and the generated Record. |
 | `start` | No | In-world start date, written `YYYY-MM-DD`. For a character this is a birth, for a faction a founding, for an event its beginning. |
 | `end` | No | In-world end date, written `YYYY-MM-DD`. |
 | `era` | No | One or more era names, as a list. |
@@ -266,6 +267,7 @@ The Record is the one thing the plugin writes into your notes. It is a collapsed
 
 ```markdown
 > [!azur-auto]- Record (auto-generated)
+> - Saltreach is also known as “Salt Gate”.
 > - Saltreach is a city location with a population of 4200.
 > - Saltreach is governed by [[The Lantern Guild]].
 ```
@@ -274,10 +276,16 @@ It states, in complete sentences with the entry's name in each one, what the pro
 
 How it behaves:
 
-- It is built only for notes whose `type` is in the entry types setting.
+- It is built for notes whose `type` is in the entry types setting and for Chronicle Planner notes.
 - It is rebuilt about a second and a half after the note's properties change, and is written only when the text would actually change.
 - It is replaced in place. Do not edit it by hand, because the next rebuild overwrites your changes. Change the properties instead.
 - Everything else in the note is left alone.
 - The commands "Refresh this note's record block" and "Refresh record blocks in all notes" rebuild it on demand, which is useful after changing the world name or the extra relations.
 
-The sentences use the note's file name as the entry's name.
+The sentences use the note's file name or the Chronicle Planner note's title. When `aliases` is set, the Record gives the alternative names in one sentence. It skips empty values, duplicate aliases and the entry's name.
+
+### Finding entries by alias in Hindsight
+
+Keep aliases in Obsidian's `aliases` property. For notes that already have a Record, use **Refresh this Record** or **Refresh every Record** in the Lorebook menu, then let Hindsight sync the updated notes. With automatic sync off, use **Ingest current note** for one entry or **Sync vault now** for a batch. Ask the same factual question using the canonical name and the alias, and check that both answers cite the expected note. If two notes share a nickname, include a location or another distinguishing detail in the question.
+
+For API filters, add a `name` entity label with type `multi-text` and tagging enabled in the Hindsight bank configuration. Describe it as the subject's canonical name and aliases explicitly identified as referring to that same subject, preserving spelling and script. Add the group alongside any existing entity labels. Hindsight extracts the label for individual facts, so reprocess existing documents whose facts need it. To find the alias fact, use `tags: ["name:Salt Gate"]` with `tags_match: "any_strict"`, copying the exact spelling and case of the tag returned by Hindsight. The Obsidian sync also sends the original alias as a tag for the whole note. Use that tag, such as `Salt Gate`, to search all facts from notes with that alias. [Hindsight entity labels](https://hindsight.ai/oss/developer/api/memory-banks#entity_labels) · [Hindsight recall filters](https://hindsight.ai/oss/developer/api/recall#tags)
