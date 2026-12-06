@@ -95,6 +95,7 @@
   flex: 1; min-width: 0; height: 40px; border: 0; padding: 0;
   outline: none; box-shadow: none; background: transparent; color: var(--hub-ink); font: inherit;
 }
+.azur-hub .azur-hub-search-row input[type="text"] { border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; }
 .azur-hub-layout { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 16px; margin-top: 14px; }
 .azur-hub-nav { display: flex; flex-direction: column; gap: 2px; padding-inline-end: 10px; border-inline-end: 1px solid var(--hub-line); }
 .azur-hub .azur-hub-nav button, .azur-hub .azur-hub-item, .azur-hub .azur-hub-icon-button {

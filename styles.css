@@ -8036,6 +8036,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   flex: 1; min-width: 0; height: 40px; border: 0; padding: 0;
   outline: none; box-shadow: none; background: transparent; color: var(--hub-ink); font: inherit;
 }
+.azur-hub .azur-hub-search-row input[type="text"] { border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; }
 .azur-hub-layout { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 16px; margin-top: 14px; }
 .azur-hub-nav { display: flex; flex-direction: column; gap: 2px; padding-inline-end: 10px; border-inline-end: 1px solid var(--hub-line); }
 .azur-hub .azur-hub-nav button, .azur-hub .azur-hub-item, .azur-hub .azur-hub-icon-button {
@@ -11263,6 +11264,8 @@ body {
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-search-row { min-height: 44px; margin-top: 12px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub .azur-hub-search-row input { font-family: var(--lb2-body); font-size: 1.05rem; }
+/* One box only: the row draws the border, so the field inside never draws its own. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-hub .azur-hub-search-row input[type="text"] { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; padding: 0 !important; height: 40px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-layout { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: 24px; margin-top: 18px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-nav { gap: 2px; border-inline-end: 0; padding-inline-end: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub .azur-hub-nav button {
