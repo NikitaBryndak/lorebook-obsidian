@@ -55,6 +55,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "Explore", id: "open-local-graph", ctx: true, icon: "target", label: "Local graph", desc: "One entry in the middle, with every tie within two steps drifting around it" },
   { sec: "Explore", id: "open-life-of", ctx: true, icon: "hourglass", label: "Life of this character", desc: "Browse dated portraits, ties and faction memberships by year" },
+  { sec: "Explore", id: "open-provenance", ctx: true, icon: "gem", label: "Provenance of this item", desc: "Every hand an item passed through, by year" },
   { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },
   { sec: "People & factions", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
