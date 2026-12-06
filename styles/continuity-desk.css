@@ -115,3 +115,22 @@
 @media (prefers-reduced-motion: reduce) {
   .azur-cont { --cont-motion: 0s; }
 }
+
+/* Looking a fix over before it is written */
+.azur-cont-rv-fields { display: flex; flex-direction: column; gap: 10px; margin-block: 8px 12px; }
+.azur-cont-rv-field { display: flex; flex-direction: column; gap: 4px; }
+.azur-cont-rv-input {
+  width: 100%; padding: 8px 10px; font: inherit; color: var(--cont-ink);
+  background: var(--cont-card); border: 1px solid var(--cont-line); border-radius: var(--cont-radius);
+}
+.azur-cont-rv-input:focus-visible { outline: 2px solid var(--cont-accent); outline-offset: 1px; }
+.azur-cont-rv-diff-box { display: flex; flex-direction: column; gap: 10px; margin-block-end: 12px; }
+.azur-cont-rv-file { border: 1px solid var(--cont-line); border-radius: var(--cont-radius); padding: 8px 0; background: var(--cont-card); overflow-x: auto; }
+.azur-cont-rv-file > .azur-cont-lab, .azur-cont-rv-file > .azur-cont-muted, .azur-cont-rv-file > .azur-cont-error { padding-inline: 12px; }
+.azur-cont-rv-line { display: flex; gap: 8px; padding: 2px 12px; font: .85rem/1.5 var(--font-monospace, monospace); white-space: pre; border-inline-start: 3px solid transparent; }
+.azur-cont-rv-line.is-del { border-inline-start-color: var(--cont-alert); background: color-mix(in srgb, var(--cont-alert) 12%, transparent); }
+.azur-cont-rv-line.is-add { border-inline-start-color: var(--cont-friend); background: color-mix(in srgb, var(--cont-friend) 14%, transparent); }
+.azur-cont-rv-line.is-ctx { color: var(--cont-muted); }
+.azur-cont-rv-n { min-width: 2.5ch; text-align: end; color: var(--cont-muted); }
+.azur-cont-rv-mark { min-width: 1ch; font-weight: 700; }
+.azur-cont-rv-actions { margin-block-start: 4px; }

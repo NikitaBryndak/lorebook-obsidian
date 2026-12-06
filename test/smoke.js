@@ -4772,9 +4772,40 @@ function makeApp(files) {
       await C.undoFix(io(files), receipts);
       assert.deepStrictEqual(files, w.files);
       const again = await C.applyFix(io(files), rename.edits);
+      const fixedText = files["Session 12.md"];
       files["Session 12.md"] += "\nNew words.\n";
-      await assert.rejects(() => C.undoFix(io(files), again), /has changed since the fix/);
-      assert.ok(files["The Midnight Walk.md"].includes("Kiaf]]"), "nothing was undone");
+      await C.undoFix(io(files), again);
+      assert.ok(files["Session 12.md"].endsWith("\nNew words.\n"), "a change elsewhere in the note is kept");
+      assert.ok(files["Session 12.md"].includes("[[Cassandra Kiaff]] found the mask") && !files["Session 12.md"].includes("[[Cassandra Kiaf]] found the mask"), "only the fix is taken back");
+      files["Session 12.md"] = fixedText;
+      const third = await C.applyFix(io(files), rename.edits).catch(() => []);
+      assert.ok(Array.isArray(third));
+    });
+    await acheck("continuity desk: an undo refuses when the line the fix wrote was reworded since", async () => {
+      const w = world();
+      const rename = find(w).find((i) => i.code === "misspelled-name").fixes[0];
+      const files = { ...w.files };
+      const receipts = await C.applyFix(io(files), rename.edits);
+      files["Session 12.md"] = files["Session 12.md"].replace("[[Cassandra Kiaf]] found the mask", "[[Cassandra Kiaf]] found the old mask");
+      await assert.rejects(() => C.undoFix(io(files), receipts), /no longer holds exactly what the fix wrote/);
+      assert.ok(files["Session 12.md"].includes("found the old mask"), "nothing was undone");
+    });
+    check("continuity desk: changedRegion, undoneText, previewFix and editableParts", () => {
+      const before = "---\nrelationship_periods:\n  - a\n---\nbody\n", after = "---\nrelationship_periods:\n  - a\n  - b\n---\nbody\n";
+      assert.deepStrictEqual(C.changedRegion(before, after), { at: 3, removed: [], added: ["  - b"] });
+      assert.strictEqual(C.undoneText(after + "\n<!-- record -->\n", { before, after }), before + "\n<!-- record -->\n");
+      assert.strictEqual(C.undoneText(before, { before, after }), null);
+      assert.strictEqual(C.undoneText(after.replace("  - b", "  - b\n  - b"), { before, after }), null);
+      const crAfter = after.replace(/\n/g, "\r\n"), crBefore = before.replace(/\n/g, "\r\n");
+      assert.strictEqual(C.undoneText(crAfter + "tail\r\n", { before: crBefore, after: crAfter }), crBefore + "tail\r\n");
+      const edits = [{ op: "list", path: "x/N.md", key: "relationship_periods", add: "c" }];
+      const [one] = C.previewFix(new Map([["x/N.md", before]]), edits);
+      assert.ok(one.ok && one.changed);
+      assert.deepStrictEqual(one.lines.map((l) => l.kind), ["ctx", "add", "ctx"]);
+      assert.strictEqual(one.lines[1].text, '  - "c"');
+      assert.deepStrictEqual(C.editableParts(edits), [{ index: 0, field: "add", label: "Added to relationship_periods in N", value: "c" }]);
+      assert.ok(!C.previewFix(new Map([["x/N.md", "no properties"]]), edits)[0].ok, "a note that cannot take the change is shown as refused");
+      assert.ok(!C.previewFix(new Map(), edits)[0].ok, "an unreadable note is refused");
     });
     check("continuity desk: list items are added in place; one-line lists and duplicates are refused", () => {
       const text = fmText(["type: Encyclopedia", "friends:", '  - "[[A]]"', "cover_image: x"]);
