@@ -1,0 +1,59 @@
+/* ---- Mood board (Lorebook v2): the same board in all three looks, light and dark, through the --lb2-* tokens ---- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood {
+  --mood-paper: var(--lb2-paper);
+  --mood-board: var(--lb2-card-2);
+  --mood-card: var(--lb2-card);
+  --mood-line: var(--lb2-line);
+  --mood-ink: var(--lb2-ink);
+  --mood-muted: var(--lb2-muted);
+  --mood-accent: var(--lb2-acc);
+  --mood-display: var(--lb2-display);
+  --mood-label: var(--lb2-label);
+  --mood-tracking: var(--lb2-label-tracking);
+  --mood-case: var(--lb2-label-case);
+  --mood-radius: var(--lb2-radius);
+  --mood-portrait-radius: var(--lb2-portrait-radius);
+  --mood-shadow: var(--lb2-shadow);
+  --mood-float: var(--lb2-float);
+  --mood-picture-filter: var(--lb2-picture-filter, none);
+  --mood-tilt: 0;
+  --mood-motion: 600ms var(--lb2-ease);
+  --mood-rise: 420ms var(--lb2-ease) both;
+}
+/* only the Chronicle look pins its pictures a little crooked; the Atlas and the Museum hang them straight */
+:root.lorebook-v2 body.lb2-chronicle .azur-mood { --mood-tilt: 1; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-name { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-board { border-color: var(--lb2-line-2); }
+:root.lorebook-v2 body.lb2-chronicle .azur-mood .azur-mood-pic { border-color: var(--lb2-line-2); }
+:root.lorebook-v2 body.lb2-atlas .azur-mood :is(.azur-mood-pic, .azur-mood-line, .azur-mood-song, .azur-mood-board) { border-color: var(--lb2-edge); border-width: 2px; }
+:root.lorebook-v2 body.lb2-atlas .azur-mood .azur-mood-pic.is-selected { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body.lb2-atlas .azur-mood .azur-mood-thumb { border-radius: 50%; }
+:root.lorebook-v2 body.lb2-museum .azur-mood :is(.azur-mood-pic, .azur-mood-line, .azur-mood-song, .azur-mood-board) { box-shadow: none; }
+:root.lorebook-v2 body.lb2-museum .azur-mood .azur-mood-pic { padding-bottom: 5%; }
+:root.lorebook-v2 body.lb2-museum .azur-mood .azur-mood-cap { font-style: normal; font-family: var(--lb2-body); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-badge { color: var(--lb2-on-acc); background: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-pic:is(:hover, :focus-visible) { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood :is(.azur-mood-swatchrow, .azur-mood-pic, .azur-mood-chip, .azur-mood-song):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-blurb,
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-linefrom { font-family: var(--lb2-body); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-blurb { font-size: 1rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top {
+  background: var(--lb2-card-2); border-color: var(--lb2-line); box-shadow: var(--lb2-shadow); border-radius: var(--lb2-radius); font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-pic { background: var(--lb2-card); border-color: var(--lb2-line); border-radius: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-pic img { filter: var(--lb2-picture-filter, none); }
+:root.lorebook-v2 body.lb2-atlas .azur-mood-top-pic { border-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-line { font-family: var(--lb2-display); color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-from,
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-word { font-family: var(--lb2-label); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-word { color: var(--lb2-ink); border-color: var(--mood-tag, var(--lb2-line)); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-mood-top-chip.is-chosen { outline: 2px solid var(--lb2-acc); outline-offset: 1px; }
+/* no motion when the look says so, or the system asks for less */
+:root.lorebook-v2 body.lb2-still .azur-mood { --mood-motion: 0s; --mood-rise: 0s; }
+:root.lorebook-v2 body.lb2-still .azur-mood :is(.azur-mood-card, .azur-mood-word) { transition: none; animation: none; }
+:root.lorebook-v2 body.lb2-still .azur-mood .azur-mood-chip { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-mood { --mood-motion: 0s; --mood-rise: 0s; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-mood :is(.azur-mood-card, .azur-mood-word) { transition: none; animation: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-mood .azur-mood-chip { transition: none; }
+}
