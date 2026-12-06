@@ -106,6 +106,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // The language-model endpoint for session processing: off until the user turns it on (see llm-endpoint.js).
   // The API key, sessionLlmApiKey, is device-local and is therefore not a default of the synced settings.
   sessionLlm: { enabled: false, kind: "openai", baseUrl: "", model: "", maxContextTokens: 32000, temperature: 0.2, confirmedRemoteHost: "" },
+  // Local transcription (see transcribe-setup.js). Device-local: it is kept in transcribe.json, not in the synced data.json.
+  transcribe: { engineFolder: "", pythonPath: "", ffmpegPath: "", model: "medium", language: "ru", device: "auto", useVaultNames: true, correctNames: true },
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,

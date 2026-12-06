@@ -80,6 +80,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
   { sec: "Tools", id: "open-session-review", icon: "mic", label: "Session review", desc: "Read what a session recording proposes, and write the accepted changes" },
+  { sec: "Tools", id: "transcribe-recording", icon: "file-audio", label: "Transcribe a recording…", desc: "Turn a recording into the session transcript note, on this computer" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "review-alliance-migration", icon: "git-merge", label: "Review alliance migration", desc: "Preview temporary factions for older character alliances" },
   { sec: "Tools", id: "tidy-ties-all", icon: "link-2", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },

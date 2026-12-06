@@ -9817,6 +9817,60 @@ body {
 .azur-sess-proc { padding: 0; background: none; border: 0; box-shadow: none; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .azur-sess-proc:hover, .azur-sess-proc:focus-visible { color: var(--sess-accent); }
 
+/* Local transcription: the settings section, the plan and transcribe windows, the status bar. Flex only, no grid. */
+.azur-tr, .azur-tr-modal {
+  --tr-line: var(--az-line, var(--background-modifier-border));
+  --tr-card: var(--az-card, var(--background-secondary));
+  --tr-ink: var(--az-ink, var(--text-normal));
+  --tr-muted: var(--text-muted);
+  --tr-accent: var(--az-rubric, var(--interactive-accent));
+  --tr-bad: var(--text-error);
+  --tr-good: var(--text-success);
+  --tr-radius: var(--radius-s, 4px);
+  --tr-mono: var(--font-monospace, ui-monospace, Consolas, monospace);
+}
+.azur-tr-lead { margin: 0 0 10px; color: var(--tr-ink); }
+.azur-tr-note, .azur-tr-hint, .azur-tr-speed, .azur-tr-where { margin: 6px 0; font-size: var(--font-ui-smaller, .85em); color: var(--tr-muted); }
+.azur-tr-hint.is-bad, .azur-tr-problem { color: var(--tr-bad); }
+.azur-tr-problem { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--tr-bad); font-size: var(--font-ui-smaller, .85em); }
+.azur-tr-status { margin: 4px 0 10px; padding: 6px 10px; border-left: 3px solid var(--tr-line); font-size: var(--font-ui-small, .9em); }
+.azur-tr-status.azur-tr-ready { border-left-color: var(--tr-good); }
+.azur-tr-status.azur-tr-repair { border-left-color: var(--text-warning); }
+.azur-tr-env { display: flex; flex-direction: column; margin: 6px 0 10px; border: 1px solid var(--tr-line); border-radius: var(--tr-radius); }
+.azur-tr-env-row { display: flex; gap: 12px; padding: 4px 10px; border-top: 1px solid var(--tr-line); font-size: var(--font-ui-smaller, .85em); }
+.azur-tr-env-row:first-child { border-top: 0; }
+.azur-tr-env-name { flex: 0 0 9.5em; color: var(--tr-muted); }
+.azur-tr-env-value { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.azur-tr-env-row.is-bad .azur-tr-env-value { color: var(--tr-bad); }
+.azur-tr-env-empty { padding: 6px 10px; font-size: var(--font-ui-smaller, .85em); color: var(--tr-muted); }
+.azur-tr-steps { margin: 8px 0; padding-inline-start: 1.4em; }
+.azur-tr-steps li { margin: 0 0 8px; }
+.azur-tr-steps li.is-done { opacity: .6; }
+.azur-tr-step-title { font-weight: 600; }
+.azur-tr-step-meta { font-size: var(--font-ui-smaller, .85em); color: var(--tr-accent); }
+.azur-tr-step-detail { font-size: var(--font-ui-smaller, .85em); color: var(--tr-muted); overflow-wrap: anywhere; }
+.azur-tr-hosts, .azur-tr-totals { margin: 8px 0; font-size: var(--font-ui-smaller, .85em); }
+.azur-tr-progress { margin: 8px 0; }
+.azur-tr-progress-head { margin: 0 0 6px; }
+.azur-tr-progress-line { margin: 4px 0 8px; min-height: 1.3em; font: .78rem var(--tr-mono); color: var(--tr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.azur-tr-bar { height: 8px; overflow: hidden; border-radius: 4px; background: var(--tr-card); border: 1px solid var(--tr-line); }
+.azur-tr-bar-fill { width: 0; height: 100%; background: var(--tr-accent); transition: width .3s ease; }
+.azur-tr-progress.is-busy .azur-tr-bar-fill { width: 35%; animation: azur-tr-slide 1.4s ease-in-out infinite alternate; }
+@keyframes azur-tr-slide { from { margin-inline-start: 0; } to { margin-inline-start: 65%; } }
+@media (prefers-reduced-motion: reduce) { .azur-tr-progress.is-busy .azur-tr-bar-fill { animation: none; } .azur-tr-bar-fill { transition: none; } }
+.azur-tr-stats { margin: 8px 0; font-size: var(--font-ui-small, .9em); color: var(--tr-muted); overflow-wrap: anywhere; }
+.azur-tr-live { margin: 6px 0; padding: 6px 10px; min-height: 2.6em; border-left: 3px solid var(--tr-line); font-style: italic; color: var(--tr-muted); overflow-wrap: anywhere; }
+.azur-tr-jobs { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--tr-line); border-radius: var(--tr-radius); }
+.azur-tr-job { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.azur-tr-job-name { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.azur-tr-corrections { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+.azur-tr-correction { display: flex; align-items: center; gap: 8px; }
+.azur-tr-correction-pair { font-weight: 600; }
+.azur-tr-correction-meta { font-size: var(--font-ui-smaller, .85em); color: var(--tr-muted); }
+.azur-tr-statusbar { cursor: pointer; }
+.azur-tr-statusbar:hover { color: var(--az-rubric, var(--text-accent)); }
+.azur-tr-statusbar.is-hidden { display: none; }
+
 /* Lorebook v2 typefaces, embedded for offline loading (Obsidian's content security policy blocks web fonts). Latin subsets only.
    Fraunces (c) The Fraunces Project Authors, Inter (c) The Inter Project Authors and IM Fell English (c) Igino Marini
    are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). */
@@ -13202,6 +13256,29 @@ body {
   :root.lorebook-v2 body[class*="lb2-"] .azur-sess { --sess-motion: 0s; }
   :root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card { animation: none; }
 }
+
+/* Local transcription in Lorebook v2: the same parts, read from the --lb2-* tokens of the active look. */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) {
+  --tr-line: var(--lb2-line);
+  --tr-card: var(--lb2-card);
+  --tr-ink: var(--lb2-ink);
+  --tr-muted: var(--lb2-muted);
+  --tr-accent: var(--lb2-acc);
+  --tr-bad: var(--lb2-alert, var(--lb2-enemy));
+  --tr-good: var(--lb2-friend);
+  --tr-radius: var(--lb2-radius);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) :is(.azur-tr-env, .azur-tr-jobs) { border-color: var(--lb2-edge); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-env-name {
+  font: var(--lb2-label-weight) .73rem var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-step-title { font-family: var(--lb2-display); font-weight: 400; font-size: 1.05rem; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-bar { border-color: var(--lb2-edge); background: var(--lb2-card-2); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-live { border-inline-start-color: var(--lb2-edge); font-family: var(--lb2-display); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-tr-statusbar:hover { color: var(--lb2-acc); }
 
 /* Native workspace surfaces and the Lorebook views that sit alongside them. */
 :where(:root:not(.lorebook-plain)) body:is(.theme-light, .theme-dark) {

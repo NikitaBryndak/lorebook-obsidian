@@ -358,6 +358,41 @@ Limits:
 - Closing the dock stops playback. Use the mini strip to keep music going while the dock is out of the way.
 - The radio only reads your notes. It never writes to them.
 
+## Transcription (local)
+
+Lorebook can turn a session recording (m4a, mp3, wav and most other audio) into the session transcript note that **Session review** reads, without leaving Obsidian and without sending the audio anywhere. It is desktop only: on a phone or tablet the settings section just says so, and no command is added.
+
+It wraps what a manual pipeline does: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2) with audio decoded by ffmpeg to 16 kHz mono float32. The model is `medium` by default (`small` and `large-v3` are offered), the language is Russian by default (English or automatic detection are choices), and it runs `int8` on the processor with one thread per logical core, or `float16` on an NVIDIA GPU when one can be used.
+
+**Set it up once.** Open the settings, **Transcription (local)**. The section shows what it found on this computer (Python 3.9 to 3.14, ffmpeg, an NVIDIA GPU, free disk space), then **Install** opens a plan before anything happens: the steps, the size of each download, the hosts, the folder and a rough time. You confirm with **Install** or leave with **Cancel**. The steps are: make a private Python environment, install the pinned speech libraries from pypi.org, download the model from huggingface.co, write the transcription script and run a one-second self-test. If ffmpeg is missing the plan offers a small ffmpeg inside the engine (about 30 MB), so you need nothing else; without it the audio is still decoded by the PyAV library that comes with faster-whisper. If an NVIDIA GPU is found the plan can also add the CUDA libraries (about 1.3 GB). That optional part has not been verified on a real machine; the processor is used if it does not work.
+
+Approximate downloads: the speech libraries about 0.3 GB, then the model: `small` about 0.5 GB, `medium` about 1.5 GB, `large-v3` about 3 GB. The install can be cancelled and run again: finished steps are skipped and an interrupted model download carries on where it stopped. A failure shows a short readable reason, never a Python traceback, and a **Copy details** button for the full output.
+
+**Where it lives.** The engine is kept in a folder of its own, outside the vault, on this device only, because the vault may be synced and a Python environment with multi-gigabyte models must never be:
+
+| System | Default folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Lorebook\transcribe` |
+| macOS | `~/Library/Application Support/Lorebook/transcribe` |
+| Linux | `$XDG_DATA_HOME/Lorebook/transcribe`, else `~/.local/share/Lorebook/transcribe` |
+
+It holds `venv/` (the Python environment), `models/`, `engine.json` (versions, installed model, device, install date and the last measured speed), `transcribe.py` (written by the plugin, so it always matches the plugin's version) and `jobs/` (one folder per transcription). **Open folder** in the settings shows it, and you can choose another folder, but never one inside the vault. The choice is a device-local setting (`transcribe.json`). **Uninstall** shows the size and deletes the folder after you confirm.
+
+**Transcribe a recording.** Run **Transcribe a recording…** (command palette, or the Lorebook menu under Tools). Choose the file with **Browse…** or paste its path: it can be anywhere on the computer, such as Downloads, or inside the vault. It is read where it is and **never copied into the vault**; the note names only the file. Then set the note name and date (the recording's date from the file name or the file's date is the default), an optional in-world date, the model, the language and two switches:
+
+- **Use vault names to help recognition** (on): gives the recogniser a short prompt (about 200 tokens at most) of your world's note titles and aliases, most linked first and those under the campaign folder preferred, honouring the excluded folders. This is what stops Касандра being heard as Александра.
+- **Correct names afterwards** (on): a conservative pass that nudges a capitalised word that is one or two letters from a name in your notes to that name, keeping its case ending (Кассандру becomes Касандру). It leaves common words, words of up to four letters, names that already match (Шах, Шаха), anything ambiguous and anything too far (Кантеляритетальная) alone. The recognised text is kept in the job, every correction is listed ("12 names corrected, review") and you can switch single corrections off and rewrite the note.
+
+The progress view shows the audio processed, elapsed time, speed (times real time) and the time left, using the speed measured on the previous run until the first minutes of this one have been measured. How fast it is depends entirely on the computer; a long session can take hours on a processor. You can close the window: the job keeps running and the status bar shows it. **Pause** stops the engine and keeps everything recognised so far; **Cancel** also keeps it. Each finished segment is written at once to `jobs/<id>/segments.jsonl`, so a crash, a PC sleep or closing Obsidian loses nothing: starting the same recording again (or **Continue** in the window) carries on from the end of the last finished segment, in the same job.
+
+When it finishes, the note is written to `01 - Campaigns/Session recordings` in the format of the existing transcript notes: properties (`tags: session-transcript`, `recording`, `recorded`, `duration`, `transcribed_with`, `status`, and `in_world_date` if you gave one), a title, a short introduction, and paragraphs that start with `**[hh:mm:ss]**`. A new paragraph starts after six seconds of silence or after 75 seconds of speech. You can open the transcript or Session review from the window. A note is never overwritten: a second one gets a number.
+
+**Privacy.** The audio and the transcript never leave the computer. Transcribing uses no network at all: the engine is started in Hugging Face offline mode with `local_files_only`. The network is used only while you run the install you confirmed in the plan, to pypi.org (and files.pythonhosted.org) for the Python libraries and to huggingface.co (and its download servers) for the model. The recordings folder stays excluded from the world, the player export and Hindsight.
+
+**Pinned versions.** `faster-whisper 1.2.1` and `ctranslate2 4.8.5` are pinned; everything else is left to pip inside safe bounds. All of them are constants at the top of `src/transcribe-setup.js` and should be checked whenever the plugin is updated.
+
+**Uninstall.** Use **Uninstall** in the settings, or delete the engine folder yourself. Nothing else was installed: the environment is private to the folder and your own Python is not changed.
+
 ## Vault setup
 
 To start a vault with the standard layout, open Settings, Lorebook, Vault setup and press "Create" under "Create folders and default bases". You can also run the command "Create folders and default bases" from the command palette.
@@ -375,6 +410,7 @@ The plugin and its styling read a small set of properties: `type`, `category`, `
 - The card styling for Bases applies only in versions of Obsidian that have Bases.
 - The Style Settings plugin is optional. The look offers extra options when it is installed. One of them, "Blend pictures into the vellum", makes white picture backgrounds vanish, and dark pictures darken and warm. It is off by default.
 - Spotify cards need network access. See "Network use and writes" below.
+- Local transcription is desktop only; on a phone or tablet it is hidden and the plugin loads as usual.
 
 ## Known limits
 
@@ -422,7 +458,7 @@ A short report shows how many notes were exported and left out, how many secrets
 
 ## Network use and writes
 
-Network use. Session processing sends requests only to the endpoint you configure under Session processing in the settings, and only once you turn it on (and, for a remote host, confirm that host); the Test connection button sends one short test message. Apart from that, the only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
+Network use. Session processing sends requests only to the endpoint you configure under Session processing in the settings, and only once you turn it on (and, for a remote host, confirm that host); the Test connection button sends one short test message. The local transcription install (see Transcription (local)) uses the network only while you run the install you confirmed in its plan: `pypi.org` and `files.pythonhosted.org` for the Python libraries and `huggingface.co` and its download servers for the model; transcribing itself uses none, and your recordings and transcripts are never uploaded. Apart from those, the only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
 
 Writes. Lorebook writes to existing entries only in these ways:
 
@@ -432,6 +468,7 @@ Writes. Lorebook writes to existing entries only in these ways:
 - the Relationship Matrix, when you add or remove a relationship. It updates the relevant character notes and rebuilds their Records;
 - Missing names, when you press Write, Quick stub or Write them all as stubs: a new note, never over an existing one;
 - Session review, when you press Apply and confirm: the lines shown, added under a `## From session` or `## Ideas` heading, an empty property filled, a tie added on both notes, a new stub note, and `<date> session notes.md` and the review file in the recordings folder. **Revert this session** undoes it while the notes are unchanged;
+- Transcribe a recording, which makes one new transcript note in the recordings folder and writes its engine, models and job files into the engine folder outside your vault. It never copies the recording into the vault;
 - Folio, which saves a new PNG picture and never touches a note;
 - Manuscript, which makes a new note (New manuscript) and writes compiled Markdown, HTML and EPUB files into the Manuscripts folder. It replaces only a file it compiled earlier, and never changes a chapter or the manuscript note;
 - Living Atlas, when you explicitly save a location pin, which changes only `atlas_map`, `atlas_x` and `atlas_y`;
@@ -444,7 +481,7 @@ Vault setup creates folders and bases that do not yet exist, and never overwrite
 
 ## Plugin data files
 
-Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds four device-local files.
+Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds five device-local files.
 
 | File | Contents |
 | --- | --- |
@@ -452,8 +489,9 @@ Lorebook stores shared settings in `data.json`, including the world, theme, priv
 | `spotify.json` | Spotify cards, radio preferences and Spotify sign-in. |
 | `cache.json` | Song details and automatic portrait crop measurements. |
 | `session-llm.json` | The API key of the session-processing endpoint, if you entered one. |
+| `transcribe.json` | Your choices for local transcription: engine folder, Python and ffmpeg paths, model, language and device. The engine itself is outside the vault (see Transcription (local)). |
 
-Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the four other files.
+Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the five other files.
 
 ## Tests
 

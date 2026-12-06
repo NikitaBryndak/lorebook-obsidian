@@ -67,7 +67,8 @@ function parseYaml(text) {
   return out;
 }
 
-const stub = { Plugin, Modal, FuzzySuggestModal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml };
+const Platform = { isDesktopApp: true, isMobile: false };
+const stub = { Plugin, Modal, FuzzySuggestModal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml, Platform };
 const realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "obsidian") return stub;
@@ -6007,6 +6008,1019 @@ function makeApp(files) {
     }
     assert.deepStrictEqual(bad, []);
   });
+
+  // ---------- Local transcription: the engine ----------
+  {
+    const checkAsync = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n     ") : e)); process.exitCode = 1; }
+    };
+    const TS = Lorebook.transcribeHelpers;
+    const { EventEmitter } = require("events");
+    const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+    // A fake child_process: handler(cmd, args, opts) returns { out: [lines], err: [lines], code, hang }.
+    const fakeCp = (handler) => {
+      const calls = [];
+      const live = new Map();
+      let pid = 100;
+      const cp = {
+        calls,
+        killPid: (id) => { const c = live.get(Math.abs(id)); if (c) c.kill(); },
+        spawn(cmd, args, opts) {
+          const call = { cmd, args, opts };
+          calls.push(call);
+          const child = new EventEmitter();
+          child.pid = ++pid;
+          child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+          child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+          child.kill = () => { if (live.has(child.pid)) { live.delete(child.pid); setImmediate(() => child.emit("close", null)); } };
+          live.set(child.pid, child);
+          if (cmd === "taskkill") { const target = [...live.values()].find((c) => String(c.pid) === args[1]); if (target) target.kill(); setImmediate(() => child.emit("close", 0)); live.delete(child.pid); return child; }
+          const r = handler(cmd, args, opts) || { code: 1 };
+          call.result = r;
+          if (r.throws) throw new Error(r.throws);
+          setImmediate(() => {
+            if (r.out) child.stdout.emit("data", r.out.join("\n") + "\n");
+            if (r.err) child.stderr.emit("data", r.err.join("\n") + "\n");
+            if (r.hang) return;
+            if (r.missing) child.emit("error", new Error("spawn " + cmd + " ENOENT"));
+            else { live.delete(child.pid); child.emit("close", r.code === undefined ? 0 : r.code); }
+          });
+          return child;
+        },
+      };
+      return cp;
+    };
+    // A memory file system: just what the engine code touches.
+    const memFs = (initial) => {
+      const files = new Map(Object.entries(initial || {}));
+      const dirs = new Set();
+      const norm = (p) => String(p).replace(/\\/g, "/");
+      const f = {
+        files, dirs,
+        existsSync: (p) => files.has(norm(p)) || dirs.has(norm(p)) || [...files.keys()].some((k) => k.startsWith(norm(p) + "/")),
+        mkdirSync: (p) => { dirs.add(norm(p)); },
+        writeFileSync: (p, t) => { files.set(norm(p), String(t)); },
+        readFileSync: (p) => { if (!files.has(norm(p))) throw new Error("ENOENT " + p); return files.get(norm(p)); },
+        statSync: (p) => { if (!files.has(norm(p))) throw new Error("ENOENT"); const v = files.get(norm(p)); return { size: typeof v === "number" ? v : v.length }; },
+        readdirSync: (p) => { const base = norm(p) + "/"; const names = new Map(); for (const k of files.keys()) if (k.startsWith(base)) { const rest = k.slice(base.length); const n = rest.split("/")[0]; names.set(n, rest.includes("/")); } return [...names].map(([name, dir]) => ({ name, isDirectory: () => dir })); },
+        rmSync: (p) => { for (const k of [...files.keys()]) if (k.startsWith(norm(p) + "/") || k === norm(p)) files.delete(k); dirs.delete(norm(p)); },
+        statfsSync: () => ({ bavail: 100, bsize: 1024 * 1024 * 1024 }),
+      };
+      return f;
+    };
+    const winDeps = (cp, fsx) => ({ cp, fs: fsx || memFs(), os: { homedir: () => "C:\\Users\\Ann Lee", cpus: () => new Array(12).fill({}), availableParallelism: () => 12 }, platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\Ann Lee\\AppData\\Local", PATH: "C:\\Windows" } });
+
+    check("transcription engine: the folder is device-local, outside the vault, per platform", () => {
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\Анна Lee\\AppData\\Local" }, home: "C:\\Users\\x" }), "C:\\Users\\Анна Lee\\AppData\\Local\\Lorebook\\transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "win32", env: {}, home: "C:\\Users\\x" }), "C:\\Users\\x\\AppData\\Local\\Lorebook\\transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "darwin", env: {}, home: "/Users/a" }), "/Users/a/Library/Application Support/Lorebook/transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "linux", env: { XDG_DATA_HOME: "/data" }, home: "/home/a" }), "/data/Lorebook/transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "linux", env: {}, home: "/home/a" }), "/home/a/.local/share/Lorebook/transcribe");
+      const w = TS.enginePaths("C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe", "win32");
+      assert.strictEqual(w.python, "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe\\venv\\Scripts\\python.exe");
+      assert.strictEqual(w.modelDir("medium"), "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe\\models\\medium");
+      assert.ok(w.engineJson.endsWith("engine.json") && w.script.endsWith("transcribe.py") && w.jobs.endsWith("jobs"));
+      assert.strictEqual(TS.enginePaths("/home/a/e", "linux").python, "/home/a/e/venv/bin/python");
+      // the folder is a device-local setting
+      const storage = require(path.join(__dirname, "..", "src", "settings-storage.js"));
+      const parts = storage.splitSettings({ transcribe: { model: "medium" }, worldName: "x" });
+      assert.ok(parts["transcribe.json"] && parts["transcribe.json"].transcribe && !parts["data.json"].transcribe, "transcribe settings are kept in this device's own file");
+    });
+
+    check("transcription engine: a folder inside (or around) the vault is refused", () => {
+      assert.match(TS.validateEngineFolder("C:\\Vault\\engine", { vaultBase: "C:\\Vault", platform: "win32" }), /outside the vault/);
+      assert.match(TS.validateEngineFolder("c:\\vault", { vaultBase: "C:\\Vault\\Sub", platform: "win32" }), /outside the vault/);
+      assert.match(TS.validateEngineFolder("relative/dir", { platform: "linux" }), /full path/);
+      assert.match(TS.validateEngineFolder("C:\\", { platform: "win32" }), /not a whole drive/);
+      assert.strictEqual(TS.validateEngineFolder("D:\\Engines\\Lorebook", { vaultBase: "C:\\Vault", platform: "win32" }), "");
+    });
+
+    check("transcription engine: probe output is parsed, and Python versions get a readable verdict", () => {
+      assert.deepStrictEqual(TS.parsePythonProbe(["", "3.12.4|C:\\Users\\a b\\Python312\\python.exe"]).version, [3, 12, 4]);
+      assert.strictEqual(TS.parsePythonProbe(["3.12.4|C:\\Users\\a b\\Python312\\python.exe"]).exe, "C:\\Users\\a b\\Python312\\python.exe");
+      assert.strictEqual(TS.parsePythonProbe(["Python was not found; run without arguments to install from the Microsoft Store"]), null);
+      assert.strictEqual(TS.pythonVerdict([3, 12, 4]).ok, true);
+      assert.strictEqual(TS.pythonVerdict([3, 14, 7]).ok, true);
+      assert.match(TS.pythonVerdict([3, 8, 10]).reason, /too old/);
+      assert.match(TS.pythonVerdict([3, 15, 0]).reason, /too new/);
+      assert.match(TS.pythonVerdict([2, 7, 18]).reason, /not supported/);
+      assert.strictEqual(TS.parseFfmpegVersion(["ffmpeg version 6.1.1-essentials_build-www.gyan.dev Copyright (c) 2000-2023"]), "6.1.1-essentials_build-www.gyan.dev");
+      assert.strictEqual(TS.parseFfmpegVersion(["nope"]), "");
+      assert.deepStrictEqual(TS.parseNvidiaSmi(["NVIDIA GeForce RTX 3060, 551.23, 12288 MiB"]), { name: "NVIDIA GeForce RTX 3060", driver: "551.23", memoryMiB: 12288 });
+      assert.strictEqual(TS.parseNvidiaSmi(["NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."]), null);
+    });
+
+    await checkAsync("transcription engine: detectEnvironment reads Python, ffmpeg, GPU, disk and threads from mocked commands", async () => {
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "py" && args[0] === "-3.12") return { out: ["3.12.4|C:\\Python312\\python.exe"] };
+        if (cmd === "py" && args[0] === "-3.9") return { out: ["3.8.1|C:\\Python38\\python.exe"] };
+        if (cmd === "python") return { out: ["3.13.1|C:\\Python313\\python.exe"] };
+        if (cmd === "ffmpeg") return { out: ["ffmpeg version 7.0 Copyright"] };
+        if (cmd === "nvidia-smi") return { out: ["NVIDIA GeForce RTX 3060, 551.23, 12288 MiB"] };
+        return { code: 103, err: ["No suitable Python runtime found"] };
+      });
+      const env = await TS.detectEnvironment(winDeps(cp), { engineFolder: "C:\\E" });
+      assert.strictEqual(env.python.ok, true);
+      assert.strictEqual(env.python.chosen.text, "3.12.4");
+      assert.deepStrictEqual([env.python.chosen.command, env.python.chosen.args], ["py", ["-3.12"]]);
+      assert.ok(env.python.found.some((p) => p.version[1] === 8 && !p.ok && /too old/.test(p.reason)), "an old Python is listed with its reason");
+      assert.ok(env.python.found.some((p) => p.version[1] === 13 && p.ok), "3.13 is allowed");
+      assert.strictEqual(env.ffmpeg.ok, true);
+      assert.strictEqual(env.ffmpeg.source, "path");
+      assert.strictEqual(env.gpu.ok, true);
+      assert.strictEqual(env.gpu.name, "NVIDIA GeForce RTX 3060");
+      assert.strictEqual(env.cpu.threads, 12);
+      assert.strictEqual(env.disk.freeBytes, 100 * 1024 * 1024 * 1024);
+      for (const c of cp.calls) {
+        assert.ok(Array.isArray(c.args) && c.args.every((a) => typeof a === "string"), "arguments are a string array");
+        assert.ok(!c.opts.shell, "never a shell");
+        assert.strictEqual(c.opts.env.PYTHONUTF8, "1");
+      }
+    });
+
+    await checkAsync("transcription engine: no Python, only a too-new Python, and a missing ffmpeg are reported plainly", async () => {
+      const none = await TS.detectEnvironment(winDeps(fakeCp(() => ({ code: 9009, missing: true }))), { engineFolder: "C:\\E" });
+      assert.strictEqual(none.python.ok, false);
+      assert.match(none.python.problem, /No Python was found/);
+      assert.strictEqual(none.ffmpeg.ok, false);
+      assert.strictEqual(none.gpu.ok, false);
+      const tooNew = await TS.detectEnvironment(winDeps(fakeCp((cmd) => (cmd === "python" ? { out: ["3.16.0|C:\\P\\python.exe"] } : { code: 1 }))), { engineFolder: "C:\\E" });
+      assert.strictEqual(tooNew.python.ok, false);
+      assert.match(tooNew.python.problem, /too new/);
+      const user = await TS.detectEnvironment(winDeps(fakeCp((cmd) => (cmd === "D:\\My Python\\python.exe" ? { out: ["3.11.9|D:\\My Python\\python.exe"] } : { code: 1 }))), { engineFolder: "C:\\E", pythonPath: "D:\\My Python\\python.exe", ffmpegPath: "D:\\tools\\ffmpeg.exe" });
+      assert.strictEqual(user.python.chosen.command, "D:\\My Python\\python.exe");
+      assert.strictEqual(user.ffmpeg.ok, false, "a wrong ffmpeg path is not accepted");
+    });
+
+    check("transcription engine: the install plan lists steps, sizes and hosts before anything runs", () => {
+      const python = { command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" };
+      const plan = TS.installPlan({ engineFolder: "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe", platform: "win32", model: "medium", python, ffmpegFound: true, done: {} });
+      assert.deepStrictEqual(plan.steps.map((s) => s.id), ["venv", "packages", "script", "model", "selftest"]);
+      assert.deepStrictEqual(plan.hosts.map((h) => h.host), ["pypi.org", "huggingface.co"]);
+      assert.strictEqual(TS.formatBytes(TS.MODELS.small.bytes), "0.5 GB");
+      assert.strictEqual(TS.formatBytes(TS.MODELS.medium.bytes), "1.5 GB");
+      assert.strictEqual(TS.formatBytes(TS.MODELS["large-v3"].bytes), "3 GB");
+      assert.strictEqual(plan.steps.find((s) => s.id === "model").bytes, TS.MODELS.medium.bytes);
+      assert.ok(plan.specs.includes("faster-whisper==1.2.1") && plan.specs.includes("ctranslate2==4.8.5"));
+      assert.ok(!plan.specs.some((s) => /imageio|nvidia/.test(s)), "extras only on request");
+      assert.ok(plan.downloadBytes > TS.MODELS.medium.bytes && plan.downloadBytes < 2.5 * 1024 ** 3);
+      assert.ok(plan.diskBytes > plan.downloadBytes);
+      const text = TS.describePlan(plan);
+      for (const part of ["pypi.org", "huggingface.co", "Ann Lee", "1.5 GB", "outside the vault", "no network at all", "py -3.12"]) assert.ok(text.includes(part), "plan text lacks " + part);
+      // a missing ffmpeg offers the helper; a found ffmpeg never does; large-v3 and GPU libraries are sized
+      const noFfmpeg = TS.installPlan({ engineFolder: "/e", platform: "linux", model: "large-v3", python, ffmpegFound: false, ffmpegHelper: true, gpuLibs: true });
+      assert.ok(noFfmpeg.specs.some((s) => s.startsWith("imageio-ffmpeg")) && noFfmpeg.specs.some((s) => s.startsWith("nvidia-cudnn-cu12")));
+      assert.strictEqual(TS.installPlan({ engineFolder: "/e", platform: "linux", python, ffmpegFound: true, ffmpegHelper: true }).ffmpegHelper, false);
+      assert.ok(noFfmpeg.downloadBytes > plan.downloadBytes + 3 * 1024 ** 3 - TS.MODELS.medium.bytes);
+      // finished steps are marked, so a re-run skips them and the download shrinks
+      const resumed = TS.installPlan({ engineFolder: "/e", platform: "linux", model: "medium", python, ffmpegFound: true, done: { venv: true, packages: true, model: false } });
+      assert.deepStrictEqual(resumed.steps.filter((s) => s.done).map((s) => s.id), ["venv", "packages"]);
+      assert.strictEqual(resumed.downloadBytes, TS.MODELS.medium.bytes);
+      assert.deepStrictEqual(TS.installPlan({ engineFolder: "/e", platform: "linux", model: "medium", python, ffmpegFound: true, done: { venv: true, packages: true, model: true } }).hosts, []);
+      assert.deepStrictEqual(TS.planProblems(plan, { python: { ok: true }, disk: { freeBytes: 1024 } }).length, 1);
+    });
+
+    check("transcription engine: the pinned versions live in one place and the script text is bundled", () => {
+      assert.strictEqual(TS.PINNED["faster-whisper"], "==1.2.1");
+      assert.strictEqual(TS.PINNED["ctranslate2"], "==4.8.5");
+      const others = fs.readdirSync(path.join(__dirname, "..", "src")).filter((f) => /\.js$/.test(f) && f !== "transcribe-setup.js").filter((f) => /faster-whisper==|ctranslate2==/.test(read("src/" + f)));
+      assert.deepStrictEqual(others, [], "pins repeated outside transcribe-setup.js");
+      const { TRANSCRIBE_PY, SCRIPT_VERSION } = require(path.join(__dirname, "..", "src", "transcribe-script.js"));
+      assert.ok(TRANSCRIBE_PY.includes("--selftest") && TRANSCRIBE_PY.includes("--probe") && TRANSCRIBE_PY.includes("--download") && TRANSCRIBE_PY.includes("--resume-from"));
+      assert.ok(TRANSCRIBE_PY.includes('os.environ["HF_HUB_OFFLINE"] = "1"') && TRANSCRIBE_PY.includes("local_files_only=True"), "runs are offline");
+      assert.ok(TRANSCRIBE_PY.includes('"f32le"') && TRANSCRIBE_PY.includes("cpu_threads") && TRANSCRIBE_PY.includes('"int8"') && TRANSCRIBE_PY.includes('"float16"'));
+      assert.ok(TRANSCRIBE_PY.includes('SCRIPT_VERSION = "' + SCRIPT_VERSION + '"'));
+      assert.ok(!TRANSCRIBE_PY.includes("${") && !TRANSCRIBE_PY.includes("`"));
+      // the script is the only place that downloads
+      assert.strictEqual((TRANSCRIBE_PY.match(/snapshot_download\(/g) || []).length, 1);
+    });
+
+    await checkAsync("transcription engine: runInstall spawns argument arrays in order, streams lines and writes engine.json", async () => {
+      const fsx = memFs();
+      const root = "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe";
+      const venvPy = root + "\\venv\\Scripts\\python.exe";
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "py") { fsx.files.set(venvPy.replace(/\\/g, "/"), "exe"); return { out: [] }; }
+        if (cmd === venvPy && args[0] === "-m") return { out: ["Collecting faster-whisper==1.2.1", "Downloading ctranslate2-4.8.5 (38 MB)", "Successfully installed faster-whisper-1.2.1"] };
+        if (cmd === venvPy && args.includes("--download")) return { out: ['{"ev": "download", "bytes": 750000000, "expected": 1500000000}', '{"ev": "downloaded", "model": "medium"}'] };
+        if (cmd === venvPy && args.includes("--probe")) return { out: ['{"ev": "probe", "faster_whisper": "1.2.1", "ctranslate2": "4.8.5"}'] };
+        if (cmd === venvPy && args.includes("--selftest")) return { out: ['{"ev": "model", "device": "cpu", "compute": "int8", "threads": 12}', '{"ev": "selftest", "ok": true}'] };
+        return { code: 1 };
+      });
+      const deps = winDeps(cp, fsx);
+      const plan = TS.installPlan({ engineFolder: root, platform: "win32", model: "medium", python: { command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" }, ffmpegFound: true, done: {} });
+      const events = [];
+      const res = await TS.runInstall(deps, plan, (e) => events.push(e));
+      assert.strictEqual(res.ok, true, res.message);
+      const cmds = cp.calls.map((c) => [c.cmd, ...c.args]);
+      assert.deepStrictEqual(cmds[0], ["py", "-3.12", "-m", "venv", root + "\\venv"]);
+      assert.deepStrictEqual(cmds[1].slice(0, 8), [venvPy, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary=:all:", "faster-whisper==1.2.1"]);
+      assert.ok(cmds[1].includes("ctranslate2==4.8.5"));
+      assert.deepStrictEqual(cmds[2], [venvPy, root + "\\transcribe.py", "--download", "--model", "medium", "--model-dir", root + "\\models\\medium", "--expected-bytes", String(Math.round(TS.MODELS.medium.bytes))]);
+      assert.ok(cmds.some((c) => c.includes("--selftest")));
+      for (const c of cp.calls) { assert.ok(!c.opts.shell && c.args.every((a) => typeof a === "string")); assert.strictEqual(c.opts.windowsHide, true); }
+      assert.ok(cp.calls[1].opts.env.HF_HUB_OFFLINE === undefined, "the install steps may use the network");
+      assert.strictEqual(cp.calls.find((c) => c.args.includes("--selftest")).opts.env.HF_HUB_OFFLINE, "1", "the self-test is offline");
+      assert.ok(events.some((e) => e.stage === "line" && /Downloading ctranslate2/.test(e.line)));
+      assert.ok(events.some((e) => e.stage === "percent" && Math.abs(e.fraction - 0.5) < 1e-9));
+      assert.ok(fsx.files.get(root.replace(/\\/g, "/") + "/transcribe.py").includes("--selftest"), "the script was written");
+      const state = JSON.parse(fsx.files.get(root.replace(/\\/g, "/") + "/engine.json"));
+      assert.deepStrictEqual([state.model, state.device.device, state.versions.faster_whisper], ["medium", "cpu", "1.2.1"]);
+      assert.ok(state.installedAt && state.models.medium && state.packagesKey.includes("faster-whisper==1.2.1"));
+    });
+
+    await checkAsync("transcription engine: a failed step gives a readable message and keeps the details; a re-run skips finished steps", async () => {
+      const fsx = memFs();
+      const root = "/home/a/e";
+      const py = root + "/venv/bin/python";
+      let netDown = true;
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "python3.12") { fsx.files.set(py, "x"); return {}; }
+        if (cmd === py && args[0] === "-m") return { out: ["Collecting faster-whisper==1.2.1"] };
+        if (cmd === py && args.includes("--download")) return netDown
+          ? { code: 2, err: ["Traceback (most recent call last):", '  File "x.py", line 1, in <module>', "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='huggingface.co'): Max retries exceeded"] }
+          : { out: ['{"ev": "downloaded"}'] };
+        if (cmd === py && args.includes("--probe")) return { out: ['{"ev":"probe"}'] };
+        if (cmd === py && args.includes("--selftest")) return { out: ['{"ev":"selftest","ok":true}'] };
+        return { code: 1 };
+      });
+      const deps = { cp, fs: fsx, os: { homedir: () => "/home/a", cpus: () => [{}, {}] }, platform: "linux", env: { PATH: "/usr/bin" } };
+      const mk = (done) => TS.installPlan({ engineFolder: root, platform: "linux", model: "small", python: { command: "python3.12", args: [] }, ffmpegFound: true, done });
+      const first = await TS.runInstall(deps, mk({}), () => {});
+      assert.strictEqual(first.ok, false);
+      assert.strictEqual(first.stepId, "model");
+      assert.match(first.message, /could not reach the internet \(huggingface\.co\)/);
+      assert.ok(!/Traceback/.test(first.message), "no traceback in the message");
+      assert.ok(/Traceback/.test(first.details), "the details keep it for Copy details");
+      const done = TS.completedSteps(deps, TS.enginePaths(root, "linux"), "small", mk({}).specs.join(" "));
+      assert.deepStrictEqual([done.venv, done.packages, done.model], [true, true, false]);
+      netDown = false;
+      cp.calls.length = 0;
+      fsx.files.set(root + "/models/small/model.bin", 100 * 1024 * 1024);
+      fsx.files.set(root + "/models/small/config.json", "{}");
+      const again = await TS.runInstall(deps, mk(done), () => {});
+      assert.strictEqual(again.ok, true);
+      assert.ok(!cp.calls.some((c) => c.args.includes("venv")) && !cp.calls.some((c) => c.args[0] === "-m" && c.args[1] === "pip"), "venv and pip were not run again");
+      assert.match(TS.friendlyError("packages", ["ERROR: No matching distribution found for ctranslate2==4.8.5"]), /different Python/);
+      assert.match(TS.friendlyError("packages", ["OSError: [Errno 28] No space left on device"]), /disk is full/);
+      assert.match(TS.friendlyError("venv", ["PermissionError: [Errno 13] Permission denied"]), /write to the engine folder/);
+    });
+
+    await checkAsync("transcription engine: Cancel kills the process tree (taskkill /T /F on Windows) and the install resumes later", async () => {
+      const cp = fakeCp((cmd) => (cmd === "py" ? { hang: true } : { code: 1 }));
+      const deps = winDeps(cp);
+      const plan = TS.installPlan({ engineFolder: "C:\\E", platform: "win32", python: { command: "py", args: ["-3.12"] }, ffmpegFound: true });
+      const ctl = new AbortController();
+      const running = TS.runInstall(deps, plan, () => {}, ctl.signal);
+      await new Promise((r) => setTimeout(r, 20));
+      ctl.abort();
+      const res = await running;
+      assert.strictEqual(res.cancelled, true);
+      const kill = cp.calls.find((c) => c.cmd === "taskkill");
+      assert.ok(kill, "taskkill was used");
+      assert.deepStrictEqual(kill.args, ["/pid", "101", "/T", "/F"]);
+      assert.strictEqual(cp.calls.length, 2, "nothing else was started after Cancel");
+      // on POSIX the process group is signalled
+      const sent = [];
+      const cp2 = fakeCp(() => ({ hang: true }));
+      const deps2 = { cp: cp2, fs: memFs(), os: winDeps(cp2).os, platform: "linux", env: {}, kill: (pid, sig) => { sent.push([pid, sig]); cp2.killPid(pid); } };
+      const ctl2 = new AbortController();
+      const p2 = TS.runCommand(deps2, "python3", ["-V"], { signal: ctl2.signal });
+      ctl2.abort();
+      await p2;
+      assert.deepStrictEqual(sent[0], [-101, "SIGTERM"]);
+    });
+
+    check("transcription engine: uninstall removes only a folder that looks like an engine, outside the vault", () => {
+      const fsx = memFs({ "/data/Lorebook/transcribe/engine.json": "{}", "/data/Lorebook/transcribe/models/medium/model.bin": 1500, "/data/other/keep.txt": "x" });
+      const deps = { fs: fsx, platform: "linux", os: {}, env: {} };
+      assert.strictEqual(TS.folderSize(deps, "/data/Lorebook/transcribe"), 1502);
+      assert.match(TS.uninstall(deps, "/data/other").message, /does not look like/);
+      fsx.files.set("/data/other/keep.txt", "x");
+      assert.match(TS.uninstall(deps, "/data/Lorebook/transcribe", { vaultBase: "/data" }).message, /outside the vault/);
+      const res = TS.uninstall(deps, "/data/Lorebook/transcribe", { vaultBase: "/vault" });
+      assert.strictEqual(res.ok, true);
+      assert.ok(!fsx.files.has("/data/Lorebook/transcribe/engine.json") && fsx.files.has("/data/other/keep.txt"));
+    });
+
+    check("transcription engine: the status line says Not installed, Ready or Needs repair", () => {
+      const root = "C:\\E";
+      const fsx = memFs();
+      const deps = winDeps(null, fsx);
+      assert.strictEqual(TS.engineStatus(deps, root, "medium").message, "Not installed");
+      fsx.files.set("C:/E/engine.json", JSON.stringify({ installedAt: "2026-12-06", device: { device: "cpu", compute: "int8" } }));
+      fsx.files.set("C:/E/venv/Scripts/python.exe", "x");
+      assert.match(TS.engineStatus(deps, root, "medium").message, /Needs repair: no speech model/);
+      fsx.files.set("C:/E/models/medium/model.bin", 100 * 1024 * 1024);
+      fsx.files.set("C:/E/models/medium/config.json", "{}");
+      assert.strictEqual(TS.engineStatus(deps, root, "medium").message, "Ready: model medium, CPU int8");
+      assert.match(TS.engineStatus(deps, root, "small").message, /small model is not downloaded/);
+      fsx.files.delete("C:/E/venv/Scripts/python.exe");
+      assert.match(TS.engineStatus(deps, root, "medium").message, /Python environment is missing/);
+    });
+
+    check("transcription engine: nothing here runs on a phone", () => {
+      assert.strictEqual(TS.isDesktop(), true, "the test stub is a desktop");
+      const src = read("src/transcribe-setup.js");
+      assert.ok(!/^(const|let|var) \w+ = require\("(fs|os|path|child_process)"\)/m.test(src), "Node modules are required lazily");
+      assert.ok(/function nodeDeps\(\) \{\s*if \(!isDesktop\(\)\) return null;/.test(src));
+      assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(src), "the engine code makes no network call itself; only the commands it spawns do");
+    });
+    // ---------- Local transcription: names ----------
+    {
+      const TN = Lorebook.transcribeHelpers;
+      const noteApp = (notes, links) => {
+        const files = notes.map((n) => Object.assign(new TFile(n.path), { stat: { mtime: n.mtime || 0 } }));
+        const fm = new Map(notes.map((n) => [n.path, n.fm]));
+        return {
+          vault: { getMarkdownFiles: () => files },
+          metadataCache: { getFileCache: (f) => ({ frontmatter: fm.get(f.path) }), resolvedLinks: links || {} },
+        };
+      };
+      const entry = (path, extra, mtime) => ({ path, mtime, fm: Object.assign({ type: "Encyclopedia", category: "Character" }, extra) });
+      const settings = { excludedFolders: ["00 - Theme demo", "01 - Campaigns/Session recordings"] };
+
+      check("names: the glossary honours the excluded folders and the world's entry types", () => {
+        const app = noteApp([
+          entry("04 - Encyclopedia/Касандра Киаф.md"),
+          entry("04 - Encyclopedia/Шах.md", { aliases: ["Шах-старший", "Шахматист"] }),
+          entry("00 - Theme demo/Демо-герой.md"),
+          entry("01 - Campaigns/Session recordings/Запись сессии.md"),
+          { path: "04 - Encyclopedia/Просто заметка.md", fm: { tags: ["x"] } },
+          entry("04 - Encyclopedia/2026-12-05.md"),
+          entry("04 - Encyclopedia/Эдвард Сегода (персонаж).md"),
+        ]);
+        const g = TN.buildGlossary(app, settings, { language: "ru", sessionsFolder: "01 - Campaigns/Session recordings" });
+        assert.ok(g.terms.includes("Касандра Киаф") && g.terms.includes("Шах") && g.terms.includes("Шах-старший"));
+        assert.ok(g.terms.includes("Эдвард Сегода"), "a trailing (note) is dropped");
+        assert.ok(!g.terms.some((t) => /Демо|Запись|Просто|2026/.test(t)), "demo, recordings, non-entries and dates stay out: " + g.terms.join("|"));
+        assert.ok(g.prompt.startsWith("Сессия настольной ролевой игры. Персонажи и места: ") && g.prompt.endsWith("."));
+        assert.strictEqual(g.noteCount, 3);
+        assert.strictEqual(TN.buildNameList(app, settings).length, 3, "the post-pass sees every name");
+        // with the sessions folder not excluded, its entries would count: the setting is what decides
+        const open = TN.buildGlossary(app, { excludedFolders: [] }, { language: "en" });
+        assert.ok(open.terms.includes("Демо-герой") && open.prompt.startsWith("Tabletop role-playing session."));
+      });
+
+      check("names: the prompt is capped near 200 tokens and prefers the most linked and the campaign's own notes", () => {
+        const many = [];
+        for (let i = 0; i < 300; i++) many.push(entry("04 - Encyclopedia/Имя номер " + i + ".md", {}, i));
+        many.push(entry("01 - Campaigns/Касандра.md", {}, 1));
+        many.push(entry("04 - Encyclopedia/Популярный.md", {}, 1));
+        const links = { "a.md": { "04 - Encyclopedia/Популярный.md": 30 } };
+        const app = noteApp(many, links);
+        const g = TN.buildGlossary(app, { excludedFolders: [] }, { language: "ru", sessionsFolder: "01 - Campaigns/Session recordings" });
+        assert.ok(g.tokens <= 200, "tokens " + g.tokens);
+        assert.ok(g.prompt.length > 100);
+        const ranked = g.terms.slice(0, 3);
+        assert.ok(ranked.includes("Популярный") && ranked.includes("Касандра"), "linked and campaign notes first: " + ranked.join("|"));
+        assert.ok(g.prompt.includes("Популярный") && g.prompt.includes("Касандра"));
+        assert.ok(g.terms.length > 100 && !g.prompt.includes("Имя номер 5,"), "late terms are cut, not the early ones");
+        assert.strictEqual(TN.buildPrompt([], "ru"), "");
+        assert.ok(TN.estimateTokens("Касандра Киаф") >= 6);
+      });
+
+      check("names: correctNames fixes near misses and keeps case endings, but not far or common words", () => {
+        const names = [{ title: "Касандра Киаф" }, { title: "Шах" }, { title: "Эдвард Сегода", aliases: ["Эдди"] }, { title: "Мимик" }, { title: "Канцелярия" },
+          { title: "Нилор Крайз" }, { title: "Хелион" }, { title: "Азур" }, { title: "Мирра" }, { title: "Бранд" }, { title: "Брант" }];
+        const fix = (t) => TN.correctNames(t, names);
+        assert.strictEqual(fix("Касандра и Кассандра").text, "Касандра и Касандра");
+        assert.deepStrictEqual(fix("Кассандра").corrections.map((c) => [c.from, c.to, c.name]), [["Кассандра", "Касандра", "Касандра Киаф"]]);
+        assert.strictEqual(fix("Я видел Кассандру и Кассандре сказал").text, "Я видел Касандру и Касандре сказал", "the case ending stays");
+        // Шах and Шаха: the vault already explains both, so neither is touched
+        const shah = fix("Шах сказал Шаху, что Шаха нет, а Шахом он доволен");
+        assert.strictEqual(shah.text, "Шах сказал Шаху, что Шаха нет, а Шахом он доволен");
+        assert.strictEqual(shah.corrections.length, 0);
+        assert.strictEqual(TN.splitEnding("Шаха").stem, "Шах");
+        assert.strictEqual(TN.nameKey("Шаха".slice(0, 3)), TN.nameKey("Шах"));
+        // too far: not expected to match
+        assert.strictEqual(fix("Кантеляритетальная полиция").text, "Кантеляритетальная полиция");
+        assert.strictEqual(fix("Минука").text, "Минука", "two edits on a six-letter word is too many");
+        // a Latin spelling of a name of the world is the same name
+        assert.strictEqual(TN.correctNames("Cassandra пришла", [{ title: "Касандра" }]).text, "Касандра пришла");
+        assert.strictEqual(fix("Хелиан и Хелиона").text, "Хелион и Хелиона");
+        // only capitalised words change
+        assert.strictEqual(fix("кассандра сказала").text, "кассандра сказала");
+        // short words never change; ASCII too
+        assert.strictEqual(TN.correctNames("Эдда ушла", [{ title: "Эдди" }]).text, "Эдда ушла");
+        // ties are left alone
+        assert.strictEqual(fix("Бранг пришел").text, "Бранг пришел");
+        // the order of the text and the offsets are kept
+        const r = fix("Тут Кассандра, там Хелиан.");
+        assert.deepStrictEqual(r.corrections.map((c) => [c.at, c.from, c.to]), [[4, "Кассандра", "Касандра"], [19, "Хелиан", "Хелион"]]);
+        assert.strictEqual(r.text, "Тут Касандра, там Хелион.");
+        // an all-caps word stays all caps
+        assert.strictEqual(fix("КАССАНДРА!").text, "КАСАНДРА!");
+      });
+
+      check("names: the common-word guard and exact vault names are never rewritten", () => {
+        // "Мира" is a common word and one letter from the note "Мирра": left alone
+        assert.strictEqual(TN.correctNames("Мира нет", [{ title: "Мирра" }]).text, "Мира нет");
+        assert.ok(TN.COMMON_WORDS.has("александра") && TN.COMMON_WORDS.has("когда"));
+        // a word that is itself a note is never turned into another one
+        assert.strictEqual(TN.correctNames("Кассандра", [{ title: "Касандра" }, { title: "Кассандра" }]).text, "Кассандра");
+        // an alias counts as a name
+        assert.strictEqual(TN.correctNames("Эдвард пришел", [{ title: "Эдди", aliases: ["Эдварт"] }]).text, "Эдварт пришел");
+        // a word that is not a name stays
+        const names = [{ title: "Хелион" }, { title: "Касандра" }];
+        const plain = "Это было сегодня утром, правильно? Эдди завтракал только что. Первые сутки в день.";
+        assert.strictEqual(TN.correctNames(plain, names).text, plain);
+        assert.deepStrictEqual(TN.correctNames("x", []).corrections, []);
+      });
+
+      check("names: segment corrections keep the recognised text and can be switched off pair by pair", () => {
+        const names = [{ title: "Касандра" }, { title: "Хелион" }];
+        const segs = [{ start: 0, end: 5, text: "Кассандра и Хелиан" }, { start: 5, end: 9, text: "Ничего" }, { start: 9, end: 12, text: "Кассандру ждали" }];
+        const before = JSON.stringify(segs);
+        const r = TN.correctSegments(segs, names);
+        assert.strictEqual(JSON.stringify(segs), before, "the input is not changed");
+        assert.strictEqual(r.count, 3);
+        assert.strictEqual(r.segments[0].text, "Касандра и Хелион");
+        assert.strictEqual(r.segments[0].orig, "Кассандра и Хелиан");
+        assert.strictEqual(r.segments[1].orig, undefined);
+        assert.deepStrictEqual(r.summary.map((x) => [x.from, x.to, x.count]), [["Кассандра", "Касандра", 1], ["Хелиан", "Хелион", 1], ["Кассандру", "Касандру", 1]].sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0])));
+        const off = TN.correctSegments(segs, names, { disabled: new Set(["Хелиан>Хелион"]) });
+        assert.strictEqual(off.segments[0].text, "Касандра и Хелиан");
+        assert.strictEqual(off.count, 2);
+      });
+    }
+
+    // ---------- Local transcription: running a job and writing the note ----------
+    {
+      const TR = Lorebook.transcribeHelpers;
+      const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "transcript-fixture.json"), "utf8"));
+      const seg = (start, end, text) => ({ start, end, text });
+
+      check("run: progress lines from the engine are parsed", () => {
+        assert.deepStrictEqual(TR.parseProgressLine('{"ev": "seg", "t": 12.9, "total": 8926, "text": "Привет", "wall": 40.5}'), { kind: "segment", t: 12.9, total: 8926, text: "Привет", wall: 40.5 });
+        assert.deepStrictEqual(TR.parseProgressLine('{"ev": "decoded", "total": 8926.0, "decoder": "ffmpeg"}'), { kind: "decoded", total: 8926, decoder: "ffmpeg" });
+        assert.strictEqual(TR.parseProgressLine('{"ev": "model", "device": "cuda", "compute": "float16", "threads": 12}').device, "cuda");
+        assert.strictEqual(TR.parseProgressLine('{"ev": "error", "message": "boom", "kind": "locked"}').errorKind, "locked");
+        assert.strictEqual(TR.parseProgressLine("Some library warning").kind, "log");
+        assert.strictEqual(TR.parseProgressLine("{not json").kind, "log");
+        assert.strictEqual(TR.parseProgressLine('{"ev": "done", "segments": 3, "total": 10, "wall": 5}').kind, "done");
+      });
+
+      check("run: the resume point comes from the last finished segment, even after a truncated write", () => {
+        const good = [seg(0, 4.5, "Раз"), seg(4.5, 9, "Два"), seg(9, 13.2, "Три")].map((s) => JSON.stringify(s)).join("\n") + "\n";
+        const cut = good + '{"start": 13.2, "end": 18, "te';
+        const r = TR.resumePoint(cut);
+        assert.strictEqual(r.resumeFrom, 13.2);
+        assert.strictEqual(r.count, 3);
+        assert.strictEqual(r.dropped, 1);
+        assert.strictEqual(r.repaired, good);
+        // a complete last line that lost only its newline is kept
+        assert.strictEqual(TR.resumePoint(good.trimEnd()).count, 3);
+        assert.strictEqual(TR.resumePoint("").resumeFrom, 0);
+        // garbage in the middle ends the usable part there: nothing after it is trusted
+        assert.strictEqual(TR.resumePoint(good + "garbage\n" + JSON.stringify(seg(20, 22, "x")) + "\n").count, 3);
+        // the engine's own formatting (Python's json.dumps) reads the same
+        const py = '{"start": 0.0, "end": 12.9, "text": "\\u042d\\u0442\\u043e"}\n{"start": 12.9, "end": 30.1, "text": "Алис пошла"}\n';
+        assert.deepStrictEqual(TR.parseSegmentsJsonl(py).segments.map((s) => s.text), ["Это", "Алис пошла"]);
+      });
+
+      check("run: paragraphs break on a pause of six seconds or a paragraph past 75 seconds", () => {
+        const g = (s) => TR.groupParagraphs(s).map((p) => [p.start, p.text]);
+        assert.deepStrictEqual(g([seg(0, 5, "a"), seg(5, 10, "b"), seg(16, 20, "c")]), [[0, "a b"], [16, "c"]], "a gap of six seconds");
+        assert.deepStrictEqual(g([seg(0, 5, "a"), seg(5, 10, "b"), seg(15.9, 20, "c")]), [[0, "a b c"]], "five and nine tenths is not a pause");
+        assert.deepStrictEqual(g([seg(0, 40, "a"), seg(40, 75, "b"), seg(75, 80, "c")]), [[0, "a b c"]], "exactly 75 seconds still belongs");
+        assert.deepStrictEqual(g([seg(0, 40, "a"), seg(40, 75, "b"), seg(75.1, 80, "c")]), [[0, "a b"], [75.1, "c"]]);
+        assert.deepStrictEqual(g([seg(0, 5, " "), seg(5, 6, "  a   b ")]), [[5, "a b"]], "empty segments vanish, spaces collapse");
+      });
+
+      check("run: the transcript note matches the format of the existing note (fixture from a real session)", () => {
+        const note = TR.buildTranscriptNote({
+          segments: fixture.segments, recordingName: fixture.recording, recordedDate: fixture.recorded, durationSec: 8926, model: fixture.model, language: fixture.language,
+        });
+        assert.ok(note.startsWith(fixture.frontmatter + "\n\n" + fixture.title + "\n\n"), "frontmatter and title are identical");
+        assert.ok(note.includes("\n\n" + fixture.intro.split(" (for example")[0] + ". Nothing in your notes has been changed from this text yet.\n\n"), "introduction");
+        const paras = note.split("\n").filter((l) => l.startsWith("**["));
+        assert.strictEqual(paras[0], fixture.firstParagraph, "the first paragraph is word for word the real one");
+        assert.ok(paras[1].startsWith("**[00:01:11]** "));
+        assert.ok(fixture.secondParagraphStart.startsWith(paras[1].slice(0, 100)), "the second starts like the real one");
+        assert.ok(note.endsWith("\n") && !note.endsWith("\n\n"));
+        // Session review reads it: stamps, bodies, and the source link names the note
+        const SH = Lorebook.sessionHelpers;
+        const read = SH.parseTranscript(note, 8926);
+        assert.deepStrictEqual(read.map((p) => p.ts), ["00:00:00", "00:01:11"]);
+        assert.strictEqual(read[0].text, fixture.firstParagraph.replace(/^\*\*\[00:00:00\]\*\* /, ""));
+        assert.strictEqual(read[0].end, 71);
+        assert.strictEqual(SH.sourceLink({ transcript: "2026-12-05 session transcript.md" }, { evidence: [{ start: 754 }] }), "([[2026-12-05 session transcript]] 00:12:34)");
+      });
+
+      check("run: the note header covers an in-world date, a detected language, odd file names and the corrections", () => {
+        const base = { segments: [seg(0, 3, "Привет")], recordingName: "Voice 261205_224621.m4a", recordedDate: "2026-12-05", durationSec: 8926.4, model: "small", language: "ru" };
+        const withDate = TR.buildTranscriptNote(Object.assign({ inWorldDate: "0680-05-22" }, base));
+        assert.ok(withDate.includes("recorded: 2026-12-05\nin_world_date: 0680-05-22\nduration: 02:28:46\ntranscribed_with: faster-whisper small, Russian, local\nstatus: raw, not reviewed\n---"));
+        assert.ok(!TR.buildTranscriptNote(base).includes("in_world_date"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { language: "auto", detectedLanguage: "ru" })).includes("faster-whisper small, Russian (detected), local"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { recordingName: "Сессия: часть #1.m4a" })).includes('recording: "Сессия: часть #1.m4a"'), "quoted when YAML needs it");
+        assert.strictEqual(TR.yamlScalar("Voice 261205_224621.m4a"), "Voice 261205_224621.m4a");
+        assert.strictEqual(TR.yamlScalar("true"), '"true"');
+        const fixed = TR.buildTranscriptNote(Object.assign({}, base, { corrections: [{ from: "Кассандра", to: "Касандра", count: 4 }, { from: "Хелиан", to: "Хелион", count: 1 }] }));
+        assert.ok(fixed.includes("(for example Касандра may appear as Кассандра, Хелион may appear as Хелиан)") && fixed.includes("5 names were already corrected"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { recordedDate: "2026-12-05" })).includes("# Session recording, 5 December 2026: raw transcript"));
+      });
+
+      check("run: the recording date comes from the file name, else from the file's date minus its length", () => {
+        assert.strictEqual(TR.guessRecordingDate("Voice 261205_224621.m4a", 0, 0), "2026-12-05");
+        assert.strictEqual(TR.guessRecordingDate("Запись 2026-12-05 22.46.m4a", 0, 0), "2026-12-05");
+        assert.strictEqual(TR.guessRecordingDate("session_20261205.mp3", 0, 0), "2026-12-05");
+        const ended = new Date(2026, 11, 6, 1, 15).getTime();
+        assert.strictEqual(TR.guessRecordingDate("recording.m4a", ended, 8926), "2026-12-05", "it ended after midnight but started the day before");
+        assert.strictEqual(TR.guessRecordingDate("recording.m4a", ended, 0), "2026-12-06");
+        assert.strictEqual(TR.safeNoteName("2026-12-05: session [transcript]?.md"), "2026-12-05 session transcript");
+        assert.strictEqual(TR.safeNoteName("  ... "), "session transcript");
+        assert.strictEqual(TR.defaultNoteName("2026-12-05"), "2026-12-05 session transcript");
+        assert.strictEqual(TR.uniquePath((p) => p === "F/a.md" || p === "F/a 2.md", "F/", "a"), "F/a 3.md");
+      });
+
+      check("run: the engine's arguments are an array that survives spaces and Cyrillic, never a shell string", () => {
+        const audio = "C:\\Users\\Ann Lee\\Downloads\\Запись сессии (1) \"финал\".m4a";
+        const args = TR.buildTranscribeArgs({ scriptPath: "C:\\E x\\transcribe.py", audioPath: audio, outPath: "C:\\E x\\jobs\\1\\segments.jsonl", model: "medium", modelDir: "C:\\E x\\models\\medium", language: "ru", device: "auto", threads: 12, ffmpegPath: "D:\\Программы\\ffmpeg.exe", promptFile: "C:\\E x\\jobs\\1\\prompt.txt", resumeFrom: 13.2 });
+        assert.ok(args.every((a) => typeof a === "string"));
+        assert.strictEqual(args[args.indexOf("--audio") + 1], audio);
+        assert.strictEqual(args[args.indexOf("--ffmpeg") + 1], "D:\\Программы\\ffmpeg.exe");
+        assert.strictEqual(args[args.indexOf("--threads") + 1], "12");
+        assert.strictEqual(args[args.indexOf("--resume-from") + 1], "13.2");
+        assert.strictEqual(args[args.indexOf("--language") + 1], "ru");
+        assert.ok(!args.some((a) => /^python|^py /.test(a)) && !args.some((a) => a !== "--audio" && a.includes("--audio")), "no argument holds a joined command");
+        const bare = TR.buildTranscribeArgs({ scriptPath: "s.py", audioPath: "a.m4a", outPath: "o", model: "small", modelDir: "m", language: "auto", threads: 0, resumeFrom: 0 });
+        assert.ok(!bare.includes("--ffmpeg") && !bare.includes("--prompt-file"));
+        assert.strictEqual(bare[bare.indexOf("--threads") + 1], "4", "unknown thread count: four");
+      });
+
+      check("run: elapsed, speed and the time left", () => {
+        const s = TR.progressStats({ totalSec: 8926, doneSec: 1000, resumeFrom: 0, wallSec: 4000, xrtHint: 1, elapsedBeforeSec: 600, runSec: 4100 });
+        assert.strictEqual(s.xrt, 0.25);
+        assert.strictEqual(s.measured, true);
+        assert.strictEqual(Math.round(s.etaSec), (8926 - 1000) / 0.25);
+        assert.strictEqual(s.elapsedSec, 4700);
+        assert.strictEqual(Math.round(s.fraction * 100), 11);
+        const early = TR.progressStats({ totalSec: 3600, doneSec: 30, resumeFrom: 0, wallSec: 2, xrtHint: 0.5 });
+        assert.strictEqual(early.xrt, 0.5, "too early to trust: the last measurement is used");
+        assert.strictEqual(early.measured, false);
+        assert.strictEqual(TR.progressStats({ totalSec: 3600, doneSec: 0, wallSec: 0 }).etaSec, null);
+        const resumed = TR.progressStats({ totalSec: 1000, doneSec: 600, resumeFrom: 500, wallSec: 100 });
+        assert.strictEqual(resumed.xrt, 1, "speed counts only the audio of this run");
+        assert.strictEqual(TR.formatDuration(3725), "1:02:05");
+        assert.strictEqual(TR.formatDuration(125), "2:05");
+        assert.strictEqual(TR.formatSpeed(0.26), "0.26\u00d7 real time");
+        assert.strictEqual(TR.formatSpeed(0), "measuring");
+      });
+    }
+
+    // ---------- Local transcription: a whole run with a fake engine ----------
+    {
+      const TR = Lorebook.transcribeHelpers;
+      const ROOT = "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe";
+      const seg = (start, end, text) => ({ start, end, text });
+      const AUDIO = "C:\\Users\\Ann Lee\\Downloads\\Voice 261205_224621 запись.m4a";
+      const norm = (p) => String(p).replace(/\\/g, "/");
+      const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
+
+      // An installed engine in a memory file system, a fake engine process, and a fake vault.
+      const setupRun = (script) => {
+        const fsx = memFs();
+        fsx.files.set(norm(ROOT) + "/engine.json", JSON.stringify({ installedAt: "2026-12-06T10:00:00Z", model: "medium", device: { device: "cpu", compute: "int8" } }));
+        fsx.files.set(norm(ROOT) + "/venv/Scripts/python.exe", "x");
+        fsx.files.set(norm(ROOT) + "/models/medium/model.bin", 200 * 1024 * 1024);
+        fsx.files.set(norm(ROOT) + "/models/medium/config.json", "{}");
+        fsx.files.set(norm(AUDIO), "audio bytes");
+        const cp = fakeCp((cmd, args) => script(cmd, args, fsx));
+        const deps = winDeps(cp, fsx);
+        const created = [], folders = new Set(), notes = new Map();
+        const vault = {
+          adapter: { getBasePath: () => "C:\\Vault" },
+          getMarkdownFiles: () => [],
+          getAbstractFileByPath: (p) => (notes.has(p) || folders.has(p) ? { path: p } : null),
+          createFolder: async (p) => { folders.add(p); },
+          create: async (p, text) => { created.push(p); notes.set(p, text); return Object.assign(new TFile(p), { path: p }); },
+          modify: async (f, text) => { notes.set(f.path, text); },
+        };
+        const plugin = { settings: { transcribe: { model: "medium", language: "ru", device: "auto", engineFolder: ROOT }, excludedFolders: ["01 - Campaigns/Session recordings"] }, app: { vault, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} } };
+        return { fsx, cp, deps, plugin, created, notes, vault, folders };
+      };
+      // The engine, as far as the plugin can tell: it appends finished segments to --out and prints JSON lines.
+      const engine = (segments, { total = 100, hang = false, code = 0, skipDone = false } = {}) => (cmd, args, fsx) => {
+        if (!args.includes("--audio")) return { code: 1 };
+        const out = norm(argAfter(args, "--out"));
+        const from = Number(argAfter(args, "--resume-from"));
+        const todo = segments.filter((s) => s.start >= from);
+        fsx.files.set(out, (fsx.files.get(out) || "") + todo.map((s) => JSON.stringify(s) + "\n").join(""));
+        const lines = ['{"ev": "decoded", "total": ' + total + ', "decoder": "ffmpeg"}', '{"ev": "model", "device": "cpu", "compute": "int8", "threads": 12}', '{"ev": "language", "language": "ru", "probability": 1.0}'];
+        let wall = 0;
+        for (const s of todo) { wall += 10; lines.push(JSON.stringify({ ev: "seg", t: s.end, total, text: s.text, wall })); }
+        if (!skipDone) lines.push('{"ev": "done", "segments": ' + todo.length + ', "total": ' + total + ', "wall": ' + wall + "}");
+        return { out: lines, code, hang };
+      };
+      const SEGS = [seg(0, 20, "Кассандра пришла"), seg(20, 41, "Хелиан сказал Шаха нет"), seg(41, 60, "Всё"), seg(70, 100, "Конец")];
+
+      await checkAsync("run: a full run spawns the venv python once, offline, with the script and the arguments as an array", async () => {
+        const r = setupRun(engine(SEGS));
+        const requests = [];
+        const realFetch = globalThis.fetch, realReq = stub.requestUrl;
+        globalThis.fetch = (...a) => { requests.push(a); throw new Error("no network"); };
+        stub.requestUrl = async (...a) => { requests.push(a); throw new Error("no network"); };
+        let out, events = [];
+        try {
+          out = await TR.transcribeRecording(r.plugin, { audioPath: AUDIO, language: "ru", model: "medium", glossaryTerms: ["Касандра Киаф", "Хелион"], nameList: [{ title: "Касандра Киаф" }], deps: r.deps, onProgress: (e) => events.push(e), meta: { noteName: "2026-12-05 session transcript", recordedDate: "2026-12-05" } });
+        } finally { globalThis.fetch = realFetch; stub.requestUrl = realReq; }
+        assert.strictEqual(out.status, "done", out.message);
+        assert.deepStrictEqual(requests, [], "no network request of any kind while transcribing");
+        assert.strictEqual(r.cp.calls.length, 1);
+        const call = r.cp.calls[0];
+        assert.strictEqual(call.cmd, ROOT + "\\venv\\Scripts\\python.exe");
+        assert.strictEqual(call.args[0], ROOT + "\\transcribe.py");
+        assert.ok(!call.opts.shell && call.opts.windowsHide === true);
+        assert.strictEqual(argAfter(call.args, "--audio"), AUDIO, "the recording is read where it is");
+        assert.strictEqual(argAfter(call.args, "--model-dir"), ROOT + "\\models\\medium");
+        assert.strictEqual(argAfter(call.args, "--resume-from"), "0");
+        assert.strictEqual(argAfter(call.args, "--threads"), "12");
+        assert.strictEqual(call.opts.env.HF_HUB_OFFLINE, "1");
+        assert.strictEqual(call.opts.env.TRANSFORMERS_OFFLINE, "1");
+        assert.strictEqual(call.opts.env.PYTHONUTF8, "1");
+        assert.strictEqual(call.opts.env.PYTHONIOENCODING, "utf-8");
+        const prompt = r.fsx.files.get(norm(argAfter(call.args, "--prompt-file")));
+        assert.ok(prompt.startsWith("Сессия настольной ролевой игры.") && prompt.includes("Касандра Киаф"));
+        assert.ok(r.fsx.files.get(norm(ROOT) + "/transcribe.py").includes("local_files_only=True"), "the bundled script was written");
+        assert.ok(events.some((e) => e.stage === "transcribing" && e.segments === 1 && e.text === "Кассандра пришла"));
+        const last = events.filter((e) => e.stage === "transcribing").pop();
+        assert.strictEqual(last.doneSec, 100);
+        assert.ok(last.xrt > 0 && last.etaSec === 0);
+        const state = JSON.parse(r.fsx.files.get(norm(ROOT) + "/engine.json"));
+        assert.ok(state.lastSpeed && state.lastSpeed.xrt > 0 && state.lastSpeed.model === "medium", "the measured speed is kept for the next estimate");
+        const job = TR.readJob(r.deps, TR.enginePaths(ROOT, "win32"), out.jobId);
+        assert.deepStrictEqual([job.status, job.audioName, job.totalSec, job.audioInVault], ["done", "Voice 261205_224621 запись.m4a", 100, false]);
+      });
+
+      await checkAsync("run: the audio is never copied into the vault, and the note names the file only", async () => {
+        const r = setupRun(engine(SEGS));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05 session transcript", recordedDate: "2026-12-05" });
+        assert.strictEqual(done.phase, "done", done.message);
+        assert.deepStrictEqual(r.created, ["01 - Campaigns/Session recordings/2026-12-05 session transcript.md"], "only the note is created in the vault");
+        assert.ok([...r.folders].includes("01 - Campaigns/Session recordings"));
+        const note = r.notes.get(r.created[0]);
+        assert.ok(note.includes("recording: Voice 261205_224621 запись.m4a") && !note.includes("Downloads") && !note.includes("C:\\"), "no path of the recording in the note");
+        assert.ok(!Object.keys(r.vault).some((k) => /binary|copy|trash|rename/i.test(k)), "the fake vault offers no way to copy a file in, and the code asked for none");
+        const sources = ["transcribe-run.js", "transcribe-setup.js", "transcribe-names.js", "transcribe-ui.js"].map((f) => { try { return read("src/" + f); } catch (e) { return ""; } }).join("\n");
+        assert.ok(!/createBinary|modifyBinary|copyFile|writeBinary|vault\.copy|adapter\.copy|readBinary/.test(sources), "no audio copying in the code");
+        // a recording that already sits in the vault is also read in place, by its vault path
+        const inVault = TR.resolveAudioInput(r.plugin, "Audio/Voice.m4a", Object.assign({}, r.deps, { fs: Object.assign({}, r.deps.fs, { statSync: () => ({ size: 3 }) }) }));
+        assert.strictEqual(inVault.ok, true);
+        assert.deepStrictEqual([inVault.path, inVault.inVault, inVault.name], ["C:\\Vault\\Audio\\Voice.m4a", true, "Voice.m4a"]);
+        assert.strictEqual(TR.resolveAudioInput(r.plugin, '"' + AUDIO + '"', r.deps).path, AUDIO, "quotes from Copy as path are dropped");
+        assert.match(TR.resolveAudioInput(r.plugin, "D:\\nope.m4a", r.deps).message, /No file was found/);
+        assert.match(TR.resolveAudioInput(r.plugin, "   ", r.deps).message, /Choose a recording/);
+      });
+
+      await checkAsync("run: the note is written into the sessions folder with the names corrected, and the original text is kept", async () => {
+        const r = setupRun(engine(SEGS));
+        r.plugin.app.vault.getMarkdownFiles = () => [Object.assign(new TFile("04 - Encyclopedia/Касандра Киаф.md"), { stat: { mtime: 1 } }), Object.assign(new TFile("04 - Encyclopedia/Хелион.md"), { stat: { mtime: 1 } }), Object.assign(new TFile("04 - Encyclopedia/Шах.md"), { stat: { mtime: 1 } })];
+        r.plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { type: "Encyclopedia", category: "Character" } });
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const seen = [];
+        sess.subscribe((s) => seen.push(s.phase));
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05: session transcript", recordedDate: "2026-12-05", inWorldDate: "0680-05-22" });
+        assert.strictEqual(done.phase, "done", done.message);
+        assert.deepStrictEqual(seen.filter((p, i) => p !== seen[i - 1]), ["running", "done"]);
+        const p = "01 - Campaigns/Session recordings/2026-12-05 session transcript.md";
+        const note = r.notes.get(p);
+        assert.ok(note.includes("**[00:00:00]** Касандра пришла Хелион сказал Шаха нет Всё"), note);
+        assert.ok(note.includes("in_world_date: 0680-05-22") && note.includes("tags:\n  - session-transcript") && note.includes("status: raw, not reviewed"));
+        assert.ok(note.includes("**[00:01:10]** Конец"), "a pause of ten seconds starts a paragraph");
+        assert.strictEqual(done.result.count, 2);
+        assert.deepStrictEqual(done.result.summary.map((x) => [x.from, x.to, x.count]), [["Кассандра", "Касандра", 1], ["Хелиан", "Хелион", 1]]);
+        assert.strictEqual(sess.readSegments(done.jobId)[0].text, "Кассандра пришла", "the recognised text is kept in the job file");
+        // switching one correction off rewrites the note from the recognised text
+        await sess.rewriteNote(done.jobId, ["Хелиан>Хелион"]);
+        const again = r.notes.get(p);
+        assert.ok(again.includes("Касандра пришла Хелиан сказал") && !again.includes("Хелион"));
+        assert.deepStrictEqual(sess.corrections(done.jobId).disabled, ["Хелиан>Хелион"]);
+        // turned off in the dialog: nothing is corrected at all
+        const r2 = setupRun(engine(SEGS));
+        r2.plugin.app.vault.getMarkdownFiles = r.plugin.app.vault.getMarkdownFiles;
+        r2.plugin.app.metadataCache.getFileCache = r.plugin.app.metadataCache.getFileCache;
+        const s2 = TR.createSessionTranscription(r2.plugin, { deps: r2.deps });
+        const d2 = await s2.start({ audioPath: AUDIO, language: "ru", model: "medium", correctNames: false, useVaultNames: false, recordedDate: "2026-12-05" });
+        assert.ok(r2.notes.get(d2.result.path).includes("Кассандра пришла Хелиан"));
+        assert.ok(!r2.fsx.files.has(norm(ROOT) + "/jobs/" + d2.jobId + "/prompt.txt"), "no glossary prompt when vault names are off");
+        // a second note for the same day never overwrites the first
+        const d3 = await TR.createSessionTranscription(r.plugin, { deps: r.deps }).start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05: session transcript", recordedDate: "2026-12-05" });
+        assert.strictEqual(d3.result.path, "01 - Campaigns/Session recordings/2026-12-05 session transcript 2.md");
+      });
+
+      await checkAsync("run: Pause keeps the finished segments; continuing starts from the last one, in the same job", async () => {
+        let round = 0;
+        const first = engine(SEGS.slice(0, 2), { hang: true, skipDone: true });
+        const r = setupRun((cmd, args, fsx) => (++round === 1 ? first(cmd, args, fsx) : engine(SEGS)(cmd, args, fsx)));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const running = sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 30));
+        assert.strictEqual(sess.state.phase, "running");
+        assert.strictEqual(sess.state.progress.doneSec, 41);
+        sess.pause();
+        const paused = await running;
+        assert.strictEqual(paused.phase, "paused");
+        assert.ok(r.cp.calls.some((c) => c.cmd === "taskkill"), "the process tree was killed");
+        const jobId = paused.jobId;
+        assert.strictEqual(TR.readJob(r.deps, TR.enginePaths(ROOT, "win32"), jobId).status, "paused");
+        assert.strictEqual(sess.readSegments(jobId).length, 2);
+        assert.deepStrictEqual(sess.listJobs().map((j) => [j.id, j.status]), [[jobId, "paused"]]);
+        const resumed = await sess.resume(jobId);
+        assert.strictEqual(resumed.phase, "done", resumed.message);
+        assert.strictEqual(resumed.jobId, jobId, "same job");
+        const second = r.cp.calls.filter((c) => c.cmd !== "taskkill")[1];
+        assert.strictEqual(argAfter(second.args, "--resume-from"), "41", "carries on from the end of the last finished segment");
+        assert.strictEqual(sess.readSegments(jobId).length, 4);
+        assert.ok(r.notes.get(resumed.result.path).includes("**[00:00:00]** Кассандра пришла"));
+      });
+
+      await checkAsync("run: after a crash the half-written last line is cut off and the same recording continues its job", async () => {
+        const r = setupRun(engine(SEGS));
+        const paths = TR.enginePaths(ROOT, "win32");
+        const fp = TR.fingerprint({ path: AUDIO, size: 11, mtimeMs: 0, model: "medium", language: "ru" });
+        TR.writeJob(r.deps, paths, "20261206-100000-abcd", { fingerprint: fp, status: "running", createdAt: "2026-12-06T10:00:00Z", totalSec: 100, elapsedSec: 500 });
+        const seg1 = JSON.stringify(seg(0, 20, "Кассандра пришла")) + "\n" + JSON.stringify(seg(20, 41, "Хелиан сказал Шаха нет")) + "\n";
+        r.fsx.files.set(norm(ROOT) + "/jobs/20261206-100000-abcd/segments.jsonl", seg1 + '{"start": 41, "end": 6');
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        assert.strictEqual(sess.listJobs()[0].status, "interrupted", "a job that says running, with no run in this session, was interrupted");
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        assert.strictEqual(done.jobId, "20261206-100000-abcd", "found by the recording's identity");
+        assert.strictEqual(argAfter(r.cp.calls[0].args, "--resume-from"), "41");
+        assert.strictEqual(sess.readSegments(done.jobId).length, 4);
+        assert.ok(TR.readJob(r.deps, paths, done.jobId).elapsedSec >= 500, "the time of the earlier run is kept");
+        assert.strictEqual(r.fsx.files.get(norm(ROOT) + "/jobs/20261206-100000-abcd/segments.jsonl").includes('"end": 6'), false, "the cut line is gone");
+      });
+
+      await checkAsync("run: Cancel stops the engine, keeps the segments and reports it", async () => {
+        const r = setupRun(engine(SEGS.slice(0, 1), { hang: true, skipDone: true }));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const running = sess.start({ audioPath: AUDIO, language: "ru", model: "medium", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 30));
+        sess.cancel();
+        const end = await running;
+        assert.strictEqual(end.phase, "cancelled");
+        assert.match(end.message, /kept/);
+        assert.strictEqual(sess.readSegments(end.jobId).length, 1);
+        assert.strictEqual(r.created.length, 0, "no note from a cancelled run");
+        assert.strictEqual(sess.discard(end.jobId), true);
+        assert.deepStrictEqual(sess.listJobs(), []);
+      });
+
+      await checkAsync("run: problems before and during a run are readable", async () => {
+        const none = setupRun(engine(SEGS));
+        none.fsx.files.delete(norm(ROOT) + "/models/medium/model.bin");
+        await assert.rejects(() => TR.transcribeRecording(none.plugin, { audioPath: AUDIO, deps: none.deps }), /medium speech model is not downloaded/);
+        const gone = setupRun(engine(SEGS));
+        gone.fsx.files.delete(norm(ROOT) + "/engine.json");
+        await assert.rejects(() => TR.transcribeRecording(gone.plugin, { audioPath: AUDIO, deps: gone.deps }), /engine is not installed/);
+        const missing = setupRun(engine(SEGS));
+        await assert.rejects(() => TR.transcribeRecording(missing.plugin, { audioPath: "C:\\nope\\x.m4a", deps: missing.deps }), /No file was found/);
+        const bad = setupRun(() => ({ code: 2, out: ['{"ev": "error", "message": "The recording was not found", "kind": "missing"}'], err: ["Traceback (most recent call last):", '  File "transcribe.py", line 9', "MemoryError"] }));
+        const out = await TR.transcribeRecording(bad.plugin, { audioPath: AUDIO, deps: bad.deps });
+        assert.strictEqual(out.status, "failed");
+        assert.ok(!/Traceback/.test(out.message), out.message);
+        assert.ok(/Traceback/.test(out.details), "Copy details keeps the output");
+        assert.match(TR.friendlyRunError(["MemoryError"], null), /ran out of memory/);
+        assert.match(TR.friendlyRunError(["Error opening input: Invalid data found when processing input"], null), /ffmpeg could not read/);
+        assert.match(TR.friendlyRunError([], { errorKind: "locked", message: "already being transcribed by process 4" }), /already being transcribed/);
+        const sess = TR.createSessionTranscription(bad.plugin, { deps: bad.deps });
+        const failed = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", recordedDate: "2026-12-05" });
+        assert.strictEqual(failed.phase, "failed");
+        assert.ok(failed.message && failed.details);
+      });
+
+      check("run: transcription code has no network call of its own, and the engine script is offline unless downloading", () => {
+        const code = ["transcribe-run.js", "transcribe-names.js"].map((f) => read("src/" + f)).join("\n");
+        assert.ok(!/requestUrl|fetch\(|XMLHttpRequest|WebSocket|https?:\/\//.test(code), "no network in the run and names code");
+        const { TRANSCRIBE_PY } = require(path.join(__dirname, "..", "src", "transcribe-script.js"));
+        const download = TRANSCRIBE_PY.slice(TRANSCRIBE_PY.indexOf("def cmd_download"), TRANSCRIBE_PY.indexOf("def pick_device"));
+        const rest = TRANSCRIBE_PY.replace(download, "");
+        assert.ok(download.includes("snapshot_download") && !rest.includes("snapshot_download"), "only the download mode can reach the hub");
+        assert.ok(/def cmd_transcribe[\s\S]*?run_transcribe/.test(rest) && /def run_transcribe\(a\):\n    offline\(\)/.test(rest), "a run switches the hub offline before anything else");
+        assert.ok(/def cmd_selftest\(a\):\n    offline\(\)/.test(rest) && /def cmd_probe\(a\):\n    offline\(\)/.test(rest));
+      });
+
+      // ---------- Local transcription: the windows and settings, drawn into a small fake DOM ----------
+      const UI = Lorebook.transcribeUiHelpers;
+      class El {
+        constructor(tag) { this.tag = tag || "div"; this.children = []; this.cls = new Set(); this.attrs = {}; this.handlers = {}; this.style = {}; this.text = ""; this.isConnected = true; this.value = ""; this.checked = false; this.disabled = false; }
+        get textContent() { return this.text + this.children.map((c) => c.textContent).join(" "); }
+        createEl(tag, o) { o = o || {}; const e = new El(tag); if (o.cls) String(o.cls).split(/\s+/).filter(Boolean).forEach((c) => e.cls.add(c)); if (o.text) e.text = o.text; if (o.attr) Object.assign(e.attrs, o.attr); this.children.push(e); return e; }
+        createDiv(o) { return this.createEl("div", o); }
+        createSpan(o) { return this.createEl("span", o); }
+        empty() { this.children = []; this.text = ""; }
+        addClass(c) { this.cls.add(c); } removeClass(c) { this.cls.delete(c); }
+        toggleClass(c, on) { if (on) this.cls.add(c); else this.cls.delete(c); }
+        setText(t) { this.text = t; }
+        setAttribute(k, v) { this.attrs[k] = v; }
+        append(...n) { for (const x of n) this.children.push(x); }
+        addEventListener(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        click() { for (const fn of this.handlers.click || []) fn({}); }
+        remove() { this.removed = true; }
+        all(pred, out) { out = out || []; if (pred(this)) out.push(this); for (const c of this.children) c.all(pred, out); return out; }
+        byText(re) { return this.all((e) => e.tag === "button" && re.test(e.text)); }
+      }
+      // A Setting that really builds its controls, so the callbacks run.
+      class RichSetting {
+        constructor(el) { this.el = el.createDiv({ cls: "setting-item" }); this.descEl = this.el.createDiv({ cls: "setting-item-description" }); this.parts = { name: "", desc: "", buttons: [], texts: [], dropdowns: [], toggles: [] }; RichSetting.all.push(this); }
+        setName(n) { this.parts.name = n; return this; }
+        setDesc(d) { this.parts.desc = d; this.descEl.text = d; return this; }
+        addText(cb) { const t = { inputEl: new El("input"), setPlaceholder() { return t; }, setValue(v) { t.value = v; return t; }, onChange(f) { t.change = f; return t; } }; this.parts.texts.push(t); cb(t); return this; }
+        addToggle(cb) { const t = { setValue(v) { t.value = v; return t; }, onChange(f) { t.change = f; return t; } }; this.parts.toggles.push(t); cb(t); return this; }
+        addDropdown(cb) { const d = { options: [], addOption(v, l) { d.options.push([v, l]); return d; }, setValue(v) { d.value = v; return d; }, onChange(f) { d.change = f; return d; } }; this.parts.dropdowns.push(d); cb(d); return this; }
+        addButton(cb) { const b = { label: "", setButtonText(t) { b.label = t; return b; }, setCta() { return b; }, setWarning() { return b; }, setDisabled(v) { b.disabled = v; return b; }, onClick(f) { b.click = f; return b; } }; this.parts.buttons.push(b); cb(b); return this; }
+      }
+      RichSetting.all = [];
+      class RichModal { constructor(app) { this.app = app; this.titleEl = new El(); this.contentEl = new El(); } open() { this.onOpen(); this.isOpen = true; } close() { if (this.onClose) this.onClose(); this.isOpen = false; } }
+      const withDom = async (fn) => {
+        const saved = { Setting: stub.Setting, Modal: stub.Modal, Platform: stub.Platform, document: globalThis.document, navigator: globalThis.navigator };
+        stub.Setting = RichSetting; stub.Modal = RichModal;
+        globalThis.document = { createElement: (t) => new El(t), documentElement: new El() };
+        RichSetting.all.length = 0;
+        try { return await fn(); } finally { Object.assign(stub, { Setting: saved.Setting, Modal: saved.Modal, Platform: saved.Platform }); globalThis.document = saved.document; }
+      };
+      const fakeEnv = (over) => Object.assign({
+        platform: "win32", python: { ok: true, chosen: { text: "3.12.4", label: "py -3.12", command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" }, found: [], problem: "" },
+        ffmpeg: { ok: false, version: "", source: "none", path: "" }, gpu: { ok: true, name: "NVIDIA GeForce RTX 3060", driver: "551.23", memoryMiB: 12288 },
+        disk: { folder: "C:\\E", freeBytes: 200 * 1024 ** 3 }, cpu: { threads: 12 },
+      }, over || {});
+      const uiPlugin = (extra) => {
+        const commands = [], bar = [], registered = [];
+        const tmp = path.join(require("os").tmpdir(), "lorebook-ui-test-" + process.pid);
+        const plugin = Object.assign({
+          settings: { transcribe: TR.cleanSettings({ engineFolder: tmp }), excludedFolders: ["01 - Campaigns/Session recordings"] },
+          saveSettings: async () => {}, hubCommands: new Map(),
+          addCommand: (c) => { commands.push(c); plugin.hubCommands.set(c.id, c); },
+          addStatusBarItem: () => { const e = new El("div"); bar.push(e); return e; },
+          register: (fn) => registered.push(fn),
+          app: { vault: { adapter: { getBasePath: () => "C:\\Vault" }, getMarkdownFiles: () => [], getAbstractFileByPath: () => null, createFolder: async () => {}, create: async () => ({}) }, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} },
+        }, extra || {});
+        return { plugin, commands, bar, registered, tmp };
+      };
+
+      await checkAsync("window: on a phone the settings only explain, and no command or controls appear", async () => withDom(async () => {
+        stub.Platform = { isDesktopApp: false, isMobile: true };
+        const { plugin, commands, bar } = uiPlugin();
+        TR.azurTranscribe(plugin);
+        assert.deepStrictEqual(commands, [], "no command on mobile");
+        assert.deepStrictEqual(bar, [], "no status bar item on mobile");
+        assert.ok(plugin.sessionTranscription && plugin.sessionTranscription.available() === false);
+        assert.strictEqual(typeof plugin.sessionTranscription.buildNote, "function", "the note helpers exist everywhere");
+        const box = new El();
+        UI.settings(plugin, box, () => {});
+        assert.match(box.textContent, /needs the desktop app/);
+        assert.strictEqual(RichSetting.all.length, 0, "no controls");
+        assert.strictEqual(box.all((e) => e.tag === "button").length, 0);
+      }));
+
+      await checkAsync("window: the settings section on the desktop shows status, environment and the install button", async () => withDom(async () => {
+        const { plugin, commands, bar } = uiPlugin();
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        TR.azurTranscribe(plugin);
+        assert.deepStrictEqual(commands.map((c) => [c.id, c.name]), [["transcribe-recording", "Transcribe a recording\u2026"]]);
+        assert.strictEqual(bar.length, 1);
+        assert.ok(bar[0].cls.has("is-hidden"), "hidden until a job exists");
+        const box = new El();
+        UI.settings(plugin, box, () => {});
+        assert.match(box.textContent, /Not installed/);
+        assert.match(box.textContent, /never leaves it/);
+        assert.match(box.textContent, /pypi\.org/);
+        assert.match(box.textContent, /huggingface\.co/);
+        assert.match(box.textContent, /Press Check this computer/);
+        const names = RichSetting.all.map((s) => s.parts.name);
+        for (const n of ["Check this computer", "Engine folder", "Speech model", "Language", "Compute device", "Install"]) assert.ok(names.includes(n), "missing " + n + ": " + names.join("|"));
+        const model = RichSetting.all.find((s) => s.parts.name === "Speech model").parts.dropdowns[0];
+        assert.deepStrictEqual(model.options.map((o) => o[0]), ["small", "medium", "large-v3"]);
+        assert.ok(model.options.find((o) => o[0] === "large-v3")[1].includes("3 GB") && model.options.find((o) => o[0] === "small")[1].includes("0.5 GB"));
+        const lang = RichSetting.all.find((s) => s.parts.name === "Language").parts.dropdowns[0];
+        assert.deepStrictEqual([lang.value, lang.options.map((o) => o[0])], ["ru", ["ru", "en", "auto"]]);
+        const folder = RichSetting.all.find((s) => s.parts.name === "Engine folder");
+        assert.ok(folder.parts.buttons.some((b) => b.label === "Open folder"), "Open folder");
+        assert.ok(folder.parts.desc.includes(plugin.settings.transcribe.engineFolder));
+        // the folder may be changed, but not into the vault
+        await folder.parts.texts[0].change("C:\\Vault\\engine");
+        assert.strictEqual(plugin.settings.transcribe.engineFolder, uiPlugin().tmp, "a folder inside the vault is refused");
+        assert.ok(Notice.log.some((m) => /outside the vault/.test(m)));
+        await folder.parts.texts[0].change("D:\\Engines\\Lorebook");
+        assert.strictEqual(plugin.settings.transcribe.engineFolder, "D:\\Engines\\Lorebook");
+        await model.change("large-v3");
+        assert.strictEqual(plugin.settings.transcribe.model, "large-v3");
+      }));
+
+      await checkAsync("window: the plan window lists the steps, sizes and hosts, and cannot install without Python", async () => withDom(async () => {
+        const { plugin } = uiPlugin();
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const m = UI.planModal(plugin, fakeEnv(), { model: "medium" });
+        m.open();
+        const text = m.contentEl.textContent;
+        for (const part of ["Create a private Python environment", "Install the speech libraries", "Download the medium speech model", "1.5 GB", "pypi.org", "huggingface.co", "audio never leaves this computer", "outside the vault", "Check that it works", "ffmpeg was not found", "NVIDIA GeForce RTX 3060"]) assert.ok(text.includes(part), "plan lacks: " + part);
+        const install = m.contentEl.byText(/^Install$/)[0];
+        assert.ok(install && install.disabled === false);
+        assert.ok(m.contentEl.byText(/^Cancel$/).length === 1 && m.contentEl.byText(/Copy this plan/).length === 1);
+        const noPython = UI.planModal(plugin, fakeEnv({ python: { ok: false, chosen: null, found: [], problem: "No Python was found. Install Python 3.12 from python.org." } }), {});
+        noPython.open();
+        assert.ok(noPython.contentEl.textContent.includes("No Python was found"));
+        assert.strictEqual(noPython.contentEl.byText(/^Install$/)[0].disabled, true);
+      }));
+
+      await checkAsync("window: the transcribe window asks for the install first, then runs, shows progress and offers the note", async () => withDom(async () => {
+        const r = setupRun(engine(SEGS));
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const { plugin, commands, bar } = uiPlugin({ transcribeDeps: r.deps });
+        plugin.settings.transcribe.engineFolder = ROOT;
+        plugin.app = r.plugin.app;
+        // not installed: a clear way forward and no form
+        const empty = setupRun(engine(SEGS));
+        empty.fsx.files.clear();
+        const pe = uiPlugin({ transcribeDeps: empty.deps });
+        pe.plugin.settings.transcribe.engineFolder = ROOT;
+        TR.azurTranscribe(pe.plugin);
+        const m0 = UI.transcribeModal(pe.plugin);
+        m0.open();
+        assert.ok(m0.contentEl.textContent.includes("not installed yet") && m0.contentEl.byText(/Open settings/).length === 1);
+        assert.strictEqual(m0.contentEl.byText(/^Start$/).length, 0);
+        // installed
+        TR.azurTranscribe(plugin);
+        const m = UI.transcribeModal(plugin);
+        m.open();
+        const names = RichSetting.all.map((s) => s.parts.name);
+        for (const n of ["Recording", "Note name", "Date of the session", "In-world date (optional)", "Model and language", "Use vault names to help recognition", "Correct names afterwards"]) assert.ok(names.includes(n), "form lacks " + n + " in: " + m.contentEl.textContent.slice(0, 300));
+        const start = m.contentEl.byText(/^Start$/)[0];
+        assert.strictEqual(start.disabled, true, "Start waits for a recording");
+        const rec = RichSetting.all.find((s) => s.parts.name === "Recording");
+        rec.parts.texts[0].change(AUDIO);
+        assert.ok(m.contentEl.textContent.includes("read where it is; never copied into the vault"));
+        assert.strictEqual(m.contentEl.byText(/^Start$/)[0].disabled, false);
+        const nameBox = RichSetting.all.find((s) => s.parts.name === "Note name").parts.texts[0];
+        assert.strictEqual(nameBox.value, "2026-12-05 session transcript", "the date comes from the file name");
+        const toggles = RichSetting.all.filter((s) => /vault names|Correct names/.test(s.parts.name));
+        assert.deepStrictEqual(toggles.map((t) => t.parts.toggles[0].value), [true, true], "both on by default");
+        const seen = [];
+        plugin.sessionTranscription.subscribe((s) => seen.push(s.phase));
+        const pending = new Promise((res) => plugin.sessionTranscription.subscribe((s) => { if (s.phase === "done") res(); }));
+        m.contentEl.byText(/^Start$/)[0].click();
+        await pending;
+        assert.ok(seen.includes("running") && seen.includes("done"));
+        assert.ok(m.contentEl.textContent.includes("The transcript is ready: 01 - Campaigns/Session recordings/2026-12-05 session transcript.md"));
+        for (const label of [/Open transcript/, /Open Session review/, /Transcribe another/]) assert.strictEqual(m.contentEl.byText(label).length, 1);
+        assert.ok(!bar[0].cls.has("is-hidden") && /Transcript ready/.test(bar[0].children[0].text || bar[0].textContent), "the status bar shows the end");
+        assert.ok(Notice.log.some((n) => /transcript ready/.test(n)));
+        // starting the window again while a job runs shows progress, not the form
+        m.close();
+        plugin.sessionTranscription.reset();
+        assert.ok(bar[0].cls.has("is-hidden"));
+      }));
+
+      await checkAsync("window: a running job shows elapsed, speed, time left, Pause and Cancel, and the status bar follows it", async () => withDom(async () => {
+        const r = setupRun(engine(SEGS.slice(0, 2), { hang: true, skipDone: true }));
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const { plugin, bar } = uiPlugin({ transcribeDeps: r.deps });
+        plugin.settings.transcribe.engineFolder = ROOT;
+        plugin.app = r.plugin.app;
+        TR.azurTranscribe(plugin);
+        const running = plugin.sessionTranscription.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 40));
+        const m = UI.transcribeModal(plugin);
+        m.open();
+        const text = m.contentEl.textContent;
+        assert.match(text, /41% of the recording/);
+        assert.match(text, /Audio 0:41 of 1:40/);
+        assert.match(text, /elapsed/);
+        assert.match(text, /speed 2\.05\u00d7 real time/);
+        assert.match(text, /left/);
+        assert.match(text, /Хелиан сказал Шаха нет/);
+        assert.ok(m.contentEl.byText(/^Pause$/).length === 1 && m.contentEl.byText(/^Cancel$/).length === 1);
+        assert.match(bar[0].textContent, /Transcribing 41%/);
+        assert.ok(!bar[0].cls.has("is-hidden"));
+        m.contentEl.byText(/^Pause$/)[0].click();
+        await running;
+        assert.match(bar[0].textContent, /Transcription paused/);
+        assert.ok(m.contentEl.byText(/^Continue$/).length === 1 && /Paused/.test(m.contentEl.textContent), "the window turns into the paused view");
+        m.close();
+        // the plugin unloading stops a running job
+        plugin.sessionTranscription.reset();
+      }));
+
+      check("window: hub item, command and styles are in place", () => {
+        assert.ok(read("src/menu.js").includes('id: "transcribe-recording"'));
+        assert.ok(/try \{ transcribeUi\.azurTranscribe\(this\); \} catch/.test(read("src/plugin.js")));
+        assert.ok(read("src/settings.js").includes("azurTranscribeSettings(plugin, section(transcribeUi.SECTION)"));
+        assert.strictEqual(JSON.parse(read("manifest.json")).isDesktopOnly, false, "the mobile build stays enabled");
+        const css = read("styles.css");
+        for (const sel of [".azur-tr-bar", ".azur-tr-env", ":root.lorebook-v2 body[class*=\"lb2-\"] :is(.azur-tr, .azur-tr-modal)"]) assert.ok(css.includes(sel), "styles lack " + sel);
+        for (const f of ["styles/transcribe.css", "styles/v2-transcribe.css"]) assert.ok(!/display:\s*grid/.test(read(f)), f + " uses grid");
+        assert.ok(!/^[^/\n]*\{[^}]*#[0-9a-fA-F]{3,6}/m.test(read("styles/transcribe.css")), "classic rules are token-driven: no hard-coded colours");
+        const ui = read("src/transcribe-ui.js");
+        assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(ui), "the windows make no request");
+        assert.ok(!/^(const|let|var) \w+ = require\("(fs|os|path|child_process|electron)"\)/m.test(ui));
+      });
+    }
+
+  }
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
