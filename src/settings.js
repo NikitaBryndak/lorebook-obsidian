@@ -289,6 +289,14 @@ function azurMakeSettingTab(plugin) {
             await plugin.saveSettings();
             plugin.applyColours();
           }));
+        new obsidian.Setting(themeFields)
+          .setName("Affiliations under the title")
+          .setDesc("The line such as \"Observer of the Church of Vale\" and the faction seals under a character's title. A note can override this with the property show_affiliations: false (or true).")
+          .addToggle((t) => t.setValue(plugin.settings.codexAffiliations !== false).onChange(async (value) => {
+            plugin.settings.codexAffiliations = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
       }
       const presetNow = Object.hasOwn(AZUR_PRESETS, plugin.settings.themePreset) ? plugin.settings.themePreset : "azur";
       if (lookOn && !v2On) {

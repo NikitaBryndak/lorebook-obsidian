@@ -142,8 +142,17 @@ function azurCodex(plugin) {
     return { year, kicker, epithet, seals, lanes: shown, span, margin };
   }
 
-  function drawHead(model, sourcePath) {
+  // The epithet and the seals under the title can be turned off for every note (Settings, Look) or for one note with the
+  // property `show_affiliations: false`; `show_affiliations: true` shows them on one note while they are off everywhere.
+  const flag = (v) => v === true || v === false ? v : /^(true|yes|on)$/i.test(String(v ?? "")) ? true : /^(false|no|off)$/i.test(String(v ?? "")) ? false : null;
+  const affiliationsOn = (fm) => {
+    const own = flag(fm && fm.show_affiliations);
+    return own === null ? plugin.settings?.codexAffiliations !== false : own;
+  };
+
+  function drawHead(model, sourcePath, affiliations) {
     const head = el("div", ROOT + " lb2-codex-head");
+    if (!affiliations) return head;
     if (model.epithet) head.appendChild(el("div", "lb2-epithet", model.epithet));
     if (model.seals.length) {
       const row = el("div", "lb2-seals");
@@ -240,7 +249,8 @@ function azurCodex(plugin) {
     const bodyStart = cache?.frontmatterPosition ? cache.frontmatterPosition.end.line + 1 : 0;
     const own = !reading && h && h.level === 1 && h.position.start.line <= bodyStart + 2 ? h.heading : "";
     const model = build(file, fm);
-    const sig = [reading ? "r" : "e", file.path, file.stat && file.stat.mtime, model.year, model.margin.length, model.lanes.length, own,
+    const affiliations = affiliationsOn(fm);
+    const sig = [reading ? "r" : "e", file.path, file.stat && file.stat.mtime, model.year, model.margin.length, model.lanes.length, own, affiliations,
       document.body.className.match(/lb2-(chronicle|atlas|museum)/)?.[0]].join("|");
     const mounted = sizer.querySelectorAll("." + ROOT);
     if (mounted.length && sizer.dataset.lb2Sig === sig) return;
@@ -253,7 +263,7 @@ function azurCodex(plugin) {
       sizer.dataset.lb2Sig = sig;
       const before = sizer.querySelector(".cm-contentContainer");
       const kick = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
-      const top = drawHead(model, file.path);
+      const top = drawHead(model, file.path, affiliations);
       // A note that opens with its own "# Title" line: draw that title here, between the kicker and the epithet,
       // and hide the editor's copy (it would otherwise land below the head).
       sizer.classList.toggle("lb2-has-title", !!own);
@@ -273,8 +283,9 @@ function azurCodex(plugin) {
         observers.set(sizer, dup);
       }
       if (own) top.insertBefore(el("h1", "lb2-title", own), top.firstChild);
-      if (before) { if (kick) sizer.insertBefore(kick, before); sizer.insertBefore(top, before); }
-      else { if (kick) sizer.appendChild(kick); sizer.appendChild(top); }
+      const hasTop = top.childNodes.length > 0;
+      if (before) { if (kick) sizer.insertBefore(kick, before); if (hasTop) sizer.insertBefore(top, before); }
+      else { if (kick) sizer.appendChild(kick); if (hasTop) sizer.appendChild(top); }
       if (!observers.has(sizer.parentNode || sizer)) {
         const watcher = new MutationObserver(() => { if (!sizer.querySelector("." + ROOT)) schedule(); });
         watcher.observe(sizer, { childList: true });
@@ -288,21 +299,23 @@ function azurCodex(plugin) {
     let title = inline && inline.offsetParent !== null ? inline : h1 || inline;
     if (title === h1 && h1) title = h1.closest(".markdown-preview-section > div") || h1;
     const kicker = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
-    const head = drawHead(model, file.path);
+    const head = drawHead(model, file.path, affiliations);
     const years = drawYears(model);
     const margin = drawMargin(model, file.path);
     if (title && title.parentNode) {
       if (kicker) title.parentNode.insertBefore(kicker, title);
-      title.parentNode.insertBefore(head, title.nextSibling);
+      if (head.childNodes.length) title.parentNode.insertBefore(head, title.nextSibling);
     } else {
       if (kicker) sizer.insertBefore(kicker, sizer.firstChild);
-      sizer.insertBefore(head, kicker ? kicker.nextSibling : sizer.firstChild);
+      if (head.childNodes.length) sizer.insertBefore(head, kicker ? kicker.nextSibling : sizer.firstChild);
     }
     if (years) {
       const callout = sizer.querySelector(".callout");
       const block = callout && callout.closest(".markdown-preview-section > div");
+      const anchor = head.parentNode ? head : kicker && kicker.parentNode ? kicker : title;
       if (block) block.parentNode.insertBefore(years, block.nextSibling);
-      else head.parentNode.insertBefore(years, head.nextSibling);
+      else if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(years, anchor.nextSibling);
+      else sizer.insertBefore(years, sizer.firstChild);
     }
     if (margin) sizer.appendChild(margin);
 
