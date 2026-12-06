@@ -441,6 +441,7 @@ function azurNewEntry(plugin) {
       this.initialInspirationImages = JSON.stringify(this.datedImageLines(this.inspirationImages, "inspiration_images"));
       this.removedImages = new Set();
       this.focusRelationships = init?.focusRelationships === true;
+      this.focusField = init?.focusField || "";   // a property key, "cover_image", "summary" or "relationships": open its tab and focus it
       this.datedPortraitYear = init?.datedPortraitYear;
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
@@ -660,6 +661,8 @@ function azurNewEntry(plugin) {
         setTimeout(() => relationshipControl?.focus(), 0);
       }
 
+      if (this.focusField) setTimeout(() => this.focusEntryField(this.focusField, relationshipControl), 0);
+
       // 3. Optional extras, folded until needed (open when they already hold something)
       const picSec = this.imageSection = this.makeEditorTab("Images");
       const picBody = picSec.body;
@@ -668,6 +671,7 @@ function azurNewEntry(plugin) {
         .setName("Cover picture (optional)")
         .setDesc("Shown under the title. Leave it empty for a note without a picture.");
       const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
+      pic.settingEl?.setAttribute?.("data-azur-field", "cover_image");
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
@@ -781,6 +785,7 @@ function azurNewEntry(plugin) {
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
+      argSetting.settingEl.setAttribute("data-azur-field", "summary");
 
       // Theme songs: one Spotify link per row. They become a Theme song section.
       const songSetting = new obsidian.Setting(textBody)
@@ -918,6 +923,25 @@ function azurNewEntry(plugin) {
         item.body.hidden = item !== tab;
       }
       this.tabScroll.scrollTop = tab.scrollTop || 0;
+    }
+
+    // Open the tab that holds a field and put the cursor in it (used by Fill in on the World statistics page).
+    focusEntryField(key, relationshipControl) {
+      const focusIn = (el) => {
+        if (!el) return false;
+        this.editorTabs.find((tab) => tab.body.contains(el))?.open();
+        const control = el.matches("input, select, textarea, button") ? el : el.querySelector("input:not([type=hidden]), select, textarea, button");
+        (control || el).focus?.();
+        el.scrollIntoView?.({ block: "center" });
+        return true;
+      };
+      const tab = (section, target) => { if (!section || section.head.hidden) return false; section.open(); (target || section.body.querySelector("button, input, select"))?.focus?.(); return true; };
+      if (key === "relationships" && tab(this.relationshipSection, relationshipControl)) return;
+      if (focusIn(this.contentEl.querySelector('[data-azur-field="' + key + '"]'))) return;
+      const { own, common } = this.fieldsFor();
+      const field = [...own, ...common].find((item) => item.key === key);
+      if (field && this.factionRelationshipField(field)) { tab(this.factionTiesSection); return; }
+      if (this.managedRelationshipKeys().includes(key)) tab(this.relationshipSection, relationshipControl);
     }
 
     relationshipSource() {
@@ -1739,6 +1763,7 @@ function azurNewEntry(plugin) {
           ? ({ start: "Founded", end: "Ended", parent_factions: "Affiliations or parent houses" }[f.key] || f.label || f.key)
           : f.label || f.key;
         const setting = new obsidian.Setting(body).setName(label);
+        setting.settingEl?.setAttribute?.("data-azur-field", f.key);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
         if (this.temporaryFactionSource && f.key === "members") setting.setDesc("Choose the characters who share this temporary alliance.");
@@ -2121,7 +2146,7 @@ function azurNewEntry(plugin) {
     if (f.kind === "date") return dateText(raw);
     return String(raw);
   };
-  const editEntry = async (file, { focusRelationships = false, datedPortraitYear } = {}) => {
+  const editEntry = async (file, { focusRelationships = false, datedPortraitYear, focusField = "" } = {}) => {
     const text = await plugin.app.vault.read(file);
     const fm = readFrontmatter(text);
     const schema = azurEntrySchema(plugin.settings);
@@ -2134,7 +2159,7 @@ function azurNewEntry(plugin) {
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
-      focusRelationships, datedPortraitYear,
+      focusRelationships, datedPortraitYear, focusField,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",
