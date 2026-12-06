@@ -11730,7 +11730,7 @@ body {
 }
 :root.lorebook-v2 body.lb2-atlas .azur-ms-folio-portrait {
   border-radius: 50% 50% 0 0;
-  filter: sepia(.25);
+  filter: var(--lb2-picture-filter, sepia(.25));
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-name {
   color: var(--lb2-acc);
@@ -11769,6 +11769,78 @@ body {
     border-block-start: 1px solid var(--lb2-rule);
   }
 }
+
+/* ==========================================================================================================
+   THE PLANNER GRAPH: nodes, edges, legend, inspector, welcome, search and the plot dialogs
+   plot-graph.js paints every node with var(--az-faction, ...) and its kin, which nothing defines; here each kind takes a palette colour.
+   ========================================================================================================== */
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg {
+  --az-faction: var(--lb2-member);     /* arc */
+  --az-species: var(--lb2-member);     /* possibility */
+  --az-house: var(--lb2-teach);        /* thread */
+  --az-event: var(--lb2-teach);        /* historical event */
+  --az-char: var(--lb2-rival);         /* character */
+  --az-location: var(--lb2-friend);    /* lore */
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg button.azur-pg-node { border-radius: var(--lb2-radius); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg button.azur-pg-node:is(:hover, [aria-pressed="true"], .is-match) { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg .azur-pg-node .azur-pg-node-name { font-family: var(--lb2-body); color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-node-order { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-node-icon img { border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body.lb2-atlas .azur-pg-node-icon img { filter: var(--lb2-picture-filter, sepia(.25)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-story { --pg-edge: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-structure { --pg-edge: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-branch { --pg-edge: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-cast { --pg-edge: var(--lb2-rival); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-related { --pg-edge: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-edge-word { font-family: var(--lb2-label); fill: var(--lb2-ink); stroke: var(--lb2-paper); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-stage { background: var(--lb2-paper); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-stage-state { background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow); }
+
+/* the corner furniture over the graph */
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-controls button { border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-legend-type {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .68rem; color: var(--lb2-ink);
+  background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-legend-type::before { border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-relation-key {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .66rem; background: var(--lb2-card); color: var(--lb2-muted);
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-key-line { border-block-start-color: var(--pg-edge, var(--lb2-muted)); }
+
+/* the search box and the inspector */
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-search { background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-search:focus-within { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-search input { font-family: var(--lb2-body); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-inspector { background: var(--lb2-card); border-inline-start: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-inspector-head h2 { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.5rem; line-height: 1.1; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-inspector h3 { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; line-height: 1.3; color: var(--lb2-acc); padding-bottom: 4px; border-bottom: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-type { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-status { border-block: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-connection { border-block-end: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-connection-kind { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .66rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-field p { color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg :is(.azur-pg-list-row, .azur-pg-connection-name, .azur-pg-repair-link) { border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-welcome {
+  padding: 24px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-welcome h2 { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.6rem; line-height: 1.1; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-welcome p { color: var(--lb2-muted); font-style: italic; }
+
+/* the dialogs for a plan, a thread, a point */
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-modal .azur-plot-muted { color: var(--lb2-muted); font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-field > span, :root.lorebook-v2 body[class*="lb2-"] .azur-plot-field-title { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-field :is(input, textarea, select) { font-family: var(--lb2-body); background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-form-extra { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-modal .azur-plot-chip {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; color: var(--lb2-ink);
+  background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-modal .azur-plot-chip:hover { border-color: var(--lb2-acc); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-modal :is(.azur-plot-pick, .azur-plot-actions button) { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-plot-feedback { color: var(--lb2-muted); font-style: italic; }
 
 /* Radio and player export share the active look's palette and portrait treatment. */
 :root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-station-chips { display: flex; gap: 4px; margin-inline-start: auto; }
