@@ -1340,8 +1340,17 @@ function azurCodex(plugin) {
     return { year, kicker, epithet, seals, lanes: shown, span, margin };
   }
 
-  function drawHead(model, sourcePath) {
+  // The epithet and the seals under the title can be turned off for every note (Settings, Look) or for one note with the
+  // property `show_affiliations: false`; `show_affiliations: true` shows them on one note while they are off everywhere.
+  const flag = (v) => v === true || v === false ? v : /^(true|yes|on)$/i.test(String(v ?? "")) ? true : /^(false|no|off)$/i.test(String(v ?? "")) ? false : null;
+  const affiliationsOn = (fm) => {
+    const own = flag(fm && fm.show_affiliations);
+    return own === null ? plugin.settings?.codexAffiliations !== false : own;
+  };
+
+  function drawHead(model, sourcePath, affiliations) {
     const head = el("div", ROOT + " lb2-codex-head");
+    if (!affiliations) return head;
     if (model.epithet) head.appendChild(el("div", "lb2-epithet", model.epithet));
     if (model.seals.length) {
       const row = el("div", "lb2-seals");
@@ -1438,7 +1447,8 @@ function azurCodex(plugin) {
     const bodyStart = cache?.frontmatterPosition ? cache.frontmatterPosition.end.line + 1 : 0;
     const own = !reading && h && h.level === 1 && h.position.start.line <= bodyStart + 2 ? h.heading : "";
     const model = build(file, fm);
-    const sig = [reading ? "r" : "e", file.path, file.stat && file.stat.mtime, model.year, model.margin.length, model.lanes.length, own,
+    const affiliations = affiliationsOn(fm);
+    const sig = [reading ? "r" : "e", file.path, file.stat && file.stat.mtime, model.year, model.margin.length, model.lanes.length, own, affiliations,
       document.body.className.match(/lb2-(chronicle|atlas|museum)/)?.[0]].join("|");
     const mounted = sizer.querySelectorAll("." + ROOT);
     if (mounted.length && sizer.dataset.lb2Sig === sig) return;
@@ -1451,7 +1461,7 @@ function azurCodex(plugin) {
       sizer.dataset.lb2Sig = sig;
       const before = sizer.querySelector(".cm-contentContainer");
       const kick = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
-      const top = drawHead(model, file.path);
+      const top = drawHead(model, file.path, affiliations);
       // A note that opens with its own "# Title" line: draw that title here, between the kicker and the epithet,
       // and hide the editor's copy (it would otherwise land below the head).
       sizer.classList.toggle("lb2-has-title", !!own);
@@ -1471,8 +1481,9 @@ function azurCodex(plugin) {
         observers.set(sizer, dup);
       }
       if (own) top.insertBefore(el("h1", "lb2-title", own), top.firstChild);
-      if (before) { if (kick) sizer.insertBefore(kick, before); sizer.insertBefore(top, before); }
-      else { if (kick) sizer.appendChild(kick); sizer.appendChild(top); }
+      const hasTop = top.childNodes.length > 0;
+      if (before) { if (kick) sizer.insertBefore(kick, before); if (hasTop) sizer.insertBefore(top, before); }
+      else { if (kick) sizer.appendChild(kick); if (hasTop) sizer.appendChild(top); }
       if (!observers.has(sizer.parentNode || sizer)) {
         const watcher = new MutationObserver(() => { if (!sizer.querySelector("." + ROOT)) schedule(); });
         watcher.observe(sizer, { childList: true });
@@ -1486,21 +1497,23 @@ function azurCodex(plugin) {
     let title = inline && inline.offsetParent !== null ? inline : h1 || inline;
     if (title === h1 && h1) title = h1.closest(".markdown-preview-section > div") || h1;
     const kicker = model.kicker ? el("div", ROOT + " lb2-kicker", model.kicker) : null;
-    const head = drawHead(model, file.path);
+    const head = drawHead(model, file.path, affiliations);
     const years = drawYears(model);
     const margin = drawMargin(model, file.path);
     if (title && title.parentNode) {
       if (kicker) title.parentNode.insertBefore(kicker, title);
-      title.parentNode.insertBefore(head, title.nextSibling);
+      if (head.childNodes.length) title.parentNode.insertBefore(head, title.nextSibling);
     } else {
       if (kicker) sizer.insertBefore(kicker, sizer.firstChild);
-      sizer.insertBefore(head, kicker ? kicker.nextSibling : sizer.firstChild);
+      if (head.childNodes.length) sizer.insertBefore(head, kicker ? kicker.nextSibling : sizer.firstChild);
     }
     if (years) {
       const callout = sizer.querySelector(".callout");
       const block = callout && callout.closest(".markdown-preview-section > div");
+      const anchor = head.parentNode ? head : kicker && kicker.parentNode ? kicker : title;
       if (block) block.parentNode.insertBefore(years, block.nextSibling);
-      else head.parentNode.insertBefore(years, head.nextSibling);
+      else if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(years, anchor.nextSibling);
+      else sizer.insertBefore(years, sizer.firstChild);
     }
     if (margin) sizer.appendChild(margin);
 
@@ -2443,11 +2456,11 @@ function defineView(plugin) {
         if (mine === this.token) { this.scanning = false; this.scanned = true; this.render(); }
       }
     }
-    get open() {
+    get unsettled() {
       const settled = new Set(this.done.map((d) => d.issue.id));
       return this.issues.filter((i) => !settled.has(i.id));
     }
-    get shown() { return this.open.filter((i) => this.kind === "All" || i.kind === this.kind); }
+    get shown() { return this.unsettled.filter((i) => this.kind === "All" || i.kind === this.kind); }
     get current() {
       const list = this.shown;
       return list.find((i) => i.id === this.sel) || list[0] || null;
@@ -2548,7 +2561,7 @@ function defineView(plugin) {
       holder.createEl("h2", { cls: "azur-view-title azur-cont-title", text: "Continuity desk" });
       holder.createSpan({ cls: "azur-cont-lab azur-cont-sub", text: "Places where the world disagrees with itself" });
       holder.createSpan({ cls: "azur-cont-grow" });
-      const n = this.open.length;
+      const n = this.unsettled.length;
       holder.createSpan({ cls: "azur-cont-lab azur-cont-count" + (n || this.scanning ? "" : " is-clear"), attr: { role: "status" },
         text: this.scanning && !this.scanned ? "Checking…" : n ? n + " to look at" : "All clear" });
       const again = this.btn(holder, this.scanning ? "Checking…" : "Check again", () => this.scan(), "azur-cont-btn");
@@ -2557,7 +2570,7 @@ function defineView(plugin) {
       live.setAttribute("aria-pressed", String(this.live));
     }
     renderLeft(left) {
-      const counts = countsByKind(this.open);
+      const counts = countsByKind(this.unsettled);
       const filters = left.createDiv({ cls: "azur-cont-filters", attr: { role: "group", "aria-label": "Kind of issue" } });
       for (const k of ["All", ...KINDS]) {
         const b = this.btn(filters, k + " " + counts[k], () => { this.kind = k; this.sel = ""; this.render(); }, "azur-cont-btn azur-cont-filter" + (k === this.kind ? " is-on" : "") + (counts[k] === 0 && k !== this.kind ? " is-empty" : ""));
@@ -2589,7 +2602,7 @@ function defineView(plugin) {
     renderRight(right) {
       const issue = this.current;
       if (this.error) right.createDiv({ cls: "azur-cont-error", attr: { role: "alert" }, text: this.error });
-      if (!issue) { right.createDiv({ cls: "azur-cont-empty", text: this.open.length ? "Pick an issue on the left." : "Nothing to settle." }); return; }
+      if (!issue) { right.createDiv({ cls: "azur-cont-empty", text: this.unsettled.length ? "Pick an issue on the left." : "Nothing to settle." }); return; }
       right.dataset.kind = issue.kind;
       right.createDiv({ cls: "azur-cont-lab azur-cont-kind", text: issue.kind });
       right.createEl("h3", { cls: "azur-cont-h1", text: issue.title });
@@ -27415,7 +27428,7 @@ function azurRelationshipMatrix(plugin) {
       this.syncChips();
       this.refresh();
     }
-    get scope() { return azurScope(plugin.settings, this.scopePath); }
+    get inWorld() { return azurScope(plugin.settings, this.scopePath); }
     save() { try { app.workspace.requestSaveLayout?.(); } catch (_) { /* the choice is kept for this session */ } }
     async onOpen() {
       const root = this.contentEl;
@@ -27463,7 +27476,7 @@ function azurRelationshipMatrix(plugin) {
     }
     refresh() {
       if (!this.grid) return;
-      const inScope = this.scope;
+      const inScope = this.inWorld;
       const records = app.vault.getMarkdownFiles().filter((file) => inScope(file.path)).flatMap((file) => {
         const fm = app.metadataCache.getFileCache(file)?.frontmatter;
         return azurIsEntryFm(fm) && azurFmVisible(fm) ? [{ path: file.path, name: file.basename, fm, category: flat(fm.category)[0] || "" }] : [];
@@ -27617,10 +27630,10 @@ function azurRelationshipMatrix(plugin) {
     }
     openFile(path) {
       const file = app.vault.getAbstractFileByPath(path);
-      if (file?.extension === "md" && this.scope(path)) app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
+      if (file?.extension === "md" && this.inWorld(path)) app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
     }
     openGraph(path) {
-      if (!this.canOpenGraph || !this.scope(path)) return;
+      if (!this.canOpenGraph || !this.inWorld(path)) return;
       app.workspace.getLeaf("tab").setViewState({ type: LOCAL_GRAPH, active: true, state: { focus: path } })
         .catch((error) => new Notice(error.message));
     }
@@ -27731,7 +27744,7 @@ function azurRelationshipMatrix(plugin) {
       // a reciprocal kind is written to both notes in one go; a teacher only to the student's
       const { source, target, key } = plan[0];
       await this.write(async () => {
-        await writeMatrixRelationship(app, source, target, key, { inScope: this.scope });
+        await writeMatrixRelationship(app, source, target, key, { inScope: this.inWorld });
         const id = pairId(aPath, bPath);
         this.added.set(id, (this.added.get(id) || []).concat([[source, target, key]]));
         new Notice("Relationship saved.");
@@ -27746,7 +27759,7 @@ function azurRelationshipMatrix(plugin) {
       await this.write(async () => {
         while (receipts.length) {
           const [from, to, key] = receipts[receipts.length - 1];
-          await writeMatrixRelationship(app, from, to, key, { remove: true, inScope: this.scope });
+          await writeMatrixRelationship(app, from, to, key, { remove: true, inScope: this.inWorld });
           touched.push(from, ...(key === "mentors" ? [] : [to]));
           receipts.pop();
         }
@@ -30355,6 +30368,14 @@ function azurMakeSettingTab(plugin) {
           .setDesc("Views rise into place and hovers glide. Always off when your system asks for reduced motion.")
           .addToggle((t) => t.setValue(plugin.settings.v2Motion !== false).onChange(async (value) => {
             plugin.settings.v2Motion = value;
+            await plugin.saveSettings();
+            plugin.applyColours();
+          }));
+        new obsidian.Setting(themeFields)
+          .setName("Affiliations under the title")
+          .setDesc("The line such as \"Observer of the Church of Vale\" and the faction seals under a character's title. A note can override this with the property show_affiliations: false (or true).")
+          .addToggle((t) => t.setValue(plugin.settings.codexAffiliations !== false).onChange(async (value) => {
+            plugin.settings.codexAffiliations = value;
             await plugin.saveSettings();
             plugin.applyColours();
           }));
