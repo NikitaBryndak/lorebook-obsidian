@@ -6,6 +6,7 @@ const { rebuildRecord, diplomacyRecordOptions } = require("./record");
 const { helpers: { inFolder } } = require("./session-privacy");
 const M = require("./session-model");
 const A = require("./session-apply");
+const llmEndpoint = require("./llm-endpoint").helpers;
 const { azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 
@@ -478,8 +479,19 @@ function defineView(plugin) {
         bar.createSpan({ cls: "azur-sess-lab azur-sess-sub", text: parts.join(" · ") });
       }
       bar.createSpan({ cls: "azur-sess-grow" });
+      this.renderProcessing(bar);
       bar.createSpan({ cls: "azur-sess-principle", text: "The recording is evidence, not canon. Nothing is written until you accept and apply it." });
       if (proposalFiles(app).length > 1) this.btn(bar, "Another session", () => openPicker(plugin, (path) => this.setFile(path)), "");
+    }
+    // Read-only: where session processing would run. The words open the Lorebook settings at that section.
+    renderProcessing(bar) {
+      const where = llmEndpoint.describeEndpoint(plugin.settings && plugin.settings.sessionLlm);
+      const note = bar.createEl("button", { cls: "azur-sess-lab azur-sess-proc", text: "Processing: " + where, attr: { type: "button", title: "Open the Lorebook settings, Session processing" } });
+      note.addEventListener("click", () => {
+        plugin.settingsSectionRequest = "Session processing";
+        const open = plugin.hubCommands && plugin.hubCommands.get("open-lorebook-settings");
+        if (open && typeof open.callback === "function") open.callback();
+      });
     }
     renderEmpty(root) {
       const box = root.createDiv({ cls: "azur-sess-empty" });
