@@ -22,10 +22,14 @@
   --lb2-card: #f7f1e7;   --lb2-card-2: #fbf7ee;
   --lb2-line: #cdc1ab;   --lb2-line-2: #b3a28a;
   --lb2-ink: #2a1e14;    --lb2-muted: #574528;    --lb2-faint: #66532f;
-  --lb2-acc: #a02616;    --lb2-acc-2: #805818;    --lb2-on-acc: #fbf7ee;
+  --lb2-acc: #a02616;    --lb2-acc-2: #775218;    --lb2-on-acc: #fbf7ee;
   --lb2-link: #2c5188;
-  --lb2-heart: #8f3247; --lb2-kin: #805818; --lb2-teach: #2c5188; --lb2-friend: #2f5f3f;
+  --lb2-heart: #8f3247; --lb2-kin: #775218; --lb2-teach: #2c5188; --lb2-friend: #2f5f3f;
   --lb2-rival: #7c4a0b; --lb2-enemy: #a02616; --lb2-member: #66397f;
+  --lb2-alert: var(--lb2-enemy);                 /* an error or a problem; the relation "enemy" may be another colour */
+  --lb2-red-rgb: 160, 38, 22;   --lb2-orange-rgb: 124, 74, 11;  --lb2-yellow-rgb: 135, 107, 15; --lb2-green-rgb: 47, 95, 63;
+  --lb2-cyan-rgb: 31, 106, 114; --lb2-blue-rgb: 44, 81, 136;    --lb2-purple-rgb: 102, 57, 127; --lb2-pink-rgb: 143, 50, 71;
+  --lb2-picture-filter: none;
   --lb2-edge: #d1c5b0;   --lb2-rule: rgba(138,97,24,.3);
   --lb2-shadow: 0 10px 24px -14px rgba(60,40,10,.45);
   --lb2-float: 0 18px 36px -16px rgba(60,40,10,.6);
@@ -35,11 +39,15 @@
   --lb2-paper: #efe6cf;  --lb2-paper-2: #e6dbbf;  --lb2-binding: #dccfae;
   --lb2-card: #f7f0dc;   --lb2-card-2: #fbf6e6;
   --lb2-line: #b6c6d1;   --lb2-line-2: #8aa4b6;
-  --lb2-ink: #1f2a33;    --lb2-muted: #4a5762;    --lb2-faint: #545f6b;
-  --lb2-acc: #2b5d7d;    --lb2-acc-2: #9a461f;    --lb2-on-acc: #f7f0dc;
+  --lb2-ink: #1f2a33;    --lb2-muted: #4a5762;    --lb2-faint: #4c5762;
+  --lb2-acc: #2b5d7d;    --lb2-acc-2: #8c4321;    --lb2-on-acc: #f7f0dc;
   --lb2-link: #2b5d7d;
-  --lb2-heart: #a13851; --lb2-kin: #805510; --lb2-teach: #2b5d7d; --lb2-friend: #48652c;
-  --lb2-rival: #9a461f; --lb2-enemy: #8b2e2e; --lb2-member: #6b4f8c;
+  --lb2-heart: #93364e; --lb2-kin: #775113; --lb2-teach: #2b5d7d; --lb2-friend: #45602d;
+  --lb2-rival: #8c4321; --lb2-enemy: #8b2e2e; --lb2-member: #664c86;
+  --lb2-alert: var(--lb2-enemy);
+  --lb2-red-rgb: 139, 46, 46;   --lb2-orange-rgb: 140, 67, 33;  --lb2-yellow-rgb: 119, 81, 19; --lb2-green-rgb: 69, 96, 45;
+  --lb2-cyan-rgb: 31, 107, 122; --lb2-blue-rgb: 43, 93, 125;    --lb2-purple-rgb: 102, 76, 134; --lb2-pink-rgb: 147, 54, 78;
+  --lb2-picture-filter: sepia(.25);
   --lb2-edge: #b3c5d2;   --lb2-rule: rgba(43,93,125,.3);
   --lb2-shadow: 4px 4px 0 rgba(43,93,125,.18);
   --lb2-float: 6px 6px 0 rgba(43,93,125,.24);
@@ -50,10 +58,14 @@
   --lb2-card: #ffffff;   --lb2-card-2: #f3f3ef;
   --lb2-line: #dcdcd4;   --lb2-line-2: #b9b9b0;
   --lb2-ink: #0f0f0f;    --lb2-muted: #5a5a5a;    --lb2-faint: #6f6f6a;
-  --lb2-acc: #b3261e;    --lb2-acc-2: #0f0f0f;    --lb2-on-acc: #ffffff;
+  --lb2-acc: #b1261e;    --lb2-acc-2: #0f0f0f;    --lb2-on-acc: #ffffff;
   --lb2-link: #1f4f80;
-  --lb2-heart: #b3261e; --lb2-kin: #8c5c10; --lb2-teach: #1f4f80; --lb2-friend: #2f6a47;
-  --lb2-rival: #7d5f2e; --lb2-enemy: #0f0f0f; --lb2-member: #6b4f8c;
+  --lb2-heart: #a02e66; --lb2-kin: #855710; --lb2-teach: #1f4f80; --lb2-friend: #2f6a47;
+  --lb2-rival: #795c2d; --lb2-enemy: #0f0f0f; --lb2-member: #6b4f8c;
+  --lb2-alert: var(--lb2-acc);                   /* the enemy is ink in this look, so a problem takes the one red */
+  --lb2-red-rgb: 177, 38, 30;   --lb2-orange-rgb: 121, 92, 45;  --lb2-yellow-rgb: 133, 87, 16; --lb2-green-rgb: 47, 106, 71;
+  --lb2-cyan-rgb: 28, 112, 124; --lb2-blue-rgb: 31, 79, 128;    --lb2-purple-rgb: 107, 79, 140; --lb2-pink-rgb: 160, 46, 102;
+  --lb2-picture-filter: none;
   --lb2-edge: #dcdcd4;   --lb2-rule: rgba(15,15,15,.45);
   --lb2-shadow: none;
   --lb2-float: 0 24px 48px -28px rgba(0,0,0,.35);
@@ -66,10 +78,14 @@
   --lb2-card: #221a11;   --lb2-card-2: #2b2015;
   --lb2-line: #3f321e;   --lb2-line-2: #5a4829;
   --lb2-ink: #eadcb8;    --lb2-muted: #b5a582;    --lb2-faint: #a08e6a;
-  --lb2-acc: #e0654a;    --lb2-acc-2: #d4a94a;    --lb2-on-acc: #1a0e04;
+  --lb2-acc: #e6806a;    --lb2-acc-2: #d4a94a;    --lb2-on-acc: #1a0e04;
   --lb2-link: #86a6e0;
   --lb2-heart: #e08a9a; --lb2-kin: #d4a94a; --lb2-teach: #86a6e0; --lb2-friend: #75b895;
-  --lb2-rival: #d99a3d; --lb2-enemy: #e0654a; --lb2-member: #b58ad6;
+  --lb2-rival: #d99a3d; --lb2-enemy: #e6806a; --lb2-member: #b991d8;
+  --lb2-alert: var(--lb2-enemy);
+  --lb2-red-rgb: 230, 128, 106;   --lb2-orange-rgb: 217, 154, 61;  --lb2-yellow-rgb: 227, 197, 101; --lb2-green-rgb: 117, 184, 149;
+  --lb2-cyan-rgb: 95, 179, 179;   --lb2-blue-rgb: 134, 166, 224;   --lb2-purple-rgb: 185, 145, 216;  --lb2-pink-rgb: 224, 138, 154;
+  --lb2-picture-filter: brightness(.92);         /* white pictures glare by candlelight, a little */
   --lb2-edge: #43351f;   --lb2-rule: rgba(212,169,74,.28);
   --lb2-shadow: 0 10px 24px -14px rgba(0,0,0,.7);
   --lb2-float: 0 18px 36px -16px rgba(0,0,0,.8);
@@ -82,8 +98,12 @@
   --lb2-ink: #e8e2d0;    --lb2-muted: #a9b6bd;    --lb2-faint: #8497a1;
   --lb2-acc: #7fb4d4;    --lb2-acc-2: #e08a58;    --lb2-on-acc: #0c141a;
   --lb2-link: #7fb4d4;
-  --lb2-heart: #e08a9a; --lb2-kin: #d9b04a; --lb2-teach: #7fb4d4; --lb2-friend: #9bc27a;
-  --lb2-rival: #e08a58; --lb2-enemy: #e87777; --lb2-member: #b69bdd;
+  --lb2-heart: #e395a3; --lb2-kin: #d9b04a; --lb2-teach: #7fb4d4; --lb2-friend: #9bc27a;
+  --lb2-rival: #e3976a; --lb2-enemy: #ea8888; --lb2-member: #baa0df;
+  --lb2-alert: var(--lb2-enemy);
+  --lb2-red-rgb: 234, 136, 136;   --lb2-orange-rgb: 227, 151, 106; --lb2-yellow-rgb: 217, 176, 74;  --lb2-green-rgb: 155, 194, 122;
+  --lb2-cyan-rgb: 111, 190, 200;  --lb2-blue-rgb: 127, 180, 212;   --lb2-purple-rgb: 186, 160, 223; --lb2-pink-rgb: 227, 149, 163;
+  --lb2-picture-filter: sepia(.25) brightness(.92);
   --lb2-edge: #34505f;   --lb2-rule: rgba(127,180,212,.28);
   --lb2-shadow: 4px 4px 0 rgba(127,180,212,.12);
   --lb2-float: 6px 6px 0 rgba(127,180,212,.18);
@@ -96,8 +116,12 @@
   --lb2-ink: #f2f2ee;    --lb2-muted: #a6a6a1;    --lb2-faint: #8a8a84;
   --lb2-acc: #e76259;    --lb2-acc-2: #f2f2ee;    --lb2-on-acc: #0d0d0d;
   --lb2-link: #86b0dc;
-  --lb2-heart: #e76259; --lb2-kin: #d9a441; --lb2-teach: #86b0dc; --lb2-friend: #78b896;
+  --lb2-heart: #dc84b0; --lb2-kin: #d9a441; --lb2-teach: #86b0dc; --lb2-friend: #78b896;
   --lb2-rival: #c9a66b; --lb2-enemy: #f2f2ee; --lb2-member: #b69bdd;
+  --lb2-alert: var(--lb2-acc);
+  --lb2-red-rgb: 231, 98, 89;     --lb2-orange-rgb: 201, 166, 107; --lb2-yellow-rgb: 217, 164, 65;  --lb2-green-rgb: 120, 184, 150;
+  --lb2-cyan-rgb: 108, 184, 196;  --lb2-blue-rgb: 134, 176, 220;   --lb2-purple-rgb: 182, 155, 221; --lb2-pink-rgb: 220, 132, 176;
+  --lb2-picture-filter: none;
   --lb2-edge: #2e2e2e;   --lb2-rule: rgba(242,242,238,.4);
   --lb2-shadow: none;
   --lb2-float: 0 24px 48px -28px rgba(0,0,0,.9);
@@ -190,13 +214,21 @@
   --color-base-60: var(--lb2-muted);
   --color-base-70: color-mix(in srgb, var(--lb2-ink) 88%, var(--lb2-paper));
   --color-base-100: var(--lb2-ink);
-  --color-red: var(--lb2-enemy);
+  --color-red: var(--lb2-alert);
   --color-orange: var(--lb2-rival);
   --color-yellow: var(--lb2-kin);
   --color-green: var(--lb2-friend);
+  --color-cyan: rgb(var(--lb2-cyan-rgb));
   --color-blue: var(--lb2-teach);
   --color-purple: var(--lb2-member);
   --color-pink: var(--lb2-heart);
+  /* Obsidian's callouts and canvas colour the same hues from these triples */
+  --color-red-rgb: var(--lb2-red-rgb);       --color-orange-rgb: var(--lb2-orange-rgb);
+  --color-yellow-rgb: var(--lb2-yellow-rgb); --color-green-rgb: var(--lb2-green-rgb);
+  --color-cyan-rgb: var(--lb2-cyan-rgb);     --color-blue-rgb: var(--lb2-blue-rgb);
+  --color-purple-rgb: var(--lb2-purple-rgb); --color-pink-rgb: var(--lb2-pink-rgb);
+  /* the line of a field in a bar: line-2 pulled toward the ink, about 3:1 against the paper in every look */
+  --lb2-field-line: color-mix(in srgb, var(--lb2-ink) 30%, var(--lb2-line-2));
 
   --interactive-accent: var(--lb2-acc);
   --interactive-accent-hover: color-mix(in srgb, var(--lb2-acc) 85%, var(--lb2-paper));
@@ -268,10 +300,13 @@
   /* classic presets set a background on the page itself */
   background-color: var(--lb2-paper);
 }
+/* how pictures are toned (the classic looks sepia and dim them); a body marked azur-no-tint keeps its pictures as they are */
+:root.lorebook-v2 body[class*="lb2-"] { --az-img-filter: var(--lb2-picture-filter); }
+:root.lorebook-v2 body[class*="lb2-"].azur-no-tint { --az-img-filter: none; }
 
 /* The page's own texture: parchment grain (Chronicle), a survey grid (Atlas), nothing (Museum). */
-:root.lorebook-v2 body.lb2-atlas { --az-noise: repeating-linear-gradient(0deg, rgb(43 93 125) 0 1px, transparent 1px 48px), repeating-linear-gradient(90deg, rgb(43 93 125) 0 1px, transparent 1px 48px); --az-grain: .09; --az-grain-blend: normal; }
-:root.lorebook-v2 body.lb2-atlas.theme-dark { --az-noise: repeating-linear-gradient(0deg, rgb(127 180 212) 0 1px, transparent 1px 48px), repeating-linear-gradient(90deg, rgb(127 180 212) 0 1px, transparent 1px 48px); --az-grain: .07; }
+:root.lorebook-v2 body.lb2-atlas { --az-noise: repeating-linear-gradient(0deg, var(--lb2-acc) 0 1px, transparent 1px 48px), repeating-linear-gradient(90deg, var(--lb2-acc) 0 1px, transparent 1px 48px); --az-grain: .09; --az-grain-blend: normal; }
+:root.lorebook-v2 body.lb2-atlas.theme-dark { --az-grain: .07; }
 :root.lorebook-v2 body.lb2-museum { --az-noise: none; --az-grain: 0; }
 
 /* ---- 05  TYPE: titles, section heads, labels ---------------------------------------------------- */
@@ -318,6 +353,9 @@
 
 /* ---- 06  CHROME: view bars, buttons, fields, cards -------------------------------------------- */
 :root.lorebook-v2 body[class*="lb2-"] { --az-ui-control-size: 2.25rem; --az-ui-gap: .5rem; --az-ui-inset: 1.125rem; }
+@media (pointer: coarse) {
+  :root.lorebook-v2 body[class*="lb2-"] { --az-ui-control-size: 2.5rem; }
+}
 
 :root.lorebook-v2 body[class*="lb2-"] .azur-view-bar {
   background: var(--lb2-binding);
@@ -344,6 +382,9 @@
   text-transform: var(--lb2-label-case);
   border-color: var(--lb2-edge);
   border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) :is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar, .azur-hub, .azur-dialog, .azur-radio-head)
+  :is(button, select, input[type="search"], input[type="number"], input[type="text"]) {
   transition: background-color 160ms var(--lb2-ease), border-color 160ms var(--lb2-ease), color 160ms var(--lb2-ease), transform 160ms var(--lb2-ease);
 }
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-view-bar, .azur-pg-toolbar, .azur-atlas-map-tools, .azur-relationship-toolbar, .azur-hub, .azur-dialog)
@@ -351,6 +392,7 @@
   text-transform: none;
   letter-spacing: normal;
   font-size: .95rem;
+  border-color: var(--lb2-field-line);
 }
 /* The primary action of a toolbar and every mod-cta button: filled with the accent. */
 :root.lorebook-v2 body[class*="lb2-"] :is(button.mod-cta, .azur-view-bar button.is-primary) {
@@ -362,7 +404,7 @@
   text-transform: var(--lb2-label-case);
 }
 @media (hover: hover) {
-  :root.lorebook-v2 body[class*="lb2-"] :is(.azur-view-bar, .azur-pg-toolbar, .azur-relationship-toolbar) button:not(.mod-cta, :disabled):hover { transform: translateY(-1px); }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) :is(.azur-view-bar, .azur-pg-toolbar, .azur-relationship-toolbar) button:not(.mod-cta, :disabled):hover { transform: translateY(-1px); }
 }
 
 /* Cards and panels: one edge, one depth. Floating cards (hovers, dossiers, menus) get the larger shadow. */
@@ -388,7 +430,7 @@
 :root.lorebook-v2 body.lb2-atlas .azur-wg-node.is-unresolved .azur-wg-frame { stroke-dasharray: 3 3; }
 
 /* A text selection, a focus ring and a caret in the look's own accent. */
-:root.lorebook-v2 body[class*="lb2-"] :is(button, select, input, [tabindex]):not(.azur-hub-search):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] :is(button, select, input, [class*="azur-"][tabindex], [class*="lb2-"][tabindex], .workspace-leaf-content[data-type^="azur-"] [tabindex], .azur-dialog [tabindex], .azur-hub [tabindex]):not(.azur-hub-search, .cm-content, .cm-scroller):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
 
 /* The note title: Museum sets it on the left, in a light face, like a wall label. */
 :root.lorebook-v2 body.lb2-museum :is(.inline-title, .markdown-preview-view h1) { text-align: start; font-size: 2.9em; line-height: 1.05; }
@@ -409,6 +451,64 @@
   :root.lorebook-v2 body[class*="lb2-"] *::before,
   :root.lorebook-v2 body[class*="lb2-"] *::after { animation: none !important; transition: none !important; }
 }
+/* Motion off (Settings > Lorebook > Styling): the same silence on the surfaces of Lorebook, including the classic sheets' own
+   transitions (links, chevrons, threads, the contents list). Obsidian's editor and its caret are left alone. */
+:root.lorebook-v2 body.lb2-still .workspace-leaf-content[data-type^="azur-"],
+:root.lorebook-v2 body.lb2-still .azur-hub,
+:root.lorebook-v2 body.lb2-still .azur-radio,
+:root.lorebook-v2 body.lb2-still .azur-ties,
+:root.lorebook-v2 body.lb2-still .azur-contents,
+:root.lorebook-v2 body.lb2-still .azur-audit,
+:root.lorebook-v2 body.lb2-still .azur-dialog,
+:root.lorebook-v2 body.lb2-still .azur-wg,
+:root.lorebook-v2 body.lb2-still .azur-lg,
+:root.lorebook-v2 body.lb2-still .azur-entry-group,
+:root.lorebook-v2 body.lb2-still .azur-entry-chevron,
+:root.lorebook-v2 body.lb2-still .canvas-node,
+:root.lorebook-v2 body.lb2-still .modal,
+:root.lorebook-v2 body.lb2-still .markdown-rendered,
+:root.lorebook-v2 body.lb2-still .workspace-leaf-content[data-type^="azur-"] *,
+:root.lorebook-v2 body.lb2-still .azur-hub *,
+:root.lorebook-v2 body.lb2-still .azur-radio *,
+:root.lorebook-v2 body.lb2-still .azur-ties *,
+:root.lorebook-v2 body.lb2-still .azur-contents *,
+:root.lorebook-v2 body.lb2-still .azur-audit *,
+:root.lorebook-v2 body.lb2-still .azur-dialog *,
+:root.lorebook-v2 body.lb2-still .azur-wg *,
+:root.lorebook-v2 body.lb2-still .azur-lg *,
+:root.lorebook-v2 body.lb2-still .azur-entry-group *,
+:root.lorebook-v2 body.lb2-still .azur-entry-chevron *,
+:root.lorebook-v2 body.lb2-still .canvas-node *,
+:root.lorebook-v2 body.lb2-still .modal *,
+:root.lorebook-v2 body.lb2-still .markdown-rendered *,
+:root.lorebook-v2 body.lb2-still .workspace-leaf-content[data-type^="azur-"] *::before,
+:root.lorebook-v2 body.lb2-still .azur-hub *::before,
+:root.lorebook-v2 body.lb2-still .azur-radio *::before,
+:root.lorebook-v2 body.lb2-still .azur-ties *::before,
+:root.lorebook-v2 body.lb2-still .azur-contents *::before,
+:root.lorebook-v2 body.lb2-still .azur-audit *::before,
+:root.lorebook-v2 body.lb2-still .azur-dialog *::before,
+:root.lorebook-v2 body.lb2-still .azur-wg *::before,
+:root.lorebook-v2 body.lb2-still .azur-lg *::before,
+:root.lorebook-v2 body.lb2-still .azur-entry-group *::before,
+:root.lorebook-v2 body.lb2-still .azur-entry-chevron *::before,
+:root.lorebook-v2 body.lb2-still .canvas-node *::before,
+:root.lorebook-v2 body.lb2-still .modal *::before,
+:root.lorebook-v2 body.lb2-still .markdown-rendered *::before,
+:root.lorebook-v2 body.lb2-still .workspace-leaf-content[data-type^="azur-"] *::after,
+:root.lorebook-v2 body.lb2-still .azur-hub *::after,
+:root.lorebook-v2 body.lb2-still .azur-radio *::after,
+:root.lorebook-v2 body.lb2-still .azur-ties *::after,
+:root.lorebook-v2 body.lb2-still .azur-contents *::after,
+:root.lorebook-v2 body.lb2-still .azur-audit *::after,
+:root.lorebook-v2 body.lb2-still .azur-dialog *::after,
+:root.lorebook-v2 body.lb2-still .azur-wg *::after,
+:root.lorebook-v2 body.lb2-still .azur-lg *::after,
+:root.lorebook-v2 body.lb2-still .azur-entry-group *::after,
+:root.lorebook-v2 body.lb2-still .azur-entry-chevron *::after,
+:root.lorebook-v2 body.lb2-still .canvas-node *::after,
+:root.lorebook-v2 body.lb2-still .modal *::after,
+:root.lorebook-v2 body.lb2-still .markdown-rendered *::after { animation: none !important; transition: none !important; }
 
 /* ---- 08  LOOK DETAILS ------------------------------------------------------------------------ */
 /* Museum: pictures sit in a hairline, and the numerals in the contents are quiet. */
@@ -549,6 +649,10 @@
 /* In Live Preview the head sits in the editor's own column. */
 :root.lorebook-v2 body[class*="lb2-"] .cm-sizer > .lb2-codex { box-sizing: border-box; width: 100%; max-width: var(--file-line-width, 44rem); margin-inline: auto; padding-inline: var(--file-margins, 1rem); }
 
+/* The timeline's four kinds follow the look: factions are the threat colour (Museum: its one red), people the kin colour, kingdoms the friend colour, the rest the teach colour. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline { --azt-faction: var(--lb2-enemy); --azt-character: var(--lb2-kin); --azt-kingdom: var(--lb2-friend); --azt-other: var(--lb2-teach); }
+:root.lorebook-v2 body.lb2-museum .azur-timeline { --azt-faction: var(--lb2-acc); }
+
 /* 10 Timeline, as the board: an Era row, a gutter of lane names, a ruled heading for each lane, people as thin bars headed by portrait, name and birth year, a line for the world year. */
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head { column-gap: 10px; row-gap: 8px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-title { order: 0; margin-inline-end: 6px; }
@@ -559,7 +663,7 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-filterbtn, :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-wg-filterbtn { order: 3; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-spacer { order: 9; flex: 1 1 0; min-width: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-btn:not(.azur-timeline-filterbtn):not(.azur-wg-filterbtn) { order: 10; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-probbtn { margin-inline-start: 0; border-color: var(--lb2-enemy); color: var(--lb2-enemy); order: 11; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-probbtn { margin-inline-start: 0; border-color: var(--lb2-alert); color: var(--lb2-alert); order: 11; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-head > .azur-timeline-zoom { order: 12; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-axis { background: var(--lb2-paper); border-block-end: 1px solid var(--lb2-rule); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-corner { background: var(--lb2-paper); border-inline-end: 0; padding: 0; }
@@ -599,6 +703,24 @@
   font-family: var(--lb2-label); font-size: .62rem; letter-spacing: var(--lb2-label-tracking); text-transform: uppercase;
 }
 
+/* The filter row, the chips, the hover card and the list of problems: the look's own label face, case and edges (the classic sheet writes them in capitals with tracking) */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-timeline-chip, .azur-timeline-statuschip, .azur-timeline-yearbtn, .azur-timeline-btn, .azur-timeline-fieldlabel, .azur-timeline-cardcat, .azur-timeline-kind) {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case);
+  border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-timeline-select, .azur-timeline-related) {
+  font-family: var(--lb2-label); letter-spacing: normal; text-transform: none; border-radius: var(--lb2-radius); border-color: var(--lb2-field-line);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-filters { background: var(--lb2-card-2); border-block-end: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-field { gap: 4px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-fieldlabel { font-size: 11px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-card { background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-block-start: 3px solid var(--lb2-acc); border-radius: var(--lb2-radius); box-shadow: var(--lb2-float); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-cardname { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-cardcat { font-size: 11px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-problems { background: var(--lb2-card-2); border-block-end: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-problem { font-family: var(--lb2-body); border-block-end: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-timeline-kind, .azur-timeline-link) { color: var(--lb2-alert); }
+
 /* Live Preview: the head carries the note's own title, so the editor's first "# Title" line steps aside. */
 :root.lorebook-v2 body[class*="lb2-"] .cm-sizer.lb2-has-title .cm-line.lb2-title-dup { display: none; }
 :root.lorebook-v2 body[class*="lb2-"] .lb2-codex-head .lb2-title {
@@ -608,9 +730,12 @@
 /* The first "# Title" line of the editor: whichever way the script's mark lands, it is the one that steps aside. */
 :root.lorebook-v2 body[class*="lb2-"] .cm-sizer.lb2-has-title .cm-content > .cm-line.HyperMD-header-1:not(.HyperMD-header-1 ~ .HyperMD-header-1) { display: none; }
 
-/* No scrollbars anywhere in the v2 look: panes, panels, lists and dialogs still scroll with wheel, trackpad, keys and touch. */
-:root.lorebook-v2 body[class*="lb2-"] * { scrollbar-width: none; }
-:root.lorebook-v2 body[class*="lb2-"] *::-webkit-scrollbar { display: none; width: 0; height: 0; background: transparent; }
+/* No scrollbars on the views of Lorebook, its dialogs and its hub: they still scroll with wheel, trackpad, keys and touch.
+   The rest of Obsidian (notes, file explorer, settings, other plugins) keeps its own. */
+:root.lorebook-v2 body[class*="lb2-"] :is(.workspace-leaf-content[data-type^="azur-"], .azur-dialog, .azur-hub),
+:root.lorebook-v2 body[class*="lb2-"] :is(.workspace-leaf-content[data-type^="azur-"], .azur-dialog, .azur-hub) * { scrollbar-width: none; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.workspace-leaf-content[data-type^="azur-"], .azur-dialog, .azur-hub)::-webkit-scrollbar,
+:root.lorebook-v2 body[class*="lb2-"] :is(.workspace-leaf-content[data-type^="azur-"], .azur-dialog, .azur-hub) *::-webkit-scrollbar { display: none; width: 0; height: 0; background: transparent; }
 
 /* Fewer boxes: a button that is not pressed has no outline of its own in the bars, a quiet fill and a rule on hover show where it is. */
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-view-bar, .azur-pg-toolbar, .azur-relationship-toolbar, .azur-atlas-map-tools, .azur-family-toolbar, .azur-wg-toolbar)
@@ -623,6 +748,6 @@
   button:not(.is-on, .mod-cta, .is-primary, [aria-pressed="true"], :disabled):hover { border-color: var(--lb2-edge); background: var(--lb2-card); }
 /* inputs in the bars keep a hairline, but a light one */
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-view-bar, .azur-pg-toolbar, .azur-relationship-toolbar, .azur-family-toolbar, .azur-wg-toolbar)
-  :is(input, select) { border-color: var(--lb2-edge); background: color-mix(in srgb, var(--lb2-card) 65%, transparent); box-shadow: none; }
+  :is(input, select) { border-color: var(--lb2-field-line); background: color-mix(in srgb, var(--lb2-card) 65%, transparent); box-shadow: none; }
 /* panels and cards rest on their shadow, not on a ring plus a shadow */
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-stats-card, .azur-story-list > li, .azur-dossier, .azur-hc) { border-color: var(--lb2-edge); }
