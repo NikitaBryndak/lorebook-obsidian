@@ -108,6 +108,71 @@ function defaultFocus(graph, openPath) {
   return best ? best.node.id : "";
 }
 
+// ---------- small pure helpers for the view (the tests use them) ----------
+
+// The entry and every entry tied to it: what lights up when a portrait is pointed at. Built once per pointing, so a hub with
+// hundreds of ties costs hundreds of lookups, not hundreds of ties for each of hundreds of portraits.
+function neighbourSet(graph, id) {
+  const set = new Set([id]);
+  for (const { to } of graph.adj.get(id) || []) set.add(to);
+  return set;
+}
+
+// What the graph reads from a note: its front matter (`position` only says where the block sits in the file).
+// "" when it cannot be written out, which never equals a real signature.
+function fmSignature(fm) {
+  try {
+    const copy = { ...fm };
+    delete copy.position;
+    return JSON.stringify(copy);
+  } catch (e) { return ""; }
+}
+// The signature of a note as the graph sees it, or null when the note is not part of the picture at all
+function entrySignature(path, fm, inScope) {
+  return inScope(path) && azurIsEntryFm(fm) && azurFmVisible(fm) ? fmSignature(fm) : null;
+}
+// Whether a changed note changes the picture: only when it joins it, leaves it or its front matter differs.
+// Typing in the body of a note, the commonest change by far, leaves the graph as it was.
+const changeMatters = (before, after) => (before ?? null) !== (after ?? null) || before === "" || after === "";
+
+// Which drawn portraits a freshly measured picture (the key is the path of the image file) can change. A portrait with
+// dated pictures may show any of them, so it is drawn again for any key; one with no picture never is.
+// "*" in the keys stands for a picture nobody could name: every portrait with a picture is drawn again.
+function portraitNeedsRedraw(rec, keys) {
+  if (!keys.size) return false;
+  if (rec.dated) return true;
+  return !!rec.imageKey && (keys.has("*") || keys.has(rec.imageKey));
+}
+
+// The thread between two portraits and where its label sits. a and b: { x, y, dx, dy, s } (place, sway, scale);
+// bend: the thread's own bend; phase: its sway phase; fromCentre: how far along it the label sits, counted from the
+// middle. Writes into `out` (so the frame loop allocates nothing) and returns it.
+function threadGeometry(a, b, bend, phase, t, sway, fromCentre, out = {}) {
+  const x1 = a.x + a.dx, y1 = a.y + a.dy, x2 = b.x + b.dx, y2 = b.y + b.dy;
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+  const ra = BASE / 2 * a.s + 6, rb = BASE / 2 * b.s + 6;
+  const bow = (bend * 0.16 + Math.sin(t * 0.5 + phase) * 0.02 * sway) * len;
+  const cx = (x1 + x2) / 2 + nx * bow, cy = (y1 + y2) / 2 + ny * bow;
+  // the thread leaves each portrait on the way to the bend, so it stops at the frame
+  const ua = Math.hypot(cx - x1, cy - y1) || 1, ub = Math.hypot(cx - x2, cy - y2) || 1;
+  const sx = x1 + (cx - x1) / ua * ra, sy = y1 + (cy - y1) / ua * ra;
+  const ex = x2 + (cx - x2) / ub * rb, ey = y2 + (cy - y2) / ub * rb;
+  const u = 1 - fromCentre;
+  out.sx = sx; out.sy = sy; out.cx = cx; out.cy = cy; out.ex = ex; out.ey = ey;
+  out.lx = u * u * sx + 2 * u * fromCentre * cx + fromCentre * fromCentre * ex;
+  out.ly = u * u * sy + 2 * u * fromCentre * cy + fromCentre * fromCentre * ey;
+  return out;
+}
+
+// A value one step nearer its target. Within `eps` of it, it lands on the target, so a picture that has come to rest
+// stops asking for frames.
+function approach(cur, target, f, eps) {
+  const next = cur + (target - cur) * f;
+  return Math.abs(target - next) <= eps ? target : next;
+}
+
+const DENSE = 90;                  // above this many drawn portraits the picture is "dense": see the frame loop
+
 // ---------- the view ----------
 
 function defineView(plugin, drawPortrait) {
@@ -149,6 +214,15 @@ function defineView(plugin, drawPortrait) {
       this.hot = "";
       this.last = 0;
       this.raf = 0;
+      this.visible = true;                 // on screen (the leaf is the one showing, the window is not minimised)
+      this.dirty = false;                  // the notes changed while the picture was out of sight
+      this.size = null;                    // the stage as last measured, so the frame loop never has to ask
+      this.sigs = new Map();               // path -> what the graph read from the note when it was last built
+      this.focusKeys = new Set();          // pictures measured since the portraits were last drawn again
+      this.camStr = "";
+      this.lastWork = 0;
+      this.gliding = false;
+      this.closed = false;
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Local graph"; }
@@ -192,6 +266,7 @@ function defineView(plugin, drawPortrait) {
         this.drift = !this.drift;
         if (plugin.settings) { plugin.settings.localGraphDrift = this.drift; if (plugin.saveSettings) plugin.saveSettings(); }
         this.syncButtons();
+        this.wake();
       }, "Let the picture sway gently when you are not touching it");
       this.followBtn = btn("Follow note", () => { this.follow = !this.follow; this.syncButtons(); }, "Move to the entry you open in a tab");
       // Shared focus: a character chosen in another view comes to the middle here, and a portrait chosen here is told to them.
@@ -213,32 +288,64 @@ function defineView(plugin, drawPortrait) {
       azurFoldViewHeader(this, plugin, root, bar, { panels: [this.cardEl, this.legendEl] });
 
       if (typeof ResizeObserver !== "undefined") {
-        const ro = new ResizeObserver(() => { clearTimeout(this.sizeTimer); this.sizeTimer = setTimeout(() => this.relayout(), 120); });
+        const ro = new ResizeObserver(() => {
+          const w = this.stageEl.clientWidth, h = this.stageEl.clientHeight, was = this.size;
+          this.size = { w, h };
+          if (!w || !h) return;                                   // hidden: the picture is laid out again when it is shown
+          this.wake();
+          if (was && was.w === w && was.h === h) return;
+          clearTimeout(this.sizeTimer); this.sizeTimer = setTimeout(() => this.relayout(), 120);
+        });
         ro.observe(this.stageEl);
         this.register(() => ro.disconnect());
       }
+      // Nothing moves while the leaf is behind another tab or the window is hidden: the frame loop sleeps and wakes here.
+      if (typeof IntersectionObserver !== "undefined") {
+        const io = new IntersectionObserver((list) => {
+          const now = list[list.length - 1].isIntersecting;
+          if (now === this.visible) return;
+          this.visible = now;
+          if (!now) return;
+          if (this.dirty) { this.dirty = false; this.rebuild(false); }
+          this.wake();
+        });
+        io.observe(this.stageEl);
+        this.register(() => io.disconnect());
+      }
+      this.registerDomEvent(this.containerEl.ownerDocument, "visibilitychange", () => this.wake());
+      try {
+        // the look or the system turning motion on while the picture is at rest
+        const mo = new MutationObserver(() => this.wake());
+        mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        this.register(() => mo.disconnect());
+        const mq = window.matchMedia("(prefers-reduced-motion: reduce)"), onMotion = () => this.wake();
+        if (mq.addEventListener) { mq.addEventListener("change", onMotion); this.register(() => mq.removeEventListener("change", onMotion)); }
+      } catch (e) { /* the picture still wakes on every other change */ }
       this.registerDomEvent(this.svgEl, "wheel", (ev) => {
         ev.preventDefault();
         this.zoomAt(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX, ev.clientY);
       }, { passive: false });
       this.registerDomEvent(this.svgEl, "pointerdown", (ev) => this.onDown(ev));
-      this.registerEvent(app.metadataCache.on("changed", () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.rebuild(false), 900); }));
-      this.registerEvent(app.vault.on("delete", () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.rebuild(false), 900); }));
-      this.registerEvent(app.vault.on("rename", () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.rebuild(false), 900); }));
+      this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => this.onNoteChanged(file, cache)));
+      // a picture, a PDF or any other file that is not a note cannot change the graph; a folder moving can
+      const onFile = (file) => { if (!(file && typeof file.extension === "string" && file.extension !== "md")) this.rebuildSoon(); };
+      this.registerEvent(app.vault.on("delete", onFile));
+      this.registerEvent(app.vault.on("rename", onFile));
       this.registerEvent(app.workspace.on("file-open", (file) => {
         if (this.follow && file && this.graph && file.path !== this.focus && this.graph.nodes.has(file.path)) this.setFocus(file.path, { quiet: true });
       }));
       try {
         const af = plugin.azurFocus;
-        if (af && typeof af.onChange === "function") this.register(af.onChange(() => { clearTimeout(this.focusTimer); this.focusTimer = setTimeout(() => this.redraw(), 500); }));
+        if (af && typeof af.onChange === "function") this.register(af.onChange((key) => { this.focusKeys.add(key ? String(key) : "*"); clearTimeout(this.focusTimer); this.focusTimer = setTimeout(() => this.redraw(), 500); }));
       } catch (e) { console.error("Lorebook Local graph: focus listener failed", e); }
       this.syncButtons();
       this.rebuild(true);
       this.onSharedFocus({ path: azurLinkedFocus(plugin) });
       this.tickBound = (now) => this.tick(now);
-      this.raf = requestAnimationFrame(this.tickBound);
+      this.wake();
     }
     async onClose() {
+      this.closed = true;
       cancelAnimationFrame(this.raf); this.raf = 0;
       clearTimeout(this.timer); clearTimeout(this.sizeTimer); clearTimeout(this.focusTimer);
       if (this.stopLink) { this.stopLink(); this.stopLink = null; }
@@ -263,21 +370,44 @@ function defineView(plugin, drawPortrait) {
     save() { try { app.workspace.requestSaveLayout?.(); } catch (e) { /* the choice is kept for this session */ } }
 
     // ----- data -----
+    // A note changed. Only a note that is, becomes or stops being an entry, or whose front matter differs from what the
+    // graph last read, can change the picture; typing in the body of any note (the commonest change by far) cannot.
+    onNoteChanged(file, cache) {
+      if (!this.graph || !file) { this.rebuildSoon(); return; }
+      const open = app.workspace.getActiveFile();
+      const fm = (cache && cache.frontmatter) || app.metadataCache.getFileCache(file)?.frontmatter;
+      const now = entrySignature(file.path, fm, azurScope(plugin.settings, this.focus || (open && open.path) || ""));
+      if (changeMatters(this.sigs.get(file.path), now)) this.rebuildSoon();
+    }
+    rebuildSoon() {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        if (this.closed) return;
+        if (!this.visible) { this.dirty = true; return; }   // drawn again when the picture is next seen
+        this.rebuild(false);
+      }, 900);
+    }
     rebuild(first) {
       const open = app.workspace.getActiveFile();
       const scope = azurScope(plugin.settings, this.focus || (open && open.path) || "");
-      const entries = [];
+      const entries = [], sigs = new Map();
       for (const file of app.vault.getMarkdownFiles()) {
         if (!scope(file.path)) continue;
         const c = app.metadataCache.getFileCache(file), fm = c && c.frontmatter;
         if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
         entries.push({ path: file.path, name: file.basename, category: catOf(fm), type: String(fm.type || ""), fm });
+        sigs.set(file.path, fmSignature(fm));
       }
+      this.sigs = sigs;
       this.graph = buildWorldGraph(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path, { showUnresolved: false });
       this.cats = [...new Set([...this.graph.nodes.values()].map((n) => n.category))].sort();
-      this.namesEl.replaceChildren(...[...this.graph.nodes.values()].sort((a, b) => a.name.localeCompare(b.name)).map((n) => {
-        const o = document.createElement("option"); o.value = n.name; return o;
-      }));
+      // the list of names behind the search box only when it is not the one already there
+      const names = [...this.graph.nodes.values()].map((n) => n.name).sort((a, b) => a.localeCompare(b));
+      const listed = names.join("\u0000");
+      if (listed !== this.namesKey) {
+        this.namesKey = listed;
+        this.namesEl.replaceChildren(...names.map((name) => { const o = document.createElement("option"); o.value = name; return o; }));
+      }
       if (first) {
         const want = this.pendingFocus || (open && open.extension === "md" ? open.path : "");
         this.pendingFocus = "";
@@ -286,10 +416,12 @@ function defineView(plugin, drawPortrait) {
       this.relayout(first ? "spawn" : false);
       this.renderCard();
     }
-    stageSize() { return { w: this.stageEl.clientWidth || 800, h: this.stageEl.clientHeight || 600 }; }
+    stageSize() { const s = this.size; return { w: (s && s.w) || this.stageEl.clientWidth || 800, h: (s && s.h) || this.stageEl.clientHeight || 600 }; }
     redraw() {
-      // a picture was measured: the portraits are drawn again, in place
-      for (const rec of this.nodeRecs.values()) this.fillPic(rec);
+      // pictures were measured: the portraits that show one of them are drawn again, in place, and no others
+      const keys = this.focusKeys;
+      this.focusKeys = new Set();
+      for (const rec of this.nodeRecs.values()) if (portraitNeedsRedraw(rec, keys)) this.fillPic(rec);
     }
 
     // ----- layout and the glide from one centre to the next -----
@@ -354,6 +486,7 @@ function defineView(plugin, drawPortrait) {
       const centreEdges = layout.edges.filter((x) => x.tier === "centre").length;
       this.svgEl.classList.toggle("show-labels", centreEdges <= 9);
       this.svgEl.classList.toggle("labels-hot", centreEdges > 9);
+      this.svgEl.classList.toggle("is-dense", layout.nodes.length > DENSE);
       this.paintLegend(layout);
       // the camera: fit the whole circle, and keep a hand-made zoom until another entry is chosen
       const R = (layout.radius || 200) + 70;
@@ -362,6 +495,7 @@ function defineView(plugin, drawPortrait) {
       if (from === "spawn") this.cam = { x: -o.x * k * 0.8, y: -o.y * k * 0.8, k: k * 0.8 };
       this.focusRec = centre;
       this.syncButtons();
+      this.wake();
     }
 
     setFocus(id, { quiet } = {}) {
@@ -405,8 +539,8 @@ function defineView(plugin, drawPortrait) {
       const rec = { id: node.id, node, outer, body, pic, label, x: 0, y: 0, tx: 0, ty: 0, s: 1, tscale: 1, op: 0, top: 1, delay: 0, amp: 5,
         ph: [hash(node.id + "a") * 6.283, hash(node.id + "b") * 6.283], w: [0.35 + hash(node.id + "c") * 0.4, 0.7 + hash(node.id + "d") * 0.6], hover: false, leaving: false };
       this.fillPic(rec);
-      body.addEventListener("pointerenter", () => { rec.hover = true; this.setHot(rec.id); });
-      body.addEventListener("pointerleave", () => { rec.hover = false; this.setHot(""); });
+      body.addEventListener("pointerenter", () => { rec.hover = true; this.setHot(rec.id); this.wake(); });
+      body.addEventListener("pointerleave", () => { rec.hover = false; this.setHot(""); this.wake(); });
       body.addEventListener("focus", () => this.setHot(rec.id));
       body.addEventListener("blur", () => this.setHot(""));
       body.addEventListener("click", (ev) => {
@@ -422,6 +556,10 @@ function defineView(plugin, drawPortrait) {
       return rec;
     }
     fillPic(rec) {
+      // which picture this portrait shows, so that a picture measured later draws only the portraits that use it
+      let key = "";
+      try { key = String(plugin.azurFocus?.imageFileFor?.(rec.node.fm, rec.node.id)?.path || ""); } catch (e) { /* drawn again for any picture */ }
+      rec.imageKey = key; rec.dated = !!(rec.node.fm && rec.node.fm.dated_images);
       rec.pic.replaceChildren();
       const h = BASE / 2;
       svg(rec.pic, "rect", { class: "azur-wg-frame", x: -h - 3, y: -h - 3, width: BASE + 6, height: BASE + 6 });
@@ -462,10 +600,8 @@ function defineView(plugin, drawPortrait) {
     setHot(id) {
       this.hot = id;
       this.svgEl.classList.toggle("has-hot", !!id);
-      for (const [nid, rec] of this.nodeRecs) {
-        const near = !!id && (nid === id || (this.graph.adj.get(id) || []).some((x) => x.to === nid));
-        rec.body.classList.toggle("is-hot", near);
-      }
+      const next = id ? neighbourSet(this.graph, id) : null;
+      for (const [nid, rec] of this.nodeRecs) rec.body.classList.toggle("is-hot", !!next && next.has(nid));
       for (const rec of this.edgeRecs.values()) rec.grp.classList.toggle("is-hot", !!id && (rec.edge.a === id || rec.edge.b === id));
     }
 
@@ -506,7 +642,8 @@ function defineView(plugin, drawPortrait) {
     // ----- the camera -----
     applyCamera() {
       const { w, h } = this.stageSize();
-      this.worldEl.setAttribute("transform", "translate(" + (w / 2 + this.cam.x) + " " + (h / 2 + this.cam.y) + ") scale(" + this.cam.k + ")");
+      const str = "translate(" + (w / 2 + this.cam.x) + " " + (h / 2 + this.cam.y) + ") scale(" + this.cam.k + ")";
+      if (str !== this.camStr) { this.camStr = str; this.worldEl.setAttribute("transform", str); }
     }
     zoomAt(f, cx, cy) {
       const r = this.svgEl.getBoundingClientRect();
@@ -514,6 +651,7 @@ function defineView(plugin, drawPortrait) {
       const k = Math.max(0.2, Math.min(3, this.camT.k * f)), ratio = k / this.camT.k;
       this.camT = { k, x: px - (px - this.camT.x) * ratio, y: py - (py - this.camT.y) * ratio };
       this.manual = true;
+      this.wake();
     }
     zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
     onDown(ev) {
@@ -527,6 +665,7 @@ function defineView(plugin, drawPortrait) {
         this.camT = { ...this.camT, x: start.cx + dx, y: start.cy + dy };
         this.cam = { ...this.cam, x: this.camT.x, y: this.camT.y };
         this.manual = true;
+        this.wake();
       };
       const up = () => {
         document.removeEventListener("pointermove", move);
@@ -541,64 +680,80 @@ function defineView(plugin, drawPortrait) {
     }
 
     // ----- the frame loop: glide towards the targets, then sway -----
-    tick(now) {
-      if (!this.containerEl || !this.containerEl.isConnected) { this.raf = 0; return; }
+    // The loop runs only while something moves: a glide, a fade, a hover, the sway of drift, or a camera on its way. Once
+    // everything has come to rest (drift off, or the look asks for no motion) no frame is requested at all, and the same
+    // while the leaf is behind another tab or the window is hidden. wake() starts it again; every change that moves
+    // something calls it. Values are written to the page only when they differ from what is already there.
+    isShown() {
+      if (this.closed || !this.svgEl || !this.containerEl || !this.containerEl.isConnected) return false;
+      if (!this.visible || this.containerEl.ownerDocument.hidden) return false;
+      return this.size ? this.size.w > 0 : this.svgEl.clientWidth > 0;
+    }
+    wake() {
+      if (this.raf || this.closed || !this.tickBound) return;
+      this.last = 0;
       this.raf = requestAnimationFrame(this.tickBound);
-      if (document.hidden || !this.svgEl.clientWidth) { this.last = now; return; }
+    }
+    tick(now) {
+      this.raf = 0;
+      if (!this.isShown()) return;           // asleep: the observers and wake() bring it back
+      // a hub's worth of portraits only sways at half rate: every frame would repaint hundreds of images for a few pixels
+      if (!this.gliding && this.nodeRecs.size > DENSE && now - this.lastWork < 30) { this.raf = requestAnimationFrame(this.tickBound); return; }
+      this.lastWork = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - (this.last || now)) / 1000));
       this.last = now;
       const t = now / 1000;
       const live = motionAllowed();
       const ease = (rate) => 1 - Math.exp(-dt * rate);
       const glide = live ? ease(4.2) : 1, fade = live ? ease(6) : 1, grow = live ? ease(7) : 1;
-      this.driftNow += ((this.drift && live ? 1 : 0) - this.driftNow) * ease(1.5);
+      let busy = false;                      // something is still on its way
+      const to = (cur, target, f, eps) => { const v = approach(cur, target, f, eps); if (v !== target) busy = true; return v; };
+      this.driftNow = approach(this.driftNow, this.drift && live ? 1 : 0, ease(1.5), 0.001);
       const sway = this.driftNow;
       // the camera
       const cg = live ? ease(3.4) : 1;
-      this.cam.x += (this.camT.x - this.cam.x) * cg; this.cam.y += (this.camT.y - this.cam.y) * cg; this.cam.k += (this.camT.k - this.cam.k) * cg;
+      this.cam.x = to(this.cam.x, this.camT.x, cg, 0.01); this.cam.y = to(this.cam.y, this.camT.y, cg, 0.01); this.cam.k = to(this.cam.k, this.camT.k, cg, 0.0002);
       this.applyCamera();
       for (const [id, rec] of this.nodeRecs) {
-        if (rec.delay > 0) { rec.delay -= dt; }
+        if (rec.delay > 0) { rec.delay -= dt; busy = true; }
         else {
-          rec.x += (rec.tx - rec.x) * glide; rec.y += (rec.ty - rec.y) * glide;
-          rec.op += (rec.top - rec.op) * fade;
+          rec.x = to(rec.x, rec.tx, glide, 0.01); rec.y = to(rec.y, rec.ty, glide, 0.01);
+          rec.op = to(rec.op, rec.top, fade, 0.001);
           const want = rec.tscale * (rec.hover ? 1.12 : 1) * (rec.leaving ? 0.6 : 1);
-          rec.s += (want - rec.s) * grow;
+          rec.s = to(rec.s, want, grow, 0.0005);
         }
         if (rec.leaving && rec.op < 0.02) { rec.outer.remove(); this.nodeRecs.delete(id); continue; }
         const a = rec.amp * sway;
         rec.dx = a * (Math.sin(t * rec.w[0] + rec.ph[0]) + 0.5 * Math.sin(t * rec.w[1] + rec.ph[1]));
         rec.dy = a * (Math.cos(t * rec.w[0] * 0.9 + rec.ph[1]) + 0.5 * Math.sin(t * rec.w[1] * 1.1 + rec.ph[0]));
-        rec.outer.setAttribute("transform", "translate(" + (rec.x + rec.dx).toFixed(2) + " " + (rec.y + rec.dy).toFixed(2) + ")");
-        rec.outer.setAttribute("opacity", rec.op.toFixed(3));
-        rec.pic.setAttribute("transform", "scale(" + rec.s.toFixed(3) + ")");
-        rec.label.setAttribute("y", (BASE / 2 * rec.s + 16).toFixed(1));
+        const place = "translate(" + (rec.x + rec.dx).toFixed(2) + " " + (rec.y + rec.dy).toFixed(2) + ")";
+        if (place !== rec.sPlace) { rec.sPlace = place; rec.outer.setAttribute("transform", place); }
+        const op = rec.op.toFixed(3);
+        if (op !== rec.sOp) { rec.sOp = op; rec.outer.setAttribute("opacity", op); }
+        const scale = "scale(" + rec.s.toFixed(3) + ")";
+        if (scale !== rec.sScale) { rec.sScale = scale; rec.pic.setAttribute("transform", scale); rec.label.setAttribute("y", (BASE / 2 * rec.s + 16).toFixed(1)); }
       }
+      const geo = this.geo || (this.geo = {});
       for (const [id, rec] of this.edgeRecs) {
         const a = this.nodeRecs.get(rec.edge.a), b = this.nodeRecs.get(rec.edge.b);
         const gone = !a || !b;
-        rec.op += ((gone ? 0 : rec.top * Math.min(a.op, b.op)) - rec.op) * fade;
+        rec.op = to(rec.op, gone ? 0 : rec.top * Math.min(a.op, b.op), fade, 0.001);
         if ((rec.leaving || gone) && rec.op < 0.02) { rec.grp.remove(); this.edgeRecs.delete(id); continue; }
         if (gone) continue;
-        const x1 = a.x + a.dx, y1 = a.y + a.dy, x2 = b.x + b.dx, y2 = b.y + b.dy;
-        const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
-        const ra = BASE / 2 * a.s + 6, rb = BASE / 2 * b.s + 6;
-        const bend = (rec.bend * 0.16 + Math.sin(t * 0.5 + rec.ph) * 0.02 * sway) * len;
-        const cx = (x1 + x2) / 2 + nx * bend, cy = (y1 + y2) / 2 + ny * bend;
-        // the thread leaves each portrait on the way to the bend, so it stops at the frame
-        const ua = Math.hypot(cx - x1, cy - y1) || 1, ub = Math.hypot(cx - x2, cy - y2) || 1;
-        const sx = x1 + (cx - x1) / ua * ra, sy = y1 + (cy - y1) / ua * ra;
-        const ex = x2 + (cx - x2) / ub * rb, ey = y2 + (cy - y2) / ub * rb;
-        rec.line.setAttribute("d", "M" + sx.toFixed(1) + " " + sy.toFixed(1) + "Q" + cx.toFixed(1) + " " + cy.toFixed(1) + " " + ex.toFixed(1) + " " + ey.toFixed(1));
-        rec.grp.setAttribute("opacity", rec.op.toFixed(3));
+        // from the centre outwards, so the labels fan out rather than stack
+        threadGeometry(a, b, rec.bend, rec.ph, t, sway, rec.edge.a === this.focus ? rec.along : 1 - rec.along, geo);
+        const d = "M" + geo.sx.toFixed(1) + " " + geo.sy.toFixed(1) + "Q" + geo.cx.toFixed(1) + " " + geo.cy.toFixed(1) + " " + geo.ex.toFixed(1) + " " + geo.ey.toFixed(1);
+        if (d !== rec.sD) { rec.sD = d; rec.line.setAttribute("d", d); }
+        const op = rec.op.toFixed(3);
+        if (op !== rec.sOp) { rec.sOp = op; rec.grp.setAttribute("opacity", op); }
         if (rec.label && rec.tier === "centre") {
-          // from the centre outwards, so the labels fan out rather than stack
-          const fromCentre = rec.edge.a === this.focus ? rec.along : 1 - rec.along, u = 1 - fromCentre;
-          const lx = u * u * sx + 2 * u * fromCentre * cx + fromCentre * fromCentre * ex;
-          const ly = u * u * sy + 2 * u * fromCentre * cy + fromCentre * fromCentre * ey;
-          rec.label.setAttribute("transform", "translate(" + lx.toFixed(1) + " " + ly.toFixed(1) + ")");
+          const at = "translate(" + geo.lx.toFixed(1) + " " + geo.ly.toFixed(1) + ")";
+          if (at !== rec.sAt) { rec.sAt = at; rec.label.setAttribute("transform", at); }
         }
       }
+      this.gliding = busy;
+      // still moving, or swaying: another frame; otherwise the loop rests until something wakes it
+      if (busy || sway > 0) this.raf = requestAnimationFrame(this.tickBound);
     }
   }
   return LocalGraphView;
@@ -632,5 +787,5 @@ function azurLocalGraph(plugin, drawPortrait) {
   }));
 }
 
-azurLocalGraph.helpers = { localLayout, defaultFocus, VIEW_TYPE };
+azurLocalGraph.helpers = { localLayout, defaultFocus, VIEW_TYPE, neighbourSet, fmSignature, entrySignature, changeMatters, portraitNeedsRedraw, threadGeometry, approach, DENSE };
 module.exports = { azurLocalGraph, localLayout, defaultFocus, VIEW_TYPE };

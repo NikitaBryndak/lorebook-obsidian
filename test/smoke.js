@@ -1847,6 +1847,304 @@ function makeApp(files) {
     assert.ok(moved.nodes.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
     assert.strictEqual(defaultFocus(g, "C.md"), "C.md");
   });
+  check("local graph: pure helpers for hover, change detection, portraits and the frame loop", () => {
+    const H = require("../src/local-graph").azurLocalGraph.helpers;
+    const g = Lorebook.worldGraphHelpers.buildWorldGraph([
+      { path: "A.md", name: "A", fm: { friends: ["[[B]]", "[[C]]"] } },
+      { path: "B.md", name: "B", fm: { enemies: ["[[D]]"] } },
+      { path: "C.md", name: "C" }, { path: "D.md", name: "D" }, { path: "E.md", name: "E" },
+    ], wgResolve);
+    assert.deepStrictEqual([...H.neighbourSet(g, "A.md")].sort(), ["A.md", "B.md", "C.md"]);
+    assert.deepStrictEqual([...H.neighbourSet(g, "E.md")], ["E.md"]);
+    assert.deepStrictEqual([...H.neighbourSet(g, "missing.md")], ["missing.md"]);
+    // what the graph reads from a note: its front matter, not where the block sits
+    const sig = H.fmSignature;
+    assert.strictEqual(sig({ type: "Encyclopedia", friends: ["[[B]]"], position: { start: 1 } }), sig({ type: "Encyclopedia", friends: ["[[B]]"], position: { start: 9 } }));
+    assert.notStrictEqual(sig({ type: "Encyclopedia", friends: ["[[B]]"] }), sig({ type: "Encyclopedia", friends: ["[[B]]", "[[C]]"] }));
+    const cyclic = {}; cyclic.me = cyclic;
+    assert.strictEqual(sig(cyclic), "", "a front matter that cannot be written out always counts as changed");
+    assert.ok(H.changeMatters(sig(cyclic), sig(cyclic)));
+    const all = () => true;
+    const fm = { type: "Encyclopedia", category: "Character", friends: ["[[B]]"] };
+    const entry = H.entrySignature("A.md", fm, all);
+    assert.ok(entry && H.entrySignature("A.md", { type: "not an entry type" }, all) === null);
+    assert.strictEqual(H.entrySignature("A.md", fm, () => false), null, "a note outside the world is not part of the picture");
+    assert.ok(!H.changeMatters(entry, H.entrySignature("A.md", { ...fm }, all)), "typing in the body changes nothing the graph reads");
+    assert.ok(!H.changeMatters(null, null) && !H.changeMatters(undefined, null), "a note that is no entry and was none is of no interest");
+    assert.ok(H.changeMatters(entry, H.entrySignature("A.md", { ...fm, friends: ["[[C]]"] }, all)), "a tie that changed");
+    assert.ok(H.changeMatters(undefined, entry) && H.changeMatters(entry, null), "a note that joins or leaves the world");
+    // which portraits a freshly measured picture can change
+    const rec = (imageKey, dated) => ({ imageKey, dated });
+    assert.ok(H.portraitNeedsRedraw(rec("a.png"), new Set(["a.png"])));
+    assert.ok(!H.portraitNeedsRedraw(rec("a.png"), new Set(["b.png"])));
+    assert.ok(!H.portraitNeedsRedraw(rec(""), new Set(["a.png"])) && !H.portraitNeedsRedraw(rec(""), new Set(["*"])), "an initial letter never changes");
+    assert.ok(H.portraitNeedsRedraw(rec("a.png"), new Set(["*"])) && H.portraitNeedsRedraw(rec("", true), new Set(["b.png"])));
+    assert.ok(!H.portraitNeedsRedraw(rec("a.png", true), new Set()));
+    // the thread geometry is the one the frame loop always drew
+    const a = { x: 10, y: -20, dx: 1.5, dy: -0.5, s: 1.2 }, b = { x: 160, y: 90, dx: -2, dy: 1, s: 0.86 };
+    const t = 12.3, sway = 0.7, bend = 0.31, ph = 2.2, along = 0.45;
+    const x1 = a.x + a.dx, y1 = a.y + a.dy, x2 = b.x + b.dx, y2 = b.y + b.dy, dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    const bow = (bend * 0.16 + Math.sin(t * 0.5 + ph) * 0.02 * sway) * len;
+    const cx = (x1 + x2) / 2 + (-dy / len) * bow, cy = (y1 + y2) / 2 + (dx / len) * bow;
+    const ua = Math.hypot(cx - x1, cy - y1), ub = Math.hypot(cx - x2, cy - y2), ra = 28 * a.s + 6, rb = 28 * b.s + 6;
+    const sx = x1 + (cx - x1) / ua * ra, sy = y1 + (cy - y1) / ua * ra, ex = x2 + (cx - x2) / ub * rb, ey = y2 + (cy - y2) / ub * rb;
+    const u = 1 - along;
+    const geo = H.threadGeometry(a, b, bend, ph, t, sway, along, {});
+    for (const [k, v] of Object.entries({ sx, sy, cx, cy, ex, ey, lx: u * u * sx + 2 * u * along * cx + along * along * ex, ly: u * u * sy + 2 * u * along * cy + along * along * ey })) assert.ok(Math.abs(geo[k] - v) < 1e-9, k);
+    assert.ok(Number.isFinite(H.threadGeometry({ x: 0, y: 0, dx: 0, dy: 0, s: 1 }, { x: 0, y: 0, dx: 0, dy: 0, s: 1 }, 0, 0, 0, 0, 0.5).lx), "two portraits in one place stay finite");
+    // a value that has come near its target lands on it, so a resting picture asks for no more frames
+    assert.strictEqual(H.approach(0, 10, 1, 0.01), 10);
+    assert.strictEqual(H.approach(9.995, 10, 0.1, 0.01), 10);
+    assert.ok(H.approach(0, 10, 0.3, 0.01) === 3);
+    let v = 100; for (let i = 0; i < 200 && v !== 0; i++) v = H.approach(v, 0, 0.1, 0.01);
+    assert.strictEqual(v, 0);
+  });
+  // The Local graph view itself, with a very small stand-in for the page: the frame loop rests when nothing moves or
+  // the leaf is out of sight, the world is not built again for a change that does not touch it, and opening, closing and
+  // moving about add no listeners that stay behind.
+  {
+    class E {
+      constructor(tag) {
+        this.tag = tag; this.children = []; this.attrs = {}; this.classes = new Set(); this.style = { setProperty() {} }; this.listeners = {};
+        this.isConnected = true; this.clientWidth = 800; this.clientHeight = 600; this.text = ""; this.sets = 0; this.hidden = false; this.disabled = false;
+        const me = this;
+        this.classList = { add: (...c) => c.forEach((x) => me.classes.add(x)), remove: (...c) => c.forEach((x) => me.classes.delete(x)), contains: (c) => me.classes.has(c),
+          toggle: (c, on) => { if (on === undefined ? !me.classes.has(c) : on) me.classes.add(c); else me.classes.delete(c); } };
+      }
+      createEl(tag, o = {}) { const e = new E(tag); String(o.cls || "").split(/\s+/).filter(Boolean).forEach((c) => e.classes.add(c)); e.text = o.text === undefined ? "" : String(o.text); Object.assign(e.attrs, o.attr || {}); return this.appendChild(e); }
+      createDiv(o) { return this.createEl("div", o); } createSpan(o) { return this.createEl("span", o); }
+      appendChild(e) { e.parent = this; this.children.push(e); return e; }
+      prepend(e) { this.children.unshift(e); }
+      replaceChildren(...c) { this.children = c; }
+      remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); }
+      empty() { this.children = []; }
+      addClass(...c) { c.forEach((x) => this.classes.add(x)); } removeClass(...c) { c.forEach((x) => this.classes.delete(x)); }
+      toggleClass(c, on) { this.classList.toggle(c, on); }
+      setAttribute(k, v) { this.sets++; this.attrs[k] = String(v); }
+      setText(t) { this.text = t; }
+      set textContent(t) { this.text = t; } get textContent() { return this.text; }
+      addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+      removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((x) => x !== f); }
+      focus() {} blur() {} getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; }
+      all() { return [this].concat(...this.children.map((c) => c.all())); }
+      fire(t, ev = {}) { for (const f of (this.listeners[t] || []).slice()) f({ preventDefault() {}, stopPropagation() {}, ...ev }); }
+    }
+    const names = ["Mira", "Shah", "Cass", "Bram", "Ilsa", "Dov", "Eda", "Fenn"];
+    const makeNotes = () => {
+      const notes = new Map();
+      const add = (name, fm) => notes.set(name + ".md", { file: Object.assign(new stub.TFile(name + ".md"), { extension: "md" }), fm: { type: "Encyclopedia", category: "Character", ...fm } });
+      add("Mira", { friends: names.slice(1).map((n) => "[[" + n + "]]"), cover_image: "[[mira.png]]" });
+      for (const n of names.slice(1)) add(n, n === "Cass" ? { friends: ["[[Dov]]"], cover_image: "[[cass.png]]" } : {});
+      return notes;
+    };
+    const drive = async (opts = {}) => {
+      const notes = opts.notes || makeNotes();
+      const handlers = new Map(), frames = [], timers = [], registered = { events: 0, dom: 0, plain: 0 }, drawn = [];
+      const saved = {};
+      for (const k of ["document", "window", "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "ResizeObserver", "IntersectionObserver"]) saved[k] = Object.getOwnPropertyDescriptor(global, k);
+      let reduced = !!opts.reduced;
+      const body = new E("body"), doc = { body, hidden: false, createElementNS: (ns, tag) => new E(tag), createElement: (tag) => new E(tag), addEventListener() {}, removeEventListener() {} };
+      let io = null;
+      Object.assign(global, {
+        document: doc,
+        window: { matchMedia: () => ({ get matches() { return reduced; }, addEventListener() {}, removeEventListener() {} }) },
+        requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
+        cancelAnimationFrame: (id) => { if (id && frames[id - 1]) frames[id - 1] = null; },
+        setTimeout: (f, ms) => { timers.push({ f, ms, live: true }); return timers.length; },
+        clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].live = false; },
+        ResizeObserver: class { observe() {} disconnect() {} },
+        IntersectionObserver: class { constructor(cb) { io = cb; } observe() {} disconnect() {} },
+      });
+      const savedView = stub.ItemView;
+      stub.ItemView = class {
+        constructor(leaf) { this.leaf = leaf; this.contentEl = new E("div"); this.containerEl = new E("div"); this.containerEl.ownerDocument = doc; this.disposers = []; }
+        register(fn) { registered.plain++; this.disposers.push(fn); }
+        registerEvent(ref) { registered.events++; this.disposers.push(ref.off); }
+        registerDomEvent(el, type, fn) { registered.dom++; el.addEventListener(type, fn); this.disposers.push(() => el.removeEventListener(type, fn)); }
+      };
+      const calls = { files: 0, drawn };
+      const app = {
+        workspace: { getActiveFile: () => null, requestSaveLayout() {}, on: (n, f) => { handlers.set("ws:" + n, f); return { off() {} }; } },
+        vault: {
+          getMarkdownFiles: () => { calls.files++; return [...notes.values()].map((n) => n.file); },
+          getAbstractFileByPath: () => null, cachedRead: async () => "", on: (n, f) => { handlers.set("vault:" + n, f); return { off() {} }; },
+        },
+        metadataCache: {
+          getFileCache: (f) => (notes.get(f.path) ? { frontmatter: notes.get(f.path).fm } : null),
+          getFirstLinkpathDest: (link) => { const n = notes.get(String(link) + ".md"); return n ? n.file : null; },
+          on: (n, f) => { handlers.set("cache:" + n, f); return { off() {} }; },
+        },
+      };
+      const focusListeners = new Set();
+      const plugin = { app, settings: { localGraphDrift: opts.drift !== false }, registerView: (t, f) => { plugin.factory = f; }, addCommand() {}, registerEvent() {}, saveSettings() {},
+        azurFocus: { onChange: (cb) => { focusListeners.add(cb); return () => focusListeners.delete(cb); }, imageFileFor: (fm) => (fm && fm.cover_image ? { path: String(fm.cover_image).replace(/\[|\]/g, "") } : null) } };
+      let view;
+      try {
+        require("../src/local-graph").azurLocalGraph(plugin, (parent, node) => { drawn.push(node.name); return new E("svg"); });
+        view = plugin.factory({});
+        await view.onOpen();
+        const ctx = {
+          view, handlers, calls, registered, notes, focusListeners, drawn,
+          run: (n) => { let at = ctx.now || 1000; for (let i = 0; i < n; i++) { const f = frames.splice(0, frames.length).filter(Boolean); if (!f.length) return i; at += 16; ctx.now = at; f.forEach((fn) => fn(at)); } return n; },
+          pending: () => frames.filter(Boolean).length,
+          flushTimers: () => { const t = timers.splice(0, timers.length).filter((x) => x.live); t.forEach((x) => x.f()); return t.length; },
+          setIntersecting: (on) => io([{ isIntersecting: on }]),
+          setReduced: (on) => { reduced = on; }, doc,
+        };
+        return { ctx, done: async () => { await view.onClose(); } };
+      } catch (e) { throw e; }
+      finally {
+        // the page stand-ins stay in place until the caller is finished: restored by `restore`
+        drive.restore = () => { stub.ItemView = savedView; for (const k of Object.keys(saved)) { if (saved[k]) Object.defineProperty(global, k, saved[k]); else delete global[k]; } };
+      }
+    };
+    const checkAsyncLg = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.stack ? e.stack.split("\n").slice(0, 4).join("\n     ") : e)); process.exitCode = 1; }
+      finally { if (drive.restore) { drive.restore(); drive.restore = null; } }
+    };
+
+    await checkAsyncLg("local graph view: with drift off the frame loop comes to rest, and any change wakes it", async () => {
+      const { ctx, done } = await drive({ drift: false });
+      const { view } = ctx;
+      assert.strictEqual(view.focus, "Mira.md");
+      assert.ok(ctx.pending() > 0, "the opening glide asks for frames");
+      const used = ctx.run(600);
+      assert.ok(used < 600 && ctx.pending() === 0, "the picture comes to rest (" + used + " frames) and then asks for none");
+      const before = view.nodeRecs.size;
+      assert.strictEqual(before, 8, "the entry and its seven ties");
+      view.worldEl.sets = 0; for (const r of view.nodeRecs.values()) r.outer.sets = 0;
+      ctx.run(5);
+      assert.strictEqual(view.worldEl.sets + [...view.nodeRecs.values()].reduce((n, r) => n + r.outer.sets, 0), 0, "nothing is written to the page while at rest");
+      // a hover, a zoom, another centre and the drift button each start it again, and it rests again
+      const shah = view.nodeRecs.get("Shah.md");
+      shah.body.fire("pointerenter");
+      assert.ok(ctx.pending() > 0 && shah.hover);
+      ctx.run(600); assert.ok(shah.s > shah.tscale * 1.1, "the hovered portrait grew");
+      shah.body.fire("pointerleave"); assert.ok(ctx.pending() > 0); ctx.run(600);
+      view.zoomStep(1.25); assert.ok(ctx.pending() > 0); ctx.run(600); assert.ok(view.cam.k > 0 && Math.abs(view.cam.k - view.camT.k) < 1e-9);
+      view.setFocus("Cass.md"); assert.ok(ctx.pending() > 0);
+      ctx.run(600); assert.strictEqual(ctx.pending(), 0);
+      assert.ok(view.nodeRecs.has("Dov.md") && Math.abs(view.nodeRecs.get("Cass.md").x - view.nodeRecs.get("Cass.md").tx) < 1e-9);
+      view.driftBtn.fire("click"); assert.ok(ctx.pending() > 0, "drift on: the loop runs again");
+      assert.strictEqual(ctx.run(300), 300, "and keeps running while it sways");
+      await done();
+    });
+
+    await checkAsyncLg("local graph view: the loop sleeps while the leaf is hidden, the window is hidden or motion is off", async () => {
+      const { ctx, done } = await drive({ drift: true });
+      const { view } = ctx;
+      assert.strictEqual(ctx.run(200), 200, "drift keeps it running");
+      ctx.setIntersecting(false);
+      ctx.run(2); assert.strictEqual(ctx.pending(), 0, "behind another tab: no frames");
+      ctx.setIntersecting(true); assert.ok(ctx.pending() > 0, "back in view: frames again");
+      ctx.doc.hidden = true; ctx.run(2); assert.strictEqual(ctx.pending(), 0, "window hidden: no frames");
+      ctx.doc.hidden = false; view.wake(); assert.ok(ctx.pending() > 0);
+      ctx.setReduced(true); ctx.run(400);
+      assert.strictEqual(ctx.pending(), 0, "reduced motion: the picture jumps to its place and rests, whatever drift says");
+      ctx.setReduced(false); view.wake(); ctx.run(5);
+      assert.ok(ctx.pending() > 0, "motion allowed again: it sways again");
+      await done();
+      view.wake(); assert.strictEqual(ctx.pending(), 0, "closed: nothing wakes it");
+    });
+
+    await checkAsyncLg("local graph view: the world is built again only for a change that touches it", async () => {
+      const { ctx, done } = await drive({ drift: false });
+      const { view, handlers, notes } = ctx;
+      const built = ctx.calls.files;
+      const changed = handlers.get("cache:changed");
+      const mira = notes.get("Mira.md");
+      // typing in the body: the same front matter again, in a new object
+      changed(mira.file, "text", { frontmatter: { ...mira.fm, position: { start: 5 } } });
+      assert.strictEqual(ctx.flushTimers(), 0, "typing in a note rebuilds nothing");
+      // a note that is no entry
+      changed(Object.assign(new stub.TFile("Daily.md"), { extension: "md" }), "x", { frontmatter: { title: "x" } });
+      changed(Object.assign(new stub.TFile("Other.md"), { extension: "md" }), "x", {});
+      assert.strictEqual(ctx.flushTimers(), 0);
+      // a tie that changed, and a note that becomes an entry
+      notes.get("Shah.md").fm = { ...notes.get("Shah.md").fm, enemies: ["[[Mira]]"] };
+      changed(notes.get("Shah.md").file, "x", { frontmatter: notes.get("Shah.md").fm });
+      changed(notes.get("Shah.md").file, "x", { frontmatter: notes.get("Shah.md").fm });
+      assert.strictEqual(ctx.flushTimers(), 1, "one rebuild for two changes");
+      assert.strictEqual(ctx.calls.files, built + 1);
+      assert.ok(view.graph.edges.some((e) => e.kinds.includes("enemies")));
+      // a file that is not a note leaves the picture alone; a note being removed does not
+      handlers.get("vault:delete")(Object.assign(new stub.TFile("map.png"), { extension: "png" }));
+      assert.strictEqual(ctx.flushTimers(), 0);
+      handlers.get("vault:rename")(Object.assign(new stub.TFile("Shah.md"), { extension: "md" }), "Old.md");
+      assert.strictEqual(ctx.flushTimers(), 1); assert.strictEqual(ctx.calls.files, built + 2);
+      // while the leaf is out of sight the rebuild waits for it
+      ctx.setIntersecting(false);
+      notes.set("Newcomer.md", { file: Object.assign(new stub.TFile("Newcomer.md"), { extension: "md" }), fm: { type: "Encyclopedia", category: "Character", friends: ["[[Mira]]"] } });
+      changed(notes.get("Newcomer.md").file, "x", { frontmatter: notes.get("Newcomer.md").fm });
+      assert.strictEqual(ctx.flushTimers(), 1); assert.strictEqual(ctx.calls.files, built + 2, "hidden: not built yet");
+      assert.ok(!view.graph.nodes.has("Newcomer.md"));
+      ctx.setIntersecting(true);
+      assert.strictEqual(ctx.calls.files, built + 3, "built when it is seen again");
+      assert.ok(view.graph.nodes.has("Newcomer.md"));
+      // the names behind the search box are replaced only when they differ
+      const list = view.namesEl.children;
+      view.rebuild(false);
+      assert.strictEqual(view.namesEl.children, list, "an unchanged list of names is left alone");
+      await done();
+    });
+
+    await checkAsyncLg("local graph view: only the portraits that show a freshly measured picture are drawn again", async () => {
+      const { ctx, done } = await drive({ drift: false });
+      const { view, focusListeners, drawn } = ctx;
+      assert.strictEqual(focusListeners.size, 1);
+      const first = drawn.length;
+      assert.strictEqual(first, 8);
+      for (const cb of focusListeners) cb("cass.png");
+      for (const cb of focusListeners) cb("elsewhere.png");
+      assert.strictEqual(ctx.flushTimers(), 1, "one redraw for two measured pictures");
+      assert.deepStrictEqual(drawn.slice(first), ["Cass"], "Cass is the only one drawn again");
+      for (const cb of focusListeners) cb();
+      ctx.flushTimers();
+      assert.deepStrictEqual(drawn.slice(first).sort(), ["Cass", "Cass", "Mira"], "an unnamed picture redraws every portrait that has one");
+      await done();
+    });
+
+    await checkAsyncLg("local graph view: a hub with very many ties sways at half rate and drops the soft shadows", async () => {
+      const crowd = new Map(), many = [];
+      for (let i = 0; i < 100; i++) many.push("P" + i);
+      const addNote = (name, fm) => crowd.set(name + ".md", { file: Object.assign(new stub.TFile(name + ".md"), { extension: "md" }), fm: { type: "Encyclopedia", category: "Character", ...fm } });
+      addNote("Hub", { friends: many.map((n) => "[[" + n + "]]") });
+      for (const n of many) addNote(n, {});
+      const { ctx, done } = await drive({ drift: true, notes: crowd });
+      const { view } = ctx;
+      assert.ok(view.svgEl.classes.has("is-dense") && view.nodeRecs.size > require("../src/local-graph").azurLocalGraph.helpers.DENSE, "dense");
+      ctx.run(400);
+      let writes = () => [...view.nodeRecs.values()].reduce((n, r) => n + r.outer.sets, 0);
+      const was = writes(); ctx.run(100);
+      const perFrame = (writes() - was) / 100 / view.nodeRecs.size;
+      assert.ok(perFrame > 0.3 && perFrame < 0.7, "every other frame moves the portraits (" + perFrame.toFixed(2) + " writes per portrait per frame)");
+      await done();
+    });
+
+    await checkAsyncLg("local graph view: opening, moving about and closing leave no listeners or timers behind", async () => {
+      const { ctx, done } = await drive({ drift: false });
+      const { view, registered } = ctx;
+      const once = { ...registered };
+      const doc = ctx.doc;
+      let docListeners = 0;
+      doc.addEventListener = () => { docListeners++; }; doc.removeEventListener = () => { docListeners--; };
+      for (let i = 0; i < 25; i++) {
+        view.setFocus(i % 2 ? "Mira.md" : "Cass.md");
+        view.relayout(); view.rebuild(false); view.recentre(); view.zoomStep(1.1);
+        ctx.run(3);
+      }
+      assert.deepStrictEqual(registered, once, "nothing is registered again while the picture is used");
+      ctx.run(600);
+      assert.ok(view.nodeRecs.size <= 8 && view.edgeRecs.size <= 9, "portraits and threads that left are removed (" + view.nodeRecs.size + "/" + view.edgeRecs.size + ")");
+      // a drag that ends takes its document listeners with it
+      view.svgEl.fire("pointerdown", { button: 0, clientX: 5, clientY: 5 });
+      assert.strictEqual(docListeners, 3);
+      doc.addEventListener = () => {};
+      await done();
+      assert.strictEqual(view.raf, 0, "the frame loop is cancelled on close");
+      assert.ok(view.closed);
+    });
+  }
   check("world graph: tidy untangles an entirely dragged layout and saves only visible cards", () => {
     const W = Lorebook.worldGraphHelpers;
     const g = W.buildWorldGraph([
