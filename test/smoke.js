@@ -1523,6 +1523,77 @@ function makeApp(files) {
     assert.deepEqual(factionsInYear(life, 7), []);
     assert.equal(lifeModel(graph, "Guild.md"), null);
   });
+  check("item provenance: the chain of hands, its gaps, the holder in a year and what is hidden", () => {
+    const P = require("../src/provenance");
+    const PRIV = require("../src/privacy-model").AZUR_PRIVACY;
+    const entry = (name, category, fm) => ({ path: name + ".md", name, category, type: "Encyclopedia", fm });
+    const people = () => [
+      entry("Shah", "Character", { items: ["[[Mask]]"] }), entry("Staisy", "Character", {}), entry("Cass", "Character", {}),
+      entry("Secret", "Character", { author: "Zed", visible_to: [] }),
+    ];
+    const mask = entry("Mask", "Item", {
+      start: "0540", owners: ["[[Many]]", "[[Shah]] a gift", "[[Staisy]] stolen", "[[Cass]]", "[[Nobody]]"],
+      relationship_periods: ["owners 0540..0650 [[Many]]", "owners 0650..0675 [[Shah]]", "owners 0675..0678 [[Staisy]]", "owners 0681.. [[Cass]]"],
+    });
+    const many = entry("Many", "Character", {});
+    const graph = Lorebook.worldGraphHelpers.buildWorldGraph([mask, many, ...people().slice(0, 3)], wgResolve);
+    const m = P.provenanceModel(graph, "Mask.md", { resolve: wgResolve });
+    assert.deepStrictEqual(m.segments.map((s) => s.kind + ":" + s.name), ["hand:Many", "hand:Shah", "hand:Staisy", "gap:Unknown hands", "hand:Cass"]);
+    assert.deepStrictEqual(m.gaps, ["678 to 681"], "a gap is time nobody holds it");
+    assert.deepStrictEqual([m.minYear, m.maxYear, m.people, m.made], [540, 681, 4, "0540"]);
+    assert.deepStrictEqual(m.undated, [], "an owner that is not in the graph is not listed");
+    // how: words after the link, else origin, found after a gap, passed on
+    assert.deepStrictEqual(m.segments.map((s) => s.how.key), ["origin", "gift", "theft", "lost", "found"]);
+    assert.deepStrictEqual(m.segments.map((s) => s.how.said), [false, true, true, false, false]);
+    assert.deepStrictEqual(m.segments.map((s) => s.written), [true, true, true, false, true]);
+    assert.strictEqual(m.segments[1].note.also, "Shah", "Shah lists the item, so the hand-over shows on both pages");
+    assert.strictEqual(m.segments[2].note.also, "");
+    // who held it, and where the year falls
+    assert.strictEqual(P.holderAtYear(m, 649).hand.name, "Many");
+    assert.strictEqual(P.holderAtYear(m, 650).hand.name, "Shah", "the year of a hand-over belongs to the new hand");
+    assert.strictEqual(P.holderAtYear(m, 679).hand, null);
+    assert.strictEqual(P.holderAtYear(m, 679).segment.kind, "gap");
+    assert.strictEqual(P.holderAtYear(m, 700).hand.name, "Cass", "a hand with no end holds it still");
+    assert.strictEqual(P.holderAtYear(m, 500), null);
+    assert.ok(P.yearFraction(m, 540) === 0 && P.yearFraction(m, 650) === 1 / 5 && P.yearFraction(m, 681) === 4 / 5);
+    assert.deepStrictEqual(P.axisMarks(m).map((x) => x.text), ["540", "650", "675", "678", "681", "now"]);
+    assert.strictEqual(P.stepYear(m, 650, 1), 675);
+    assert.strictEqual(P.stepYear(m, 650, -1), 540);
+    const rows = P.ledgerRows(m);
+    assert.deepStrictEqual(rows.map((r) => [r.year, r.from, r.to]), [[540, "(made)", "Many"], [650, "Many", "Shah"], [675, "Shah", "Staisy"], [678, "Staisy", "Unknown hands"], [681, "Unknown hands", "Cass"]]);
+    assert.deepStrictEqual(P.ownedItems(graph), [{ id: "Mask.md", name: "Mask" }]);
+    assert.strictEqual(P.howFromWords("taken from her rooms"), "");
+    assert.strictEqual(P.howFromWords("Won at cards"), "won");
+    // a hand with no end ends where the next begins; an owner with no dates is listed apart; years overlapping at a hand-over are no gap
+    const loose = entry("Ring", "Item", { owners: ["[[Shah]]", "[[Staisy]]", "[[Cass]]"], relationship_periods: ["owners 0655.. [[Shah]]", "owners 0660..0670 [[Staisy]]"] });
+    const g2 = Lorebook.worldGraphHelpers.buildWorldGraph([loose, ...people().slice(0, 3)], wgResolve);
+    const r = P.provenanceModel(g2, "Ring.md", { now: 680 });
+    assert.deepStrictEqual(r.segments.map((s) => s.kind + ":" + s.name + ":" + s.label), ["hand:Shah:655 to 660", "hand:Staisy:660 to 670", "gap:Unknown hands:since 670"]);
+    assert.deepStrictEqual(r.undated.map((u) => u.name), ["Cass"]);
+    assert.strictEqual(P.holderAtYear(r, 660).hand.name, "Staisy");
+    assert.strictEqual(P.holderAtYear(r, 659).hand.name, "Shah");
+    assert.strictEqual(P.holderAtYear(r, 675).segment.kind, "gap");
+    // only-undated and non-items give no chain, or none at all
+    const bare = P.provenanceModel(Lorebook.worldGraphHelpers.buildWorldGraph([entry("Bowl", "Item", { owners: ["[[Shah]]"] }), ...people().slice(0, 1)], wgResolve), "Bowl.md");
+    assert.deepStrictEqual([bare.segments.length, bare.minYear, bare.undated.length], [0, null, 1]);
+    assert.strictEqual(P.provenanceModel(graph, "Shah.md"), null);
+    // privacy: a hidden item gives nothing, and a hidden hand is time nobody is known to hold it, never a name
+    const was = PRIV.viewer;
+    try {
+      const hand = entry("Bell", "Item", { owners: ["[[Shah]]", "[[Secret]]", "[[Cass]]"], relationship_periods: ["owners 0600..0610 [[Shah]]", "owners 0610..0620 [[Secret]]", "owners 0630.. [[Cass]]"] });
+      const all = [hand, ...people()];
+      PRIV.viewer = "Cleo";
+      const seen = all.filter((e) => require("../src/privacy-model").azurFmVisible(e.fm));
+      assert.ok(!seen.some((e) => e.name === "Secret"));
+      const pm = P.provenanceModel(Lorebook.worldGraphHelpers.buildWorldGraph(seen, wgResolve), "Bell.md");
+      assert.ok(!JSON.stringify(pm.segments.map((s) => [s.name, s.label, s.note])).includes("Secret"));
+      assert.deepStrictEqual(pm.segments.map((s) => s.name), ["Shah", "Unknown hands", "Cass"]);
+      // even a graph that was handed a hidden entry never names it
+      const leaky = P.provenanceModel(Lorebook.worldGraphHelpers.buildWorldGraph(all, wgResolve), "Bell.md");
+      assert.ok(!leaky.segments.some((s) => s.name === "Secret") && leaky.hands.every((h) => h.name !== "Secret"));
+      assert.strictEqual(P.provenanceModel(Lorebook.worldGraphHelpers.buildWorldGraph([entry("Hidden", "Item", { author: "Zed", visible_to: [], owners: ["[[Shah]]"] }), ...people()], wgResolve), "Hidden.md"), null);
+    } finally { PRIV.viewer = was; }
+  });
   check("local graph: shows ties within two steps of the entry in focus, and never further", () => {
     const { localLayout, defaultFocus } = require("../src/local-graph");
     const g = Lorebook.worldGraphHelpers.buildWorldGraph([
