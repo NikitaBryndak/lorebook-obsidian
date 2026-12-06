@@ -7,6 +7,8 @@ const { AZUR_DEFAULT_SCHEMA } = require("./entry-schema");
 const { Notice } = require("obsidian");
 const { azurGroupsText, azurParseGroups, azurViewer } = require("./privacy-model");
 const { azurSetupVault } = require("./vault-setup");
+const llmEndpoint = require("./llm-endpoint").helpers;
+const { testConnection: llmTestConnection } = require("./llm-endpoint");
 
 const AZUR_THEME_COLOURS = {
   paperLight: "#f2ece0",
@@ -216,6 +218,7 @@ function azurMakeSettingTab(plugin) {
       containerEl.empty();
       containerEl.addClass("azur-settings");
       const openSections = this.openSections ??= new Set(["Theme"]);
+      if (plugin.settingsSectionRequest) { openSections.add(plugin.settingsSectionRequest); plugin.settingsSectionRequest = null; }
       const section = (name) => {
         const group = containerEl.createEl("details", { cls: "azur-settings-section" });
         group.open = openSections.has(name);
@@ -752,6 +755,120 @@ function azurMakeSettingTab(plugin) {
         .setName("Export for a group")
         .setDesc("Makes a vault folder for your players, outside this vault, with only the notes they may see. Last folder: " + (plugin.settings.exportFolder || "none yet") + ".")
         .addButton((b) => b.setButtonText("Export…").onClick(() => plugin.hubCommands.get("export-for-group")?.callback()));
+
+      // Session processing: the language model that reads session transcripts. Off until the user turns it on.
+      const llmFields = section("Session processing");
+      const llm = plugin.settings.sessionLlm;
+      const llmUi = {};
+      let llmResult = null;
+      let llmTesting = false;
+      let llmPreset = llmEndpoint.presetFor(llm);
+      const llmSave = () => plugin.saveSettings().catch((e) => console.error("Lorebook: could not save the session endpoint settings", e));
+      new obsidian.Setting(llmFields)
+        .setName("Use an LLM to process session transcripts")
+        .setDesc("Off by default. When on, the session processing that proposes changes from a transcript can send the transcript to the endpoint you set up here, and only to it. Nothing is sent while this is off or while the set-up below is incomplete.")
+        .addToggle((t) => t.setValue(llm.enabled === true).onChange(async (value) => {
+          llm.enabled = value;
+          llmResult = null;
+          llmDraw();
+          await llmSave();
+        }));
+      new obsidian.Setting(llmFields)
+        .setName("Endpoint")
+        .setDesc("A preset fills the address and the kind of API. You can always edit the address by hand.")
+        .addDropdown((dd) => {
+          for (const p of llmEndpoint.PRESETS) dd.addOption(p.id, p.name);
+          dd.setValue(llmPreset).onChange(async (value) => {
+            llmPreset = value;
+            llmEndpoint.applyPreset(llm, value);
+            llmUi.url?.setValue(llm.baseUrl);
+            llmResult = null;
+            llmDraw();
+            await llmSave();
+          });
+        });
+      new obsidian.Setting(llmFields)
+        .setName("Endpoint URL")
+        .setDesc("The API address, for example http://localhost:1234/v1 for LM Studio. Changing the host clears your confirmation for a remote host.")
+        .addText((text) => {
+          llmUi.url = text;
+          text.setPlaceholder("http://localhost:1234/v1").setValue(llm.baseUrl).onChange(async (value) => {
+            llmEndpoint.setBaseUrl(llm, value);
+            llmPreset = llmEndpoint.presetFor(llm) === "custom" ? (llmPreset === "openai" ? "openai" : "custom") : llmEndpoint.presetFor(llm);
+            llmResult = null;
+            llmDraw();
+            await llmSave();
+          });
+        });
+      new obsidian.Setting(llmFields)
+        .setName("Model")
+        .setDesc("The model name the server expects, for example the one loaded in LM Studio.")
+        .addText((text) => text.setPlaceholder("model name").setValue(llm.model).onChange(async (value) => {
+          llm.model = value.trim();
+          llmResult = null;
+          llmDraw();
+          await llmSave();
+        }));
+      new obsidian.Setting(llmFields)
+        .setName("API key")
+        .setDesc("Kept in this device's own file, session-llm.json in the plugin folder, and never in the vault's data.json, so it does not sync to other devices. Leave it empty for a local server that needs no key.")
+        .addText((text) => {
+          text.inputEl.type = "password";
+          text.inputEl.autocomplete = "off";
+          text.setPlaceholder("Not needed for most local servers").setValue(plugin.settings.sessionLlmApiKey || "").onChange(async (value) => {
+            plugin.settings.sessionLlmApiKey = value.trim();
+            llmResult = null;
+            llmDraw();
+            await llmSave();
+          });
+        });
+      const llmAdvanced = llmFields.createEl("details", { cls: "azur-llm-advanced" });
+      llmAdvanced.createEl("summary", { text: "Advanced" });
+      const llmNumber = (key, min, max, round) => (value) => {
+        const n = Number(value);
+        if (value.trim() === "" || !Number.isFinite(n)) return;
+        llm[key] = round ? Math.round(Math.min(max, Math.max(min, n))) : Math.min(max, Math.max(min, n));
+        llmSave();
+      };
+      const llmRow = new obsidian.Setting(llmAdvanced)
+        .setName("Context size and temperature")
+        .setDesc("How many tokens of a transcript to send in one request (left field), and how adventurous the model may be, 0 to 2 (right field). Lower temperatures are steadier.");
+      llmRow.addText((text) => text.setPlaceholder("32000").setValue(String(llm.maxContextTokens)).onChange(llmNumber("maxContextTokens", 1000, 2000000, true)));
+      llmRow.addText((text) => text.setPlaceholder("0.2").setValue(String(llm.temperature)).onChange(llmNumber("temperature", 0, 2, false)));
+      const llmDynamic = llmFields.createDiv({ cls: "azur-llm-dynamic" });
+      function llmDraw() {
+        llmDynamic.empty();
+        const status = llmEndpoint.pluginStatus(plugin);
+        const line = llmDynamic.createDiv({ cls: "azur-llm-status" + (status.ready ? " is-ready" : status.host && status.local ? "" : status.host ? " is-remote" : ""), attr: { role: "status" } });
+        line.setText(llmEndpoint.statusLine(status));
+        if (llm.enabled && !status.ready) for (const problem of status.problems) llmDynamic.createDiv({ cls: "azur-llm-problem", text: problem });
+        for (const warning of status.warnings) llmDynamic.createDiv({ cls: "azur-llm-problem", text: warning });
+        if (status.host && !status.local) {
+          new obsidian.Setting(llmDynamic)
+            .setName(`I understand that session transcripts will be sent to ${status.host}`)
+            .setDesc("Session recordings are private by default. This lets Lorebook send them to this one host. Changing the host asks you again.")
+            .addToggle((t) => t.setValue(llm.confirmedRemoteHost === status.host).onChange(async (value) => {
+              llm.confirmedRemoteHost = value ? status.host : "";
+              llmResult = null;
+              llmDraw();
+              await llmSave();
+            }));
+        }
+        const test = new obsidian.Setting(llmDynamic)
+          .setName("Test connection")
+          .setDesc("Sends one short test message to the endpoint. No transcript text is sent.")
+          .addButton((b) => {
+            b.setButtonText(llmTesting ? "Testing…" : "Test connection").setDisabled(llmTesting || !status.ready).onClick(async () => {
+              llmTesting = true;
+              llmDraw();
+              try { llmResult = await llmTestConnection(plugin); }
+              finally { llmTesting = false; }
+              llmDraw();
+            });
+          });
+        if (llmResult) test.descEl.createDiv({ cls: "azur-llm-result " + (llmResult.ok ? "is-ok" : "is-bad"), attr: { role: "status" }, text: llmResult.message });
+      }
+      llmDraw();
 
       // Radio
       const radioFields = section("Radio");
