@@ -2262,18 +2262,18 @@ function azurNewEntry(plugin) {
     }
     return out;
   };
-  const writeStub = async (seed) => {
+  // The stub's path and text without writing it: { path, text, modal }, or { existing: TFile } when the entry is there.
+  const planStub = (seed) => {
     const modal = new NewEntryModal(plugin.app, null, seed);
     const name = cleanName(seed && seed.name);
     if (!name) throw new Error("A stub needs a name");
     const path = modal.targetPath(name);
     const existing = modal.existingEntry(name, path);
-    if (existing) return existing;
+    if (existing) return { existing };
     if (azurIsItemCategory(modal.category)) {
       const problem = modal.relationshipProblem(path);
       if (problem) throw new Error(problem);
     }
-    await modal.ensureFolder();
     const { own, common } = modal.fieldsFor();
     const content = buildNote({
       name, type: modal.type, category: modal.category, own, common, values: modal.values,
@@ -2281,9 +2281,22 @@ function azurNewEntry(plugin) {
     });
     const edits = azurIsItemCategory(modal.category) ? modal.relationshipEdits() : {};
     const text = Object.keys(edits).length ? rebuildRecord(applyFrontmatter(content, edits), name, diplomacyRecordOptions(plugin.app, path)) : content;
-    return plugin.app.vault.create(path, text);
+    return { path, text, modal };
   };
-  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, canEdit: canEditEntry, stub: writeStub, choices: entryChoices };
+  const writeStub = async (seed) => {
+    const plan = planStub(seed);
+    if (plan.existing) return plan.existing;
+    await plan.modal.ensureFolder();
+    return plugin.app.vault.create(plan.path, plan.text);
+  };
+  // Session review plans a stub first and writes it later, only if nothing is at the path by then.
+  const stubPlan = (seed) => {
+    const plan = planStub(seed);
+    return plan.existing ? { existing: plan.existing.path } : { path: plan.path, text: plan.text };
+  };
+  // The note picker of the form: visible notes, searchable by title, alias and path. accept(file) narrows the list.
+  const pickNote = (onChoose, accept) => new AzurNotePicker(plugin.app, "", new Set(), (item) => { if (item && item.file) onChoose(item.file); }, accept, false).open();
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, canEdit: canEditEntry, stub: writeStub, stubPlan, pickNote, choices: entryChoices };
   plugin.register(() => { delete plugin.azurEntryForm; });
 }
 

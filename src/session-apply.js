@@ -172,9 +172,9 @@ async function planSession(file, state, env, ids) {
       return re;
     }
     if (needsChoice(p, null)) {
-      // a certain name that a new entry of this session will create
-      const planned = !p.target.uncertain && p.target.name ? newByName.get(p.target.name.toLowerCase()) : null;
-      if (planned) return planned.path;
+      // a certain name: a note made since, or one a new entry of this session will create
+      const named = !p.target.uncertain && p.target.name ? resolve(p.target.name, "") : null;
+      if (named) return named;
       throw new Blocked(p.target.uncertain ? "Who this is about is uncertain. Choose the note with Wrong person." : "There is no note for “" + (p.target.name || "?") + "”. Choose one with Wrong person, or stage its new entry.");
     }
     if (p.target.path) return p.target.path;

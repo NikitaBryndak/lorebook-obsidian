@@ -1,0 +1,71 @@
+/* Session review in Lorebook v2. Chronicle, Atlas and Museum, light and dark, differ only through the --lb2-* tokens
+   and a few rules of grammar per look (how evidence is marked, how a card is edged). */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-sess, .azur-sess-modal) {
+  --sess-paper: var(--lb2-paper);
+  --sess-card: var(--lb2-card);
+  --sess-raised: var(--lb2-card-2);
+  --sess-line: var(--lb2-line);
+  --sess-ink: var(--lb2-ink);
+  --sess-muted: var(--lb2-muted);
+  --sess-accent: var(--lb2-acc);
+  --sess-on-accent: var(--lb2-on-acc, var(--lb2-paper));
+  --sess-display: var(--lb2-display);
+  --sess-label: var(--lb2-label);
+  --sess-tracking: var(--lb2-label-tracking);
+  --sess-case: var(--lb2-label-case);
+  --sess-radius: var(--lb2-radius);
+  --sess-motion: 360ms var(--lb2-ease);
+  --sess-alert: var(--lb2-alert, var(--lb2-enemy));
+  --sess-add: var(--lb2-friend);
+  --sess-del: var(--lb2-alert, var(--lb2-enemy));
+  --sess-friend: var(--lb2-friend);
+  --sess-heart: var(--lb2-heart);
+  --sess-teach: var(--lb2-teach);
+  --sess-kin: var(--lb2-kin);
+  --sess-rival: var(--lb2-rival);
+  --sess-member: var(--lb2-member);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-left { border-inline-end-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-stage { border-block-start-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess :is(.azur-sess-h, .azur-sess-cardtitle, .azur-sess-count, .azur-sess-tnum) { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card { box-shadow: var(--lb2-shadow, none); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card.is-open { box-shadow: var(--lb2-float, var(--lb2-shadow, none)); }
+/* small tone labels are darkened toward the ink to keep 4.5:1 on both papers */
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess :is(.azur-sess-type, .azur-sess-auth.is-in_character, .azur-sess-table, .azur-sess-said, .azur-sess-status) { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--sess-tone)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-auth.is-in_character { --sess-tone: var(--lb2-heart); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-table { --sess-tone: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-said { --sess-tone: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status { --sess-tone: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status:is(.is-staged, .is-applied) { --sess-tone: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status.is-rejected { --sess-tone: var(--sess-alert); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card[data-type="contradiction"] .azur-sess-type { color: var(--sess-on-accent); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-sess, .azur-sess-modal) .azur-sess-error { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--sess-alert)); }
+
+/* Chronicle: evidence underlined in the rubric, a double rule on the card, the ornament in the timestamps */
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-hot { background: color-mix(in srgb, var(--lb2-acc) 9%, transparent); }
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-card { border-inline-start: 3px double var(--lb2-acc-2, var(--lb2-acc)); }
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-scene { border-radius: 0; }
+/* Atlas: evidence outlined like a survey mark, hatched cuts, squared cards */
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot { background: color-mix(in srgb, var(--lb2-acc) 8%, transparent); box-shadow: none; outline: 1px dashed var(--lb2-acc); outline-offset: 1px; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot.is-staged { outline-color: var(--lb2-friend); }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot.is-dropped { outline: 0; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-track { border-block-end: 2px solid var(--lb2-acc); padding-block-end: 4px; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-card { border-radius: 2px; }
+/* Museum: evidence set in ink like a caption, rules above and below, numbers in the margin */
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot { color: var(--lb2-paper); background: var(--lb2-ink); box-shadow: none; padding: 0 3px; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-staged { color: var(--lb2-ink); background: transparent; box-shadow: inset 0 -2px 0 var(--lb2-friend); }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-parked { color: var(--lb2-ink); background: transparent; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-dropped { color: var(--lb2-muted); background: transparent; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-track { border-block-start: 2px solid var(--lb2-ink); padding-block-start: 4px; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-scene.is-on { background: var(--lb2-ink); border-color: var(--lb2-ink); color: var(--lb2-paper); }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-ts { color: var(--lb2-ink); }
+
+/* still: no motion at all */
+:root.lorebook-v2 body.lb2-still :is(.azur-sess, .azur-sess-modal) { --sess-motion: 0s; }
+:root.lorebook-v2 body.lb2-still .azur-sess .azur-sess-card { animation: none; transition: none; }
+:root.lorebook-v2 body.lb2-still .azur-sess :is(.azur-sess-btn, .azur-sess-scene, .azur-sess-play) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-sess { --sess-motion: 0s; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card { animation: none; }
+}

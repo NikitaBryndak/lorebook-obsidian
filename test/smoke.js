@@ -4979,6 +4979,156 @@ function makeApp(files) {
       assert.deepStrictEqual(trashed, ["04 - Encyclopedia/Factions/Inquisitors.md"]);
     });
 
+    await checkAsync("session review: the view renders the real session, stages, applies through the confirmation and reverts, with no audio in the vault", async () => {
+      // a very small stand-in for Obsidian's DOM helpers
+      class El {
+        constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.classes = new Set(); this.text = ""; this.style = {}; this.dataset = {}; this.listeners = {}; this.isConnected = true; this.hidden = false; this.disabled = false; this.value = ""; this.scrollTop = 0;
+          const self = this;
+          this.classList = { add: (...c) => c.forEach((x) => self.classes.add(x)), contains: (c) => self.classes.has(c), toggle: (c, on) => { if (on === undefined ? !self.classes.has(c) : on) self.classes.add(c); else self.classes.delete(c); } };
+        }
+        createEl(tag, o = {}) {
+          const e = new El(tag);
+          String(o.cls || "").split(/\s+/).filter(Boolean).forEach((c) => e.classes.add(c));
+          if (o.text !== undefined) e.text = String(o.text);
+          for (const [k, v] of Object.entries(o.attr || {})) e.attrs[k] = String(v);
+          e.parent = this; this.children.push(e); return e;
+        }
+        createDiv(o) { return this.createEl("div", o); }
+        createSpan(o) { return this.createEl("span", o); }
+        empty() { const off = (e) => { e.isConnected = false; e.children.forEach(off); }; this.children.forEach(off); this.children = []; }
+        addClass(...c) { c.forEach((x) => this.classes.add(x)); }
+        setAttribute(k, v) { this.attrs[k] = String(v); }
+        addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+        click() { (this.listeners.click || []).forEach((f) => f({})); }
+        appendText(t) { const e = new El("#text"); e.text = t; this.children.push(e); }
+        setText(t) { this.text = t; }
+        prepend(e) { this.children.unshift(e); }
+        focus() {} scrollIntoView() {}
+        all() { return [this].concat(...this.children.map((c) => c.all())); }
+        get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
+        querySelectorAll(sel) {
+          const m = /^\.([\w-]+)(?:\[([\w-]+)="(.*)"\])?$/.exec(sel);
+          return this.all().slice(1).filter((e) => e.classes.has(m[1]) && (!m[2] || e.attrs[m[2]] === m[3]));
+        }
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+        get ownerDocument() { return { defaultView: {}, documentElement: new El("html") }; }
+      }
+      global.CSS = global.CSS || { escape: (s) => String(s) };
+      const T = (p) => new TFile(p);
+      const RECS = FOLDER + "/";
+      const files = {
+        [RECS + "2026-12-05 proposals.json"]: fixture,
+        [RECS + "2026-12-05 session transcript.md"]: "# Transcript\n\n**[00:18:50]** Это на самом деле достаточно большая штука. Типа на него садится?\n\n**[00:19:10]** Он чертеж типо именно идейный, то есть он качественный, красивый, но он скорее биологический\n",
+        "04 - Encyclopedia/Characters/Alice.md": ALICE,
+      };
+      const byPath = new Map();
+      const fileOf = (p) => { if (files[p] === undefined) return null; if (!byPath.has(p)) { const t = T(p); t.name = p.split("/").pop(); t.extension = p.split(".").pop(); byPath.set(p, t); } return byPath.get(p); };
+      const views = {}, commands = [], modals = [];
+      class FakeModal { constructor(app) { this.app = app; this.modalEl = new El("div"); this.contentEl = new El("div"); this.titleEl = new El("div"); } setTitle(t) { this.title = t; } open() { modals.push(this); this.onOpen(); } close() { if (this.onClose) this.onClose(); } }
+      class FakeItemView { constructor(leaf) { this.leaf = leaf; this.contentEl = new El("div"); } registerEvent() {} }
+      const saved = { Modal: stub.Modal, ItemView: stub.ItemView };
+      stub.Modal = FakeModal; stub.ItemView = FakeItemView;
+      const app = {
+        vault: {
+          getFiles: () => Object.keys(files).map(fileOf),
+          getAbstractFileByPath: (p) => fileOf(p),
+          read: async (f) => files[f.path],
+          process: async (f, fn) => { files[f.path] = fn(files[f.path]); },
+          create: async (p, t) => { if (files[p] !== undefined) throw new Error("exists"); files[p] = t; return fileOf(p); },
+          createFolder: async () => {},
+          trash: async (f) => { delete files[f.path]; },
+          getResourcePath: (f) => "app://" + f.path,
+          on: () => ({}),
+        },
+        metadataCache: {
+          getFileCache: (f) => { const m = /^---\n([\s\S]*?)\n---/.exec(files[f.path] || ""); return m ? { frontmatter: parseYaml(m[1]) } : null; },
+          getFirstLinkpathDest: (link) => { const hit = Object.keys(files).find((p) => p.replace(/\.md$/, "").split("/").pop() === String(link).replace(/\.md$/, "") || p === link || p === link + ".md"); return hit ? fileOf(hit) : null; },
+        },
+        workspace: {},
+      };
+      const plugin = { app, settings: { excludedFolders: [FOLDER] }, registerView: (t, f) => { views[t] = f; }, addCommand: (c) => commands.push(c), registerEvent() {}, saveSettings: async () => {} };
+      const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+      try {
+        require("../src/session-review").azurSessionReview(plugin);
+        assert.ok(views["azur-session-review"] && commands.some((c) => c.id === "open-session-review" && c.name === "Open Session review"));
+        const view = views["azur-session-review"]({});
+        view.path = RECS + "2026-12-05 proposals.json";
+        await view.onOpen();
+        const root = view.contentEl;
+        assert.ok(root.textContent.includes("Session review") && root.textContent.includes("25 proposals, 25 still open"), "header");
+        assert.strictEqual(root.querySelectorAll(".azur-sess-scene").length, 13);
+        const players = root.querySelectorAll(".azur-sess-play");
+        assert.ok(players.length && players.every((b) => b.disabled && b.attrs.title === "The recording is not in the vault"), "no audio: play is disabled with the tooltip");
+        // the scene of p012, its transcript with the evidence marked, and its card in the Quick queue
+        root.querySelectorAll(".azur-sess-scene")[9].click();
+        assert.strictEqual(view.scene, 10);
+        assert.ok(root.querySelectorAll(".azur-sess-hot").some((h) => h.text === "Это на самом деле достаточно большая штука."), "evidence is marked in the transcript");
+        view.queue = "quick"; view.render();
+        const card = root.querySelector(".azur-sess-card[data-id=\"p012\"]");
+        assert.ok(card, "the quick card is shown");
+        card.querySelectorAll(".azur-sess-small").find((b) => b.text === "Show the change").click();
+        await settle();
+        const diff = root.querySelector(".azur-sess-card[data-id=\"p012\"]").querySelectorAll(".azur-sess-drow").map((r) => r.textContent);
+        assert.ok(diff.includes("+## From session 2026-12-05"), "the card shows the exact diff: " + diff.join(" | "));
+        assert.strictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE, "nothing is written by looking");
+        root.querySelector(".azur-sess-card[data-id=\"p012\"]").querySelectorAll(".azur-sess-small").find((b) => b.text === "Accept").click();
+        await settle();
+        const sidecar = JSON.parse(files[RECS + "2026-12-05 proposals review.json"]);
+        assert.deepStrictEqual(sidecar.staged, ["p012"]);
+        assert.ok(root.textContent.includes("1 staged in 1 note"));
+        // an uncertain proposal cannot be accepted until a note is chosen
+        view.act(real().proposals.find((p) => p.id === "p014"), "accept");
+        assert.ok(/uncertain/.test(view.error) && !view.review.decisions.p014);
+        // Apply: a confirmation with the diff, then the write and a receipt
+        root.querySelector(".azur-sess-apply").click();
+        await settle();
+        const confirm = modals.pop();
+        assert.ok(/Apply 1 change to 1 note/.test(confirm.title));
+        assert.ok(confirm.contentEl.textContent.includes("## From session 2026-12-05"));
+        confirm.contentEl.querySelectorAll(".azur-sess-btn").find((b) => /Write to 1 note/.test(b.text)).click();
+        await settle();
+        assert.notStrictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE);
+        assert.ok(files["04 - Encyclopedia/Characters/Alice.md"].includes("([[2026-12-05 session transcript]] 00:18:50)"));
+        const after = JSON.parse(files[RECS + "2026-12-05 proposals review.json"]);
+        assert.strictEqual(after.applied.length, 1);
+        assert.strictEqual(after.applied[0].notes[0].before, ALICE);
+        assert.ok(root.textContent.includes("Revert this session"));
+        root.querySelector(".azur-sess-revert").click();
+        const sure = modals.pop();
+        sure.contentEl.querySelectorAll(".azur-sess-btn").find((b) => b.text === "Revert").click();
+        await settle();
+        assert.strictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE, "revert restores the note");
+        assert.deepStrictEqual(JSON.parse(files[RECS + "2026-12-05 proposals review.json"]).staged, ["p012"], "the change is staged again");
+        // a file with a bad version shows a readable message instead of the review
+        files[RECS + "2026-12-05 proposals.json"] = JSON.stringify({ version: 9, proposals: [] });
+        await view.setFile(RECS + "2026-12-05 proposals.json");
+        assert.ok(root.textContent.includes("cannot be read") && root.textContent.includes("version 9"));
+      } finally {
+        stub.Modal = saved.Modal; stub.ItemView = saved.ItemView;
+      }
+    });
+
+    check("session review: the view, command, hub item and styles are registered", () => {
+      const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+      const view = read("src/session-review.js");
+      assert.ok(view.includes("\"azur-session-review\"") && view.includes("id: \"open-session-review\"") && view.includes("name: \"Open Session review\""));
+      assert.ok(!/requestUrl|fetch\(|XMLHttpRequest|WebSocket/.test(view + read("src/session-apply.js") + read("src/session-model.js")), "no network requests");
+      assert.ok(read("src/menu.js").includes("id: \"open-session-review\""));
+      assert.ok(/try \{ azurSessionReview\(this\); \} catch/.test(read("src/plugin.js")));
+      const css = read("styles.css");
+      for (const sel of [".azur-sess-shell", ".azur-sess-card", ".azur-sess-stage", ":root.lorebook-v2 body[class*=\"lb2-\"] .azur-sess"]) assert.ok(css.includes(sel), "styles lack " + sel);
+      const v2 = read("styles/v2-session-review.css");
+      for (const rule of v2.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((r) => r.trim()).filter((r) => r && !r.startsWith("@media") && !r.startsWith("@container"))) {
+        const sel = rule.split("{")[0].trim();
+        if (!sel || /^\s*$/.test(sel)) continue;
+        const parts = [];
+        let depth = 0, cur = "";
+        for (const ch of sel) { if (ch === "(") depth++; if (ch === ")") depth--; if (ch === "," && !depth) { parts.push(cur); cur = ""; } else cur += ch; }
+        parts.push(cur);
+        for (const part of parts) assert.ok(/^:root\.lorebook-v2/.test(part.trim()) || /^(from|to|\d+%)$/.test(part.trim()), "v2 rule not gated: " + part.trim());
+      }
+      for (const file of ["styles/session-review.css", "styles/v2-session-review.css"]) assert.ok(!/display:\s*grid/.test(read(file)), file + " uses grid");
+    });
   }
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));

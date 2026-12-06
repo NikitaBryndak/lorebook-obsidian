@@ -29,6 +29,7 @@ const stylesheets = [
   "mood-board.css",
   "continuity-desk.css",
   "relationship-matrix.css",
+  "session-review.css",
   // Lorebook v2: applies only while the plugin has put lorebook-v2 on <html>.
   "v2-fonts.css",
   "v2.css",
@@ -44,6 +45,7 @@ const stylesheets = [
   "v2-matrix.css",
   "v2-planner-book.css",
   "v2-radio-privacy.css",
+  "v2-session-review.css",
 ];
 
 function readSource(file) {
