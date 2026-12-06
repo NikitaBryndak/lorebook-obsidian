@@ -4801,8 +4801,14 @@ function makeApp(files) {
       const edits = [{ op: "list", path: "x/N.md", key: "relationship_periods", add: "c" }];
       const [one] = C.previewFix(new Map([["x/N.md", before]]), edits);
       assert.ok(one.ok && one.changed);
-      assert.deepStrictEqual(one.lines.map((l) => l.kind), ["ctx", "add", "ctx"]);
-      assert.strictEqual(one.lines[1].text, '  - "c"');
+      assert.deepStrictEqual(one.lines.map((l) => l.kind), ["ctx", "ctx", "ctx", "add", "ctx", "ctx"], "several lines either side of the change");
+      assert.strictEqual(one.lines[3].text, '  - "c"');
+      assert.ok(/properties, line 4/.test(one.where), one.where);
+      // far below its property, the change still shows the property it sits under, with a gap mark
+      const tall = ["---", "children:", ...Array.from({ length: 20 }, (_, i) => '  - "[[P' + i + ']]"'), "enemies:", "  - z", "---"].join("\n");
+      const far = C.previewFix(new Map([["x/N.md", tall]]), [{ op: "list", path: "x/N.md", key: "children", add: "Q" }], { context: 2 })[0];
+      assert.deepStrictEqual(far.lines.slice(0, 3).map((l) => l.kind + ":" + l.text), ["ctx:children:", "gap:", 'ctx:  - "[[P18]]"']);
+      assert.ok(C.previewFix(new Map([["x/N.md", tall]]), [{ op: "list", path: "x/N.md", key: "children", add: "Q" }], { context: Infinity })[0].lines.every((l) => l.kind !== "gap"), "the whole note has no gaps");
       assert.deepStrictEqual(C.editableParts(edits), [{ index: 0, field: "add", label: "Added to relationship_periods in N", value: "c" }]);
       assert.ok(!C.previewFix(new Map([["x/N.md", "no properties"]]), edits)[0].ok, "a note that cannot take the change is shown as refused");
       assert.ok(!C.previewFix(new Map(), edits)[0].ok, "an unreadable note is refused");

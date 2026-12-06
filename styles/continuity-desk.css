@@ -135,3 +135,5 @@
 .azur-cont-rv-mark { min-width: 1ch; font-weight: 700; }
 .azur-cont-rv-actions { margin-block-start: 4px; }
 .azur-cont-resolved.is-on { background: var(--cont-accent); color: var(--cont-on-accent); border-color: var(--cont-accent); }
+.azur-cont-rv-gap { padding: 0 12px 0 calc(12px + 3.5ch); color: var(--cont-muted); line-height: 1; }
+.azur-cont-rv-diff-box { max-height: 60vh; overflow-y: auto; }

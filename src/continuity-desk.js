@@ -262,8 +262,11 @@ async function undoFix(io, receipts) {
   }
 }
 
-// The change a fix would make, per note, for the review step: { path, name, ok, error, changed, lines: [{ kind: "del"|"add"|"ctx", n, text }] }.
-function previewFix(texts, edits) {
+// The change a fix would make, per note, for the review step: { path, name, ok, error, changed, lines }, each line
+// { kind: "del"|"add"|"ctx"|"gap", n, text }. Numbers are line numbers in the note as it will be after the fix (a removed line
+// keeps the number it has now). context = how many unchanged lines to show on each side (Infinity: the whole note). Where the
+// change sits inside a property list, the name of the property is always shown, with a gap mark when it is far above.
+function previewFix(texts, edits, { context = 4 } = {}) {
   const out = [];
   for (const path of [...new Set(edits.map((e) => e.path))]) {
     const before = texts.get(path);
@@ -271,14 +274,26 @@ function previewFix(texts, edits) {
     const r = applyEdits(before, edits.filter((e) => e.path === path));
     if (!r.ok) { out.push({ path, name: nameOfPath(path), ok: false, error: r.error, lines: [] }); continue; }
     const { at, removed, added } = changedRegion(before, r.text);
-    const plain = splitLines(before).map(bare);
+    const now = splitLines(r.text).map(bare);
+    if (now.length > 1 && now[now.length - 1] === "") now.pop(); // the empty piece after the last line break is not a line
+    const span = frontmatterSpan(splitLines(r.text));
     const lines = [];
-    if (at > 0) lines.push({ kind: "ctx", n: at, text: plain[at - 1] });
+    const from = context === Infinity ? 0 : Math.max(0, at - context);
+    // the property the change sits under: the nearest unindented "key:" line above it
+    let head = -1;
+    if (context !== Infinity) for (let i = at - 1; i >= 0; i--) { if (/^[A-Za-z_][\w-]*:/.test(now[i])) { head = i; break; } if (/^---\s*$/.test(now[i])) break; }
+    if (head >= 0 && head < from) {
+      lines.push({ kind: "ctx", n: head + 1, text: now[head] });
+      if (head + 1 < from) lines.push({ kind: "gap", n: 0, text: "" });
+    } else if (from > 0) lines.push({ kind: "gap", n: 0, text: "" });
+    for (let i = from; i < at; i++) lines.push({ kind: "ctx", n: i + 1, text: now[i] });
     removed.forEach((text, i) => lines.push({ kind: "del", n: at + i + 1, text }));
     added.forEach((text, i) => lines.push({ kind: "add", n: at + i + 1, text }));
-    const after = plain[at + removed.length];
-    if (after !== undefined) lines.push({ kind: "ctx", n: at + removed.length + 1, text: after });
-    out.push({ path, name: nameOfPath(path), ok: true, changed: r.text !== before, lines });
+    const tailAt = at + added.length;
+    const to = context === Infinity ? now.length : Math.min(now.length, tailAt + context);
+    for (let i = tailAt; i < to; i++) lines.push({ kind: "ctx", n: i + 1, text: now[i] });
+    if (to < now.length) lines.push({ kind: "gap", n: 0, text: "" });
+    out.push({ path, name: nameOfPath(path), ok: true, changed: r.text !== before, where: span && at >= span.from && at <= span.to ? "In the properties, line " + (at + 1) : "In the note body, line " + (at + 1), total: now.length, lines });
   }
   return out;
 }
@@ -1100,19 +1115,21 @@ function defineView(plugin) {
       right.createEl("h4", { cls: "azur-cont-h", text: "Look over the change" });
       right.createEl("p", { cls: "azur-cont-muted", text: rv.fix.label + ". Nothing is written until you press the button below." });
       const parts = editableParts(rv.edits);
+      rv.context = rv.context || 4;
       const fields = right.createDiv({ cls: "azur-cont-rv-fields" });
       const diffBox = right.createDiv({ cls: "azur-cont-rv-diff-box" });
       const actions = right.createDiv({ cls: "azur-cont-fixes azur-cont-rv-actions" });
       let write = null;
       const draw = () => {
         diffBox.empty();
-        rv.preview = previewFix(rv.texts, rv.edits);
+        rv.preview = previewFix(rv.texts, rv.edits, { context: rv.context });
         for (const note of rv.preview) {
           const box = diffBox.createDiv({ cls: "azur-cont-rv-file" });
-          box.createDiv({ cls: "azur-cont-lab azur-cont-src", text: note.name });
+          box.createDiv({ cls: "azur-cont-lab azur-cont-src", text: note.name + (note.where ? " · " + note.where : "") });
           if (!note.ok) { box.createDiv({ cls: "azur-cont-error", attr: { role: "alert" }, text: note.error }); continue; }
           if (!note.changed) box.createDiv({ cls: "azur-cont-muted", text: "No change to this note." });
           for (const line of note.lines) {
+            if (line.kind === "gap") { box.createDiv({ cls: "azur-cont-rv-gap", text: "⋯", attr: { "aria-hidden": "true" } }); continue; }
             const row = box.createDiv({ cls: "azur-cont-rv-line is-" + line.kind });
             row.createSpan({ cls: "azur-cont-rv-n", text: String(line.n) });
             row.createSpan({ cls: "azur-cont-rv-mark", text: line.kind === "del" ? "−" : line.kind === "add" ? "+" : " ", attr: { "aria-hidden": "true" } });
@@ -1130,6 +1147,7 @@ function defineView(plugin) {
         input.addEventListener("input", () => { rv.edits[part.index][part.field] = input.value; draw(); });
       }
       write = this.btn(actions, "Write this change", () => this.apply(issue, { ...rv.fix, edits: rv.edits }), "azur-cont-btn azur-cont-fix is-primary");
+      const more = this.btn(actions, rv.context === Infinity ? "Show fewer lines" : "Show the whole note", () => { rv.context = rv.context === Infinity ? 4 : Infinity; more.textContent = rv.context === Infinity ? "Show fewer lines" : "Show the whole note"; draw(); }, "azur-cont-btn azur-cont-fix");
       this.btn(actions, "Cancel", () => { this.review = null; this.render(); }, "azur-cont-btn azur-cont-fix");
       draw();
     }
