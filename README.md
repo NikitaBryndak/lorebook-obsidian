@@ -481,7 +481,7 @@ Vault setup creates folders and bases that do not yet exist, and never overwrite
 
 ## Plugin data files
 
-Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds five device-local files.
+Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds six other files.
 
 | File | Contents |
 | --- | --- |
@@ -489,9 +489,10 @@ Lorebook stores shared settings in `data.json`, including the world, theme, priv
 | `spotify.json` | Spotify cards, radio preferences and Spotify sign-in. |
 | `cache.json` | Song details and automatic portrait crop measurements. |
 | `session-llm.json` | The API key of the session-processing endpoint, if you entered one. |
+| `continuity.json` | What you told the Continuity desk to leave alone ("One-sided on purpose", "Not a mistake"): a list of issue ids under `continuityAcked`. Delete an id to bring that issue back. |
 | `transcribe.json` | Your choices for local transcription: engine folder, Python and ffmpeg paths, model, language and device. The engine itself is outside the vault (see Transcription (local)). |
 
-Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the five other files.
+Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the other files; `continuity.json` is a plain file in the plugin folder, so a file-level sync such as Syncthing carries it along unless you exclude it.
 
 ## Tests
 

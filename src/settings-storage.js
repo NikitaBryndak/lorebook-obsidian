@@ -14,6 +14,9 @@ const localKeys = {
   "session-llm.json": ["sessionLlmApiKey"],
   // The speech engine is on this computer only: its folder, Python and ffmpeg paths and chosen model never join the vault-synced data.json.
   "transcribe.json": ["transcribe"],
+  // What the Continuity desk was told to leave alone ("One-sided on purpose", "Not a mistake") is kept apart in its own file,
+  // so it can be read, backed up or edited by hand. Unlike the files above it is not tied to this computer.
+  "continuity.json": ["continuityAcked"],
 };
 
 const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));
