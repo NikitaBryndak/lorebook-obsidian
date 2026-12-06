@@ -6673,8 +6673,19 @@ function azurNewEntry(plugin) {
     await plan.modal.ensureFolder();
     return plugin.app.vault.create(plan.path, plan.text);
   };
-  // Session review plans a stub first and writes it later, only if nothing is at the path by then.
+  // Session review plans a stub first and writes it later, only if nothing is at the path by then. With
+  // seed.minimal it only says where the note goes and which type, category and author it takes ({ path, type,
+  // category, author }, or { existing, path }); Session review writes just those, with no empty properties.
   const stubPlan = (seed) => {
+    if (seed && seed.minimal) {
+      const modal = new NewEntryModal(plugin.app, null, seed);
+      const name = cleanName(seed.name);
+      if (!name) throw new Error("A stub needs a name");
+      const path = modal.targetPath(name);
+      const existing = modal.existingEntry(name, path);
+      if (existing) return { existing: existing.path, path };
+      return { path, type: modal.type, category: modal.category, author: AZUR_PRIVACY.viewer || "" };
+    }
     const plan = planStub(seed);
     return plan.existing ? { existing: plan.existing.path } : { path: plan.path, text: plan.text };
   };
@@ -27795,7 +27806,7 @@ const { relationshipChanges, loadRelationships } = require("./relationship-edito
 const { RELATIONSHIP_LABELS, SYMMETRIC_KEYS } = require("./relationship-history");
 const { linkTo } = require("./relationship-matrix");
 const { azurAudienceList, azurPrivNorm } = require("./privacy-model");
-const { hms, transcriptName, effectiveProposed, needsChoice, NOTES_ONLY } = require("./session-model");
+const { hms, norm, transcriptName, effectiveProposed, needsChoice, overrideOf, chosenTarget, validateTitle, renameMap, NOTES_ONLY } = require("./session-model");
 
 const SECRET_HEAD = "> [!secret]";        // the author-only secret callout (see the README: Secrets)
 const IDEAS_HEADING = "## Ideas";
@@ -27825,6 +27836,39 @@ function sourceLink(file, p) {
   const at = p.evidence.length ? p.evidence[0].start : 0;
   const t = transcriptName(file);
   return "(" + (t ? "[[" + t + "]] " : "") + hms(at) + ")";
+}
+
+// ---------- renamed new entries ----------
+
+const mapStrings = (v, f) => (typeof v === "string" ? f(v) : Array.isArray(v) ? v.map((x) => mapStrings(x, f)) :
+  v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapStrings(x, f)])) : v);
+
+/**
+ * `text` with every link to a renamed new entry pointing at its new title: [[Old]], [[Old|shown]] and [[Old#Heading]]
+ * keep their alias and heading. `renames` maps the lower-case old name to the new title (see renameMap in the model).
+ */
+function rewriteLinks(text, renames) {
+  if (!renames || !renames.size || typeof text !== "string") return text;
+  return text.replace(/(!?)\[\[([^\]|#]+)([|#][^\]]*)?\]\]/g, (all, bang, target, rest) => {
+    const to = renames.get(baseName(target).trim().toLowerCase());
+    return to ? bang + "[[" + to + (rest || "") + "]]" : all;
+  });
+}
+
+/**
+ * The text of a new note made from a session, with only what the session established: the properties Lorebook needs
+ * to list it (type and category), an alias only when one is known, the author only when this device has a name set,
+ * the title, and the summary when there is one. No empty property, no empty section.
+ */
+function minimalStubText({ name, type, category, author, aliases, summary }) {
+  const own = [...new Set((Array.isArray(aliases) ? aliases : str(aliases).split(",")).map((x) => str(x).trim()).filter((x) => x && x.toLowerCase() !== str(name).toLowerCase()))];
+  const lines = ["---", ...propertyLines("type", type), ...propertyLines("category", category)];
+  if (own.length) lines.push(...propertyLines("aliases", own));
+  if (str(author).trim()) lines.push(...propertyLines("author", author));
+  lines.push("---", "", "# " + name);
+  const sum = str(summary).trim();
+  if (sum) lines.push("", "> [!summary]", ...sum.split(/\r?\n/).map((l) => ("> " + l).trimEnd()));
+  return lines.join("\n") + "\n";
 }
 
 // ---------- note text helpers ----------
@@ -27911,11 +27955,14 @@ const SAYS_RE = /\b(says|said|claims|claimed|tells|told|asks|asked|insists|admit
  *   read(path) -> Promise<text|null>      the note as it is now (null: no such note)
  *   resolve(link, sourcePath) -> path|null
  *   mayWrite(path) -> bool                in scope and visible to this viewer (the recordings folder is exempt)
- *   stubPlan({ name, type, category }) -> { path, text } | { existing: path }   the new-entry stub writer
+ *   stubPlan({ name, type, category, minimal: true }) -> { path, type, category, author } | { existing: path }
+ *                                         the new-entry stub writer: where the note goes; the text is made here
  *   categoryFor(category) -> { type, category }
  *   finish(text, path) -> text            optional: rebuilds the Record after a change of properties
  *   sessionsFolder                        the recordings folder
- * Returns { notes: [{ path, created, before, after, ids }], items: { id: { ok, kind, message, paths } }, order }.
+ * A proposal can carry the reviewer's overrides (state.overrides): the note it is added to, the other side of a tie or
+ * the outer place, and for a new entry its title and type. Links to a renamed new entry follow the rename.
+ * Returns { notes: [{ path, created, before, after, ids }], items: { id: { ok, kind, message, paths, existing? } }, order }.
  */
 async function planSession(file, state, env, ids) {
   const want = (ids || state.staged).filter((id, i, a) => a.indexOf(id) === i);
@@ -27928,6 +27975,8 @@ async function planSession(file, state, env, ids) {
   const newById = new Map();
   const items = {};
   const finish = (text, path) => (env.finish ? env.finish(text, path) : text);
+  const renames = renameMap(file, state, want);   // the one map of renamed new entries; links are rewritten from it
+  const rw = (text) => rewriteLinks(text, renames);
 
   async function load(path) {
     if (notes.has(path)) return notes.get(path);
@@ -27943,22 +27992,26 @@ async function planSession(file, state, env, ids) {
     const planned = newByName.get(baseName(t).toLowerCase());
     return planned ? planned.path : null;
   };
-  // the note a proposal writes into, or a Blocked error saying what to choose
-  function targetOf(p) {
-    const re = state.retargets[p.id];
-    if (re) {
-      if (re.startsWith("new:")) {
-        const n = newById.get(re.slice(4));
-        if (!n) throw new Blocked("It is to go into the new entry from " + re.slice(4) + ", which is not staged.");
-        return n.path;
-      }
-      return re;
+  // a note chosen by the reviewer: a path, or "new:<id>" for a new entry of this session
+  async function chosenPath(ref, label) {
+    if (ref.startsWith("new:")) {
+      const n = newById.get(ref.slice(4));
+      if (!n) throw new Blocked("It is to go into the new entry from " + ref.slice(4) + ", which is not staged.");
+      return n.path;
     }
+    if (!env.mayWrite(ref)) throw new Blocked(baseName(ref) + " is outside this world or hidden from you, so it cannot be written.");
+    if ((await env.read(ref)) === null && !notes.has(ref)) throw new Blocked("The note you chose" + (label ? ", " + label : "") + ", is not at " + ref + " any more. Choose it again with Change note.");
+    return ref;
+  }
+  // the note a proposal writes into, or a Blocked error saying what to choose
+  async function targetOf(p) {
+    const ov = overrideOf(state, p.id);
+    if (ov.targetPath) return chosenPath(ov.targetPath, ov.targetName);
     if (needsChoice(p, null)) {
       // a certain name: a note made since, or one a new entry of this session will create
       const named = !p.target.uncertain && p.target.name ? resolve(p.target.name, "") : null;
       if (named) return named;
-      throw new Blocked(p.target.uncertain ? "Who this is about is uncertain. Choose the note with Wrong person." : "There is no note for “" + (p.target.name || "?") + "”. Choose one with Wrong person, or stage its new entry.");
+      throw new Blocked(p.target.uncertain ? "Who this is about is uncertain. Choose the note with Change note." : "There is no note for “" + (p.target.name || "?") + "”. Choose one with Change note, or stage its new entry.");
     }
     if (p.target.path) return p.target.path;
     if (p.target.name) { const hit = resolve(p.target.name, ""); if (hit) return hit; }
@@ -27975,26 +28028,40 @@ async function planSession(file, state, env, ids) {
     const scratch = new Map();       // path -> text: this proposal's changes, committed only when it succeeds
     const get = async (path, opts) => { if (scratch.has(path)) return scratch.get(path); const n = await writable(path, opts); return n.text; };
     const put = (path, text) => scratch.set(path, text);
-    const prop = effectiveProposed(p, state);
+    const prop = mapStrings(effectiveProposed(p, state), rw);
+    const ov = overrideOf(state, p.id);
     const gmOnly = p.audience === "gm_only";
     const src = sourceLink(file, p);
     const heading = "## From session " + (file.sessionDate || "");
     let created = null;
     try {
       if (p.type === "contradiction") throw new Blocked("A contradiction is never written automatically. Open the note, or mark it as not a mistake.", "never");
-      if (p.type === "new_entry" && !state.retargets[p.id]) {
-        const name = str(prop.name || p.target.name).trim();
+      if (p.type === "new_entry" && !chosenTarget(state, p.id)) {
+        const proposedName = str(prop.name || p.target.name).trim();
+        const name = ov.title ? norm(ov.title) : proposedName;
         if (!name) throw new Blocked("The new entry has no name.");
-        const seed = Object.assign({ name }, env.categoryFor(str(prop.category)));
-        const stub = env.stubPlan(seed);
-        if (!stub || stub.existing) throw new Blocked("A note named “" + name + "” already exists" + (stub && stub.existing ? " (" + stub.existing + ")" : "") + ". It is never overwritten: use Wrong person to write to it.");
+        if (ov.title) { const v = validateTitle(name); if (!v.ok) throw new Blocked(v.message, "title"); }
+        let seed;
+        if (ov.entryType) { const [type, ...rest] = ov.entryType.split("/"); seed = { name, type, category: rest.join("/") }; }
+        else seed = Object.assign({ name }, env.categoryFor(str(prop.category)));
+        const stub = env.stubPlan(Object.assign(seed, { minimal: true }));
+        const clash = stub && !stub.existing ? env.resolve(baseName(stub.path), "") : null;
+        const existing = stub && stub.existing ? stub.existing : clash;
+        if (!stub || existing) {
+          const e = new Blocked("A note named “" + (stub && stub.path ? baseName(stub.path) : name) + "” already exists" + (existing ? " (" + existing + ")" : "") + ". It is never overwritten: change the title, or use the existing note instead (Change note).", "collision");
+          e.existing = existing || "";
+          throw e;
+        }
         if (notes.has(stub.path) && notes.get(stub.path).text !== null) throw new Blocked("Two proposals would create " + stub.path + ".");
         if (!env.mayWrite(stub.path)) throw new Blocked(stub.path + " is outside this world, so it cannot be created.");
         const current = await env.read(stub.path);
         if (current !== null) throw new Blocked("A note already exists at " + stub.path + ". It is never overwritten.");
+        const made = baseName(stub.path);
         const desc = str(prop.description).trim();
-        const text = desc ? appendUnderHeading(stub.text, heading, bulletBlock("- " + desc + " " + src, gmOnly)) : stub.text;
-        created = { path: stub.path, text, name };
+        const secret = gmOnly && desc;
+        let text = minimalStubText({ name: made, type: stub.type, category: stub.category, author: stub.author, aliases: prop.aliases, summary: secret ? "" : desc && desc + " " + src });
+        if (secret) text = appendUnderHeading(text, heading, bulletBlock("- " + desc + " " + src, true));
+        created = { path: stub.path, text, name: made, known: [proposedName, norm(p.target.name)].filter((x) => x && x.toLowerCase() !== made.toLowerCase()) };
       } else if (NOTES_ONLY.has(p.type)) {
         const path = sessionNotesPath(env.sessionsFolder, file);
         let text = await get(path, { mustExist: false });
@@ -28015,9 +28082,9 @@ async function planSession(file, state, env, ids) {
         if (about && p.type !== "knowledge") line += " " + about;
         if (p.authority === "player_guess") line = line.replace(/^- (\[ \] )?/, (m) => m + "Idea (a player's guess): ");
         put(path, appendUnderHeading(text, NOTES_HEADINGS[p.type], bulletBlock(line + " " + src, gmOnly)));
-      } else if (p.type === "fact" || (p.type === "new_entry" && state.retargets[p.id])) {
-        const path = targetOf(p);
-        if (!path) throw new Blocked("Choose the note to write to with Wrong person.");
+      } else if (p.type === "fact" || (p.type === "new_entry" && chosenTarget(state, p.id))) {
+        const path = await targetOf(p);
+        if (!path) throw new Blocked("Choose the note to write to with Change note.");
         const text = await get(path);
         let body = str(p.type === "fact" ? prop.text : prop.description).trim();
         if (!body) throw new Blocked("There is nothing to write.");
@@ -28029,18 +28096,18 @@ async function planSession(file, state, env, ids) {
         put(path, appendUnderHeading(text, guess ? IDEAS_HEADING : heading, bulletBlock("- " + body + " " + src, gmOnly)));
       } else if (p.type === "event") {
         const parts = Array.isArray(prop.participants) ? prop.participants.map(str) : [];
-        let path = state.retargets[p.id] ? targetOf(p) : null;
+        let path = ov.targetPath ? await targetOf(p) : null;
         if (!path) for (const x of parts) { const hit = isLink(x) ? resolve(x, "") : null; if (hit) { path = hit; break; } }
-        if (!path) path = targetOf(p);
-        if (!path) throw new Blocked("None of the participants has a note. Choose one with Wrong person.");
+        if (!path) path = await targetOf(p);
+        if (!path) throw new Blocked("None of the participants has a note. Choose one with Change note.");
         const text = await get(path);
         const others = parts.filter((x) => !(isLink(x) && resolve(x, "") === path));
         const date = str(prop.date).trim();
         const line = "- " + (date ? date + " :: " : "") + str(prop.name).trim() + (others.length ? " (with " + others.join(", ") + ")" : "") + " " + src;
         put(path, appendUnderHeading(text, heading, bulletBlock(line, gmOnly)));
       } else if (p.type === "field") {
-        const path = targetOf(p);
-        if (!path) throw new Blocked("Choose the note to fill with Wrong person.");
+        const path = await targetOf(p);
+        if (!path) throw new Blocked("Choose the note to fill with Change note.");
         const key = str(prop.property).trim();
         if (!/^[A-Za-z_][\w-]*$/.test(key)) throw new Blocked("“" + key + "” is not a property name Lorebook can write.");
         if (["type", "category", "author", "visible_to", "aliases", "tags"].includes(key)) throw new Blocked("“" + key + "” is not filled from a recording; change it in the entry editor.");
@@ -28048,19 +28115,19 @@ async function planSession(file, state, env, ids) {
         const text = await get(path);
         put(path, finish(setIfEmpty(text, key, str(prop.value).trim()), path));
       } else if (p.type === "place_in_place") {
-        const path = targetOf(p);
-        if (!path) throw new Blocked("Choose the inner place with Wrong person.");
+        const path = await targetOf(p);
+        if (!path) throw new Blocked("Choose the inner place with Change note.");
         const outer = str(prop.outer).trim();
-        const hit = outer ? resolve(outer, path) : null;
-        if (!hit) throw new Blocked("The outer place “" + outer + "” is not a note. Edit it to the name of a note, or stage its new entry.");
+        const hit = ov.otherPath ? await chosenPath(ov.otherPath, ov.otherName) : outer ? resolve(outer, path) : null;
+        if (!hit) throw new Blocked("The outer place “" + outer + "” is not a note. Edit it to the name of a note, choose the parent with Change parent, or stage its new entry.");
         if (hit === path) throw new Blocked("A place cannot be part of itself.");
         const text = await get(path);
         const link = linkTo(hit, path, resolve);
         put(path, finish(setIfEmpty(text, "part_of", link), path));
       } else if (p.type === "tie") {
-        const a = targetOf(p);
-        if (!a) throw new Blocked("Choose whose tie this is with Wrong person.");
-        const b = resolve(prop.other, a);
+        const a = await targetOf(p);
+        if (!a) throw new Blocked("Choose whose tie this is with Change note.");
+        const b = ov.otherPath ? await chosenPath(ov.otherPath, ov.otherName) : resolve(prop.other, a);
         if (!b) throw new Blocked("The other side, " + str(prop.other) + ", is not a note.");
         if (a === b) throw new Blocked("A tie needs two different notes.");
         await planTie(p, prop, a, b, { get, put, resolve, env, finish });
@@ -28072,6 +28139,7 @@ async function planSession(file, state, env, ids) {
         if (notes.has(created.path) && notes.get(created.path).text !== null) throw new Blocked("Two proposals would create " + created.path + ".");
         notes.set(created.path, { path: created.path, created: true, before: null, text: created.text, ids: new Set([p.id]), exists: false });
         newByName.set(created.name.toLowerCase(), { path: created.path, id: p.id });
+        for (const old of created.known) if (!newByName.has(old.toLowerCase())) newByName.set(old.toLowerCase(), { path: created.path, id: p.id });
         newById.set(p.id, { path: created.path });
         items[p.id] = { ok: true, kind: "create", message: "", paths: [created.path] };
       } else {
@@ -28085,7 +28153,7 @@ async function planSession(file, state, env, ids) {
       }
     } catch (e) {
       if (!(e instanceof Blocked)) throw e;
-      items[p.id] = { ok: false, kind: e.kind, message: e.message, paths: [] };
+      items[p.id] = { ok: false, kind: e.kind, message: e.message, paths: [], ...(e.existing ? { existing: e.existing } : {}) };
     }
   }
   const out = [];
@@ -28312,7 +28380,7 @@ async function revertSessionReceipts(io, receipts) {
 
 module.exports = {
   SECRET_HEAD, IDEAS_HEADING, NOTES_HEADINGS, Blocked,
-  sessionNotesPath, sourceLink, appendUnderHeading, bulletBlock, propertyLines, setIfEmpty, parsePeriod,
+  sessionNotesPath, sourceLink, rewriteLinks, minimalStubText, appendUnderHeading, bulletBlock, propertyLines, setIfEmpty, parsePeriod,
   planSession, lineDiff, diffHunks, applySessionPlan, revertSessionReceipts, receiptNotes,
 };
 },
@@ -28571,8 +28639,24 @@ function proposalsByScene(file) {
 
 const STATUSES = new Set(["staged", "rejected", "parked", "not_canon", "dismissed", "applied"]);
 
+// What the reviewer changed about where or how a proposal is written, kept apart from the decision so it survives
+// staging, unstaging and undo: { targetPath, targetName, otherPath, otherName, title, entryType }.
+//   targetPath/targetName  the note it is added to instead of the suggested one ("new:<id>" is a new entry of this session)
+//   otherPath/otherName    the other party of a tie, or the outer place of a place_in_place
+//   title                  the title of a new entry; entryType is "Type/Category" for a new entry
+const OVERRIDE_KEYS = ["targetPath", "targetName", "otherPath", "otherName", "title", "entryType"];
+
 function emptyReview() {
-  return { version: 1, decisions: {}, edits: {}, retargets: {}, staged: [], applied: [] };
+  return { version: 1, decisions: {}, edits: {}, overrides: {}, staged: [], applied: [] };
+}
+
+function cleanOverride(raw) {
+  if (!isObj(raw)) return null;
+  const out = {};
+  for (const k of OVERRIDE_KEYS) if (typeof raw[k] === "string" && raw[k].trim()) out[k] = k === "title" ? norm(raw[k]) : raw[k].trim();
+  if (!out.targetPath) delete out.targetName;
+  if (!out.otherPath) delete out.otherName;
+  return Object.keys(out).length ? out : null;
 }
 
 /** A review read back from the sidecar, with anything unreadable dropped. */
@@ -28589,7 +28673,18 @@ function loadReview(raw, file) {
     }
   }
   if (isObj(data.edits)) for (const [id, t] of Object.entries(data.edits)) if (known(id) && typeof t === "string") out.edits[id] = t;
-  if (isObj(data.retargets)) for (const [id, t] of Object.entries(data.retargets)) if (known(id) && typeof t === "string" && t) out.retargets[id] = t;
+  // an older review file kept only the chosen note, as "retargets"
+  if (isObj(data.retargets)) {
+    for (const [id, t] of Object.entries(data.retargets)) {
+      if (known(id) && typeof t === "string" && t) out.overrides[id] = Object.assign({ targetPath: t }, t.startsWith("new:") ? {} : { targetName: t.replace(/\.md$/i, "").split("/").pop() });
+    }
+  }
+  if (isObj(data.overrides)) {
+    for (const [id, o] of Object.entries(data.overrides)) {
+      const c = known(id) ? cleanOverride(o) : null;
+      if (c) out.overrides[id] = c;
+    }
+  }
   const stagedNow = Object.keys(out.decisions).filter((id) => out.decisions[id].status === "staged");
   out.staged = (Array.isArray(data.staged) ? data.staged : []).filter((id) => stagedNow.includes(id));
   for (const id of stagedNow) if (!out.staged.includes(id)) out.staged.push(id);
@@ -28604,14 +28699,16 @@ function loadReview(raw, file) {
 
 const clone = (s) => ({
   version: 1,
-  decisions: Object.assign({}, s.decisions), edits: Object.assign({}, s.edits), retargets: Object.assign({}, s.retargets),
+  decisions: Object.assign({}, s.decisions), edits: Object.assign({}, s.edits), overrides: Object.assign({}, s.overrides),
   staged: s.staged.slice(), applied: s.applied.slice(),
 });
 
 /**
  * The review state after one action. Pure: an action that is not allowed returns the same object.
- * Actions: accept, acceptMany { ids }, edit { text }, reject { reason }, park, notCanon, dismiss, retarget { path },
- * undo, applied { receipt }, reverted.
+ * Actions: accept, acceptMany { ids }, edit { text }, reject { reason }, park, notCanon, dismiss,
+ * retarget { path, name } (the note it is added to; an empty path goes back to the suggested note),
+ * retargetOther { path, name } (the other side of a tie, the outer place of a place), retitle { title, original },
+ * retype { entryType, original } (a new entry), undo, applied { receipt }, reverted.
  */
 function reviewReduce(state, action) {
   const s0 = state || emptyReview();
@@ -28650,10 +28747,23 @@ function reviewReduce(state, action) {
       if (!id || status(id) === "applied") return s0;
       return set(clone(s0), id, { status: a.type === "park" ? "parked" : a.type === "notCanon" ? "not_canon" : "dismissed" });
     }
-    case "retarget": {
+    case "retarget": case "retargetOther": case "retitle": case "retype": {
       if (!id || status(id) === "applied") return s0;
       const s = clone(s0);
-      if (a.path) s.retargets[id] = str(a.path); else delete s.retargets[id];
+      const o = Object.assign({}, s.overrides[id]);
+      if (a.type === "retarget" || a.type === "retargetOther") {
+        const [pk, nk] = a.type === "retarget" ? ["targetPath", "targetName"] : ["otherPath", "otherName"];
+        const path = str(a.path);
+        if (path) { o[pk] = path; const name = norm(a.name) || (path.startsWith("new:") ? "" : path.replace(/\.md$/i, "").split("/").pop()); if (name) o[nk] = name; else delete o[nk]; }
+        else { delete o[pk]; delete o[nk]; }
+      } else if (a.type === "retitle") {
+        const t = norm(a.title);
+        if (!t || (a.original !== undefined && t === norm(a.original))) delete o.title; else o.title = t;
+      } else {
+        const t = str(a.entryType).trim();
+        if (!t || (a.original !== undefined && t === a.original)) delete o.entryType; else o.entryType = t;
+      }
+      if (Object.keys(o).length) s.overrides[id] = o; else delete s.overrides[id];
       return s;
     }
     case "undo": {
@@ -28705,9 +28815,52 @@ function effectiveProposed(p, state) {
   return out;
 }
 
+/** The reviewer's overrides of one proposal ({} when there are none). */
+function overrideOf(state, id) { return (state && state.overrides && state.overrides[id]) || {}; }
+/** The note the reviewer chose for a proposal ("" when the suggested one stands). */
+function chosenTarget(state, id) { return overrideOf(state, id).targetPath || ""; }
+
+/**
+ * The title a new entry will have: the reviewer's, else the proposed name. The suggested one is cleaned the way the
+ * entry form cleans a name; a title the reviewer typed is checked instead (see validateTitle).
+ */
+function effectiveTitle(p, state) {
+  const o = overrideOf(state, p.id);
+  return o.title || norm(p.proposed.name || p.target.name);
+}
+const ILLEGAL_TITLE = /[\\\/:*?"<>|#^[\]]/;
+/** { ok, message } for a title typed for a new note: not empty, no character a file name or a link cannot hold. */
+function validateTitle(title) {
+  const t = norm(title);
+  if (!t) return { ok: false, message: "The title is empty." };
+  const bad = t.match(ILLEGAL_TITLE);
+  if (bad) return { ok: false, message: "The title cannot contain " + bad[0] + ". A note name cannot hold any of \\ / : * ? \" < > | # ^ [ ]." };
+  if (/^\.|\.$/.test(t)) return { ok: false, message: "The title cannot start or end with a dot." };
+  if (t.length > 180) return { ok: false, message: "The title is too long for a file name." };
+  return { ok: true, message: "" };
+}
+
+/**
+ * The new entries of this session that were renamed, as one map for rewriting links: lower-case old name -> new title.
+ * Only entries that are staged, applied or about to be planned (`ids`) count.
+ */
+function renameMap(file, state, ids) {
+  const out = new Map();
+  for (const p of file.proposals) {
+    if (p.type !== "new_entry") continue;
+    const o = overrideOf(state, p.id);
+    if (!o.title || o.targetPath) continue;
+    const st = state.decisions[p.id] && state.decisions[p.id].status;
+    if (!(st === "staged" || st === "applied" || (ids && ids.includes(p.id)))) continue;
+    const old = norm(p.proposed.name || p.target.name);
+    if (old && old.toLowerCase() !== o.title.toLowerCase()) out.set(old.toLowerCase(), o.title);
+  }
+  return out;
+}
+
 /** Whether the proposal writes into a note it names, which must then be certain or chosen. */
 function needsChoice(p, state) {
-  if (state && state.retargets[p.id]) return false;
+  if (chosenTarget(state, p.id)) return false;
   if (!NEEDS_TARGET.has(p.type)) return false;
   return p.target.uncertain || !p.target.path;
 }
@@ -28716,7 +28869,7 @@ function needsChoice(p, state) {
 function queueOf(p, state) {
   const d = state && state.decisions[p.id];
   if (d && d.status === "parked") return "parked";
-  if (p.type === "contradiction" || (NEEDS_TARGET.has(p.type) && (p.target.uncertain || !p.target.path) && !(state && state.retargets[p.id]))) return "needs_call";
+  if (p.type === "contradiction" || (NEEDS_TARGET.has(p.type) && (p.target.uncertain || !p.target.path) && !chosenTarget(state, p.id))) return "needs_call";
   return p.queue;
 }
 const isOpen = (p, state) => !(state && state.decisions[p.id]);
@@ -28750,6 +28903,7 @@ function stagedCounts(file, state, noteOf) {
 
 module.exports = {
   SESSION_FILE_VERSION, TYPES, TYPE_LABEL, AUTHORITY_LABEL, AUTHORITY_NOTE, QUEUE_LABEL, REJECT_REASONS, NOTES_ONLY, NEEDS_TARGET, KNOWLEDGE_KEYS,
+  OVERRIDE_KEYS, overrideOf, chosenTarget, effectiveTitle, validateTitle, renameMap,
   hms, norm, parseProposals, transcriptName, parseTranscript, locateEvidence, locateAll, sceneParagraphs, paragraphPieces, proposalsByScene,
   emptyReview, loadReview, reviewReduce, editKey, originalText, effectiveProposed, needsChoice, queueOf, isOpen, queueCounts, stagedCounts,
 };
@@ -28906,6 +29060,7 @@ function defineView(plugin) {
     const find = (c) => choices.find((x) => x.category.toLowerCase() === String(c).toLowerCase());
     return find(want) || find(CATEGORY_SYNONYM[want] || "") || find("Concept") || choices[0] || { type: "Encyclopedia", category: "Concept" };
   };
+  const typeChoices = () => (plugin.azurEntryForm ? plugin.azurEntryForm.choices() : []);
   const env = {
     read: io.read,
     resolve: (target, source) => app.metadataCache.getFirstLinkpathDest(String(target).replace(/\.md$/i, ""), source || "")?.path || null,
@@ -29071,12 +29226,14 @@ function defineView(plugin) {
     }
 
     // ----- targets, in words -----
+    // the title a new entry will have (the reviewer's, else the proposed name)
+    titleOf(p) { return M.effectiveTitle(p, this.review); }
     targetPath(p) {
-      const re = this.review.retargets[p.id];
-      if (re && re.startsWith("new:")) { const n = this.byId(re.slice(4)); return n ? "New: " + (n.proposed.name || n.target.name) : null; }
+      const re = M.chosenTarget(this.review, p.id);
+      if (re && re.startsWith("new:")) { const n = this.byId(re.slice(4)); return n ? "New: " + this.titleOf(n) : null; }
       if (re) return re;
       if (M.NOTES_ONLY.has(p.type)) return A.sessionNotesPath(FOLDER, this.file);
-      if (p.type === "new_entry") return "New: " + (p.proposed.name || p.target.name);
+      if (p.type === "new_entry") return "New: " + this.titleOf(p);
       if (p.type === "event") {
         for (const x of Array.isArray(p.proposed.participants) ? p.proposed.participants : []) {
           const m = /\[\[([^\]|#]+)/.exec(String(x));
@@ -29088,7 +29245,7 @@ function defineView(plugin) {
         const named = !p.target.uncertain && p.target.name ? env.resolve(p.target.name, "") : null;
         if (named) return named;
         const stagedNew = !p.target.uncertain && this.file.proposals.find((x) => x.type === "new_entry" && this.review.decisions[x.id] && ["staged", "applied"].includes(this.review.decisions[x.id].status) && (x.proposed.name || x.target.name).toLowerCase() === p.target.name.toLowerCase());
-        return stagedNew ? "New: " + (stagedNew.proposed.name || stagedNew.target.name) : null;
+        return stagedNew ? "New: " + this.titleOf(stagedNew) : null;
       }
       return p.target.path || (p.target.name ? env.resolve(p.target.name, "") : null);
     }
@@ -29098,17 +29255,51 @@ function defineView(plugin) {
       if (path) return baseName(path);
       return p.target.name || "?";
     }
+    // the note the pipeline suggested, in words (what "Reset to suggested" goes back to)
+    suggestedWords(p) {
+      if (p.type === "new_entry") return "a new entry, " + (p.proposed.name || p.target.name);
+      return p.target.path ? baseName(p.target.path) : p.target.name || "?";
+    }
+    // the other side of a tie, or the outer place of a place, in words
+    otherWords(p) {
+      const o = M.overrideOf(this.review, p.id);
+      if (o.otherPath) {
+        if (o.otherPath.startsWith("new:")) { const n = this.byId(o.otherPath.slice(4)); return n ? this.titleOf(n) : "?"; }
+        return o.otherName || baseName(o.otherPath);
+      }
+      const raw = String(M.effectiveProposed(p, this.review)[p.type === "tie" ? "other" : "outer"] || "");
+      const m = /\[\[([^\]|#]+)/.exec(raw);
+      return (m ? m[1] : raw).trim() || "?";
+    }
+    // where a new entry would be made, for the title and type as they are (or as drafted): { path, type, category },
+    // { existing, path } when a note is in the way, or { error }
+    stubPreview(p, draft) {
+      const name = draft && draft.title !== undefined ? draft.title : this.titleOf(p);
+      const kind = (draft && draft.entryType) || M.overrideOf(this.review, p.id).entryType;
+      const seed = kind ? { name, type: kind.split("/")[0], category: kind.split("/").slice(1).join("/") } : Object.assign({ name }, categoryFor(p.proposed.category));
+      try {
+        const stub = env.stubPlan(Object.assign(seed, { minimal: true }));
+        if (stub && !stub.existing) { const clash = env.resolve(baseName(stub.path), ""); if (clash) return { existing: clash, path: stub.path }; }
+        return stub || { error: "There is no place for the note." };
+      } catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+    }
     verbOf(p) {
       if (M.NOTES_ONLY.has(p.type)) return "Into the session notes";
       if (p.type === "contradiction") return "Against the note";
-      if (p.type === "new_entry" && !this.review.retargets[p.id]) return "New " + categoryFor(p.proposed.category).category + " entry";
+      if (p.type === "new_entry" && !M.chosenTarget(this.review, p.id)) return "New " + this.typeOf(p).category + " entry";
       if (p.type === "field" || p.type === "place_in_place") return "Fill on";
       if (p.type === "tie") return "Tie from";
       return "Write to";
     }
+    // the type and category a new entry will have: the reviewer's, else the pipeline's
+    typeOf(p) {
+      const o = M.overrideOf(this.review, p.id).entryType;
+      if (o) { const [type, ...rest] = o.split("/"); return { type, category: rest.join("/") }; }
+      return categoryFor(p.proposed.category);
+    }
     canStage(p) {
       if (p.type === "contradiction") return "A contradiction is never written automatically: open the note, or mark it as not a mistake.";
-      if (M.needsChoice(p, this.review) && !this.targetPath(p)) return p.target.uncertain ? "Who this is about is uncertain. Choose the note first." : "There is no note for “" + p.target.name + "” yet. Choose one, or stage its new entry first.";
+      if (M.needsChoice(p, this.review) && !this.targetPath(p)) return p.target.uncertain ? "Who this is about is uncertain. Choose the note first with Change note." : "There is no note for “" + p.target.name + "” yet. Choose one with Change note, or stage its new entry first.";
       return "";
     }
 
@@ -29143,7 +29334,7 @@ function defineView(plugin) {
       this.message = "";
       if (type === "accept") {
         const why = this.canStage(p);
-        if (why) { this.error = why; if (!p.type.startsWith("contra")) this.mode = { [p.id]: "who" }; this.render(); return; }
+        if (why) { this.error = why; if (!p.type.startsWith("contra")) this.mode = { [p.id]: "note" }; this.render(); return; }
       }
       const changed = this.dispatch(Object.assign({ type, id: p.id }, extra || {}));
       if (changed && ["accept", "reject", "park", "notCanon", "dismiss"].includes(type)) { this.mode = {}; if (this.openId === p.id) this.openId = ""; }
@@ -29177,9 +29368,10 @@ function defineView(plugin) {
       else this.message = "That moment is outside this scene's transcript.";
       this.play(ev.start);
     }
-    pickTarget(p) {
+    // The note picker of the entry form (visible notes, searched by title, alias and path), narrowed to this world.
+    pickTarget(p, kind) {
       if (!plugin.azurEntryForm || !plugin.azurEntryForm.pickNote) { this.error = "The entry picker is not available."; this.render(); return; }
-      plugin.azurEntryForm.pickNote((file) => { this.act(p, "retarget", { path: file.path }); this.mode = {}; this.render(); },
+      plugin.azurEntryForm.pickNote((file) => { this.mode = {}; this.act(p, kind === "other" ? "retargetOther" : "retarget", { path: file.path }); },
         (file) => inWorld(file.path) && azurIsEntryFm(app.metadataCache.getFileCache(file)?.frontmatter));
     }
     openNote(path) {
@@ -29448,7 +29640,9 @@ function defineView(plugin) {
           const d = this.review.decisions[p.id];
           const row = cards.createDiv({ cls: "azur-sess-handled" });
           row.createSpan({ cls: "azur-sess-chip azur-sess-status is-" + d.status, text: STATUS_WORD[d.status] || d.status });
-          const tl = row.createSpan({ cls: "azur-sess-handledtitle", text: p.summary + (d.reason ? " · " + d.reason : "") });
+          const ho = M.overrideOf(this.review, p.id);
+          const moved = ho.targetPath ? " · into " + (ho.targetPath.startsWith("new:") ? "a new entry" : ho.targetName || baseName(ho.targetPath)) : p.type === "new_entry" && ho.title ? " · as " + ho.title : "";
+          const tl = row.createSpan({ cls: "azur-sess-handledtitle", text: p.summary + (d.reason ? " · " + d.reason : "") + moved });
           tl.setAttribute("title", p.summary);
           if (d.status !== "applied") this.btn(row, "Undo", () => this.act(p, "undo"), "azur-sess-link", { "aria-label": "Undo: " + p.summary });
         }
@@ -29469,16 +29663,40 @@ function defineView(plugin) {
       if (p.confidence !== null) top.createSpan({ cls: "azur-sess-lab", text: Math.round(p.confidence * 100) + "% sure" });
       if (p.evidence.length) this.playButton(top, p.evidence[0].start, "▶ " + M.hms(p.evidence[0].start), "azur-sess-tsbtn");
       card.createDiv({ cls: "azur-sess-cardtitle", text: p.summary || M.originalText(p) });
+      const toggle = (m) => { this.mode = this.mode[p.id] === m ? {} : { [p.id]: m }; this.render(); };
+      const ov = M.overrideOf(this.review, p.id);
+      const re = ov.targetPath || "";
+      const movable = !M.NOTES_ONLY.has(p.type) && p.type !== "contradiction";
       const trow = card.createDiv({ cls: "azur-sess-target" });
-      trow.createSpan({ cls: "azur-sess-lab", text: this.verbOf(p) });
+      trow.createSpan({ cls: "azur-sess-lab", text: re ? "Adding to" : this.verbOf(p) });
       const tpath = this.targetPath(p);
-      const tname = trow.createSpan({ cls: "azur-sess-targetname" + (tpath ? "" : " is-missing"), text: p.type === "contradiction" ? baseName(p.proposed.note_path || p.target.path || p.target.name) : M.NOTES_ONLY.has(p.type) ? baseName(A.sessionNotesPath(FOLDER, this.file)) : this.targetWords(p) });
+      const gone = !!re && !re.startsWith("new:") && !fileAt(re);
+      const tname = trow.createSpan({ cls: "azur-sess-targetname" + (tpath && !gone ? "" : " is-missing"), text: p.type === "contradiction" ? baseName(p.proposed.note_path || p.target.path || p.target.name) : M.NOTES_ONLY.has(p.type) ? baseName(A.sessionNotesPath(FOLDER, this.file)) : this.targetWords(p) });
       if (tpath && !tpath.startsWith("New: ")) tname.setAttribute("title", tpath);
-      const re = this.review.retargets[p.id];
-      if (re && p.target.name) trow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "was " + p.target.name });
-      if (p.target.uncertain && !re && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "Uncertain who this is: choose with Wrong person." });
+      if (re) trow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "(changed from " + this.suggestedWords(p) + ")" });
+      if (movable) {
+        this.btn(trow, "Change note", () => toggle("note"), "azur-sess-link", { "aria-expanded": String(mode === "note"), "aria-label": "Change note for: " + p.summary });
+        if (re) this.btn(trow, "Reset to suggested", () => this.act(p, "retarget", { path: "" }), "azur-sess-link", { "aria-label": "Reset to the suggested note for: " + p.summary });
+      }
+      if (gone) trow.createSpan({ cls: "azur-sess-how", text: "The note you chose is not in the vault any more. Choose it again." });
+      else if (p.target.uncertain && !re && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "Uncertain who this is: choose with Change note." });
       else if (!tpath && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "No note yet for “" + p.target.name + "”." });
-      else if (p.type === "new_entry" && p.target.uncertain && !re) trow.createSpan({ cls: "azur-sess-how", text: "It may be someone already in the vault; if so, use Wrong person." });
+      else if (p.type === "new_entry" && p.target.uncertain && !re) trow.createSpan({ cls: "azur-sess-how", text: "It may be someone already in the vault; if so, use Change note." });
+      if (p.type === "tie" || p.type === "place_in_place") {
+        const orow = card.createDiv({ cls: "azur-sess-target" });
+        const word = p.type === "tie" ? "With" : "Inside";
+        orow.createSpan({ cls: "azur-sess-lab", text: ov.otherPath ? (p.type === "tie" ? "Other side" : "Parent") : word });
+        orow.createSpan({ cls: "azur-sess-targetname", text: this.otherWords(p) });
+        if (ov.otherPath) orow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "(changed from " + (String(p.proposed[p.type === "tie" ? "other" : "outer"] || "?").replace(/^\[\[|\]\]$/g, "")) + ")" });
+        this.btn(orow, p.type === "tie" ? "Change other side" : "Change parent", () => toggle("other"), "azur-sess-link", { "aria-expanded": String(mode === "other") });
+        if (ov.otherPath) this.btn(orow, "Reset to suggested", () => this.act(p, "retargetOther", { path: "" }), "azur-sess-link", { "aria-label": "Reset to the suggested " + (p.type === "tie" ? "other side" : "parent") });
+      }
+      if (p.type === "new_entry" && !re) {
+        const prev = this.stubPreview(p);
+        const o = card.createDiv({ cls: "azur-sess-pathpreview" });
+        if (prev.path) o.createSpan({ cls: "azur-sess-lab", text: (prev.existing ? "Would be made at " : "Will be made at ") + prev.path });
+        if (prev.existing) o.createSpan({ cls: "azur-sess-how", text: "A note with that title is already there. Change the title, or use the existing note." });
+      }
       const first = (this.located.get(p.id) || [])[0];
       if (first && first.quote) {
         const qb = card.createDiv({ cls: "azur-sess-quote", attr: { lang: "ru" } });
@@ -29503,28 +29721,15 @@ function defineView(plugin) {
         const row = box.createDiv({ cls: "azur-sess-acts" });
         for (const r of M.REJECT_REASONS) this.btn(row, r, () => this.act(p, "reject", { reason: r }), "azur-sess-small");
         box.createDiv({ cls: "azur-sess-muted", text: "The reason is kept with the decision, for the next run of the pipeline." });
-      } else if (mode === "who") {
-        const box = card.createDiv({ cls: "azur-sess-sub" });
-        box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Who or what was it about?" });
-        const row = box.createDiv({ cls: "azur-sess-acts" });
-        const seen = new Set();
-        for (const n of this.file.names.filter((x) => x.status === "EXISTING" && x.mapsTo).sort((a, b) => b.heard - a.heard)) {
-          if (seen.size >= 8 || seen.has(n.mapsTo) || !fileAt(n.mapsTo) || !inWorld(n.mapsTo)) continue;
-          seen.add(n.mapsTo);
-          this.btn(row, n.group, () => { this.mode = {}; this.act(p, "retarget", { path: n.mapsTo }); }, "azur-sess-small" + (re === n.mapsTo ? " is-on" : ""), { title: n.mapsTo });
-        }
-        for (const x of this.file.proposals.filter((y) => y.type === "new_entry" && y.id !== p.id && this.review.staged.includes(y.id))) {
-          this.btn(row, "New: " + (x.proposed.name || x.target.name), () => { this.mode = {}; this.act(p, "retarget", { path: "new:" + x.id }); }, "azur-sess-small" + (re === "new:" + x.id ? " is-on" : ""), { title: "The new entry staged in this session" });
-        }
-        this.btn(row, "Search the vault…", () => this.pickTarget(p), "azur-sess-small");
-        if (re) this.btn(row, "As proposed", () => { this.mode = {}; this.act(p, "retarget", { path: "" }); }, "azur-sess-small");
-        box.createDiv({ cls: "azur-sess-muted", text: "Names from this session's name list, new entries you staged, or any entry you can see." });
+      } else if (mode === "note" || mode === "other") {
+        this.renderPicker(card, p, mode);
+      } else if (mode === "title") {
+        this.renderTitleForm(card, p);
       }
 
       if (isOpen) this.renderMore(card, p);
 
       const acts = card.createDiv({ cls: "azur-sess-acts" });
-      const toggle = (m) => { this.mode = this.mode[p.id] === m ? {} : { [p.id]: m }; this.render(); };
       const showBtn = () => this.btn(acts, isOpen ? "Hide the change" : "Show the change", () => { this.openId = isOpen ? "" : p.id; this.mode = {}; this.render(); }, "azur-sess-small is-dashed", { "aria-expanded": String(isOpen) });
       if (d && d.status === "parked") {
         this.btn(acts, "Back to the queue", () => this.act(p, "undo"), "azur-sess-small is-on");
@@ -29543,9 +29748,96 @@ function defineView(plugin) {
         this.btn(acts, "Reject", () => toggle("reject"), "azur-sess-small" + (mode === "reject" ? " is-pressed" : ""), { "aria-expanded": String(mode === "reject") });
         this.btn(acts, "Park for later", () => this.act(p, "park"), "azur-sess-small");
         this.btn(acts, "Table talk, not canon", () => this.act(p, "notCanon"), "azur-sess-small");
-        if (!M.NOTES_ONLY.has(p.type)) this.btn(acts, "Wrong person", () => toggle("who"), "azur-sess-small" + (mode === "who" ? " is-pressed" : ""), { "aria-expanded": String(mode === "who") });
+        if (p.type === "new_entry" && !re) this.btn(acts, "Edit title", () => toggle("title"), "azur-sess-small" + (mode === "title" ? " is-pressed" : ""), { "aria-expanded": String(mode === "title") });
         showBtn();
       }
+    }
+    // The compact picker for "Change note" (and "Change other side" / "Change parent"): this session's names, new entries
+    // staged in it, and a search of the vault's world notes (the entry form's own note picker).
+    renderPicker(card, p, mode) {
+      const other = mode === "other";
+      const key = other ? "otherPath" : "targetPath";
+      const now = M.overrideOf(this.review, p.id)[key] || "";
+      const action = other ? "retargetOther" : "retarget";
+      const box = card.createDiv({ cls: "azur-sess-sub" });
+      box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: other ? (p.type === "tie" ? "Who is the other side of the tie?" : "Which place is it inside?") : p.type === "new_entry" ? "Add to an existing note instead of making a new one" : "Which note should this be added to?" });
+      const row = box.createDiv({ cls: "azur-sess-acts" });
+      const seen = new Set();
+      const choose = (path, name) => { this.mode = {}; this.act(p, action, { path, name }); };
+      for (const n of this.file.names.filter((x) => x.status === "EXISTING" && x.mapsTo).sort((a, b) => b.heard - a.heard)) {
+        if (seen.size >= 8 || seen.has(n.mapsTo) || !fileAt(n.mapsTo) || !inWorld(n.mapsTo)) continue;
+        seen.add(n.mapsTo);
+        this.btn(row, n.group, () => choose(n.mapsTo, baseName(n.mapsTo)), "azur-sess-small" + (now === n.mapsTo ? " is-on" : ""), { title: n.mapsTo });
+      }
+      for (const x of this.file.proposals.filter((y) => y.type === "new_entry" && y.id !== p.id && this.review.staged.includes(y.id) && !M.chosenTarget(this.review, y.id))) {
+        this.btn(row, "New: " + this.titleOf(x), () => choose("new:" + x.id, ""), "azur-sess-small" + (now === "new:" + x.id ? " is-on" : ""), { title: "The new entry staged in this session" });
+      }
+      this.btn(row, "Search the vault…", () => this.pickTarget(p, other ? "other" : "note"), "azur-sess-small");
+      if (now) this.btn(row, "Reset to suggested", () => { this.mode = {}; this.act(p, action, { path: "" }); }, "azur-sess-small");
+      box.createDiv({ cls: "azur-sess-muted", text: "Names from this session's name list, new entries you staged, or any entry you can see in this world. Your choice is kept with the review." });
+    }
+    // The title and type of a new note, checked as they are typed, with where the note would go.
+    renderTitleForm(card, p) {
+      const box = card.createDiv({ cls: "azur-sess-sub" });
+      box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Title and type of the new note" });
+      const ov = M.overrideOf(this.review, p.id);
+      const original = M.norm(p.proposed.name || p.target.name);
+      const input = box.createEl("input", { cls: "azur-sess-textinput", attr: { type: "text", "aria-label": "Title of the new note" } });
+      input.value = this.drafts[p.id + ":title"] ?? this.titleOf(p);
+      const choices = typeChoices();
+      const cur = this.typeOf(p);
+      let select = null;
+      if (choices.length) {
+        select = box.createEl("select", { cls: "azur-sess-select", attr: { "aria-label": "Type of the new note" } });
+        for (const c of choices) select.createEl("option", { value: c.type + "/" + c.category, text: c.type === "Encyclopedia" ? c.category : c.type + ": " + c.category });
+        select.value = this.drafts[p.id + ":type"] ?? cur.type + "/" + cur.category;
+      }
+      const preview = box.createDiv({ cls: "azur-sess-pathpreview" });
+      const row = box.createDiv({ cls: "azur-sess-acts" });
+      const done = this.btn(row, "Done", () => {
+        const title = M.norm(input.value);
+        const kind = select ? select.value : "";
+        delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+        this.mode = {};
+        this.dispatch({ type: "retitle", id: p.id, title, original });
+        this.dispatch({ type: "retype", id: p.id, entryType: kind, original: categoryFor(p.proposed.category).type + "/" + categoryFor(p.proposed.category).category });
+        this.error = ""; this.message = "";
+        this.render();
+      }, "is-on");
+      this.btn(row, "Back to the suggested title", () => {
+        delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+        this.mode = {};
+        this.dispatch({ type: "retitle", id: p.id, title: "" });
+        this.dispatch({ type: "retype", id: p.id, entryType: "" });
+        this.render();
+      }, "");
+      const check = () => {
+        preview.empty();
+        this.drafts[p.id + ":title"] = input.value;
+        if (select) this.drafts[p.id + ":type"] = select.value;
+        const v = M.validateTitle(input.value);
+        let ok = v.ok;
+        if (!v.ok) preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: v.message });
+        else {
+          const prev = this.stubPreview(p, { title: M.norm(input.value), entryType: select ? select.value : "" });
+          if (prev.error) { ok = false; preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: prev.error }); }
+          else if (prev.existing) {
+            ok = false;
+            preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: "A note named “" + baseName(prev.path) + "” is already there (" + prev.existing + "). It is never overwritten." });
+            this.btn(preview, "Use the existing note instead", () => {
+              delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+              this.mode = {};
+              this.act(p, "retarget", { path: prev.existing, name: baseName(prev.existing) });
+            }, "azur-sess-small is-on");
+          } else preview.createSpan({ cls: "azur-sess-lab", text: "Will be made at " + prev.path });
+        }
+        done.disabled = !ok;
+      };
+      input.addEventListener("input", check);
+      if (select) select.addEventListener("change", check);
+      check();
+      setTimeout(() => input.focus(), 0);
+      if (ov.title) box.createDiv({ cls: "azur-sess-muted", text: "Suggested: " + original + ". Other proposals that link to the suggested title follow the new one when you apply." });
     }
     renderMore(card, p) {
       const more = card.createDiv({ cls: "azur-sess-more" });
@@ -29582,7 +29874,11 @@ function defineView(plugin) {
         holder.empty();
         if (plan.error) { holder.createDiv({ cls: "azur-sess-error", text: plan.error }); return; }
         const it = plan.items[p.id];
-        if (!it || !it.ok) { holder.createDiv({ cls: "azur-sess-error", text: (it && it.kind === "conflict" ? "Conflict: " : "Cannot be written yet: ") + (it ? it.message : "unknown") }); return; }
+        if (!it || !it.ok) {
+          holder.createDiv({ cls: "azur-sess-error", text: (it && it.kind === "conflict" ? "Conflict: " : "Cannot be written yet: ") + (it ? it.message : "unknown") });
+          if (it && it.kind === "collision" && it.existing) this.btn(holder, "Use the existing note instead", () => this.act(p, "retarget", { path: it.existing, name: baseName(it.existing) }), "azur-sess-small is-on");
+          return;
+        }
         for (const note of plan.notes.filter((n) => n.ids.includes(p.id))) this.renderDiff(holder, note);
         holder.createDiv({ cls: "azur-sess-lab azur-sess-src", text: "Source: " + A.sourceLink(this.file, p).replace(/^\(|\)$/g, "") });
       });
