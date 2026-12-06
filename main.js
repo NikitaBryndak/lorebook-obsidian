@@ -1908,22 +1908,88 @@ async function applyFix(io, edits) {
   }
   return receipts;
 }
-// Restores exactly the text before the fix, only for notes that are still the text the fix wrote.
+// The lines a fix changed: what stood there before and what stands there after, found by trimming the lines the two texts
+// share at the start and at the end. { at, removed: [...], added: [...] } (at = first changed line, 0-based).
+function changedRegion(before, after) {
+  const a = splitLines(String(before)).map(bare), b = splitLines(String(after)).map(bare);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { at: head, removed: a.slice(head, a.length - tail), added: b.slice(head, b.length - tail) };
+}
+
+// What a note would be if the fix were taken back, tolerating changes made elsewhere in the note since (a Record refresh, a
+// tie written by another tool). The text the fix wrote must still be there, once, as the same lines; otherwise null.
+function undoneText(current, receipt) {
+  if (current === receipt.after) return receipt.before;
+  const { removed, added } = changedRegion(receipt.before, receipt.after);
+  if (!added.length) return null; // the fix only removed lines: it cannot be found again safely
+  const lines = splitLines(current), plain = lines.map(bare);
+  const hits = [];
+  for (let i = 0; i + added.length <= plain.length; i++) {
+    let same = true;
+    for (let j = 0; j < added.length && same; j++) same = plain[i + j] === added[j];
+    if (same) hits.push(i);
+  }
+  if (hits.length !== 1) return null;
+  const cr = isCrlf(lines) ? "\r" : "";
+  const next = lines.slice();
+  next.splice(hits[0], added.length, ...removed.map((l) => l + cr));
+  return next.join("\n");
+}
+
+// Takes the fix back note by note: each note must still contain exactly what the fix wrote, but may differ elsewhere.
 async function undoFix(io, receipts) {
   for (const r of receipts) {
     if (!io.mayWrite(r.path)) throw new Error("This desk may not change " + nameOfPath(r.path) + ".");
-    if ((await io.read(r.path)) !== r.after) throw new Error(nameOfPath(r.path) + " has changed since the fix, so it was left as it is. Nothing was undone.");
+    if (undoneText(await io.read(r.path), r) === null) throw new Error(nameOfPath(r.path) + " no longer holds exactly what the fix wrote, so it was left as it is. Nothing was undone.");
   }
   const done = [];
   try {
     for (const r of receipts) {
-      await io.process(r.path, (c) => { if (c !== r.after) throw new Error(nameOfPath(r.path) + " has changed since the fix."); return r.before; });
-      done.push(r);
+      let was = null, wrote = null;
+      await io.process(r.path, (cur) => {
+        const next = undoneText(cur, r);
+        if (next === null) throw new Error(nameOfPath(r.path) + " has changed since the fix.");
+        was = cur;
+        wrote = next;
+        return next;
+      });
+      done.push({ path: r.path, was, wrote });
     }
   } catch (error) {
-    for (const r of done.reverse()) { try { await io.process(r.path, (c) => (c === r.before ? r.after : c)); } catch (e) { /* left as it is */ } }
+    for (const d of done.reverse()) { try { await io.process(d.path, (cur) => (cur === d.wrote ? d.was : cur)); } catch (e) { /* left as it is */ } }
     throw error;
   }
+}
+
+// The change a fix would make, per note, for the review step: { path, name, ok, error, changed, lines: [{ kind: "del"|"add"|"ctx", n, text }] }.
+function previewFix(texts, edits) {
+  const out = [];
+  for (const path of [...new Set(edits.map((e) => e.path))]) {
+    const before = texts.get(path);
+    if (before === undefined) { out.push({ path, name: nameOfPath(path), ok: false, error: "The note could not be read.", lines: [] }); continue; }
+    const r = applyEdits(before, edits.filter((e) => e.path === path));
+    if (!r.ok) { out.push({ path, name: nameOfPath(path), ok: false, error: r.error, lines: [] }); continue; }
+    const { at, removed, added } = changedRegion(before, r.text);
+    const plain = splitLines(before).map(bare);
+    const lines = [];
+    if (at > 0) lines.push({ kind: "ctx", n: at, text: plain[at - 1] });
+    removed.forEach((text, i) => lines.push({ kind: "del", n: at + i + 1, text }));
+    added.forEach((text, i) => lines.push({ kind: "add", n: at + i + 1, text }));
+    const after = plain[at + removed.length];
+    if (after !== undefined) lines.push({ kind: "ctx", n: at + removed.length + 1, text: after });
+    out.push({ path, name: nameOfPath(path), ok: true, changed: r.text !== before, lines });
+  }
+  return out;
+}
+
+// The pieces of a fix the reader may reword before it is written: [{ index, field, label, value }].
+function editableParts(edits) {
+  return edits.map((e, index) => e.op === "line" ? { index, field: "after", label: "The line in " + nameOfPath(e.path), value: e.after }
+    : e.op === "list" ? { index, field: "add", label: "Added to " + e.key + " in " + nameOfPath(e.path), value: e.add }
+    : e.op === "set" ? { index, field: "value", label: e.key + " in " + nameOfPath(e.path), value: e.value } : null).filter(Boolean);
 }
 
 // ---------- detection ----------
@@ -2374,7 +2440,7 @@ const countsByKind = (issues) => {
 
 module.exports = {
   VIEW_TYPE, KINDS, AGE_LIMIT,
-  addListItem, applyEdits, applyFix, countsByKind, findContinuityIssues, levenshtein, undoFix,
+  addListItem, applyEdits, applyFix, changedRegion, countsByKind, editableParts, findContinuityIssues, levenshtein, previewFix, undoFix, undoneText,
   azurContinuity: null,
 };
 
@@ -2403,6 +2469,7 @@ function defineView(plugin) {
       this.scanning = false;
       this.scanned = false;
       this.token = 0;
+      this.review = null; // { issueId, fix, edits, texts, preview }: a fix being looked over before anything is written
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Continuity desk"; }
@@ -2477,8 +2544,23 @@ function defineView(plugin) {
     }
 
     // ----- actions -----
+    // A fix that writes to notes is looked over first: the exact lines are shown, any wording can be changed, and nothing is
+    // written until the reader presses the button. A fix that only records a decision is taken at once (and can be undone).
+    async startReview(issue, fix) {
+      if (this.busy) return;
+      if (!fix.edits || !fix.edits.length) { this.apply(issue, fix); return; }
+      this.error = "";
+      const texts = new Map();
+      for (const path of new Set(fix.edits.map((e) => e.path))) {
+        const f = fileOf(path);
+        try { if (f && azurPathVisible(path)) texts.set(path, await app.vault.read(f)); } catch (e) { /* shown as unreadable */ }
+      }
+      this.review = { issueId: issue.id, fix, edits: fix.edits.map((e) => ({ ...e })), texts };
+      this.render();
+    }
     async apply(issue, fix) {
       if (this.busy) return;
+      this.review = null;
       this.busy = true;
       this.error = "";
       this.render();
@@ -2575,7 +2657,7 @@ function defineView(plugin) {
       const counts = countsByKind(this.unsettled);
       const filters = left.createDiv({ cls: "azur-cont-filters", attr: { role: "group", "aria-label": "Kind of issue" } });
       for (const k of ["All", ...KINDS]) {
-        const b = this.btn(filters, k + " " + counts[k], () => { this.kind = k; this.sel = ""; this.render(); }, "azur-cont-btn azur-cont-filter" + (k === this.kind ? " is-on" : "") + (counts[k] === 0 && k !== this.kind ? " is-empty" : ""));
+        const b = this.btn(filters, k + " " + counts[k], () => { this.kind = k; this.sel = ""; this.review = null; this.render(); }, "azur-cont-btn azur-cont-filter" + (k === this.kind ? " is-on" : "") + (counts[k] === 0 && k !== this.kind ? " is-empty" : ""));
         b.setAttribute("aria-pressed", String(k === this.kind));
         if (k !== "All") b.dataset.kind = k;
       }
@@ -2588,7 +2670,7 @@ function defineView(plugin) {
         row.createSpan({ cls: "azur-cont-rowtitle", text: issue.title });
         const who = row.createSpan({ cls: "azur-cont-who" });
         for (const p of issue.people.slice(0, 2)) this.portrait(who, p);
-        row.addEventListener("click", () => { this.sel = issue.id; this.render(); });
+        row.addEventListener("click", () => { this.sel = issue.id; this.review = null; this.render(); });
       }
       if (!this.shown.length) list.createDiv({ cls: "azur-cont-clear", text: this.scanned ? "Nothing left here. The world agrees with itself." : "Checking the notes…" });
       left.createDiv({ cls: "azur-cont-lab azur-cont-donehead", text: "Settled this session: " + this.done.length });
@@ -2600,6 +2682,44 @@ function defineView(plugin) {
         const u = this.btn(row, "Undo", () => this.undo(d), "azur-cont-link", "Undo: " + d.fix);
         u.disabled = this.busy;
       }
+    }
+    renderReview(right, issue) {
+      const rv = this.review;
+      right.createEl("h4", { cls: "azur-cont-h", text: "Look over the change" });
+      right.createEl("p", { cls: "azur-cont-muted", text: rv.fix.label + ". Nothing is written until you press the button below." });
+      const parts = editableParts(rv.edits);
+      const fields = right.createDiv({ cls: "azur-cont-rv-fields" });
+      const diffBox = right.createDiv({ cls: "azur-cont-rv-diff-box" });
+      const actions = right.createDiv({ cls: "azur-cont-fixes azur-cont-rv-actions" });
+      let write = null;
+      const draw = () => {
+        diffBox.empty();
+        rv.preview = previewFix(rv.texts, rv.edits);
+        for (const note of rv.preview) {
+          const box = diffBox.createDiv({ cls: "azur-cont-rv-file" });
+          box.createDiv({ cls: "azur-cont-lab azur-cont-src", text: note.name });
+          if (!note.ok) { box.createDiv({ cls: "azur-cont-error", attr: { role: "alert" }, text: note.error }); continue; }
+          if (!note.changed) box.createDiv({ cls: "azur-cont-muted", text: "No change to this note." });
+          for (const line of note.lines) {
+            const row = box.createDiv({ cls: "azur-cont-rv-line is-" + line.kind });
+            row.createSpan({ cls: "azur-cont-rv-n", text: String(line.n) });
+            row.createSpan({ cls: "azur-cont-rv-mark", text: line.kind === "del" ? "−" : line.kind === "add" ? "+" : " ", attr: { "aria-hidden": "true" } });
+            row.createSpan({ cls: "azur-cont-rv-text", text: line.text, attr: line.kind === "del" ? { "aria-label": "Removed: " + line.text } : line.kind === "add" ? { "aria-label": "Added: " + line.text } : {} });
+          }
+        }
+        if (write) write.disabled = this.busy || rv.preview.some((n) => !n.ok) || !rv.preview.some((n) => n.changed);
+      };
+      for (const part of parts) {
+        const row = fields.createDiv({ cls: "azur-cont-rv-field" });
+        const id = "azur-cont-rv-" + part.index;
+        row.createEl("label", { cls: "azur-cont-lab", text: part.label, attr: { for: id } });
+        const input = row.createEl("input", { cls: "azur-cont-rv-input", attr: { id, type: "text", value: String(part.value ?? ""), spellcheck: "false" } });
+        input.value = String(part.value ?? "");
+        input.addEventListener("input", () => { rv.edits[part.index][part.field] = input.value; draw(); });
+      }
+      write = this.btn(actions, "Write this change", () => this.apply(issue, { ...rv.fix, edits: rv.edits }), "azur-cont-btn azur-cont-fix is-primary");
+      this.btn(actions, "Cancel", () => { this.review = null; this.render(); }, "azur-cont-btn azur-cont-fix");
+      draw();
     }
     renderRight(right) {
       const issue = this.current;
@@ -2619,13 +2739,17 @@ function defineView(plugin) {
         if (e.b) line.createSpan({ text: e.b });
         this.btn(card, "Open the note", () => this.openNote(e.path, e.line), "azur-cont-link", "Open the note " + e.note);
       }
-      right.createEl("h4", { cls: "azur-cont-h", text: "Fix it" });
-      const fixes = right.createDiv({ cls: "azur-cont-fixes" });
-      issue.fixes.forEach((fix, i) => {
-        const b = this.btn(fixes, fix.label, () => this.apply(issue, fix), "azur-cont-btn azur-cont-fix" + (i === 0 ? " is-primary" : ""));
-        b.disabled = this.busy;
-      });
-      if (!issue.fixes.some((f) => f.edits)) right.createEl("p", { cls: "azur-cont-muted", text: "No one-click fix is safe here. Open the notes and change the line by hand." });
+      if (this.review && this.review.issueId === issue.id) this.renderReview(right, issue);
+      else {
+        right.createEl("h4", { cls: "azur-cont-h", text: "Fix it" });
+        const fixes = right.createDiv({ cls: "azur-cont-fixes" });
+        issue.fixes.forEach((fix, i) => {
+          const b = this.btn(fixes, fix.edits && fix.edits.length ? fix.label + "…" : fix.label, () => this.startReview(issue, fix), "azur-cont-btn azur-cont-fix" + (i === 0 ? " is-primary" : ""));
+          b.setAttribute("aria-label", fix.label + (fix.edits && fix.edits.length ? ": look over the change first" : ""));
+          b.disabled = this.busy;
+        });
+        if (!issue.fixes.some((f) => f.edits)) right.createEl("p", { cls: "azur-cont-muted", text: "No one-click fix is safe here. Open the notes and change the line by hand." });
+      }
       right.createEl("h4", { cls: "azur-cont-h", text: "Where readers would trip on it" });
       const seen = right.createDiv({ cls: "azur-cont-seen" });
       for (const [w, n] of issue.seen) {
@@ -2633,7 +2757,7 @@ function defineView(plugin) {
         s.createSpan({ cls: "azur-cont-seencount", text: String(n) });
         s.createSpan({ text: w });
       }
-      right.createEl("p", { cls: "azur-cont-muted", text: "A fix rewrites only the lines shown above, and refuses if a note has changed since the check. Undo is kept for this session." });
+      right.createEl("p", { cls: "azur-cont-muted", text: "A fix is shown to you first and writes only the lines it shows; it refuses if a note has changed since the check. Undo is kept for this session." });
     }
   }
   return ContinuityView;
