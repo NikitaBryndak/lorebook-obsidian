@@ -49,6 +49,21 @@ const HOSTS = {
 };
 const MIN_FREE_FACTOR = 1.3;
 
+// ---------- the settings of this device ----------
+
+/** The user's choices, kept in this device's own file (transcribe.json), never in the synced data.json. */
+function cleanSettings(raw) {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  return {
+    engineFolder: str(r.engineFolder), pythonPath: str(r.pythonPath), ffmpegPath: str(r.ffmpegPath),
+    model: MODELS[r.model] ? r.model : "medium",
+    language: typeof r.language === "string" && /^(auto|[a-z]{2,3})$/.test(r.language) ? r.language : "ru",
+    device: ["auto", "cpu", "cuda"].includes(r.device) ? r.device : "auto",
+    useVaultNames: r.useVaultNames !== false, correctNames: r.correctNames !== false,
+  };
+}
+
 // ---------- where things are ----------
 
 const isDesktop = () => {
@@ -453,7 +468,7 @@ function engineStatus(deps, folder, model) {
   else if (!installedModels.includes(model)) problems.push("the " + model + " model is not downloaded");
   if (problems.length) return { state: "repair", message: "Needs repair: " + problems.join(", "), installedModels, problems };
   const dev = state.device && state.device.device === "cuda" ? "GPU " + state.device.compute : "CPU " + ((state.device && state.device.compute) || "int8");
-  return { state: "ready", message: "Ready: model " + model + ", " + dev, installedModels, state };
+  return { state: "ready", message: "Ready: model " + model + ", " + dev, installedModels, engine: state };
 }
 
 /** The script on disk is rewritten whenever it differs from this plugin's copy. */
@@ -606,7 +621,7 @@ function uninstall(deps, folder, { vaultBase = "" } = {}) {
 
 module.exports = {
   PINNED, FFMPEG_HELPER, GPU_LIBS, PY_MIN, PY_MAX, MODELS, MODEL_IDS, HOSTS, GB, MB,
-  isDesktop, nodeDeps, defaultEngineFolder, enginePaths, engineFolderOf, validateEngineFolder, engineEnv, extraPathDirs,
+  cleanSettings, isDesktop, nodeDeps, defaultEngineFolder, enginePaths, engineFolderOf, validateEngineFolder, engineEnv, extraPathDirs,
   killTree, runCommand, parsePythonProbe, pythonVerdict, pythonCandidates, parseFfmpegVersion, parseNvidiaSmi, detectEnvironment,
   formatBytes, packageSpecs, installPlan, describePlan, planProblems, readState, writeState, modelReady, completedSteps, engineStatus,
   ensureScript, friendlyError, runInstall, folderSize, uninstall, looksLikeEngine, PY_PROBE,
