@@ -12,6 +12,8 @@ const localKeys = {
   "cache.json": ["songCache", "focusCache"],
   // The key of the session-processing endpoint is a secret: it stays on this device and never joins the vault-synced data.json.
   "session-llm.json": ["sessionLlmApiKey"],
+  // The speech engine is on this computer only: its folder, Python and ffmpeg paths and chosen model never join the vault-synced data.json.
+  "transcribe.json": ["transcribe"],
 };
 
 const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));

@@ -67,7 +67,8 @@ function parseYaml(text) {
   return out;
 }
 
-const stub = { Plugin, Modal, FuzzySuggestModal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml };
+const Platform = { isDesktopApp: true, isMobile: false };
+const stub = { Plugin, Modal, FuzzySuggestModal, Setting, PluginSettingTab, Notice, TFile, MarkdownView, requestUrl, setIcon, parseYaml, Platform };
 const realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === "obsidian") return stub;
@@ -5697,6 +5698,325 @@ function makeApp(files) {
       assert.strictEqual(L.describeEndpoint(make({ enabled: false })), "not configured");
       assert.strictEqual(L.describeEndpoint(make()), "LM Studio on this computer");
       assert.strictEqual(L.describeEndpoint(make({ baseUrl: "https://api.anthropic.com", kind: "anthropic" })), "set-up incomplete");
+    });
+  }
+
+  // ---------- Local transcription: the engine ----------
+  {
+    const checkAsync = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n     ") : e)); process.exitCode = 1; }
+    };
+    const TS = Lorebook.transcribeHelpers;
+    const { EventEmitter } = require("events");
+    const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+    // A fake child_process: handler(cmd, args, opts) returns { out: [lines], err: [lines], code, hang }.
+    const fakeCp = (handler) => {
+      const calls = [];
+      const live = new Map();
+      let pid = 100;
+      const cp = {
+        calls,
+        spawn(cmd, args, opts) {
+          const call = { cmd, args, opts };
+          calls.push(call);
+          const child = new EventEmitter();
+          child.pid = ++pid;
+          child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+          child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+          child.kill = () => { if (live.has(child.pid)) { live.delete(child.pid); setImmediate(() => child.emit("close", null)); } };
+          live.set(child.pid, child);
+          if (cmd === "taskkill") { const target = [...live.values()].find((c) => String(c.pid) === args[1]); if (target) target.kill(); setImmediate(() => child.emit("close", 0)); live.delete(child.pid); return child; }
+          const r = handler(cmd, args, opts) || { code: 1 };
+          call.result = r;
+          if (r.throws) throw new Error(r.throws);
+          if (r.hang) return child;
+          setImmediate(() => {
+            if (r.out) child.stdout.emit("data", r.out.join("\n") + "\n");
+            if (r.err) child.stderr.emit("data", r.err.join("\n") + "\n");
+            if (r.missing) child.emit("error", new Error("spawn " + cmd + " ENOENT"));
+            else { live.delete(child.pid); child.emit("close", r.code === undefined ? 0 : r.code); }
+          });
+          return child;
+        },
+      };
+      return cp;
+    };
+    // A memory file system: just what the engine code touches.
+    const memFs = (initial) => {
+      const files = new Map(Object.entries(initial || {}));
+      const dirs = new Set();
+      const norm = (p) => String(p).replace(/\\/g, "/");
+      const f = {
+        files, dirs,
+        existsSync: (p) => files.has(norm(p)) || dirs.has(norm(p)) || [...files.keys()].some((k) => k.startsWith(norm(p) + "/")),
+        mkdirSync: (p) => { dirs.add(norm(p)); },
+        writeFileSync: (p, t) => { files.set(norm(p), String(t)); },
+        readFileSync: (p) => { if (!files.has(norm(p))) throw new Error("ENOENT " + p); return files.get(norm(p)); },
+        statSync: (p) => { if (!files.has(norm(p))) throw new Error("ENOENT"); const v = files.get(norm(p)); return { size: typeof v === "number" ? v : v.length }; },
+        readdirSync: (p) => { const base = norm(p) + "/"; const names = new Map(); for (const k of files.keys()) if (k.startsWith(base)) { const rest = k.slice(base.length); const n = rest.split("/")[0]; names.set(n, rest.includes("/")); } return [...names].map(([name, dir]) => ({ name, isDirectory: () => dir })); },
+        rmSync: (p) => { for (const k of [...files.keys()]) if (k.startsWith(norm(p) + "/") || k === norm(p)) files.delete(k); dirs.delete(norm(p)); },
+        statfsSync: () => ({ bavail: 100, bsize: 1024 * 1024 * 1024 }),
+      };
+      return f;
+    };
+    const winDeps = (cp, fsx) => ({ cp, fs: fsx || memFs(), os: { homedir: () => "C:\\Users\\Ann Lee", cpus: () => new Array(12).fill({}), availableParallelism: () => 12 }, platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\Ann Lee\\AppData\\Local", PATH: "C:\\Windows" } });
+
+    check("transcription engine: the folder is device-local, outside the vault, per platform", () => {
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\Анна Lee\\AppData\\Local" }, home: "C:\\Users\\x" }), "C:\\Users\\Анна Lee\\AppData\\Local\\Lorebook\\transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "win32", env: {}, home: "C:\\Users\\x" }), "C:\\Users\\x\\AppData\\Local\\Lorebook\\transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "darwin", env: {}, home: "/Users/a" }), "/Users/a/Library/Application Support/Lorebook/transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "linux", env: { XDG_DATA_HOME: "/data" }, home: "/home/a" }), "/data/Lorebook/transcribe");
+      assert.strictEqual(TS.defaultEngineFolder({ platform: "linux", env: {}, home: "/home/a" }), "/home/a/.local/share/Lorebook/transcribe");
+      const w = TS.enginePaths("C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe", "win32");
+      assert.strictEqual(w.python, "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe\\venv\\Scripts\\python.exe");
+      assert.strictEqual(w.modelDir("medium"), "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe\\models\\medium");
+      assert.ok(w.engineJson.endsWith("engine.json") && w.script.endsWith("transcribe.py") && w.jobs.endsWith("jobs"));
+      assert.strictEqual(TS.enginePaths("/home/a/e", "linux").python, "/home/a/e/venv/bin/python");
+      // the folder is a device-local setting
+      const storage = require(path.join(__dirname, "..", "src", "settings-storage.js"));
+      const parts = storage.splitSettings({ transcribe: { model: "medium" }, worldName: "x" });
+      assert.ok(parts["transcribe.json"] && parts["transcribe.json"].transcribe && !parts["data.json"].transcribe, "transcribe settings are kept in this device's own file");
+    });
+
+    check("transcription engine: a folder inside (or around) the vault is refused", () => {
+      assert.match(TS.validateEngineFolder("C:\\Vault\\engine", { vaultBase: "C:\\Vault", platform: "win32" }), /outside the vault/);
+      assert.match(TS.validateEngineFolder("c:\\vault", { vaultBase: "C:\\Vault\\Sub", platform: "win32" }), /outside the vault/);
+      assert.match(TS.validateEngineFolder("relative/dir", { platform: "linux" }), /full path/);
+      assert.match(TS.validateEngineFolder("C:\\", { platform: "win32" }), /not a whole drive/);
+      assert.strictEqual(TS.validateEngineFolder("D:\\Engines\\Lorebook", { vaultBase: "C:\\Vault", platform: "win32" }), "");
+    });
+
+    check("transcription engine: probe output is parsed, and Python versions get a readable verdict", () => {
+      assert.deepStrictEqual(TS.parsePythonProbe(["", "3.12.4|C:\\Users\\a b\\Python312\\python.exe"]).version, [3, 12, 4]);
+      assert.strictEqual(TS.parsePythonProbe(["3.12.4|C:\\Users\\a b\\Python312\\python.exe"]).exe, "C:\\Users\\a b\\Python312\\python.exe");
+      assert.strictEqual(TS.parsePythonProbe(["Python was not found; run without arguments to install from the Microsoft Store"]), null);
+      assert.strictEqual(TS.pythonVerdict([3, 12, 4]).ok, true);
+      assert.strictEqual(TS.pythonVerdict([3, 14, 7]).ok, true);
+      assert.match(TS.pythonVerdict([3, 8, 10]).reason, /too old/);
+      assert.match(TS.pythonVerdict([3, 15, 0]).reason, /too new/);
+      assert.match(TS.pythonVerdict([2, 7, 18]).reason, /not supported/);
+      assert.strictEqual(TS.parseFfmpegVersion(["ffmpeg version 6.1.1-essentials_build-www.gyan.dev Copyright (c) 2000-2023"]), "6.1.1-essentials_build-www.gyan.dev");
+      assert.strictEqual(TS.parseFfmpegVersion(["nope"]), "");
+      assert.deepStrictEqual(TS.parseNvidiaSmi(["NVIDIA GeForce RTX 3060, 551.23, 12288 MiB"]), { name: "NVIDIA GeForce RTX 3060", driver: "551.23", memoryMiB: 12288 });
+      assert.strictEqual(TS.parseNvidiaSmi(["NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."]), null);
+    });
+
+    await checkAsync("transcription engine: detectEnvironment reads Python, ffmpeg, GPU, disk and threads from mocked commands", async () => {
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "py" && args[0] === "-3.12") return { out: ["3.12.4|C:\\Python312\\python.exe"] };
+        if (cmd === "py" && args[0] === "-3.9") return { out: ["3.8.1|C:\\Python38\\python.exe"] };
+        if (cmd === "python") return { out: ["3.13.1|C:\\Python313\\python.exe"] };
+        if (cmd === "ffmpeg") return { out: ["ffmpeg version 7.0 Copyright"] };
+        if (cmd === "nvidia-smi") return { out: ["NVIDIA GeForce RTX 3060, 551.23, 12288 MiB"] };
+        return { code: 103, err: ["No suitable Python runtime found"] };
+      });
+      const env = await TS.detectEnvironment(winDeps(cp), { engineFolder: "C:\\E" });
+      assert.strictEqual(env.python.ok, true);
+      assert.strictEqual(env.python.chosen.text, "3.12.4");
+      assert.deepStrictEqual([env.python.chosen.command, env.python.chosen.args], ["py", ["-3.12"]]);
+      assert.ok(env.python.found.some((p) => p.version[1] === 8 && !p.ok && /too old/.test(p.reason)), "an old Python is listed with its reason");
+      assert.ok(env.python.found.some((p) => p.version[1] === 13 && p.ok), "3.13 is allowed");
+      assert.strictEqual(env.ffmpeg.ok, true);
+      assert.strictEqual(env.ffmpeg.source, "path");
+      assert.strictEqual(env.gpu.ok, true);
+      assert.strictEqual(env.gpu.name, "NVIDIA GeForce RTX 3060");
+      assert.strictEqual(env.cpu.threads, 12);
+      assert.strictEqual(env.disk.freeBytes, 100 * 1024 * 1024 * 1024);
+      for (const c of cp.calls) {
+        assert.ok(Array.isArray(c.args) && c.args.every((a) => typeof a === "string"), "arguments are a string array");
+        assert.ok(!c.opts.shell, "never a shell");
+        assert.strictEqual(c.opts.env.PYTHONUTF8, "1");
+      }
+    });
+
+    await checkAsync("transcription engine: no Python, only a too-new Python, and a missing ffmpeg are reported plainly", async () => {
+      const none = await TS.detectEnvironment(winDeps(fakeCp(() => ({ code: 9009, missing: true }))), { engineFolder: "C:\\E" });
+      assert.strictEqual(none.python.ok, false);
+      assert.match(none.python.problem, /No Python was found/);
+      assert.strictEqual(none.ffmpeg.ok, false);
+      assert.strictEqual(none.gpu.ok, false);
+      const tooNew = await TS.detectEnvironment(winDeps(fakeCp((cmd) => (cmd === "python" ? { out: ["3.16.0|C:\\P\\python.exe"] } : { code: 1 }))), { engineFolder: "C:\\E" });
+      assert.strictEqual(tooNew.python.ok, false);
+      assert.match(tooNew.python.problem, /too new/);
+      const user = await TS.detectEnvironment(winDeps(fakeCp((cmd) => (cmd === "D:\\My Python\\python.exe" ? { out: ["3.11.9|D:\\My Python\\python.exe"] } : { code: 1 }))), { engineFolder: "C:\\E", pythonPath: "D:\\My Python\\python.exe", ffmpegPath: "D:\\tools\\ffmpeg.exe" });
+      assert.strictEqual(user.python.chosen.command, "D:\\My Python\\python.exe");
+      assert.strictEqual(user.ffmpeg.ok, false, "a wrong ffmpeg path is not accepted");
+    });
+
+    check("transcription engine: the install plan lists steps, sizes and hosts before anything runs", () => {
+      const python = { command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" };
+      const plan = TS.installPlan({ engineFolder: "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe", platform: "win32", model: "medium", python, ffmpegFound: true, done: {} });
+      assert.deepStrictEqual(plan.steps.map((s) => s.id), ["venv", "packages", "script", "model", "selftest"]);
+      assert.deepStrictEqual(plan.hosts.map((h) => h.host), ["pypi.org", "huggingface.co"]);
+      assert.strictEqual(TS.formatBytes(TS.MODELS.small.bytes), "0.5 GB");
+      assert.strictEqual(TS.formatBytes(TS.MODELS.medium.bytes), "1.5 GB");
+      assert.strictEqual(TS.formatBytes(TS.MODELS["large-v3"].bytes), "3 GB");
+      assert.strictEqual(plan.steps.find((s) => s.id === "model").bytes, TS.MODELS.medium.bytes);
+      assert.ok(plan.specs.includes("faster-whisper==1.2.1") && plan.specs.includes("ctranslate2==4.8.5"));
+      assert.ok(!plan.specs.some((s) => /imageio|nvidia/.test(s)), "extras only on request");
+      assert.ok(plan.downloadBytes > TS.MODELS.medium.bytes && plan.downloadBytes < 2.5 * 1024 ** 3);
+      assert.ok(plan.diskBytes > plan.downloadBytes);
+      const text = TS.describePlan(plan);
+      for (const part of ["pypi.org", "huggingface.co", "Ann Lee", "1.5 GB", "outside the vault", "no network at all", "py -3.12"]) assert.ok(text.includes(part), "plan text lacks " + part);
+      // a missing ffmpeg offers the helper; a found ffmpeg never does; large-v3 and GPU libraries are sized
+      const noFfmpeg = TS.installPlan({ engineFolder: "/e", platform: "linux", model: "large-v3", python, ffmpegFound: false, ffmpegHelper: true, gpuLibs: true });
+      assert.ok(noFfmpeg.specs.some((s) => s.startsWith("imageio-ffmpeg")) && noFfmpeg.specs.some((s) => s.startsWith("nvidia-cudnn-cu12")));
+      assert.strictEqual(TS.installPlan({ engineFolder: "/e", platform: "linux", python, ffmpegFound: true, ffmpegHelper: true }).ffmpegHelper, false);
+      assert.ok(noFfmpeg.downloadBytes > plan.downloadBytes + 3 * 1024 ** 3 - TS.MODELS.medium.bytes);
+      // finished steps are marked, so a re-run skips them and the download shrinks
+      const resumed = TS.installPlan({ engineFolder: "/e", platform: "linux", model: "medium", python, ffmpegFound: true, done: { venv: true, packages: true, model: false } });
+      assert.deepStrictEqual(resumed.steps.filter((s) => s.done).map((s) => s.id), ["venv", "packages"]);
+      assert.strictEqual(resumed.downloadBytes, TS.MODELS.medium.bytes);
+      assert.deepStrictEqual(TS.installPlan({ engineFolder: "/e", platform: "linux", model: "medium", python, ffmpegFound: true, done: { venv: true, packages: true, model: true } }).hosts, []);
+      assert.deepStrictEqual(TS.planProblems(plan, { python: { ok: true }, disk: { freeBytes: 1024 } }).length, 1);
+    });
+
+    check("transcription engine: the pinned versions live in one place and the script text is bundled", () => {
+      assert.strictEqual(TS.PINNED["faster-whisper"], "==1.2.1");
+      assert.strictEqual(TS.PINNED["ctranslate2"], "==4.8.5");
+      const others = fs.readdirSync(path.join(__dirname, "..", "src")).filter((f) => /\.js$/.test(f) && f !== "transcribe-setup.js").filter((f) => /faster-whisper==|ctranslate2==/.test(read("src/" + f)));
+      assert.deepStrictEqual(others, [], "pins repeated outside transcribe-setup.js");
+      const { TRANSCRIBE_PY, SCRIPT_VERSION } = require(path.join(__dirname, "..", "src", "transcribe-script.js"));
+      assert.ok(TRANSCRIBE_PY.includes("--selftest") && TRANSCRIBE_PY.includes("--probe") && TRANSCRIBE_PY.includes("--download") && TRANSCRIBE_PY.includes("--resume-from"));
+      assert.ok(TRANSCRIBE_PY.includes('os.environ["HF_HUB_OFFLINE"] = "1"') && TRANSCRIBE_PY.includes("local_files_only=True"), "runs are offline");
+      assert.ok(TRANSCRIBE_PY.includes('"f32le"') && TRANSCRIBE_PY.includes("cpu_threads") && TRANSCRIBE_PY.includes('"int8"') && TRANSCRIBE_PY.includes('"float16"'));
+      assert.ok(TRANSCRIBE_PY.includes('SCRIPT_VERSION = "' + SCRIPT_VERSION + '"'));
+      assert.ok(!TRANSCRIBE_PY.includes("${") && !TRANSCRIBE_PY.includes("`"));
+      // the script is the only place that downloads
+      assert.strictEqual((TRANSCRIBE_PY.match(/snapshot_download\(/g) || []).length, 1);
+    });
+
+    await checkAsync("transcription engine: runInstall spawns argument arrays in order, streams lines and writes engine.json", async () => {
+      const fsx = memFs();
+      const root = "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe";
+      const venvPy = root + "\\venv\\Scripts\\python.exe";
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "py") { fsx.files.set(venvPy.replace(/\\/g, "/"), "exe"); return { out: [] }; }
+        if (cmd === venvPy && args[0] === "-m") return { out: ["Collecting faster-whisper==1.2.1", "Downloading ctranslate2-4.8.5 (38 MB)", "Successfully installed faster-whisper-1.2.1"] };
+        if (cmd === venvPy && args.includes("--download")) return { out: ['{"ev": "download", "bytes": 750000000, "expected": 1500000000}', '{"ev": "downloaded", "model": "medium"}'] };
+        if (cmd === venvPy && args.includes("--probe")) return { out: ['{"ev": "probe", "faster_whisper": "1.2.1", "ctranslate2": "4.8.5"}'] };
+        if (cmd === venvPy && args.includes("--selftest")) return { out: ['{"ev": "model", "device": "cpu", "compute": "int8", "threads": 12}', '{"ev": "selftest", "ok": true}'] };
+        return { code: 1 };
+      });
+      const deps = winDeps(cp, fsx);
+      const plan = TS.installPlan({ engineFolder: root, platform: "win32", model: "medium", python: { command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" }, ffmpegFound: true, done: {} });
+      const events = [];
+      const res = await TS.runInstall(deps, plan, (e) => events.push(e));
+      assert.strictEqual(res.ok, true, res.message);
+      const cmds = cp.calls.map((c) => [c.cmd, ...c.args]);
+      assert.deepStrictEqual(cmds[0], ["py", "-3.12", "-m", "venv", root + "\\venv"]);
+      assert.deepStrictEqual(cmds[1].slice(0, 8), [venvPy, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary=:all:", "faster-whisper==1.2.1"]);
+      assert.ok(cmds[1].includes("ctranslate2==4.8.5"));
+      assert.deepStrictEqual(cmds[2], [venvPy, root + "\\transcribe.py", "--download", "--model", "medium", "--model-dir", root + "\\models\\medium", "--expected-bytes", String(Math.round(TS.MODELS.medium.bytes))]);
+      assert.ok(cmds.some((c) => c.includes("--selftest")));
+      for (const c of cp.calls) { assert.ok(!c.opts.shell && c.args.every((a) => typeof a === "string")); assert.strictEqual(c.opts.windowsHide, true); }
+      assert.ok(cp.calls[1].opts.env.HF_HUB_OFFLINE === undefined, "the install steps may use the network");
+      assert.strictEqual(cp.calls.find((c) => c.args.includes("--selftest")).opts.env.HF_HUB_OFFLINE, "1", "the self-test is offline");
+      assert.ok(events.some((e) => e.stage === "line" && /Downloading ctranslate2/.test(e.line)));
+      assert.ok(events.some((e) => e.stage === "percent" && Math.abs(e.fraction - 0.5) < 1e-9));
+      assert.ok(fsx.files.get(root.replace(/\\/g, "/") + "/transcribe.py").includes("--selftest"), "the script was written");
+      const state = JSON.parse(fsx.files.get(root.replace(/\\/g, "/") + "/engine.json"));
+      assert.deepStrictEqual([state.model, state.device.device, state.versions.faster_whisper], ["medium", "cpu", "1.2.1"]);
+      assert.ok(state.installedAt && state.models.medium && state.packagesKey.includes("faster-whisper==1.2.1"));
+    });
+
+    await checkAsync("transcription engine: a failed step gives a readable message and keeps the details; a re-run skips finished steps", async () => {
+      const fsx = memFs();
+      const root = "/home/a/e";
+      const py = root + "/venv/bin/python";
+      let netDown = true;
+      const cp = fakeCp((cmd, args) => {
+        if (cmd === "python3.12") { fsx.files.set(py, "x"); return {}; }
+        if (cmd === py && args[0] === "-m") return { out: ["Collecting faster-whisper==1.2.1"] };
+        if (cmd === py && args.includes("--download")) return netDown
+          ? { code: 2, err: ["Traceback (most recent call last):", '  File "x.py", line 1, in <module>', "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='huggingface.co'): Max retries exceeded"] }
+          : { out: ['{"ev": "downloaded"}'] };
+        if (cmd === py && args.includes("--probe")) return { out: ['{"ev":"probe"}'] };
+        if (cmd === py && args.includes("--selftest")) return { out: ['{"ev":"selftest","ok":true}'] };
+        return { code: 1 };
+      });
+      const deps = { cp, fs: fsx, os: { homedir: () => "/home/a", cpus: () => [{}, {}] }, platform: "linux", env: { PATH: "/usr/bin" } };
+      const mk = (done) => TS.installPlan({ engineFolder: root, platform: "linux", model: "small", python: { command: "python3.12", args: [] }, ffmpegFound: true, done });
+      const first = await TS.runInstall(deps, mk({}), () => {});
+      assert.strictEqual(first.ok, false);
+      assert.strictEqual(first.stepId, "model");
+      assert.match(first.message, /could not reach the internet \(huggingface\.co\)/);
+      assert.ok(!/Traceback/.test(first.message), "no traceback in the message");
+      assert.ok(/Traceback/.test(first.details), "the details keep it for Copy details");
+      const done = TS.completedSteps(deps, TS.enginePaths(root, "linux"), "small", mk({}).specs.join(" "));
+      assert.deepStrictEqual([done.venv, done.packages, done.model], [true, true, false]);
+      netDown = false;
+      cp.calls.length = 0;
+      fsx.files.set(root + "/models/small/model.bin", 100 * 1024 * 1024);
+      fsx.files.set(root + "/models/small/config.json", "{}");
+      const again = await TS.runInstall(deps, mk(done), () => {});
+      assert.strictEqual(again.ok, true);
+      assert.ok(!cp.calls.some((c) => c.args.includes("venv")) && !cp.calls.some((c) => c.args[0] === "-m" && c.args[1] === "pip"), "venv and pip were not run again");
+      assert.match(TS.friendlyError("packages", ["ERROR: No matching distribution found for ctranslate2==4.8.5"]), /different Python/);
+      assert.match(TS.friendlyError("packages", ["OSError: [Errno 28] No space left on device"]), /disk is full/);
+      assert.match(TS.friendlyError("venv", ["PermissionError: [Errno 13] Permission denied"]), /write to the engine folder/);
+    });
+
+    await checkAsync("transcription engine: Cancel kills the process tree (taskkill /T /F on Windows) and the install resumes later", async () => {
+      const cp = fakeCp((cmd) => (cmd === "py" ? { hang: true } : { code: 1 }));
+      const deps = winDeps(cp);
+      const plan = TS.installPlan({ engineFolder: "C:\\E", platform: "win32", python: { command: "py", args: ["-3.12"] }, ffmpegFound: true });
+      const ctl = new AbortController();
+      const running = TS.runInstall(deps, plan, () => {}, ctl.signal);
+      await new Promise((r) => setTimeout(r, 20));
+      ctl.abort();
+      const res = await running;
+      assert.strictEqual(res.cancelled, true);
+      const kill = cp.calls.find((c) => c.cmd === "taskkill");
+      assert.ok(kill, "taskkill was used");
+      assert.deepStrictEqual(kill.args, ["/pid", "101", "/T", "/F"]);
+      assert.strictEqual(cp.calls.length, 2, "nothing else was started after Cancel");
+      // on POSIX the process group is signalled
+      const sent = [];
+      const cp2 = fakeCp(() => ({ hang: true }));
+      const deps2 = { cp: cp2, fs: memFs(), os: winDeps(cp2).os, platform: "linux", env: {}, kill: (pid, sig) => sent.push([pid, sig]) };
+      const ctl2 = new AbortController();
+      const p2 = TS.runCommand(deps2, "python3", ["-V"], { signal: ctl2.signal });
+      ctl2.abort();
+      await p2;
+      assert.deepStrictEqual(sent[0], [-101, "SIGTERM"]);
+    });
+
+    check("transcription engine: uninstall removes only a folder that looks like an engine, outside the vault", () => {
+      const fsx = memFs({ "/data/Lorebook/transcribe/engine.json": "{}", "/data/Lorebook/transcribe/models/medium/model.bin": 1500, "/data/other/keep.txt": "x" });
+      const deps = { fs: fsx, platform: "linux", os: {}, env: {} };
+      assert.strictEqual(TS.folderSize(deps, "/data/Lorebook/transcribe"), 1502);
+      assert.match(TS.uninstall(deps, "/data/other").message, /does not look like/);
+      fsx.files.set("/data/other/keep.txt", "x");
+      assert.match(TS.uninstall(deps, "/data/Lorebook/transcribe", { vaultBase: "/data" }).message, /outside the vault/);
+      const res = TS.uninstall(deps, "/data/Lorebook/transcribe", { vaultBase: "/vault" });
+      assert.strictEqual(res.ok, true);
+      assert.ok(!fsx.files.has("/data/Lorebook/transcribe/engine.json") && fsx.files.has("/data/other/keep.txt"));
+    });
+
+    check("transcription engine: the status line says Not installed, Ready or Needs repair", () => {
+      const root = "C:\\E";
+      const fsx = memFs();
+      const deps = winDeps(null, fsx);
+      assert.strictEqual(TS.engineStatus(deps, root, "medium").message, "Not installed");
+      fsx.files.set("C:/E/engine.json", JSON.stringify({ installedAt: "2026-12-06", device: { device: "cpu", compute: "int8" } }));
+      fsx.files.set("C:/E/venv/Scripts/python.exe", "x");
+      assert.match(TS.engineStatus(deps, root, "medium").message, /Needs repair: no speech model/);
+      fsx.files.set("C:/E/models/medium/model.bin", 100 * 1024 * 1024);
+      fsx.files.set("C:/E/models/medium/config.json", "{}");
+      assert.strictEqual(TS.engineStatus(deps, root, "medium").message, "Ready: model medium, CPU int8");
+      assert.match(TS.engineStatus(deps, root, "small").message, /small model is not downloaded/);
+      fsx.files.delete("C:/E/venv/Scripts/python.exe");
+      assert.match(TS.engineStatus(deps, root, "medium").message, /Python environment is missing/);
+    });
+
+    check("transcription engine: nothing here runs on a phone", () => {
+      assert.strictEqual(TS.isDesktop(), true, "the test stub is a desktop");
+      const src = read("src/transcribe-setup.js");
+      assert.ok(!/^const .*require\("(fs|os|path|child_process)"\)/m.test(src), "Node modules are required lazily");
+      assert.ok(/function nodeDeps\(\) \{\s*if \(!isDesktop\(\)\) return null;/.test(src));
+      assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(src), "the engine code makes no network call itself; only the commands it spawns do");
     });
   }
 
