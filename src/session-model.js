@@ -252,8 +252,24 @@ function proposalsByScene(file) {
 
 const STATUSES = new Set(["staged", "rejected", "parked", "not_canon", "dismissed", "applied"]);
 
+// What the reviewer changed about where or how a proposal is written, kept apart from the decision so it survives
+// staging, unstaging and undo: { targetPath, targetName, otherPath, otherName, title, entryType }.
+//   targetPath/targetName  the note it is added to instead of the suggested one ("new:<id>" is a new entry of this session)
+//   otherPath/otherName    the other party of a tie, or the outer place of a place_in_place
+//   title                  the title of a new entry; entryType is "Type/Category" for a new entry
+const OVERRIDE_KEYS = ["targetPath", "targetName", "otherPath", "otherName", "title", "entryType"];
+
 function emptyReview() {
-  return { version: 1, decisions: {}, edits: {}, retargets: {}, staged: [], applied: [] };
+  return { version: 1, decisions: {}, edits: {}, overrides: {}, staged: [], applied: [] };
+}
+
+function cleanOverride(raw) {
+  if (!isObj(raw)) return null;
+  const out = {};
+  for (const k of OVERRIDE_KEYS) if (typeof raw[k] === "string" && raw[k].trim()) out[k] = k === "title" ? norm(raw[k]) : raw[k].trim();
+  if (!out.targetPath) delete out.targetName;
+  if (!out.otherPath) delete out.otherName;
+  return Object.keys(out).length ? out : null;
 }
 
 /** A review read back from the sidecar, with anything unreadable dropped. */
@@ -270,7 +286,18 @@ function loadReview(raw, file) {
     }
   }
   if (isObj(data.edits)) for (const [id, t] of Object.entries(data.edits)) if (known(id) && typeof t === "string") out.edits[id] = t;
-  if (isObj(data.retargets)) for (const [id, t] of Object.entries(data.retargets)) if (known(id) && typeof t === "string" && t) out.retargets[id] = t;
+  // an older review file kept only the chosen note, as "retargets"
+  if (isObj(data.retargets)) {
+    for (const [id, t] of Object.entries(data.retargets)) {
+      if (known(id) && typeof t === "string" && t) out.overrides[id] = Object.assign({ targetPath: t }, t.startsWith("new:") ? {} : { targetName: t.replace(/\.md$/i, "").split("/").pop() });
+    }
+  }
+  if (isObj(data.overrides)) {
+    for (const [id, o] of Object.entries(data.overrides)) {
+      const c = known(id) ? cleanOverride(o) : null;
+      if (c) out.overrides[id] = c;
+    }
+  }
   const stagedNow = Object.keys(out.decisions).filter((id) => out.decisions[id].status === "staged");
   out.staged = (Array.isArray(data.staged) ? data.staged : []).filter((id) => stagedNow.includes(id));
   for (const id of stagedNow) if (!out.staged.includes(id)) out.staged.push(id);
@@ -285,14 +312,16 @@ function loadReview(raw, file) {
 
 const clone = (s) => ({
   version: 1,
-  decisions: Object.assign({}, s.decisions), edits: Object.assign({}, s.edits), retargets: Object.assign({}, s.retargets),
+  decisions: Object.assign({}, s.decisions), edits: Object.assign({}, s.edits), overrides: Object.assign({}, s.overrides),
   staged: s.staged.slice(), applied: s.applied.slice(),
 });
 
 /**
  * The review state after one action. Pure: an action that is not allowed returns the same object.
- * Actions: accept, acceptMany { ids }, edit { text }, reject { reason }, park, notCanon, dismiss, retarget { path },
- * undo, applied { receipt }, reverted.
+ * Actions: accept, acceptMany { ids }, edit { text }, reject { reason }, park, notCanon, dismiss,
+ * retarget { path, name } (the note it is added to; an empty path goes back to the suggested note),
+ * retargetOther { path, name } (the other side of a tie, the outer place of a place), retitle { title, original },
+ * retype { entryType, original } (a new entry), undo, applied { receipt }, reverted.
  */
 function reviewReduce(state, action) {
   const s0 = state || emptyReview();
@@ -331,10 +360,23 @@ function reviewReduce(state, action) {
       if (!id || status(id) === "applied") return s0;
       return set(clone(s0), id, { status: a.type === "park" ? "parked" : a.type === "notCanon" ? "not_canon" : "dismissed" });
     }
-    case "retarget": {
+    case "retarget": case "retargetOther": case "retitle": case "retype": {
       if (!id || status(id) === "applied") return s0;
       const s = clone(s0);
-      if (a.path) s.retargets[id] = str(a.path); else delete s.retargets[id];
+      const o = Object.assign({}, s.overrides[id]);
+      if (a.type === "retarget" || a.type === "retargetOther") {
+        const [pk, nk] = a.type === "retarget" ? ["targetPath", "targetName"] : ["otherPath", "otherName"];
+        const path = str(a.path);
+        if (path) { o[pk] = path; const name = norm(a.name) || (path.startsWith("new:") ? "" : path.replace(/\.md$/i, "").split("/").pop()); if (name) o[nk] = name; else delete o[nk]; }
+        else { delete o[pk]; delete o[nk]; }
+      } else if (a.type === "retitle") {
+        const t = norm(a.title);
+        if (!t || (a.original !== undefined && t === norm(a.original))) delete o.title; else o.title = t;
+      } else {
+        const t = str(a.entryType).trim();
+        if (!t || (a.original !== undefined && t === a.original)) delete o.entryType; else o.entryType = t;
+      }
+      if (Object.keys(o).length) s.overrides[id] = o; else delete s.overrides[id];
       return s;
     }
     case "undo": {
@@ -386,9 +428,52 @@ function effectiveProposed(p, state) {
   return out;
 }
 
+/** The reviewer's overrides of one proposal ({} when there are none). */
+function overrideOf(state, id) { return (state && state.overrides && state.overrides[id]) || {}; }
+/** The note the reviewer chose for a proposal ("" when the suggested one stands). */
+function chosenTarget(state, id) { return overrideOf(state, id).targetPath || ""; }
+
+/**
+ * The title a new entry will have: the reviewer's, else the proposed name. The suggested one is cleaned the way the
+ * entry form cleans a name; a title the reviewer typed is checked instead (see validateTitle).
+ */
+function effectiveTitle(p, state) {
+  const o = overrideOf(state, p.id);
+  return o.title || norm(p.proposed.name || p.target.name);
+}
+const ILLEGAL_TITLE = /[\\\/:*?"<>|#^[\]]/;
+/** { ok, message } for a title typed for a new note: not empty, no character a file name or a link cannot hold. */
+function validateTitle(title) {
+  const t = norm(title);
+  if (!t) return { ok: false, message: "The title is empty." };
+  const bad = t.match(ILLEGAL_TITLE);
+  if (bad) return { ok: false, message: "The title cannot contain " + bad[0] + ". A note name cannot hold any of \\ / : * ? \" < > | # ^ [ ]." };
+  if (/^\.|\.$/.test(t)) return { ok: false, message: "The title cannot start or end with a dot." };
+  if (t.length > 180) return { ok: false, message: "The title is too long for a file name." };
+  return { ok: true, message: "" };
+}
+
+/**
+ * The new entries of this session that were renamed, as one map for rewriting links: lower-case old name -> new title.
+ * Only entries that are staged, applied or about to be planned (`ids`) count.
+ */
+function renameMap(file, state, ids) {
+  const out = new Map();
+  for (const p of file.proposals) {
+    if (p.type !== "new_entry") continue;
+    const o = overrideOf(state, p.id);
+    if (!o.title || o.targetPath) continue;
+    const st = state.decisions[p.id] && state.decisions[p.id].status;
+    if (!(st === "staged" || st === "applied" || (ids && ids.includes(p.id)))) continue;
+    const old = norm(p.proposed.name || p.target.name);
+    if (old && old.toLowerCase() !== o.title.toLowerCase()) out.set(old.toLowerCase(), o.title);
+  }
+  return out;
+}
+
 /** Whether the proposal writes into a note it names, which must then be certain or chosen. */
 function needsChoice(p, state) {
-  if (state && state.retargets[p.id]) return false;
+  if (chosenTarget(state, p.id)) return false;
   if (!NEEDS_TARGET.has(p.type)) return false;
   return p.target.uncertain || !p.target.path;
 }
@@ -397,7 +482,7 @@ function needsChoice(p, state) {
 function queueOf(p, state) {
   const d = state && state.decisions[p.id];
   if (d && d.status === "parked") return "parked";
-  if (p.type === "contradiction" || (NEEDS_TARGET.has(p.type) && (p.target.uncertain || !p.target.path) && !(state && state.retargets[p.id]))) return "needs_call";
+  if (p.type === "contradiction" || (NEEDS_TARGET.has(p.type) && (p.target.uncertain || !p.target.path) && !chosenTarget(state, p.id))) return "needs_call";
   return p.queue;
 }
 const isOpen = (p, state) => !(state && state.decisions[p.id]);
@@ -431,6 +516,7 @@ function stagedCounts(file, state, noteOf) {
 
 module.exports = {
   SESSION_FILE_VERSION, TYPES, TYPE_LABEL, AUTHORITY_LABEL, AUTHORITY_NOTE, QUEUE_LABEL, REJECT_REASONS, NOTES_ONLY, NEEDS_TARGET, KNOWLEDGE_KEYS,
+  OVERRIDE_KEYS, overrideOf, chosenTarget, effectiveTitle, validateTitle, renameMap,
   hms, norm, parseProposals, transcriptName, parseTranscript, locateEvidence, locateAll, sceneParagraphs, paragraphPieces, proposalsByScene,
   emptyReview, loadReview, reviewReduce, editKey, originalText, effectiveProposed, needsChoice, queueOf, isOpen, queueCounts, stagedCounts,
 };
