@@ -5133,6 +5133,249 @@ function makeApp(files) {
     });
   }
 
+  // ---------- Session processing endpoint ----------
+  {
+    const L = Lorebook.llmHelpers;
+    const KEY = "sk-test-SECRET-0123456789";
+    const make = (over) => Object.assign(L.defaultSettings(), { enabled: true, kind: "openai", baseUrl: "http://localhost:1234/v1", model: "qwen" }, over || {});
+    const checkAsync = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n     ") : e)); process.exitCode = 1; }
+    };
+    const fakePlugin = (llm, key) => ({ settings: { sessionLlm: llm, sessionLlmApiKey: key || "" } });
+    const withRequest = async (impl, fn) => {
+      const calls = [];
+      const real = stub.requestUrl;
+      stub.requestUrl = async (req) => { calls.push(req); return impl(req, calls.length); };
+      try { await fn(calls); } finally { stub.requestUrl = real; }
+    };
+    const ok200 = (json) => ({ status: 200, json, text: JSON.stringify(json) });
+
+    check("session endpoint: the defaults are off and complete", () => {
+      assert.deepStrictEqual(L.defaultSettings(), { enabled: false, kind: "openai", baseUrl: "", model: "", maxContextTokens: 32000, temperature: 0.2, confirmedRemoteHost: "" });
+      assert.deepStrictEqual(L.cleanSettings(undefined), L.defaultSettings());
+      assert.deepStrictEqual(L.cleanSettings({ enabled: "yes", kind: "bard", maxContextTokens: "x", temperature: 9 }), Object.assign(L.defaultSettings(), { temperature: 2 }));
+      assert.strictEqual(L.endpointStatus(L.defaultSettings()).ready, false);
+    });
+
+    check("session endpoint: isLocalHost separates this machine and the user's network from everything else", () => {
+      for (const u of ["localhost", "http://localhost:1234/v1", "127.0.0.1", "http://127.8.9.10:80", "[::1]", "http://[::1]:11434/v1", "http://foo.localhost", "192.168.1.5", "10.0.0.2", "100.98.209.102", "172.20.0.1", "172.16.0.1", "172.31.255.255", "100.64.0.1", "100.127.255.255", "http://[fd7a:115c:a1e0::1]/v1"]) assert.strictEqual(L.isLocalHost(u), true, u + " should be local");
+      for (const u of ["172.32.0.1", "172.15.0.1", "100.128.0.1", "100.63.0.1", "192.169.0.1", "api.anthropic.com", "https://api.openai.com/v1", "example.com", "8.8.8.8", "localhost.evil.com", "http://localhost@evil.com/v1", "0.0.0.0", "", "not a host", "ftp://localhost"]) assert.strictEqual(L.isLocalHost(u), false, u + " should be remote");
+    });
+
+    check("session endpoint: endpointStatus lists what is missing and needs the exact remote host confirmed", () => {
+      let st = L.endpointStatus(make({ enabled: false, baseUrl: "", model: "" }));
+      assert.ok(!st.ready && st.problems.length === 3, st.problems.join(" | "));
+      st = L.endpointStatus(make({ baseUrl: "localhost:1234" }));
+      assert.ok(!st.ready && /http:\/\/ or https:\/\//.test(st.problems.join()), "a bare host is not an address");
+      assert.ok(!L.endpointStatus(make({ model: "  " })).ready);
+      st = L.endpointStatus(make());
+      assert.ok(st.ready && st.local && st.scope === "this-computer" && st.host === "localhost" && st.problems.length === 0);
+      assert.strictEqual(L.endpointStatus(make({ baseUrl: "http://192.168.1.5:8000/v1" })).scope, "network");
+      const remote = make({ kind: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-x" });
+      st = L.endpointStatus(remote);
+      assert.ok(!st.ready && !st.local && st.host === "api.anthropic.com" && /api\.anthropic\.com/.test(st.problems[0]));
+      assert.ok(!L.endpointStatus(Object.assign({}, remote, { confirmedRemoteHost: "api.openai.com" })).ready, "another host's confirmation does not count");
+      assert.ok(L.endpointStatus(Object.assign({}, remote, { confirmedRemoteHost: "api.anthropic.com" })).ready);
+      assert.ok(!L.endpointStatus(Object.assign({}, remote, { confirmedRemoteHost: "api.anthropic.com" }), "").ready, "Anthropic needs a key when one is checked");
+      assert.ok(L.endpointStatus(Object.assign({}, remote, { confirmedRemoteHost: "api.anthropic.com" }), KEY).ready);
+      assert.ok(!L.endpointStatus(make({ baseUrl: "http://user:pw@localhost:1234/v1" })).ready, "credentials in the address are refused");
+      assert.ok(L.endpointStatus(make({ baseUrl: "http://example.com/v1", confirmedRemoteHost: "example.com" })).warnings.length === 1, "plain http to a remote host is warned about");
+      assert.ok(/stays on this computer/.test(L.statusLine(L.endpointStatus(make()))));
+      assert.ok(/will be sent there/.test(L.statusLine(L.endpointStatus(remote))));
+    });
+
+    check("session endpoint: changing the host clears the confirmation, changing the path does not", () => {
+      const s = make({ kind: "anthropic", baseUrl: "https://api.anthropic.com", confirmedRemoteHost: "api.anthropic.com" });
+      assert.strictEqual(L.setBaseUrl(s, "https://api.anthropic.com/"), false);
+      assert.strictEqual(s.confirmedRemoteHost, "api.anthropic.com");
+      assert.strictEqual(L.setBaseUrl(s, "https://api.example.org"), true);
+      assert.strictEqual(s.confirmedRemoteHost, "");
+      s.confirmedRemoteHost = "api.example.org";
+      L.applyPreset(s, "lmstudio");
+      assert.deepStrictEqual([s.kind, s.baseUrl, s.confirmedRemoteHost], ["openai", "http://localhost:1234/v1", ""]);
+      L.applyPreset(s, "ollama");
+      assert.strictEqual(s.baseUrl, "http://localhost:11434/v1");
+      L.applyPreset(s, "anthropic");
+      assert.deepStrictEqual([s.kind, s.baseUrl], ["anthropic", "https://api.anthropic.com"]);
+      s.baseUrl = "http://10.1.1.1:8000/v1";
+      L.applyPreset(s, "openai");
+      assert.deepStrictEqual([s.kind, s.baseUrl], ["openai", "http://10.1.1.1:8000/v1"], "the custom OpenAI preset keeps the address");
+      assert.strictEqual(L.presetFor({ kind: "openai", baseUrl: "http://localhost:1234/v1/" }), "lmstudio");
+      assert.strictEqual(L.presetFor({ kind: "anthropic", baseUrl: "https://api.anthropic.com" }), "anthropic");
+      assert.strictEqual(L.presetFor({ kind: "openai", baseUrl: "http://nas:8000/v1" }), "custom");
+      assert.deepStrictEqual(L.PRESETS.map((p) => p.name), ["LM Studio (this computer)", "Ollama (this computer)", "OpenAI-compatible (custom URL)", "Anthropic", "Custom"]);
+    });
+
+    check("session endpoint: buildRequest for OpenAI chat completions and Anthropic Messages", () => {
+      const o = L.buildRequest(make(), KEY, { system: "Be brief.", user: "Hello", json: true });
+      assert.strictEqual(o.url, "http://localhost:1234/v1/chat/completions");
+      assert.strictEqual(o.method, "POST");
+      assert.strictEqual(o.throw, false);
+      assert.strictEqual(o.headers.Authorization, "Bearer " + KEY);
+      const ob = JSON.parse(o.body);
+      assert.deepStrictEqual(ob.messages, [{ role: "system", content: "Be brief." }, { role: "user", content: "Hello" }]);
+      assert.deepStrictEqual([ob.model, ob.temperature, ob.response_format], ["qwen", 0.2, { type: "json_object" }]);
+      const plain = L.buildRequest(make({ baseUrl: "http://localhost:1234/v1/" }), "", { user: "Hi" });
+      assert.strictEqual(plain.url, "http://localhost:1234/v1/chat/completions");
+      assert.ok(!("Authorization" in plain.headers), "no key, no Authorization header");
+      assert.ok(!("response_format" in JSON.parse(plain.body)) && JSON.parse(plain.body).messages.length === 1);
+      assert.strictEqual(L.buildRequest(make({ baseUrl: "http://localhost:11434/v1/chat/completions" }), "", { user: "x" }).url, "http://localhost:11434/v1/chat/completions");
+      const a = L.buildRequest(make({ kind: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-x" }), KEY, { system: "Be brief.", user: "Hello", json: true });
+      assert.strictEqual(a.url, "https://api.anthropic.com/v1/messages");
+      assert.strictEqual(a.headers["x-api-key"], KEY);
+      assert.strictEqual(a.headers["anthropic-version"], "2023-06-01");
+      assert.ok(!("Authorization" in a.headers));
+      const ab = JSON.parse(a.body);
+      assert.ok(ab.max_tokens > 0 && ab.model === "claude-x" && ab.messages.length === 1 && ab.messages[0].role === "user");
+      assert.ok(ab.system.startsWith("Be brief.") && /JSON/.test(ab.system));
+      assert.strictEqual(L.buildRequest(make({ kind: "anthropic", baseUrl: "https://api.anthropic.com/v1" }), KEY, { user: "x" }).url, "https://api.anthropic.com/v1/messages");
+    });
+
+    check("session endpoint: parseResponse reads both shapes and explains failures", () => {
+      assert.deepStrictEqual(L.parseResponse("openai", { choices: [{ message: { content: "ok" } }] }, 200), { ok: true, text: "ok" });
+      assert.deepStrictEqual(L.parseResponse("anthropic", { type: "message", content: [{ type: "text", text: "o" }, { type: "text", text: "k" }] }, 200), { ok: true, text: "ok" });
+      let r = L.parseResponse("openai", { choices: [] }, 200);
+      assert.ok(!r.ok && /no choices/.test(r.error));
+      r = L.parseResponse("openai", { choices: [{ message: { content: "" }, finish_reason: "length" }] });
+      assert.ok(!r.ok && /empty/.test(r.error) && /length/.test(r.error));
+      r = L.parseResponse("openai", { error: { message: "Incorrect API key provided" } }, 401);
+      assert.ok(!r.ok && /401/.test(r.error) && /Incorrect API key/.test(r.error));
+      r = L.parseResponse("anthropic", { type: "error", error: { type: "not_found_error", message: "model: nope" } }, 404);
+      assert.ok(!r.ok && /404/.test(r.error) && /model: nope/.test(r.error));
+      r = L.parseResponse("anthropic", { content: [] }, 200);
+      assert.ok(!r.ok && /no text/.test(r.error));
+      assert.ok(!L.parseResponse("openai", null, 200).ok);
+      assert.ok(!L.parseResponse("openai", "<html>", 502).ok);
+    });
+
+    await checkAsync("session endpoint: chat refuses, without any request, until the endpoint is ready", async () => {
+      await withRequest(async () => ok200({}), async (calls) => {
+        for (const llm of [make({ enabled: false }), make({ model: "" }), make({ baseUrl: "" }), make({ baseUrl: "https://api.example.com/v1" }), make({ baseUrl: "https://api.example.com/v1", confirmedRemoteHost: "elsewhere.com" })]) {
+          await assert.rejects(L.chat(fakePlugin(llm, KEY), { user: "secret table talk" }), /not ready/);
+          assert.strictEqual(L.sessionTextMayBeSent(fakePlugin(llm, KEY)), false);
+        }
+        await assert.rejects(L.chat(fakePlugin(make({ kind: "anthropic", baseUrl: "https://api.anthropic.com", confirmedRemoteHost: "api.anthropic.com" }), ""), { user: "x" }), /API key/);
+        await assert.rejects(L.chat({}, { user: "x" }), /not ready/);
+        assert.strictEqual(calls.length, 0, "requestUrl was called while refusing");
+      });
+    });
+
+    await checkAsync("session endpoint: chat sends one request to the chosen endpoint and returns the text", async () => {
+      await withRequest(async () => ok200({ choices: [{ message: { content: "done" } }] }), async (calls) => {
+        const p = fakePlugin(make({ baseUrl: "http://192.168.1.5:1234/v1" }), KEY);
+        assert.strictEqual(L.sessionTextMayBeSent(p), true);
+        assert.strictEqual(await L.chat(p, { system: "s", user: "u" }), "done");
+        assert.strictEqual(calls.length, 1);
+        assert.strictEqual(calls[0].url, "http://192.168.1.5:1234/v1/chat/completions");
+        assert.strictEqual(calls[0].throw, false);
+      });
+      await withRequest(async () => ok200({ type: "message", content: [{ type: "text", text: "claude says" }] }), async (calls) => {
+        const p = fakePlugin(make({ kind: "anthropic", baseUrl: "https://api.anthropic.com", model: "m", confirmedRemoteHost: "api.anthropic.com" }), KEY);
+        assert.strictEqual(await L.chat(p, { user: "u" }), "claude says");
+        assert.strictEqual(calls[0].url, "https://api.anthropic.com/v1/messages");
+      });
+    });
+
+    await checkAsync("session endpoint: JSON mode falls back once when a local server rejects response_format", async () => {
+      await withRequest(async (req, n) => n === 1 ? { status: 400, json: { error: { message: "'response_format.type' must be 'json_schema' or 'text'" } }, text: "" } : ok200({ choices: [{ message: { content: "{}" } }] }), async (calls) => {
+        assert.strictEqual(await L.chat(fakePlugin(make(), ""), { user: "u", json: true }), "{}");
+        assert.strictEqual(calls.length, 2);
+        assert.ok("response_format" in JSON.parse(calls[0].body) && !("response_format" in JSON.parse(calls[1].body)));
+      });
+      await withRequest(async () => ({ status: 400, json: { error: { message: "bad model" } }, text: "" }), async (calls) => {
+        await assert.rejects(L.chat(fakePlugin(make(), ""), { user: "u", json: true }), /bad model/);
+        assert.strictEqual(calls.length, 1, "no retry for other errors");
+      });
+    });
+
+    await checkAsync("session endpoint: errors are readable and never contain the API key", async () => {
+      const p = fakePlugin(make({ baseUrl: "https://api.example.com/v1", confirmedRemoteHost: "api.example.com" }), KEY);
+      const cases = [
+        async () => ({ status: 401, json: { error: { message: "Invalid key " + KEY + " for Bearer " + KEY } }, text: "" }),
+        async () => { throw new Error("connect failed, sent Authorization: Bearer " + KEY); },
+        async () => ({ status: 500, json: null, text: "oops " + KEY }),
+        async () => ok200({ choices: [] }),
+      ];
+      for (const impl of cases) {
+        await withRequest(impl, async () => {
+          let message = "";
+          try { await L.chat(p, { user: "u" }); } catch (e) { message = e.message; }
+          assert.ok(message.length > 0 && !message.includes(KEY), "message leaked the key: " + message);
+          const t = await L.testConnection(p);
+          assert.ok(!t.ok && t.message.length > 0 && !t.message.includes(KEY) && !JSON.stringify(t).includes(KEY));
+        });
+      }
+      assert.ok(!L.scrub("x " + KEY + " y", KEY).includes(KEY));
+      assert.ok(!L.scrub("Authorization: Bearer abcdefghijklmnop", "").includes("abcdefghijklmnop"));
+    });
+
+    await checkAsync("session endpoint: a request that never answers ends with a timeout", async () => {
+      await withRequest(() => new Promise(() => {}), async () => {
+        const p = fakePlugin(make(), "");
+        await assert.rejects(L.chat(p, { user: "u" }, { timeoutMs: 30 }), /did not answer within/);
+        const t = await L.testConnection(p, { timeoutMs: 30 });
+        assert.ok(!t.ok && /did not answer/.test(t.message));
+      });
+    });
+
+    await checkAsync("session endpoint: testConnection sends the one-word prompt and reports the time", async () => {
+      await withRequest(async () => ok200({ choices: [{ message: { content: "ok" } }] }), async (calls) => {
+        const t = await L.testConnection(fakePlugin(make(), ""));
+        assert.ok(t.ok && typeof t.ms === "number" && /Connected in \d+ ms/.test(t.message));
+        assert.strictEqual(JSON.parse(calls[0].body).messages.at(-1).content, "Reply with the single word: ok");
+      });
+      await withRequest(async () => ok200({}), async (calls) => {
+        const t = await L.testConnection(fakePlugin(make({ enabled: false }), ""));
+        assert.ok(!t.ok && /not ready/.test(t.message) && calls.length === 0);
+      });
+    });
+
+    await checkAsync("session endpoint: the API key lives only in the device-local file, never in the synced data", async () => {
+      const app = makeApp({});
+      const p = new Lorebook(app);
+      const dir = ".other-config/plugins/lorebook-llm";
+      p.manifest.dir = dir;
+      await p.loadSettings();
+      assert.deepStrictEqual(p.settings.sessionLlm, L.defaultSettings());
+      assert.strictEqual(p.settings.sessionLlm.enabled, false);
+      p.settings.sessionLlm = Object.assign(p.settings.sessionLlm, { enabled: true, baseUrl: "https://api.anthropic.com", kind: "anthropic", model: "m", confirmedRemoteHost: "api.anthropic.com" });
+      p.settings.sessionLlmApiKey = KEY;
+      await p.saveSettings();
+      assert.ok(!JSON.stringify(p._data).includes(KEY), "the key reached data.json");
+      assert.ok(!("sessionLlmApiKey" in p._data) && p._data.sessionLlm.baseUrl === "https://api.anthropic.com");
+      assert.ok(!JSON.stringify(p.settings.sessionLlm).includes(KEY), "the key is not inside the synced sessionLlm object");
+      assert.deepStrictEqual(JSON.parse(app.settingsFiles.get(dir + "/session-llm.json")), { sessionLlmApiKey: KEY });
+      for (const [file, content] of app.settingsFiles) if (!file.endsWith("session-llm.json")) assert.ok(!String(content).includes(KEY), file + " holds the key");
+      const again = new Lorebook(app);
+      again.manifest.dir = dir;
+      again._data = JSON.parse(JSON.stringify(p._data));
+      await again.loadSettings();
+      assert.strictEqual(again.settings.sessionLlmApiKey, KEY);
+      assert.strictEqual(L.sessionTextMayBeSent(again), true);
+      const root = path.join(__dirname, "..", "src");
+      const users = fs.readdirSync(root).filter((f) => /\.js$/.test(f) && fs.readFileSync(path.join(root, f), "utf8").includes("sessionLlmApiKey")).sort();
+      assert.deepStrictEqual(users, ["config.js", "llm-endpoint.js", "plugin.js", "settings-storage.js", "settings.js"].sort());
+    });
+
+    await checkAsync("session endpoint: the command, hub item and the review note are registered", async () => {
+      const added = [];
+      Lorebook.llmHelpers.azurSessionLlm({ addCommand: (c) => added.push(c), settings: { sessionLlm: make({ enabled: false }) } });
+      assert.strictEqual(added.length, 1);
+      assert.strictEqual(added[0].id, "session-llm-test");
+      assert.strictEqual(added[0].name, "Check the session LLM endpoint");
+      Notice.log.length = 0;
+      await added[0].callback();
+      assert.ok(Notice.log.some((m) => /not ready/.test(m)), "an unconfigured endpoint is reported, not tested");
+      const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+      assert.ok(read("src/menu.js").includes('id: "session-llm-test"'));
+      assert.ok(/try \{ llmEndpoint\.azurSessionLlm\(this\); \} catch/.test(read("src/plugin.js")));
+      assert.ok(read("src/session-review.js").includes("describeEndpoint") && !/requestUrl|fetch\(/.test(read("src/session-review.js")));
+      assert.strictEqual(L.describeEndpoint(make({ enabled: false })), "not configured");
+      assert.strictEqual(L.describeEndpoint(make()), "LM Studio on this computer");
+      assert.strictEqual(L.describeEndpoint(make({ baseUrl: "https://api.anthropic.com", kind: "anthropic" })), "set-up incomplete");
+    });
+  }
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
