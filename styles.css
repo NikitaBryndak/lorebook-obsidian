@@ -9554,6 +9554,247 @@ body {
   .azur-matrix { --azm-cell-duration: 0s; }
 }
 
+/* Session review: a recorded session's proposals against its transcript. Flex only: no grid on the scrolling parts. */
+.azur-sess, .azur-sess-modal {
+  --sess-paper: var(--az-paper, var(--background-primary));
+  --sess-card: var(--az-card, var(--background-secondary));
+  --sess-raised: var(--az-card-2, var(--background-secondary-alt));
+  --sess-line: var(--az-line, var(--background-modifier-border));
+  --sess-ink: var(--az-ink, var(--text-normal));
+  --sess-muted: var(--text-muted);
+  --sess-accent: var(--az-rubric, var(--text-accent));
+  --sess-on-accent: var(--text-on-accent, #fff);
+  --sess-display: var(--az-display, var(--font-text));
+  --sess-label: var(--az-label, var(--font-interface));
+  --sess-mono: var(--font-monospace, ui-monospace, Consolas, monospace);
+  --sess-radius: var(--radius-s, 4px);
+  --sess-motion: 360ms ease;
+  --sess-alert: var(--text-error);
+  --sess-add: var(--text-success);
+  --sess-del: var(--text-error);
+  --sess-friend: var(--text-success);
+  --sess-heart: var(--text-accent);
+  --sess-teach: var(--text-muted);
+  --sess-kin: var(--text-normal);
+  --sess-rival: var(--text-warning);
+  --sess-member: var(--text-accent);
+  --sess-tone: var(--sess-accent);
+  color: var(--sess-ink);
+}
+.azur-sess { container: azur-sess / inline-size; background: var(--sess-paper); }
+.azur-sess-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.azur-sess-lab {
+  font: 600 .72rem var(--sess-label);
+  letter-spacing: var(--sess-tracking, .06em);
+  text-transform: var(--sess-case, uppercase);
+  color: var(--sess-muted);
+}
+.azur-sess-acc { color: var(--sess-accent); }
+.azur-sess-grow { flex: 1 1 0; }
+.azur-sess-muted { margin: 6px 0; font-size: .9rem; color: var(--sess-muted); }
+.azur-sess-pad { padding: 18px; }
+.azur-sess .azur-sess-h, .azur-sess-modal .azur-sess-h { margin: 0; font: 400 1.25rem/1.2 var(--sess-display); color: var(--sess-ink); }
+.azur-sess-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.azur-sess-title { margin: 0; }
+.azur-sess-principle { max-width: 26rem; font-size: .88rem; font-style: italic; line-height: 1.3; text-align: end; color: var(--sess-muted); }
+
+/* buttons */
+.azur-sess .azur-sess-btn, .azur-sess-modal .azur-sess-btn {
+  min-height: 36px; height: auto; padding: 0 12px; white-space: normal; text-align: center;
+  color: var(--sess-ink); background: var(--sess-card); border: 1px solid var(--sess-line); border-radius: var(--sess-radius); box-shadow: none;
+  transition: background var(--sess-motion), color var(--sess-motion), border-color var(--sess-motion);
+}
+.azur-sess .azur-sess-btn:hover:not(:disabled), .azur-sess-modal .azur-sess-btn:hover:not(:disabled) { border-color: var(--sess-accent); }
+.azur-sess .azur-sess-btn:disabled { opacity: .5; cursor: default; }
+.azur-sess .azur-sess-btn.is-on, .azur-sess-modal .azur-sess-btn.is-on { color: var(--sess-on-accent); background: var(--sess-accent); border-color: var(--sess-accent); }
+.azur-sess .azur-sess-btn.is-pressed { border-color: var(--sess-accent); background: var(--sess-raised); }
+.azur-sess .azur-sess-btn.is-dashed { border-style: dashed; }
+.azur-sess .azur-sess-small { min-height: 32px; padding: 0 10px; font-size: .88rem; }
+.azur-sess .azur-sess-link {
+  min-height: 30px; padding: 0 4px; color: var(--sess-accent); background: transparent; border: 0; border-block-end: 1px solid var(--sess-accent); border-radius: 0;
+  font: 600 .72rem var(--sess-label); letter-spacing: var(--sess-tracking, .06em); text-transform: var(--sess-case, uppercase);
+}
+.azur-sess :is(button):focus-visible { outline: 2px solid var(--sess-accent); outline-offset: 2px; }
+
+/* scenes */
+.azur-sess-scenes { flex: none; padding: 10px 18px 12px; border-block-end: 1px solid var(--sess-line); }
+.azur-sess-sceneshead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-block-end: 6px; }
+.azur-sess-track { display: flex; gap: 2px; overflow-x: auto; padding-block-end: 2px; }
+.azur-sess .azur-sess-scene {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; flex: 1 1 0; min-width: 3rem; height: 58px;
+  padding: 4px 6px 10px; margin: 0; overflow: hidden; text-align: start; white-space: nowrap;
+  color: var(--sess-ink); background: var(--sess-card); border: 1px solid var(--sess-line); border-radius: 0; box-shadow: none;
+  transition: background var(--sess-motion), color var(--sess-motion);
+}
+.azur-sess .azur-sess-scene:hover { border-color: var(--sess-accent); }
+.azur-sess .azur-sess-scene.is-on { color: var(--sess-on-accent); background: var(--sess-accent); border-color: var(--sess-accent); }
+.azur-sess .azur-sess-scene.is-skipped:not(.is-on) {
+  color: var(--sess-muted);
+  background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--sess-muted) 30%, transparent) 0 2px, transparent 2px 7px);
+}
+.azur-sess-scenenum { font: 600 .7rem var(--sess-label); color: inherit; opacity: .8; }
+.azur-sess-scenetitle { overflow: hidden; text-overflow: ellipsis; font-size: .82rem; line-height: 1.1; }
+.azur-sess-sceneleft { font: 600 .66rem var(--sess-label); text-transform: var(--sess-case, uppercase); color: inherit; opacity: .85; }
+.azur-sess-pips { position: absolute; inset-inline: 4px; bottom: 2px; display: flex; gap: 2px; overflow: hidden; }
+.azur-sess-pip { width: 4px; height: 5px; flex: none; background: var(--sess-muted); }
+.azur-sess-pip.is-call { background: var(--sess-accent); }
+.azur-sess-pip.is-staged, .azur-sess-pip.is-applied { background: var(--sess-friend); }
+.azur-sess-pip:is(.is-rejected, .is-not_canon, .is-dismissed) { background: var(--sess-line); }
+.azur-sess-scene.is-on .azur-sess-pip { background: var(--sess-on-accent); }
+
+/* the two columns */
+.azur-sess-body { display: flex; flex: 1 1 auto; min-height: 0; }
+.azur-sess-left {
+  display: flex; flex-direction: column; flex: 0 0 min(42rem, 48%); min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--sess-card); border-inline-end: 1px solid var(--sess-line);
+}
+.azur-sess-right { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; padding: 14px 18px 0; }
+.azur-sess-thead { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; border-block-end: 1px solid var(--sess-line); }
+.azur-sess-tnum { min-width: 2rem; font: 400 2rem/1 var(--sess-display); color: var(--sess-accent); }
+.azur-sess-ttitle { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.azur-sess-scenesum { padding: 8px 16px; font-size: .9rem; line-height: 1.4; color: var(--sess-muted); border-block-end: 1px solid var(--sess-line); }
+.azur-sess-scenesum.is-skipped { font-style: italic; }
+.azur-sess-player { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 16px; background: var(--sess-raised); border-block-end: 1px solid var(--sess-line); }
+.azur-sess-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sess-line); }
+.azur-sess-dot.is-on { background: var(--sess-accent); }
+.azur-sess-audio { display: none; }
+.azur-sess-lines { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 12px; }
+.azur-sess-line { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 8px; border-block-end: 1px solid var(--sess-line); }
+.azur-sess-line.is-playing { background: var(--sess-raised); box-shadow: inset 3px 0 0 var(--sess-accent); }
+.azur-sess-margin { display: flex; align-items: flex-start; gap: 6px; flex: 0 0 6.5rem; }
+.azur-sess .azur-sess-play {
+  min-height: 28px; height: auto; padding: 0 8px; color: var(--sess-accent); background: transparent;
+  border: 1px solid var(--sess-line); border-radius: var(--sess-radius); box-shadow: none; font-size: .78rem;
+}
+.azur-sess .azur-sess-play:disabled { color: var(--sess-muted); opacity: .55; cursor: not-allowed; }
+.azur-sess .azur-sess-playline { width: 28px; padding: 0; justify-content: center; }
+.azur-sess-ts { padding-block-start: 5px; font: 600 .74rem var(--sess-mono); color: var(--sess-accent); font-variant-numeric: tabular-nums; }
+.azur-sess-text { flex: 1 1 18rem; min-width: 0; font-size: 1.02rem; line-height: 1.55; overflow-wrap: anywhere; }
+.azur-sess .azur-sess-hot {
+  display: inline; height: auto; min-height: 0; padding: 0 1px; margin: 0; font: inherit; line-height: inherit; white-space: normal; text-align: start;
+  color: inherit; background: color-mix(in srgb, var(--sess-accent) 10%, transparent); border: 0; border-radius: 0;
+  box-shadow: inset 0 -2px 0 var(--sess-accent); cursor: pointer;
+}
+.azur-sess .azur-sess-hot.is-staged { background: transparent; box-shadow: inset 0 -2px 0 var(--sess-friend); }
+.azur-sess .azur-sess-hot.is-parked { background: transparent; box-shadow: inset 0 -2px 0 var(--sess-muted); }
+.azur-sess .azur-sess-hot.is-dropped { background: transparent; box-shadow: none; opacity: .6; text-decoration: line-through var(--sess-muted); }
+.azur-sess .azur-sess-hot.is-focus { outline: 2px solid var(--sess-accent); outline-offset: 2px; }
+.azur-sess-chiprow { flex: 1 1 100%; padding-inline-start: 6.5rem; }
+.azur-sess .azur-sess-tschip { min-height: 28px; padding: 0 8px; font-size: .82rem; border-style: dashed; }
+.azur-sess .azur-sess-tschip.is-focus { border-color: var(--sess-accent); border-style: solid; }
+
+/* queues and cards */
+.azur-sess-qrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.azur-sess .azur-sess-queue { display: inline-flex; align-items: center; gap: 8px; }
+.azur-sess-qn { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; font-size: .72rem; border-radius: 10px; background: var(--sess-raised); color: var(--sess-ink); }
+.azur-sess-queue.is-on .azur-sess-qn { background: var(--sess-on-accent); color: var(--sess-accent); }
+.azur-sess-hint { margin: 8px 0 10px; font-size: .9rem; line-height: 1.4; color: var(--sess-muted); }
+.azur-sess-cards { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 4px 12px 2px; }
+.azur-sess-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; margin-block-end: 12px;
+  background: var(--sess-card); border: 1px solid var(--sess-line); border-radius: var(--sess-radius);
+  animation: azur-sess-rise var(--sess-motion) both;
+}
+.azur-sess-card.is-open, .azur-sess-card.is-focus { border-color: var(--sess-accent); }
+.azur-sess-card[data-type="new_entry"] { --sess-tone: var(--sess-accent); }
+.azur-sess-card[data-type="fact"] { --sess-tone: var(--sess-teach); }
+.azur-sess-card[data-type="field"] { --sess-tone: var(--sess-kin); }
+.azur-sess-card[data-type="tie"] { --sess-tone: var(--sess-heart); }
+.azur-sess-card[data-type="event"] { --sess-tone: var(--sess-rival); }
+.azur-sess-card[data-type="place_in_place"] { --sess-tone: var(--sess-friend); }
+.azur-sess-card[data-type="knowledge"] { --sess-tone: var(--sess-member); }
+.azur-sess-card[data-type="contradiction"] { --sess-tone: var(--sess-alert); }
+.azur-sess-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.azur-sess-chip {
+  display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid currentColor; border-radius: var(--sess-radius);
+  font: 600 .68rem var(--sess-label); letter-spacing: var(--sess-tracking, .06em); text-transform: var(--sess-case, uppercase); white-space: nowrap;
+}
+.azur-sess-type { color: var(--sess-tone); }
+.azur-sess-card[data-type="contradiction"] .azur-sess-type { color: var(--sess-on-accent); background: var(--sess-alert); border-color: var(--sess-alert); }
+.azur-sess-auth { color: var(--sess-ink); }
+.azur-sess-auth.is-in_character { color: var(--sess-heart); font-style: italic; }
+.azur-sess-auth.is-player_guess { color: var(--sess-muted); border-style: dashed; }
+.azur-sess-table { color: var(--sess-friend); }
+.azur-sess-gm { color: var(--sess-paper); background: var(--sess-ink); border-color: var(--sess-ink); }
+.azur-sess-said { color: var(--sess-teach); border-style: dotted; }
+.azur-sess .azur-sess-tsbtn { min-height: 28px; padding: 0 8px; font: 600 .74rem var(--sess-mono); }
+.azur-sess-cardtitle { font: 400 1.2rem/1.25 var(--sess-display); color: var(--sess-ink); }
+.azur-sess-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.azur-sess-targetname { font-size: .95rem; color: var(--sess-ink); border-block-end: 1px solid var(--sess-line); }
+.azur-sess-targetname.is-missing { color: var(--sess-rival); border-block-end-style: dashed; }
+.azur-sess-was { text-decoration: line-through; color: var(--sess-rival); }
+.azur-sess-how { flex-basis: 100%; font-size: .88rem; font-style: italic; color: var(--sess-muted); }
+.azur-sess-quote { padding: 4px 0 4px 12px; border-inline-start: 2px solid var(--sess-line); }
+.azur-sess .azur-sess-quotebtn, .azur-sess .azur-sess-evquote {
+  height: auto; min-height: 0; padding: 0; margin: 0; font: inherit; font-size: .95rem; line-height: 1.4; white-space: normal; text-align: start;
+  color: var(--sess-ink); background: transparent; border: 0; box-shadow: none; cursor: pointer;
+}
+.azur-sess .azur-sess-evquote.is-fallback { font-style: italic; color: var(--sess-muted); }
+.azur-sess-edited { padding: 6px 10px; font-size: .92rem; background: var(--sess-raised); border-inline-start: 3px solid var(--sess-accent); }
+.azur-sess-sub { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--sess-raised); border: 1px dashed var(--sess-accent); border-radius: var(--sess-radius); }
+.azur-sess-input { width: 100%; min-height: 4.5rem; font: inherit; resize: vertical; }
+.azur-sess-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.azur-sess-more { display: flex; flex-direction: column; gap: 6px; padding-block-start: 10px; border-block-start: 1px solid var(--sess-line); }
+.azur-sess-reason { margin: 0; font-size: .9rem; line-height: 1.45; }
+.azur-sess-subhead { margin-block: 8px 2px; color: var(--sess-accent); }
+.azur-sess-evrow { display: flex; align-items: baseline; gap: 10px; }
+.azur-sess-sides { display: flex; flex-wrap: wrap; gap: 10px; }
+.azur-sess-side { display: flex; flex-direction: column; flex: 1 1 14rem; gap: 6px; padding: 10px 12px; background: var(--sess-raised); border: 1px solid var(--sess-line); }
+.azur-sess-diff { margin-block: 4px; padding-block-end: 6px; background: var(--sess-raised); border: 1px solid var(--sess-line); border-radius: var(--sess-radius); overflow-x: auto; }
+.azur-sess-file { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font: .8rem var(--sess-mono); border-block-end: 1px solid var(--sess-line); overflow-wrap: anywhere; }
+.azur-sess-drow { display: flex; gap: 10px; padding: 1px 10px; font: .8rem/1.5 var(--sess-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sess-muted); }
+.azur-sess-drow.is-add { color: var(--sess-ink); background: color-mix(in srgb, var(--sess-add) 14%, transparent); }
+.azur-sess-drow.is-del { text-decoration: line-through; background: color-mix(in srgb, var(--sess-del) 12%, transparent); }
+.azur-sess-drow.is-gap { justify-content: center; }
+.azur-sess-dop { width: 10px; flex: none; font-weight: 700; }
+.azur-sess-drow.is-add .azur-sess-dop { color: var(--sess-add); }
+.azur-sess-drow.is-del .azur-sess-dop { color: var(--sess-del); }
+.azur-sess-dtext { min-width: 0; }
+.azur-sess-src { margin-block-start: 4px; color: var(--sess-accent); }
+.azur-sess-error { margin: 6px 0; padding: 10px 12px; color: var(--sess-alert); background: var(--sess-raised); border: 1px solid var(--sess-alert); border-radius: var(--sess-radius); }
+.azur-sess-note { margin: 6px 0; padding: 8px 12px; background: var(--sess-raised); border-inline-start: 3px solid var(--sess-friend); }
+.azur-sess-clear { padding: 30px 0 18px; text-align: center; font: 400 1.2rem var(--sess-display); color: var(--sess-muted); }
+.azur-sess-handledhead { padding: 10px 2px 4px; margin-block-start: 6px; border-block-start: 1px solid var(--sess-line); }
+.azur-sess-handled { display: flex; align-items: center; gap: 10px; padding: 2px; font-size: .9rem; color: var(--sess-muted); }
+.azur-sess-status { flex: 0 0 6.5rem; justify-content: center; color: var(--sess-muted); }
+.azur-sess-status:is(.is-staged, .is-applied) { color: var(--sess-friend); }
+.azur-sess-status.is-rejected { color: var(--sess-alert); }
+.azur-sess-handledtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the staged bar and the receipt */
+.azur-sess-stage { display: flex; flex-direction: column; flex: none; gap: 8px; padding: 10px 18px; background: var(--sess-card); border-block-start: 2px solid var(--sess-accent); }
+.azur-sess-staged, .azur-sess-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.azur-sess-receipt { padding-block-end: 8px; border-block-end: 1px solid var(--sess-line); }
+.azur-sess-count { font: 400 1.35rem/1.1 var(--sess-display); color: var(--sess-accent); white-space: nowrap; }
+.azur-sess-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.azur-sess-notechip { padding: 2px 8px; font-size: .82rem; white-space: nowrap; background: var(--sess-raised); border: 1px solid var(--sess-line); border-radius: var(--sess-radius); }
+.azur-sess-stagemsg { max-width: 22rem; font-size: .85rem; font-style: italic; line-height: 1.3; color: var(--sess-muted); }
+.azur-sess .azur-sess-apply { min-height: 44px; padding: 0 18px; }
+.azur-sess-mark { font: 400 1.8rem/1 var(--sess-display); color: var(--sess-friend); }
+.azur-sess-receiptwords { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.azur-sess .azur-sess-revert { min-height: 40px; margin-inline-start: auto; color: var(--sess-alert); border-color: var(--sess-alert); }
+
+/* empty state and the confirmation */
+.azur-sess-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 44rem; padding: 32px 28px; line-height: 1.5; }
+.azur-sess-filelist { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
+.azur-sess .azur-sess-filebtn { justify-content: flex-start; text-align: start; }
+.azur-sess-modal .azur-sess-modalbody { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.azur-sess-modal .azur-sess-modalrow { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 14px; }
+.azur-sess-blocked { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .9rem; }
+
+@keyframes azur-sess-rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@container azur-sess (width < 820px) {
+  .azur-sess-body { flex-direction: column; overflow-y: auto; }
+  .azur-sess-left { flex: none; max-height: 26rem; border-inline-end: 0; border-block-end: 1px solid var(--sess-line); }
+  .azur-sess-right { flex: none; padding-block-end: 12px; }
+  .azur-sess-cards { overflow: visible; }
+  .azur-sess-principle { text-align: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .azur-sess, .azur-sess-modal { --sess-motion: 0s; }
+  .azur-sess-card { animation: none; }
+}
+
 /* Lorebook v2 typefaces, embedded for offline loading (Obsidian's content security policy blocks web fonts). Latin subsets only.
    Fraunces (c) The Fraunces Project Authors, Inter (c) The Inter Project Authors and IM Fell English (c) Igino Marini
    are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). */
@@ -12863,6 +13104,78 @@ body {
   :root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio .azur-radio-btn, .azur-radio .azur-radio-select, .azur-radio .azur-radio-disclose, .azur-radio-disclose-chevron, .azur-radio-fill, .azur-radio-mini-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
     animation: none; transition: none;
   }
+}
+
+/* Session review in Lorebook v2. Chronicle, Atlas and Museum, light and dark, differ only through the --lb2-* tokens
+   and a few rules of grammar per look (how evidence is marked, how a card is edged). */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-sess, .azur-sess-modal) {
+  --sess-paper: var(--lb2-paper);
+  --sess-card: var(--lb2-card);
+  --sess-raised: var(--lb2-card-2);
+  --sess-line: var(--lb2-line);
+  --sess-ink: var(--lb2-ink);
+  --sess-muted: var(--lb2-muted);
+  --sess-accent: var(--lb2-acc);
+  --sess-on-accent: var(--lb2-on-acc, var(--lb2-paper));
+  --sess-display: var(--lb2-display);
+  --sess-label: var(--lb2-label);
+  --sess-tracking: var(--lb2-label-tracking);
+  --sess-case: var(--lb2-label-case);
+  --sess-radius: var(--lb2-radius);
+  --sess-motion: 360ms var(--lb2-ease);
+  --sess-alert: var(--lb2-alert, var(--lb2-enemy));
+  --sess-add: var(--lb2-friend);
+  --sess-del: var(--lb2-alert, var(--lb2-enemy));
+  --sess-friend: var(--lb2-friend);
+  --sess-heart: var(--lb2-heart);
+  --sess-teach: var(--lb2-teach);
+  --sess-kin: var(--lb2-kin);
+  --sess-rival: var(--lb2-rival);
+  --sess-member: var(--lb2-member);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-left { border-inline-end-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-stage { border-block-start-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess :is(.azur-sess-h, .azur-sess-cardtitle, .azur-sess-count, .azur-sess-tnum) { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card { box-shadow: var(--lb2-shadow, none); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card.is-open { box-shadow: var(--lb2-float, var(--lb2-shadow, none)); }
+/* small tone labels are darkened toward the ink to keep 4.5:1 on both papers */
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess :is(.azur-sess-type, .azur-sess-auth.is-in_character, .azur-sess-table, .azur-sess-said, .azur-sess-status) { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--sess-tone)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-auth.is-in_character { --sess-tone: var(--lb2-heart); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-table { --sess-tone: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-said { --sess-tone: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status { --sess-tone: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status:is(.is-staged, .is-applied) { --sess-tone: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-status.is-rejected { --sess-tone: var(--sess-alert); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card[data-type="contradiction"] .azur-sess-type { color: var(--sess-on-accent); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-sess, .azur-sess-modal) .azur-sess-error { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--sess-alert)); }
+
+/* Chronicle: evidence underlined in the rubric, a double rule on the card, the ornament in the timestamps */
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-hot { background: color-mix(in srgb, var(--lb2-acc) 9%, transparent); }
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-card { border-inline-start: 3px double var(--lb2-acc-2, var(--lb2-acc)); }
+:root.lorebook-v2 body.lb2-chronicle .azur-sess .azur-sess-scene { border-radius: 0; }
+/* Atlas: evidence outlined like a survey mark, hatched cuts, squared cards */
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot { background: color-mix(in srgb, var(--lb2-acc) 8%, transparent); box-shadow: none; outline: 1px dashed var(--lb2-acc); outline-offset: 1px; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot.is-staged { outline-color: var(--lb2-friend); }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-hot.is-dropped { outline: 0; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-track { border-block-end: 2px solid var(--lb2-acc); padding-block-end: 4px; }
+:root.lorebook-v2 body.lb2-atlas .azur-sess .azur-sess-card { border-radius: 2px; }
+/* Museum: evidence set in ink like a caption, rules above and below, numbers in the margin */
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot { color: var(--lb2-paper); background: var(--lb2-ink); box-shadow: none; padding: 0 3px; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-staged { color: var(--lb2-ink); background: transparent; box-shadow: inset 0 -2px 0 var(--lb2-friend); }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-parked { color: var(--lb2-ink); background: transparent; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-hot.is-dropped { color: var(--lb2-muted); background: transparent; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-track { border-block-start: 2px solid var(--lb2-ink); padding-block-start: 4px; }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-scene.is-on { background: var(--lb2-ink); border-color: var(--lb2-ink); color: var(--lb2-paper); }
+:root.lorebook-v2 body.lb2-museum .azur-sess .azur-sess-ts { color: var(--lb2-ink); }
+
+/* still: no motion at all */
+:root.lorebook-v2 body.lb2-still :is(.azur-sess, .azur-sess-modal) { --sess-motion: 0s; }
+:root.lorebook-v2 body.lb2-still .azur-sess .azur-sess-card { animation: none; transition: none; }
+:root.lorebook-v2 body.lb2-still .azur-sess :is(.azur-sess-btn, .azur-sess-scene, .azur-sess-play) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-sess { --sess-motion: 0s; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-sess .azur-sess-card { animation: none; }
 }
 
 /* Native workspace surfaces and the Lorebook views that sit alongside them. */

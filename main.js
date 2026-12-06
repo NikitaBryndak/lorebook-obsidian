@@ -6643,18 +6643,18 @@ function azurNewEntry(plugin) {
     }
     return out;
   };
-  const writeStub = async (seed) => {
+  // The stub's path and text without writing it: { path, text, modal }, or { existing: TFile } when the entry is there.
+  const planStub = (seed) => {
     const modal = new NewEntryModal(plugin.app, null, seed);
     const name = cleanName(seed && seed.name);
     if (!name) throw new Error("A stub needs a name");
     const path = modal.targetPath(name);
     const existing = modal.existingEntry(name, path);
-    if (existing) return existing;
+    if (existing) return { existing };
     if (azurIsItemCategory(modal.category)) {
       const problem = modal.relationshipProblem(path);
       if (problem) throw new Error(problem);
     }
-    await modal.ensureFolder();
     const { own, common } = modal.fieldsFor();
     const content = buildNote({
       name, type: modal.type, category: modal.category, own, common, values: modal.values,
@@ -6662,9 +6662,22 @@ function azurNewEntry(plugin) {
     });
     const edits = azurIsItemCategory(modal.category) ? modal.relationshipEdits() : {};
     const text = Object.keys(edits).length ? rebuildRecord(applyFrontmatter(content, edits), name, diplomacyRecordOptions(plugin.app, path)) : content;
-    return plugin.app.vault.create(path, text);
+    return { path, text, modal };
   };
-  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, canEdit: canEditEntry, stub: writeStub, choices: entryChoices };
+  const writeStub = async (seed) => {
+    const plan = planStub(seed);
+    if (plan.existing) return plan.existing;
+    await plan.modal.ensureFolder();
+    return plugin.app.vault.create(plan.path, plan.text);
+  };
+  // Session review plans a stub first and writes it later, only if nothing is at the path by then.
+  const stubPlan = (seed) => {
+    const plan = planStub(seed);
+    return plan.existing ? { existing: plan.existing.path } : { path: plan.path, text: plan.text };
+  };
+  // The note picker of the form: visible notes, searchable by title, alias and path. accept(file) narrows the list.
+  const pickNote = (onChoose, accept) => new AzurNotePicker(plugin.app, "", new Set(), (item) => { if (item && item.file) onChoose(item.file); }, accept, false).open();
+  plugin.azurEntryForm = { open: (seed) => new NewEntryModal(plugin.app, null, seed).open(), edit: editEntry, canEdit: canEditEntry, stub: writeStub, stubPlan, pickNote, choices: entryChoices };
   plugin.register(() => { delete plugin.azurEntryForm; });
 }
 
@@ -15172,6 +15185,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-open-in-spotify", icon: "external-link", label: "Open this song in Spotify", desc: "" },
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
+  { sec: "Tools", id: "open-session-review", icon: "mic", label: "Session review", desc: "Read what a session recording proposes, and write the accepted changes" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "review-alliance-migration", icon: "git-merge", label: "Review alliance migration", desc: "Preview temporary factions for older character alliances" },
   { sec: "Tools", id: "tidy-ties-all", icon: "link-2", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
@@ -20151,6 +20165,9 @@ const { azurContinuity } = require("./continuity-desk");
 const { azurRelationshipMatrix } = require("./relationship-matrix");
 const { azurSharedFocus } = require("./focus-link");
 const { azurSessionPrivacy, helpers: sessionPrivacyHelpers } = require("./session-privacy");
+const sessionModel = require("./session-model");
+const sessionApply = require("./session-apply");
+const { azurSessionReview } = require("./session-review");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -20306,6 +20323,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurMood(this); } catch (e) { console.error("Lorebook: Mood board failed to start", e); }
     try { azurContinuity(this); } catch (e) { console.error("Lorebook: Continuity desk failed to start", e); }
     try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
+    try { azurSessionReview(this); } catch (e) { console.error("Lorebook: Session review failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
@@ -20468,6 +20486,7 @@ module.exports.matrixHelpers = azurRelationshipMatrix.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
+module.exports.sessionHelpers = Object.assign({}, sessionModel, sessionApply);
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 module.exports.manuscriptHelpers = azurManuscript.helpers;
@@ -27366,6 +27385,980 @@ azurRelationshipMatrix.helpers = {
 };
 module.exports = Object.assign({ azurRelationshipMatrix }, azurRelationshipMatrix.helpers);
 },
+"session-apply": function (require, module, exports) {
+"use strict";
+
+// ---------- Session review: planning and the guarded writer ----------
+// For each staged proposal, an exact plan of the text each touched note will have, made from the notes as they are now.
+// Nothing is written while planning. applySessionPlan() writes a plan only if every note is still the text the plan
+// was made from, rolls back the notes it already wrote when a later one fails, and returns a receipt with each note's
+// text before and after. revertSessionReceipts() restores a note only while it is still exactly what the apply wrote.
+
+const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { loreDateValue, validLoreDate } = require("./calendar");
+const { relationshipChanges, loadRelationships } = require("./relationship-editor");
+const { RELATIONSHIP_LABELS, SYMMETRIC_KEYS } = require("./relationship-history");
+const { linkTo } = require("./relationship-matrix");
+const { azurAudienceList, azurPrivNorm } = require("./privacy-model");
+const { hms, transcriptName, effectiveProposed, needsChoice, NOTES_ONLY } = require("./session-model");
+
+const SECRET_HEAD = "> [!secret]";        // the author-only secret callout (see the README: Secrets)
+const IDEAS_HEADING = "## Ideas";
+const NOTES_HEADINGS = { knowledge: "## Who knows what", quote: "## Quotes", open_thread: "## Open threads" };
+// Ties written the same way on both notes, on one note only, or turned round on the other note.
+const MIRROR = SYMMETRIC_KEYS;
+const ONE_SIDED = new Set(["respect", "afraid_of", "romantic", "deep_hatred", "mentors", "creators"]);
+const INVERSE = { parents: "children", children: "parents", mentors: null, subordinates: "mentors" };
+const TIE_KEYS = new Set(Object.keys(RELATIONSHIP_LABELS).filter((k) => k !== "owners" && k !== "items" && k !== "members"));
+
+class Blocked extends Error {
+  constructor(message, kind = "blocked") { super(message); this.kind = kind; }
+}
+
+const str = (v) => (v === null || v === undefined ? "" : String(v));
+const baseName = (path) => str(path).replace(/\.md$/i, "").split("/").pop();
+const linkTargetOf = (raw) => { const m = /\[\[([^\]|#]+)/.exec(str(raw)); return (m ? m[1] : str(raw)).trim(); };
+const isLink = (raw) => /^\s*\[\[[^\]]+\]\]\s*$/.test(str(raw));
+
+/** The session notes file: "<date> session notes.md" in the recordings folder. */
+function sessionNotesPath(folder, file) {
+  return str(folder).replace(/\/+$/, "") + "/" + (file.sessionDate || "Session") + " session notes.md";
+}
+
+/** "([[2026-12-05 session transcript]] 00:12:34)": where in the recording a written line came from. */
+function sourceLink(file, p) {
+  const at = p.evidence.length ? p.evidence[0].start : 0;
+  const t = transcriptName(file);
+  return "(" + (t ? "[[" + t + "]] " : "") + hms(at) + ")";
+}
+
+// ---------- note text helpers ----------
+
+function splitText(text) {
+  const eol = str(text).includes("\r\n") ? "\r\n" : "\n";
+  return { eol, lines: str(text).split(/\r?\n/) };
+}
+const headingLevel = (line) => { const m = /^(#{1,6})\s/.exec(line); return m ? m[1].length : 0; };
+
+/**
+ * The note with `block` (lines) added at the end of the section under `heading`. The heading is made at the end of
+ * the note when it is missing. Existing lines are never changed or moved.
+ */
+function appendUnderHeading(text, heading, block) {
+  const { eol, lines } = splitText(text);
+  const level = headingLevel(heading);
+  let fence = false;
+  let at = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+    if (!fence && lines[i].trimEnd() === heading) { at = i; break; }
+  }
+  const callout = block[0].startsWith(">");
+  if (at < 0) {
+    const body = str(text);
+    let lead = "";
+    if (body.length && !/\r?\n$/.test(body)) lead += eol;
+    if (body.trim().length && !/(\r?\n){2}$/.test(body + lead)) lead += eol;
+    return body + lead + heading + eol + eol + block.join(eol) + eol;
+  }
+  let end = lines.length;
+  fence = false;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+    const l = headingLevel(lines[i]);
+    if (!fence && l && l <= level) { end = i; break; }
+  }
+  let last = end - 1;
+  while (last > at && !lines[last].trim()) last--;
+  // a blank line after the heading, and between two callouts or a callout and a bullet, so they stay apart
+  const gap = last === at || callout || lines[last].startsWith(">") ? [""] : [];
+  const out = lines.slice(0, last + 1).concat(gap, block);
+  // keep a blank line before the next heading
+  if (end < lines.length && end === last + 1) out.push("");
+  return out.concat(lines.slice(last + 1)).join(eol);
+}
+
+/** A block for one written line: a bullet, or the same bullet in an author-only secret callout. */
+function bulletBlock(line, gmOnly) {
+  return gmOnly ? [SECRET_HEAD, "> " + line] : [line];
+}
+
+const isEmptyValue = (v) => v === undefined || v === null || (typeof v === "string" && !v.trim()) ||
+  (Array.isArray(v) && v.every((x) => x === null || (typeof x === "string" && !x.trim()) || (Array.isArray(x) && !x.length)));
+
+/** Frontmatter lines for a property value: a link becomes a one-item list, as the entry editor writes links. */
+function propertyLines(key, value) {
+  const v = Array.isArray(value) ? value.map(str) : str(value).trim();
+  if (Array.isArray(v) || /\[\[/.test(v)) return [key + ":", ...(Array.isArray(v) ? v : [v]).map((x) => "  - " + JSON.stringify(x))];
+  const plain = /^[\p{L}\p{N}][\p{L}\p{N} .,'()\-]*$/u.test(v) && !/^(true|false|null|yes|no|~)$/i.test(v) && !/:\s|\s#/.test(v);
+  return [key + ": " + (plain ? v : JSON.stringify(v))];
+}
+
+/** The note with `key` set, only when it is empty or missing. Throws a conflict otherwise. */
+function setIfEmpty(text, key, value) {
+  const fm = readFrontmatter(text);
+  if (!fm) throw new Blocked("The note has no properties to fill.", "conflict");
+  if (!isEmptyValue(fm[key])) {
+    const now = Array.isArray(fm[key]) ? fm[key].flat().join(", ") : str(fm[key]);
+    throw new Blocked("“" + key + "” already holds “" + now + "”, so it is left as it is.", "conflict");
+  }
+  const out = applyFrontmatter(text, { [key]: propertyLines(key, value) });
+  if (out === text) throw new Blocked("Could not set “" + key + "” in this note.", "conflict");
+  return out;
+}
+
+const SAYS_RE = /\b(says|said|claims|claimed|tells|told|asks|asked|insists|admits|recalls)\b/i;
+
+// ---------- planning ----------
+
+/**
+ * Plan the staged proposals (or `ids`). env:
+ *   read(path) -> Promise<text|null>      the note as it is now (null: no such note)
+ *   resolve(link, sourcePath) -> path|null
+ *   mayWrite(path) -> bool                in scope and visible to this viewer (the recordings folder is exempt)
+ *   stubPlan({ name, type, category }) -> { path, text } | { existing: path }   the new-entry stub writer
+ *   categoryFor(category) -> { type, category }
+ *   finish(text, path) -> text            optional: rebuilds the Record after a change of properties
+ *   sessionsFolder                        the recordings folder
+ * Returns { notes: [{ path, created, before, after, ids }], items: { id: { ok, kind, message, paths } }, order }.
+ */
+async function planSession(file, state, env, ids) {
+  const want = (ids || state.staged).filter((id, i, a) => a.indexOf(id) === i);
+  const byId = new Map(file.proposals.map((p) => [p.id, p]));
+  const list = want.map((id) => byId.get(id)).filter(Boolean);
+  // new entries first, so what is written to them in the same apply finds them
+  list.sort((a, b) => (a.type === "new_entry" ? 0 : 1) - (b.type === "new_entry" ? 0 : 1) || file.proposals.indexOf(a) - file.proposals.indexOf(b));
+  const notes = new Map();          // path -> { path, created, before, text, ids:Set }
+  const newByName = new Map();      // lower-case name -> { path, id } of new entries planned here
+  const newById = new Map();
+  const items = {};
+  const finish = (text, path) => (env.finish ? env.finish(text, path) : text);
+
+  async function load(path) {
+    if (notes.has(path)) return notes.get(path);
+    const text = await env.read(path);
+    const n = { path, created: false, before: text, text, ids: new Set(), exists: text !== null };
+    notes.set(path, n);
+    return n;
+  }
+  const resolve = (link, source) => {
+    const t = linkTargetOf(link);
+    const hit = env.resolve(t, source || "");
+    if (hit) return hit;
+    const planned = newByName.get(baseName(t).toLowerCase());
+    return planned ? planned.path : null;
+  };
+  // the note a proposal writes into, or a Blocked error saying what to choose
+  function targetOf(p) {
+    const re = state.retargets[p.id];
+    if (re) {
+      if (re.startsWith("new:")) {
+        const n = newById.get(re.slice(4));
+        if (!n) throw new Blocked("It is to go into the new entry from " + re.slice(4) + ", which is not staged.");
+        return n.path;
+      }
+      return re;
+    }
+    if (needsChoice(p, null)) {
+      // a certain name: a note made since, or one a new entry of this session will create
+      const named = !p.target.uncertain && p.target.name ? resolve(p.target.name, "") : null;
+      if (named) return named;
+      throw new Blocked(p.target.uncertain ? "Who this is about is uncertain. Choose the note with Wrong person." : "There is no note for “" + (p.target.name || "?") + "”. Choose one with Wrong person, or stage its new entry.");
+    }
+    if (p.target.path) return p.target.path;
+    if (p.target.name) { const hit = resolve(p.target.name, ""); if (hit) return hit; }
+    return null;
+  }
+  async function writable(path, { mustExist = true } = {}) {
+    if (!env.mayWrite(path)) throw new Blocked(baseName(path) + " is outside this world or hidden from you, so it cannot be written.");
+    const n = await load(path);
+    if (mustExist && n.text === null) throw new Blocked("The note " + baseName(path) + " does not exist.");
+    return n;
+  }
+
+  for (const p of list) {
+    const scratch = new Map();       // path -> text: this proposal's changes, committed only when it succeeds
+    const get = async (path, opts) => { if (scratch.has(path)) return scratch.get(path); const n = await writable(path, opts); return n.text; };
+    const put = (path, text) => scratch.set(path, text);
+    const prop = effectiveProposed(p, state);
+    const gmOnly = p.audience === "gm_only";
+    const src = sourceLink(file, p);
+    const heading = "## From session " + (file.sessionDate || "");
+    let created = null;
+    try {
+      if (p.type === "contradiction") throw new Blocked("A contradiction is never written automatically. Open the note, or mark it as not a mistake.", "never");
+      if (p.type === "new_entry" && !state.retargets[p.id]) {
+        const name = str(prop.name || p.target.name).trim();
+        if (!name) throw new Blocked("The new entry has no name.");
+        const seed = Object.assign({ name }, env.categoryFor(str(prop.category)));
+        const stub = env.stubPlan(seed);
+        if (!stub || stub.existing) throw new Blocked("A note named “" + name + "” already exists" + (stub && stub.existing ? " (" + stub.existing + ")" : "") + ". It is never overwritten: use Wrong person to write to it.");
+        if (notes.has(stub.path) && notes.get(stub.path).text !== null) throw new Blocked("Two proposals would create " + stub.path + ".");
+        if (!env.mayWrite(stub.path)) throw new Blocked(stub.path + " is outside this world, so it cannot be created.");
+        const current = await env.read(stub.path);
+        if (current !== null) throw new Blocked("A note already exists at " + stub.path + ". It is never overwritten.");
+        const desc = str(prop.description).trim();
+        const text = desc ? appendUnderHeading(stub.text, heading, bulletBlock("- " + desc + " " + src, gmOnly)) : stub.text;
+        created = { path: stub.path, text, name };
+      } else if (NOTES_ONLY.has(p.type)) {
+        const path = sessionNotesPath(env.sessionsFolder, file);
+        let text = await get(path, { mustExist: false });
+        if (text === null) text = sessionNotesStub(file);
+        const about = aboutLink(p, resolve);
+        let line;
+        if (p.type === "knowledge") {
+          const k = ["knows", "suspects", "unaware_of"].find((x) => str(prop[x]).trim());
+          if (!k) throw new Blocked("Nothing is said about what is known.");
+          const verb = k === "knows" ? "knows" : k === "suspects" ? "suspects" : "is unaware of";
+          line = "- " + nameOrLink(prop.who || p.target.name, resolve) + " " + verb + ": " + str(prop[k]).trim();
+        } else if (p.type === "quote") {
+          const ru = p.evidence.length ? str(p.evidence[0].quote).trim() : "";
+          line = "- " + (str(prop.speaker_guess).trim() || "Someone") + ": “" + str(prop.text).trim() + "”" + (ru ? " («" + ru + "»)" : "");
+        } else {
+          line = "- [ ] " + str(prop.question).trim();
+        }
+        if (about && p.type !== "knowledge") line += " " + about;
+        if (p.authority === "player_guess") line = line.replace(/^- (\[ \] )?/, (m) => m + "Idea (a player's guess): ");
+        put(path, appendUnderHeading(text, NOTES_HEADINGS[p.type], bulletBlock(line + " " + src, gmOnly)));
+      } else if (p.type === "fact" || (p.type === "new_entry" && state.retargets[p.id])) {
+        const path = targetOf(p);
+        if (!path) throw new Blocked("Choose the note to write to with Wrong person.");
+        const text = await get(path);
+        let body = str(p.type === "fact" ? prop.text : prop.description).trim();
+        if (!body) throw new Blocked("There is nothing to write.");
+        if (p.authority === "in_character" && !SAYS_RE.test(body)) {
+          body = (str(prop.speaker || prop.speaker_guess).trim() || p.target.name || "Someone") + " says: " + body;
+        }
+        const guess = p.authority === "player_guess";
+        if (guess) body = "Idea (a player's guess): " + body;
+        put(path, appendUnderHeading(text, guess ? IDEAS_HEADING : heading, bulletBlock("- " + body + " " + src, gmOnly)));
+      } else if (p.type === "event") {
+        const parts = Array.isArray(prop.participants) ? prop.participants.map(str) : [];
+        let path = state.retargets[p.id] ? targetOf(p) : null;
+        if (!path) for (const x of parts) { const hit = isLink(x) ? resolve(x, "") : null; if (hit) { path = hit; break; } }
+        if (!path) path = targetOf(p);
+        if (!path) throw new Blocked("None of the participants has a note. Choose one with Wrong person.");
+        const text = await get(path);
+        const others = parts.filter((x) => !(isLink(x) && resolve(x, "") === path));
+        const date = str(prop.date).trim();
+        const line = "- " + (date ? date + " :: " : "") + str(prop.name).trim() + (others.length ? " (with " + others.join(", ") + ")" : "") + " " + src;
+        put(path, appendUnderHeading(text, heading, bulletBlock(line, gmOnly)));
+      } else if (p.type === "field") {
+        const path = targetOf(p);
+        if (!path) throw new Blocked("Choose the note to fill with Wrong person.");
+        const key = str(prop.property).trim();
+        if (!/^[A-Za-z_][\w-]*$/.test(key)) throw new Blocked("“" + key + "” is not a property name Lorebook can write.");
+        if (["type", "category", "author", "visible_to", "aliases", "tags"].includes(key)) throw new Blocked("“" + key + "” is not filled from a recording; change it in the entry editor.");
+        if (!str(prop.value).trim()) throw new Blocked("The value is empty.");
+        const text = await get(path);
+        put(path, finish(setIfEmpty(text, key, str(prop.value).trim()), path));
+      } else if (p.type === "place_in_place") {
+        const path = targetOf(p);
+        if (!path) throw new Blocked("Choose the inner place with Wrong person.");
+        const outer = str(prop.outer).trim();
+        const hit = outer ? resolve(outer, path) : null;
+        if (!hit) throw new Blocked("The outer place “" + outer + "” is not a note. Edit it to the name of a note, or stage its new entry.");
+        if (hit === path) throw new Blocked("A place cannot be part of itself.");
+        const text = await get(path);
+        const link = linkTo(hit, path, resolve);
+        put(path, finish(setIfEmpty(text, "part_of", link), path));
+      } else if (p.type === "tie") {
+        const a = targetOf(p);
+        if (!a) throw new Blocked("Choose whose tie this is with Wrong person.");
+        const b = resolve(prop.other, a);
+        if (!b) throw new Blocked("The other side, " + str(prop.other) + ", is not a note.");
+        if (a === b) throw new Blocked("A tie needs two different notes.");
+        await planTie(p, prop, a, b, { get, put, resolve, env, finish });
+      } else {
+        throw new Blocked("This kind of proposal is not written in this version.");
+      }
+      // commit
+      if (created) {
+        if (notes.has(created.path) && notes.get(created.path).text !== null) throw new Blocked("Two proposals would create " + created.path + ".");
+        notes.set(created.path, { path: created.path, created: true, before: null, text: created.text, ids: new Set([p.id]), exists: false });
+        newByName.set(created.name.toLowerCase(), { path: created.path, id: p.id });
+        newById.set(p.id, { path: created.path });
+        items[p.id] = { ok: true, kind: "create", message: "", paths: [created.path] };
+      } else {
+        for (const [path, text] of scratch) {
+          const n = await load(path);
+          if (n.text === null && !n.created) { n.created = true; n.before = null; }
+          n.text = text;
+          n.ids.add(p.id);
+        }
+        items[p.id] = { ok: true, kind: "write", message: "", paths: [...scratch.keys()] };
+      }
+    } catch (e) {
+      if (!(e instanceof Blocked)) throw e;
+      items[p.id] = { ok: false, kind: e.kind, message: e.message, paths: [] };
+    }
+  }
+  const out = [];
+  for (const n of notes.values()) {
+    if (n.text === null || n.text === n.before) continue;
+    out.push({ path: n.path, created: n.created, before: n.before, after: n.text, ids: [...n.ids] });
+  }
+  return { notes: out, items, order: list.map((p) => p.id) };
+}
+
+function sessionNotesStub(file) {
+  const t = transcriptName(file);
+  return ["---", "tags:", "  - session-notes", "session: " + (file.sessionDate || ""), t ? "transcript: " + JSON.stringify("[[" + t + "]]") : null, "---", "",
+    "# Session notes, " + (file.sessionDate || ""), "",
+    "Accepted in Session review and kept here, not in the world's notes: who knows what, quotes and open threads.", ""]
+    .filter((l) => l !== null).join("\n");
+}
+function nameOrLink(name, resolve) {
+  const n = str(name).trim();
+  if (!n) return "Someone";
+  if (isLink(n)) return n;
+  return resolve(n, "") ? "[[" + n + "]]" : n;
+}
+function aboutLink(p, resolve) {
+  if (p.target.uncertain) return "";
+  const path = p.target.path || (p.target.name ? resolve(p.target.name, "") : null);
+  return path ? "[[" + baseName(path) + "]]" : "";
+}
+
+const audienceKey = (fm) => {
+  const a = azurAudienceList(fm && fm.visible_to);
+  return a === null ? "public" : JSON.stringify([azurPrivNorm(fm.author), [...new Set(a)].sort()]);
+};
+
+/** Parse "0680..", "0680-05-22..0681", "..0680" into { from, to }; throws Blocked when unreadable. */
+function parsePeriod(raw) {
+  const t = str(raw).trim();
+  if (!t) return { from: null, to: null };
+  const m = /^([^.]*)\.\.([^.]*)$/.exec(t);
+  const parts = m ? [m[1].trim(), m[2].trim()] : [t, ""];
+  const out = parts.map((x) => {
+    if (!x) return null;
+    if (!validLoreDate(x)) throw new Blocked("The period “" + t + "” is not a date Lorebook reads (YYYY or YYYY-MM-DD).");
+    return loreDateValue(x);
+  });
+  return { from: out[0], to: out[1] };
+}
+
+async function planTie(p, prop, a, b, { get, put, resolve, env, finish }) {
+  const key = str(prop.kind).trim();
+  if (!TIE_KEYS.has(key)) throw new Blocked("“" + key + "” is not a kind of tie Lorebook writes.");
+  const period = parsePeriod(prop.period);
+  const sides = [{ source: a, target: b, key }];
+  if (MIRROR.has(key)) sides.push({ source: b, target: a, key });
+  else if (INVERSE[key]) sides.push({ source: b, target: a, key: INVERSE[key] });
+  else if (!ONE_SIDED.has(key) && !Object.hasOwn(INVERSE, key)) sides.push({ source: b, target: a, key });
+  const texts = {};
+  for (const path of new Set([a, b])) texts[path] = await get(path);
+  const fms = {};
+  for (const path of Object.keys(texts)) {
+    const fm = readFrontmatter(texts[path]);
+    if (!fm || !fm.type) throw new Blocked(baseName(path) + " is not an entry with properties, so a tie cannot be written to it.");
+    fms[path] = fm;
+  }
+  if (audienceKey(fms[a]) !== audienceKey(fms[b])) throw new Blocked("The two notes are shown to different people. Add this tie in the relationship editor.");
+  const changed = new Set();
+  for (const side of sides) {
+    const text = texts[side.source];
+    const fm = readFrontmatter(text);
+    const identify = (link) => resolve(link, side.source) || linkTargetOf(link);
+    // the plain name when it finds the note (a note this apply creates included), the folder too when it does not
+    const link = linkTo(side.target, side.source, resolve);
+    if (identify(link) !== side.target) throw new Blocked("Could not make an unambiguous link to " + baseName(side.target) + ".");
+    const existing = loadRelationships(fm, [side.key], identify).filter((card) => identify(card.link) === side.target);
+    if (existing.length) throw new Blocked(baseName(side.source) + " already has this tie with " + baseName(side.target) + ". Review it in the relationship editor.");
+    const items = (Array.isArray(fm[side.key]) ? fm[side.key] : fm[side.key] == null || fm[side.key] === "" ? [] : [fm[side.key]])
+      .map((x) => (Array.isArray(x) ? "[[" + x.flat()[0] + "]]" : str(x)));
+    const changes = relationshipChanges({ ...fm, [side.key]: items }, [], [{ key: side.key, link, periods: [period] }], (l) => l, (_k, raw) => raw);
+    const edits = {};
+    for (const [k, v] of Object.entries(changes)) edits[k] = [k + ":", ...v.map((x) => "  - " + JSON.stringify(str(x)))];
+    if (!Object.keys(edits).length) throw new Blocked("Nothing would change for " + baseName(side.source) + ".");
+    const after = applyFrontmatter(text, edits);
+    if (after === text) throw new Blocked("Could not write the tie into " + baseName(side.source) + ".");
+    texts[side.source] = after;
+    changed.add(side.source);
+  }
+  for (const path of changed) put(path, finish(texts[path], path));
+}
+
+// ---------- showing a plan ----------
+
+/** A line diff of two texts: [{ op: " " | "+" | "-", t }]. The common start and end are trimmed before comparing. */
+function lineDiff(before, after) {
+  const a = before === null || before === undefined ? [] : str(before).split(/\r?\n/);
+  const b = str(after).split(/\r?\n/);
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s++;
+  let ea = a.length, eb = b.length;
+  while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const midA = a.slice(s, ea), midB = b.slice(s, eb);
+  const rows = a.slice(0, s).map((t) => ({ op: " ", t }));
+  if (midA.length * midB.length > 250000) {
+    rows.push(...midA.map((t) => ({ op: "-", t })), ...midB.map((t) => ({ op: "+", t })));
+  } else {
+    const n = midA.length, m = midB.length;
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = midA[i] === midB[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && midA[i] === midB[j]) { rows.push({ op: " ", t: midA[i] }); i++; j++; }
+      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { rows.push({ op: "+", t: midB[j] }); j++; }
+      else { rows.push({ op: "-", t: midA[i] }); i++; }
+    }
+  }
+  rows.push(...a.slice(ea).map((t) => ({ op: " ", t })));
+  return rows;
+}
+
+/** The changed rows with `context` unchanged rows around them; a gap is { op: "…", t: "" }. */
+function diffHunks(rows, context = 2) {
+  const keep = new Set();
+  rows.forEach((r, i) => { if (r.op !== " ") for (let k = i - context; k <= i + context; k++) keep.add(k); });
+  const out = [];
+  let gap = false;
+  rows.forEach((r, i) => {
+    if (keep.has(i)) { out.push(r); gap = false; } else if (!gap && out.length) { out.push({ op: "…", t: "" }); gap = true; }
+  });
+  if (out.length && out[out.length - 1].op === "…") out.pop();
+  return out;
+}
+
+// ---------- writing ----------
+
+/**
+ * Write a plan. io: { read(path) -> Promise<text|null>, process(path, fn), create(path, text), trash(path), mayWrite(path) }.
+ * Every note is checked first; nothing is written when any note changed since the plan was made. A failure part way
+ * restores the notes already written while they are still what was written. Returns the receipt.
+ */
+async function applySessionPlan(io, plan, { at = "", proposals } = {}) {
+  const notes = plan.notes;
+  if (!notes.length) throw new Error("Nothing to write.");
+  for (const n of notes) {
+    if (!io.mayWrite(n.path)) throw new Error(baseName(n.path) + " may not be changed here. Nothing was written.");
+    const now = await io.read(n.path);
+    if (n.created ? now !== null : now !== n.before) {
+      throw new Error((n.created ? baseName(n.path) + " now exists" : baseName(n.path) + " changed since the plan was made") + ". Nothing was written; look at the changes again.");
+    }
+  }
+  const done = [];
+  try {
+    for (const n of notes) {
+      if (n.created) await io.create(n.path, n.after);
+      else {
+        await io.process(n.path, (current) => {
+          if (current !== n.before) throw new Error(baseName(n.path) + " changed while saving.");
+          return n.after;
+        });
+      }
+      done.push(n);
+    }
+  } catch (error) {
+    const stuck = [];
+    for (const n of done.reverse()) {
+      try {
+        if (n.created) {
+          if ((await io.read(n.path)) !== n.after) throw new Error("changed");
+          await io.trash(n.path);
+        } else {
+          await io.process(n.path, (c) => { if (c !== n.after) throw new Error("changed"); return n.before; });
+        }
+      } catch (e) { stuck.push(baseName(n.path)); }
+    }
+    throw new Error((error && error.message ? error.message : String(error)) + (stuck.length ? " Review " + stuck.join(", ") + " for a partial change." : " Every note was put back."));
+  }
+  const ok = proposals || Object.keys(plan.items).filter((id) => plan.items[id].ok);
+  return { at, proposals: ok, notes: notes.map((n) => ({ path: n.path, created: !!n.created, before: n.created ? null : n.before, after: n.after })) };
+}
+
+/** Each note's first before and last after across the receipts, oldest receipt first in the list. */
+function receiptNotes(receipts) {
+  const by = new Map();
+  for (const r of receipts) {
+    for (const n of r.notes) {
+      const had = by.get(n.path);
+      if (had) had.after = n.after;
+      else by.set(n.path, { path: n.path, created: n.created, before: n.before, after: n.after });
+    }
+  }
+  return [...by.values()];
+}
+
+/**
+ * Undo every receipt of a session. Refuses without touching anything when a note is no longer the text the apply
+ * wrote. A note the apply created is moved to the trash, only while unchanged.
+ */
+async function revertSessionReceipts(io, receipts) {
+  const notes = receiptNotes(receipts);
+  if (!notes.length) throw new Error("Nothing to revert.");
+  for (const n of notes) {
+    if (!io.mayWrite(n.path)) throw new Error(baseName(n.path) + " may not be changed here. Nothing was reverted.");
+    const now = await io.read(n.path);
+    if (now !== n.after) {
+      throw new Error(baseName(n.path) + (now === null ? " is gone" : " has changed since the apply") + ", so nothing was reverted. Undo those edits by hand, or keep the session as it is.");
+    }
+  }
+  const done = [];
+  try {
+    for (const n of notes) {
+      if (n.created) await io.trash(n.path);
+      else await io.process(n.path, (c) => { if (c !== n.after) throw new Error(baseName(n.path) + " changed while reverting."); return n.before; });
+      done.push(n);
+    }
+  } catch (error) {
+    for (const n of done.reverse()) {
+      try {
+        if (n.created) await io.create(n.path, n.after);
+        else await io.process(n.path, (c) => (c === n.before ? n.after : c));
+      } catch (e) { /* left as it is */ }
+    }
+    throw error;
+  }
+  return notes.map((n) => n.path);
+}
+
+module.exports = {
+  SECRET_HEAD, IDEAS_HEADING, NOTES_HEADINGS, Blocked,
+  sessionNotesPath, sourceLink, appendUnderHeading, bulletBlock, propertyLines, setIfEmpty, parsePeriod,
+  planSession, lineDiff, diffHunks, applySessionPlan, revertSessionReceipts, receiptNotes,
+};
+},
+"session-model": function (require, module, exports) {
+"use strict";
+
+// ---------- Session review: the pure model ----------
+// A pipeline outside Lorebook transcribes a session recording and writes a proposals file next to the transcript, in
+// the recordings folder. This module reads that file and the transcript, finds each piece of evidence in the
+// transcript, groups proposals by scene and queue, and keeps the reviewer's decisions. It never writes anything: the
+// recording is evidence, not canon. What is accepted is planned and written by session-apply.js.
+// No Obsidian imports here, so test/smoke.js can load it on its own.
+
+const SESSION_FILE_VERSION = 1;
+const TYPES = ["new_entry", "fact", "field", "tie", "event", "place_in_place", "knowledge", "quote", "open_thread", "contradiction"];
+const TYPE_LABEL = {
+  new_entry: "New entry", fact: "Fact", field: "Field", tie: "Tie", event: "Event", place_in_place: "Place",
+  knowledge: "Who knows what", quote: "Quote", open_thread: "Open thread", contradiction: "Contradiction",
+};
+const AUTHORITY_LABEL = { gm_narrated: "GM narrated", in_character: "Said in character", player_guess: "Player guess" };
+const AUTHORITY_NOTE = {
+  gm_narrated: "GM narrated: a canon candidate, written as a plain fact.",
+  in_character: "Said in character: a character's claim, written as “X says…”, never as fact.",
+  player_guess: "Player guess: kept as an idea under Ideas, not as fact.",
+};
+const QUEUE_LABEL = { quick: "Quick", needs_call: "Needs your call", parked: "Parked" };
+const REJECT_REASONS = ["Misheard", "Already in the vault", "Not worth keeping", "Wrong scene", "Not what was meant"];
+// Types written into the session notes file rather than into world notes in this version.
+const NOTES_ONLY = new Set(["knowledge", "quote", "open_thread"]);
+// Types that write into the note named by the proposal's target, so the target must be certain.
+const NEEDS_TARGET = new Set(["fact", "field", "tie", "place_in_place"]);
+const KNOWLEDGE_KEYS = ["knows", "suspects", "unaware_of"];
+
+const str = (v) => (v === null || v === undefined ? "" : String(v));
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const norm = (s) => str(s).replace(/\s+/g, " ").trim();
+const fold = (s) => norm(s).toLowerCase().replace(/ё/g, "е");
+
+/** Seconds as hh:mm:ss. */
+function hms(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const p = (n) => String(n).padStart(2, "0");
+  return p(Math.floor(s / 3600)) + ":" + p(Math.floor((s % 3600) / 60)) + ":" + p(s % 60);
+}
+
+// ---------- the proposals file ----------
+
+function cleanEvidence(list) {
+  return (Array.isArray(list) ? list : []).filter(isObj).map((e) => {
+    const start = num(e.start), end = num(e.end);
+    return { start: start === null ? 0 : start, end: end === null ? (start === null ? 0 : start) : end, quote: str(e.quote) };
+  });
+}
+
+function cleanProposal(raw, index, warnings) {
+  if (!isObj(raw)) { warnings.push("Proposal " + (index + 1) + " is not an object and was skipped."); return null; }
+  const type = str(raw.type).trim();
+  if (!TYPES.includes(type)) { warnings.push("Proposal " + (raw.id || index + 1) + " has an unknown type “" + type + "” and was skipped."); return null; }
+  const t = isObj(raw.target) ? raw.target : {};
+  const evidence = cleanEvidence(raw.evidence);
+  const authority = Object.hasOwn(AUTHORITY_LABEL, raw.authority) ? raw.authority : "gm_narrated";
+  return {
+    id: str(raw.id).trim() || "p" + String(index + 1).padStart(3, "0"),
+    scene: num(raw.scene),
+    type,
+    authority,
+    decidedAtTable: raw.decided_at_table === true,
+    target: { path: str(t.path).trim() || null, name: str(t.name).trim(), uncertain: t.uncertain === true },
+    summary: str(raw.summary).trim(),
+    proposed: isObj(raw.proposed) ? raw.proposed : {},
+    evidence,
+    mentions: num(raw.mentions) || evidence.length,
+    confidence: num(raw.confidence),
+    queue: raw.queue === "quick" && type !== "contradiction" ? "quick" : "needs_call",
+    audience: raw.audience === "gm_only" ? "gm_only" : "public",
+    reasoning: str(raw.reasoning).trim(),
+    revisedFrom: raw.revised_from === undefined ? null : raw.revised_from,
+  };
+}
+
+/**
+ * Read a proposals file. Returns { ok: true, file, warnings } or { ok: false, error } with a sentence a reader can act
+ * on. Unknown fields are kept out of the way, not rejected.
+ */
+function parseProposals(text) {
+  let data;
+  try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch (e) {
+    return { ok: false, error: "The proposals file is not valid JSON (" + (e && e.message ? e.message : e) + ")." };
+  }
+  if (!isObj(data)) return { ok: false, error: "The proposals file should hold one object with version, scenes and proposals." };
+  if (data.version !== SESSION_FILE_VERSION) {
+    return { ok: false, error: "This proposals file says version " + JSON.stringify(data.version === undefined ? null : data.version) +
+      ", but this Lorebook reads version " + SESSION_FILE_VERSION + ". Update Lorebook or write the file again with the matching pipeline." };
+  }
+  if (!Array.isArray(data.proposals)) return { ok: false, error: "The proposals file has no list of proposals." };
+  const warnings = [];
+  const proposals = [];
+  const seen = new Set();
+  data.proposals.forEach((raw, i) => {
+    const p = cleanProposal(raw, i, warnings);
+    if (!p) return;
+    if (seen.has(p.id)) { warnings.push("Proposal id " + p.id + " appears twice; the second was skipped."); return; }
+    seen.add(p.id);
+    proposals.push(p);
+  });
+  const covers = Array.isArray(data.coversSeconds) ? data.coversSeconds.map(num) : [];
+  const lastEvidence = proposals.reduce((m, p) => p.evidence.reduce((n, e) => Math.max(n, e.end), m), 0);
+  const coversSeconds = [covers[0] ?? 0, covers[1] ?? lastEvidence];
+  let scenes = (Array.isArray(data.scenes) ? data.scenes : []).filter(isObj).map((s, i) => ({
+    scene: num(s.scene) ?? i + 1,
+    start: num(s.start) ?? 0,
+    end: num(s.end) ?? num(s.start) ?? 0,
+    title: str(s.title).trim() || "Scene " + (num(s.scene) ?? i + 1),
+    summary: str(s.summary).trim(),
+    kinds: Array.isArray(s.kinds) ? s.kinds.map(str) : [],
+    skipped: s.skipped === true,
+    skipReason: str(s.skip_reason).trim(),
+  })).sort((a, b) => a.start - b.start);
+  if (!scenes.length) scenes = [{ scene: 1, start: coversSeconds[0], end: coversSeconds[1], title: "The whole recording", summary: "", kinds: [], skipped: false, skipReason: "" }];
+  // a proposal whose scene is not listed goes to the scene its first evidence falls in
+  const known = new Set(scenes.map((s) => s.scene));
+  for (const p of proposals) {
+    if (p.scene !== null && known.has(p.scene)) continue;
+    const at = p.evidence.length ? p.evidence[0].start : 0;
+    const hit = scenes.find((s) => at >= s.start && at < s.end) || scenes[0];
+    p.scene = hit.scene;
+  }
+  const iw = isObj(data.inWorldDate) ? data.inWorldDate : {};
+  return {
+    ok: true,
+    warnings,
+    file: {
+      version: data.version,
+      recording: str(data.recording).trim(),
+      transcript: str(data.transcript).trim(),
+      sessionDate: str(data.sessionDate).trim(),
+      inWorldDate: { value: str(iw.value).trim(), status: str(iw.status).trim() },
+      coversSeconds,
+      scenes,
+      names: (Array.isArray(data.names) ? data.names : []).filter(isObj).map((n) => ({
+        group: str(n.group).trim(), mapsTo: str(n.maps_to).trim() || null, status: str(n.status).trim().toUpperCase(),
+        heard: isObj(n.spellings) ? Object.values(n.spellings).reduce((a, b) => a + (num(b) || 0), 0) : 0,
+      })),
+      proposals,
+    },
+  };
+}
+
+/** The transcript note's name without .md, for links. */
+function transcriptName(file) {
+  return str(file && file.transcript).replace(/\.md$/i, "").split("/").pop();
+}
+
+// ---------- the transcript ----------
+
+const STAMP_RE = /^\*\*\[(\d{1,2}):(\d{2}):(\d{2})\]\*\*\s*(.*)$/;
+
+/** Paragraphs that start with **[hh:mm:ss]**, as { start, end, ts, text } with the whitespace collapsed. */
+function parseTranscript(text, coversEnd) {
+  const out = [];
+  let cur = null;
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = STAMP_RE.exec(line);
+    if (m) {
+      cur = { start: +m[1] * 3600 + +m[2] * 60 + +m[3], ts: m[1].padStart(2, "0") + ":" + m[2] + ":" + m[3], parts: [m[4]] };
+      out.push(cur);
+    } else if (cur && /^#{1,6}\s/.test(line)) {
+      cur = null;
+    } else if (cur && line.trim()) {
+      cur.parts.push(line);
+    }
+  }
+  return out.map((p, i) => ({
+    start: p.start,
+    end: i + 1 < out.length ? Math.max(p.start, out[i + 1].start) : Math.max(p.start + 60, num(coversEnd) || 0),
+    ts: p.ts,
+    text: norm(p.parts.join(" ")),
+  }));
+}
+
+/**
+ * Find one piece of evidence in the transcript. The quote is a verbatim piece of the recognised text, so it is looked
+ * for in the paragraphs nearest its time first, exactly, then ignoring case. A quote that runs across two paragraphs
+ * (or was not found) falls back to the paragraph its time falls in: { para, from: -1, to: -1, fallback: true }.
+ */
+function locateEvidence(paragraphs, ev) {
+  if (!paragraphs.length) return { para: -1, from: -1, to: -1, fallback: true };
+  const at = num(ev && ev.start) || 0;
+  let home = paragraphs.findIndex((p) => at >= p.start && at < p.end);
+  if (home < 0) home = at < paragraphs[0].start ? 0 : paragraphs.length - 1;
+  const order = paragraphs.map((p, i) => i).sort((a, b) => Math.abs(a - home) - Math.abs(b - home) || a - b);
+  const q = norm(ev && ev.quote);
+  if (q) {
+    for (const i of order) {
+      const from = paragraphs[i].text.indexOf(q);
+      if (from >= 0) return { para: i, from, to: from + q.length, fallback: false };
+    }
+    const fq = fold(q);
+    for (const i of order) {
+      const t = fold(paragraphs[i].text);
+      // folding keeps the length for Cyrillic and Latin text, so the offsets still fit the shown text
+      if (t.length !== paragraphs[i].text.length) continue;
+      const from = t.indexOf(fq);
+      if (from >= 0) return { para: i, from, to: from + fq.length, fallback: false };
+    }
+  }
+  return { para: home, from: -1, to: -1, fallback: true };
+}
+
+/** Every proposal's evidence, located: Map id -> [{ ...evidence, para, from, to, fallback }]. */
+function locateAll(paragraphs, proposals) {
+  const out = new Map();
+  for (const p of proposals) out.set(p.id, p.evidence.map((e) => Object.assign({}, e, locateEvidence(paragraphs, e))));
+  return out;
+}
+
+/** The paragraphs a scene shows: those that overlap its time. */
+function sceneParagraphs(paragraphs, scene) {
+  const out = [];
+  paragraphs.forEach((p, i) => { if (p.start < scene.end && p.end > scene.start) out.push(i); });
+  if (!out.length && paragraphs.length) {
+    const i = paragraphs.findIndex((p) => scene.start >= p.start && scene.start < p.end);
+    if (i >= 0) out.push(i);
+  }
+  return out;
+}
+
+/** The highlighted pieces of one paragraph: [{ text, ids: [] }] in order, overlapping quotes merged. */
+function paragraphPieces(text, hits) {
+  const marks = hits.filter((h) => h.from >= 0 && h.to > h.from).sort((a, b) => a.from - b.from || b.to - a.to);
+  const out = [];
+  let pos = 0;
+  let i = 0;
+  while (i < marks.length) {
+    let from = marks[i].from, to = marks[i].to;
+    const ids = new Set([marks[i].id]);
+    i++;
+    while (i < marks.length && marks[i].from < to) { to = Math.max(to, marks[i].to); ids.add(marks[i].id); i++; }
+    from = Math.max(from, pos);
+    if (from > pos) out.push({ text: text.slice(pos, from), ids: [] });
+    if (to > from) out.push({ text: text.slice(from, to), ids: [...ids] });
+    pos = Math.max(pos, to);
+  }
+  if (pos < text.length) out.push({ text: text.slice(pos), ids: [] });
+  return out;
+}
+
+function proposalsByScene(file) {
+  const out = new Map(file.scenes.map((s) => [s.scene, []]));
+  for (const p of file.proposals) { if (!out.has(p.scene)) out.set(p.scene, []); out.get(p.scene).push(p); }
+  return out;
+}
+
+// ---------- the review state (kept in the sidecar "<base> review.json") ----------
+
+const STATUSES = new Set(["staged", "rejected", "parked", "not_canon", "dismissed", "applied"]);
+
+function emptyReview() {
+  return { version: 1, decisions: {}, edits: {}, retargets: {}, staged: [], applied: [] };
+}
+
+/** A review read back from the sidecar, with anything unreadable dropped. */
+function loadReview(raw, file) {
+  const out = emptyReview();
+  let data = raw;
+  if (typeof raw === "string") { try { data = JSON.parse(raw); } catch (e) { return out; } }
+  if (!isObj(data)) return out;
+  const ids = new Set(file ? file.proposals.map((p) => p.id) : []);
+  const known = (id) => !file || ids.has(id);
+  if (isObj(data.decisions)) {
+    for (const [id, d] of Object.entries(data.decisions)) {
+      if (known(id) && isObj(d) && STATUSES.has(d.status)) out.decisions[id] = d.reason ? { status: d.status, reason: str(d.reason) } : { status: d.status };
+    }
+  }
+  if (isObj(data.edits)) for (const [id, t] of Object.entries(data.edits)) if (known(id) && typeof t === "string") out.edits[id] = t;
+  if (isObj(data.retargets)) for (const [id, t] of Object.entries(data.retargets)) if (known(id) && typeof t === "string" && t) out.retargets[id] = t;
+  const stagedNow = Object.keys(out.decisions).filter((id) => out.decisions[id].status === "staged");
+  out.staged = (Array.isArray(data.staged) ? data.staged : []).filter((id) => stagedNow.includes(id));
+  for (const id of stagedNow) if (!out.staged.includes(id)) out.staged.push(id);
+  out.applied = (Array.isArray(data.applied) ? data.applied : []).filter((r) => isObj(r) && Array.isArray(r.notes)).map((r) => ({
+    at: str(r.at), proposals: Array.isArray(r.proposals) ? r.proposals.map(str) : [],
+    notes: r.notes.filter((n) => isObj(n) && typeof n.path === "string" && typeof n.after === "string").map((n) => ({
+      path: n.path, created: n.created === true, before: typeof n.before === "string" ? n.before : null, after: n.after,
+    })),
+  }));
+  return out;
+}
+
+const clone = (s) => ({
+  version: 1,
+  decisions: Object.assign({}, s.decisions), edits: Object.assign({}, s.edits), retargets: Object.assign({}, s.retargets),
+  staged: s.staged.slice(), applied: s.applied.slice(),
+});
+
+/**
+ * The review state after one action. Pure: an action that is not allowed returns the same object.
+ * Actions: accept, acceptMany { ids }, edit { text }, reject { reason }, park, notCanon, dismiss, retarget { path },
+ * undo, applied { receipt }, reverted.
+ */
+function reviewReduce(state, action) {
+  const s0 = state || emptyReview();
+  const a = action || {};
+  const id = a.id;
+  const status = (x) => s0.decisions[x] && s0.decisions[x].status;
+  const set = (s, x, d) => {
+    s.staged = s.staged.filter((y) => y !== x);
+    if (d) { s.decisions[x] = d; if (d.status === "staged") s.staged.push(x); } else delete s.decisions[x];
+    return s;
+  };
+  switch (a.type) {
+    case "accept": {
+      if (!id || status(id) === "applied") return s0;
+      return set(clone(s0), id, { status: "staged" });
+    }
+    case "acceptMany": {
+      const ids = (a.ids || []).filter((x) => !status(x));
+      if (!ids.length) return s0;
+      const s = clone(s0);
+      for (const x of ids) set(s, x, { status: "staged" });
+      return s;
+    }
+    case "edit": {
+      if (!id || status(id) === "applied") return s0;
+      const s = clone(s0);
+      const text = str(a.text);
+      if (!text.trim() || (a.original !== undefined && text === a.original)) delete s.edits[id]; else s.edits[id] = text;
+      return s;
+    }
+    case "reject": {
+      if (!id || status(id) === "applied" || !str(a.reason).trim()) return s0;
+      return set(clone(s0), id, { status: "rejected", reason: str(a.reason).trim() });
+    }
+    case "park": case "notCanon": case "dismiss": {
+      if (!id || status(id) === "applied") return s0;
+      return set(clone(s0), id, { status: a.type === "park" ? "parked" : a.type === "notCanon" ? "not_canon" : "dismissed" });
+    }
+    case "retarget": {
+      if (!id || status(id) === "applied") return s0;
+      const s = clone(s0);
+      if (a.path) s.retargets[id] = str(a.path); else delete s.retargets[id];
+      return s;
+    }
+    case "undo": {
+      if (!id || !status(id) || status(id) === "applied") return s0;
+      return set(clone(s0), id, null);
+    }
+    case "applied": {
+      const r = a.receipt;
+      if (!isObj(r) || !Array.isArray(r.notes)) return s0;
+      const s = clone(s0);
+      s.applied.push(r);
+      for (const x of r.proposals || []) set(s, x, { status: "applied" });
+      return s;
+    }
+    case "reverted": {
+      if (!s0.applied.length) return s0;
+      const s = clone(s0);
+      for (const r of s.applied) for (const x of r.proposals || []) if (status(x) === "applied") set(s, x, { status: "staged" });
+      s.applied = [];
+      return s;
+    }
+    default: return s0;
+  }
+}
+
+// ---------- reading a proposal through the review ----------
+
+/** The text a reviewer edits for each type, and where it lives in `proposed`. */
+function editKey(p) {
+  switch (p.type) {
+    case "fact": return "text";
+    case "quote": return "text";
+    case "new_entry": return "description";
+    case "field": return "value";
+    case "event": return "name";
+    case "place_in_place": return "outer";
+    case "open_thread": return "question";
+    case "tie": return "period";
+    case "knowledge": return KNOWLEDGE_KEYS.find((k) => p.proposed[k] !== undefined) || "knows";
+    default: return null;
+  }
+}
+function originalText(p) { const k = editKey(p); return k ? str(p.proposed[k]) : ""; }
+/** `proposed` with the reviewer's edit applied. */
+function effectiveProposed(p, state) {
+  const k = editKey(p);
+  const out = Object.assign({}, p.proposed);
+  if (k && state && Object.hasOwn(state.edits, p.id)) out[k] = state.edits[p.id];
+  return out;
+}
+
+/** Whether the proposal writes into a note it names, which must then be certain or chosen. */
+function needsChoice(p, state) {
+  if (state && state.retargets[p.id]) return false;
+  if (!NEEDS_TARGET.has(p.type)) return false;
+  return p.target.uncertain || !p.target.path;
+}
+
+/** The queue a proposal is shown in: parked, or the file's queue (a proposal that needs a choice always needs your call). */
+function queueOf(p, state) {
+  const d = state && state.decisions[p.id];
+  if (d && d.status === "parked") return "parked";
+  if (p.type === "contradiction" || (NEEDS_TARGET.has(p.type) && (p.target.uncertain || !p.target.path) && !(state && state.retargets[p.id]))) return "needs_call";
+  return p.queue;
+}
+const isOpen = (p, state) => !(state && state.decisions[p.id]);
+
+/** Counts per queue for a list of proposals: { quick, needs_call, parked } (open ones; parked counts parked). */
+function queueCounts(list, state) {
+  const out = { quick: 0, needs_call: 0, parked: 0 };
+  for (const p of list) {
+    const q = queueOf(p, state);
+    if (q === "parked") out.parked++;
+    else if (isOpen(p, state)) out[q]++;
+  }
+  return out;
+}
+
+/** What the staged bar says: { staged, notes, perNote: [{ path, name, n }] }. noteOf(p) is the path it writes to. */
+function stagedCounts(file, state, noteOf) {
+  const per = new Map();
+  let staged = 0;
+  for (const id of state.staged) {
+    const p = file.proposals.find((x) => x.id === id);
+    if (!p) continue;
+    staged++;
+    const path = noteOf ? noteOf(p) : null;
+    const key = path || "(choose a note)";
+    per.set(key, (per.get(key) || 0) + 1);
+  }
+  const perNote = [...per].map(([path, n]) => ({ path, name: path.replace(/\.md$/i, "").split("/").pop(), n }));
+  return { staged, notes: perNote.filter((x) => x.path !== "(choose a note)").length, perNote };
+}
+
+module.exports = {
+  SESSION_FILE_VERSION, TYPES, TYPE_LABEL, AUTHORITY_LABEL, AUTHORITY_NOTE, QUEUE_LABEL, REJECT_REASONS, NOTES_ONLY, NEEDS_TARGET, KNOWLEDGE_KEYS,
+  hms, norm, parseProposals, transcriptName, parseTranscript, locateEvidence, locateAll, sceneParagraphs, paragraphPieces, proposalsByScene,
+  emptyReview, loadReview, reviewReduce, editKey, originalText, effectiveProposed, needsChoice, queueOf, isOpen, queueCounts, stagedCounts,
+};
+},
 "session-privacy": function (require, module, exports) {
 "use strict";
 
@@ -27437,6 +28430,841 @@ function azurSessionPrivacy(plugin) {
 }
 
 module.exports = { azurSessionPrivacy, helpers: { withFolder, inFolder, sessionsStayLocal, seedSessionsFolder, keepOutOfHindsight, trim } };
+},
+"session-review": function (require, module, exports) {
+"use strict";
+
+const { LOREBOOK_SESSIONS_FOLDER } = require("./config");
+const { azurMayChange, azurPathVisible } = require("./privacy-model");
+const { rebuildRecord, diplomacyRecordOptions } = require("./record");
+const { helpers: { inFolder } } = require("./session-privacy");
+const M = require("./session-model");
+const A = require("./session-apply");
+const { azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
+const { azurIsEntryFm, azurScope } = require("./world-scope");
+
+// ---------- Session review ----------
+// The screen where a recorded session's proposals are read against the transcript and accepted, edited, rejected or
+// parked. The recording is evidence, not canon: nothing is written to a note until it is accepted and applied, every
+// written line links back to its moment in the transcript, and the whole session can be reverted. The decisions are
+// kept in "<base> review.json" beside the proposals file; everything this screen stores stays in the recordings folder.
+
+const VIEW_TYPE = "azur-session-review";
+const FOLDER = LOREBOOK_SESSIONS_FOLDER;
+const NO_AUDIO = "The recording is not in the vault";
+const QUEUE_HINT = {
+  quick: "Additive and high-confidence: new facts, empty fields, dated events. Safe to take in one go.",
+  needs_call: "New entries, uncertain people, secrets, conflicts and anything that changes canon. One at a time.",
+  parked: "Parked proposals wait here until you come back to them.",
+};
+const STATUS_WORD = { staged: "Staged", rejected: "Rejected", not_canon: "Not canon", dismissed: "Not a mistake", applied: "Written" };
+// The pipeline's categories, by the name Lorebook's entry form uses
+const CATEGORY_SYNONYM = { creature: "Character", person: "Character", npc: "Character", organisation: "Faction", organization: "Faction", group: "Faction", place: "Region", location: "Region", event: "Historical Event", object: "Item" };
+
+const baseName = (path) => String(path || "").replace(/\.[^./]+$/, "").split("/").pop();
+const dirOf = (path) => String(path || "").split("/").slice(0, -1).join("/");
+const reviewPathOf = (path) => String(path).replace(/\.json$/i, "") + " review.json";
+const stamp = () => {
+  const d = new Date(), p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+};
+
+function proposalFiles(app) {
+  return app.vault.getFiles().filter((f) => inFolder(f.path, FOLDER) && /proposals\.json$/i.test(f.name))
+    .sort((a, b) => (a.path < b.path ? 1 : -1));
+}
+
+function defineView(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const fileAt = (path) => { const f = app.vault.getAbstractFileByPath(path); return f instanceof obsidian.TFile ? f : null; };
+  const fmOf = (path) => { const f = fileAt(path); return f ? app.metadataCache.getFileCache(f)?.frontmatter : null; };
+  const inWorld = (path) => azurScope(plugin.settings, "")(path);
+
+  // ----- reading and writing the vault -----
+  const io = {
+    read: async (path) => { const f = fileAt(path); return f ? app.vault.read(f) : null; },
+    process: (path, fn) => { const f = fileAt(path); if (!f) throw new Error(baseName(path) + " is gone."); return app.vault.process(f, fn); },
+    create: async (path, text) => {
+      const dir = dirOf(path);
+      if (dir && !app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir);
+      await app.vault.create(path, text);
+    },
+    trash: async (path) => {
+      const f = fileAt(path);
+      if (!f) return;
+      if (app.fileManager && typeof app.fileManager.trashFile === "function") await app.fileManager.trashFile(f);
+      else await app.vault.trash(f, true);
+    },
+    // a world note this viewer may see and change, or anything in the recordings folder (exempt from the world scope)
+    mayWrite: (path) => {
+      if (inFolder(path, FOLDER)) return /\.md$/i.test(path);
+      if (!inWorld(path) || !azurPathVisible(path)) return false;
+      const fm = fmOf(path);
+      return !fm || azurMayChange(fm);
+    },
+  };
+  const categoryFor = (raw) => {
+    const choices = plugin.azurEntryForm ? plugin.azurEntryForm.choices() : [];
+    const want = String(raw || "").trim().toLowerCase();
+    const find = (c) => choices.find((x) => x.category.toLowerCase() === String(c).toLowerCase());
+    return find(want) || find(CATEGORY_SYNONYM[want] || "") || find("Concept") || choices[0] || { type: "Encyclopedia", category: "Concept" };
+  };
+  const env = {
+    read: io.read,
+    resolve: (target, source) => app.metadataCache.getFirstLinkpathDest(String(target).replace(/\.md$/i, ""), source || "")?.path || null,
+    mayWrite: io.mayWrite,
+    categoryFor,
+    stubPlan: (seed) => {
+      if (!plugin.azurEntryForm || !plugin.azurEntryForm.stubPlan) throw new A.Blocked("New entries need Lorebook's entry form, which did not start.");
+      try { return plugin.azurEntryForm.stubPlan(seed); } catch (e) { throw new A.Blocked(e && e.message ? e.message : String(e)); }
+    },
+    finish: (text, path) => rebuildRecord(text, baseName(path), diplomacyRecordOptions(app, path)),
+    sessionsFolder: FOLDER,
+  };
+
+  class ConfirmModal extends obsidian.Modal {
+    constructor(title, build, confirmText, onConfirm) { super(app); this.title = title; this.build = build; this.confirmText = confirmText; this.onConfirm = onConfirm; }
+    onOpen() {
+      this.modalEl.addClass("azur-sess-modal");
+      if (this.setTitle) this.setTitle(this.title); else this.titleEl.setText(this.title);
+      const body = this.contentEl.createDiv({ cls: "azur-sess-modalbody" });
+      this.build(body);
+      const row = this.contentEl.createDiv({ cls: "azur-sess-modalrow" });
+      const cancel = row.createEl("button", { cls: "azur-sess-btn", text: "Cancel", attr: { type: "button" } });
+      cancel.addEventListener("click", () => this.close());
+      if (this.confirmText) {
+        const ok = row.createEl("button", { cls: "azur-sess-btn is-on mod-cta", text: this.confirmText, attr: { type: "button" } });
+        ok.addEventListener("click", () => { this.close(); this.onConfirm(); });
+      }
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+
+  class SessionView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.path = "";
+      this.reset();
+    }
+    reset() {
+      this.file = null;
+      this.loadError = "";
+      this.warnings = [];
+      this.paras = [];
+      this.transcriptMissing = "";
+      this.located = new Map();
+      this.review = M.emptyReview();
+      this.scene = null;
+      this.queue = "quick";
+      this.openId = "";
+      this.focusId = "";
+      this.mode = {};
+      this.drafts = {};
+      this.plans = new Map();
+      this.error = "";
+      this.message = "";
+      this.busy = false;
+      this.audioSrc = "";
+      this.playing = null;
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return this.file ? "Session review, " + (this.file.sessionDate || baseName(this.path)) : "Session review"; }
+    getIcon() { return "mic"; }
+    getState() { return { ...super.getState?.(), file: this.path }; }
+    async setState(state, result) {
+      if (state && typeof state.file === "string" && state.file !== this.path) {
+        this.path = state.file;
+        if (this.built) await this.loadSession();
+      }
+      if (super.setState) await super.setState(state, result);
+    }
+    async setFile(path) { this.path = path; await this.loadSession(); }
+
+    async onOpen() {
+      this.built = true;
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-sess");
+      this.shell = root.createDiv({ cls: "azur-sess-shell" });
+      azurWatchV2(this, () => this.render());
+      const touched = (file) => {
+        if (!file || this.busy) return;
+        if (file.path === this.path) { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => this.loadSession(), 800); return; }
+        if (file.path === reviewPathOf(this.path)) return;
+        if (!this.plans.size) return;
+        this.plans.clear();
+        clearTimeout(this.planTimer);
+        this.planTimer = setTimeout(() => { if (this.openId) this.render(); }, 600);
+      };
+      for (const ev of ["modify", "create", "delete", "rename"]) this.registerEvent(app.vault.on(ev, touched));
+      await this.loadSession();
+    }
+    async onClose() {
+      clearTimeout(this.reloadTimer); clearTimeout(this.planTimer);
+      if (this.audio) { try { this.audio.pause(); } catch (e) { /* closed */ } }
+    }
+
+    // ----- data -----
+    async loadSession() {
+      const keep = this.file && this.path ? { scene: this.scene, queue: this.queue, openId: this.openId } : null;
+      this.reset();
+      if (!this.path) {
+        const files = proposalFiles(app);
+        if (files.length === 1) this.path = files[0].path;
+      }
+      if (this.path) {
+        try {
+          const f = fileAt(this.path);
+          if (!f) throw new Error("The proposals file " + this.path + " is not in the vault any more.");
+          const parsed = M.parseProposals(await app.vault.read(f));
+          if (!parsed.ok) throw new Error(parsed.error);
+          this.file = parsed.file;
+          this.warnings = parsed.warnings;
+          const tpath = this.file.transcript ? dirOf(this.path) + "/" + this.file.transcript.split("/").pop() : "";
+          const tf = tpath && fileAt(tpath);
+          if (tf) this.paras = M.parseTranscript(await app.vault.read(tf), this.file.coversSeconds[1]);
+          else this.transcriptMissing = this.file.transcript ? "The transcript “" + this.file.transcript + "” is not beside the proposals file, so the evidence cannot be shown in context." : "The proposals file names no transcript.";
+          this.located = M.locateAll(this.paras, this.file.proposals);
+          const rf = fileAt(reviewPathOf(this.path));
+          if (rf) {
+            try { this.review = M.loadReview(await app.vault.read(rf), this.file); } catch (e) { console.error("Lorebook Session review: could not read the decisions", e); }
+          }
+          const rec = this.file.recording;
+          const audio = rec ? (fileAt(dirOf(this.path) + "/" + rec) || app.metadataCache.getFirstLinkpathDest(rec, this.path)) : null;
+          this.audioSrc = audio && /\.(m4a|mp3|wav|ogg|opus|webm|flac|aac)$/i.test(audio.path) ? app.vault.getResourcePath(audio) : "";
+          this.scene = keep && this.file.scenes.some((s) => s.scene === keep.scene) ? keep.scene : this.firstScene();
+          this.queue = keep ? keep.queue : this.bestQueue(this.scene);
+          if (keep) this.openId = keep.openId;
+        } catch (e) {
+          this.loadError = e && e.message ? e.message : String(e);
+          this.file = null;
+        }
+      }
+      if (this.leaf && this.leaf.updateHeader) this.leaf.updateHeader();
+      this.render();
+    }
+    firstScene() {
+      const f = this.file;
+      const open = f.scenes.find((s) => !s.skipped && f.proposals.some((p) => p.scene === s.scene && M.isOpen(p, this.review)));
+      return (open || f.scenes.find((s) => !s.skipped) || f.scenes[0]).scene;
+    }
+    bestQueue(scene) {
+      const c = M.queueCounts(this.inScene(scene), this.review);
+      return c.needs_call ? "needs_call" : c.quick ? "quick" : "needs_call";
+    }
+    inScene(scene) { return this.file ? this.file.proposals.filter((p) => p.scene === scene) : []; }
+    byId(id) { return this.file && this.file.proposals.find((p) => p.id === id); }
+    saveReview() {
+      const path = reviewPathOf(this.path);
+      const text = JSON.stringify(Object.assign({ proposals: baseName(this.path) + ".json", saved: stamp() }, this.review), null, 2) + "\n";
+      this.saving = (this.saving || Promise.resolve()).then(async () => {
+        const f = fileAt(path);
+        if (f) await app.vault.process(f, () => text);
+        else await app.vault.create(path, text);
+      }).catch((e) => { console.error("Lorebook Session review: could not save the decisions", e); this.error = "Could not save the decisions: " + (e && e.message ? e.message : e); this.render(); });
+      return this.saving;
+    }
+    dispatch(action) {
+      const next = M.reviewReduce(this.review, action);
+      if (next === this.review) return false;
+      this.review = next;
+      this.plans.clear();
+      this.saveReview();
+      return true;
+    }
+
+    // ----- targets, in words -----
+    targetPath(p) {
+      const re = this.review.retargets[p.id];
+      if (re && re.startsWith("new:")) { const n = this.byId(re.slice(4)); return n ? "New: " + (n.proposed.name || n.target.name) : null; }
+      if (re) return re;
+      if (M.NOTES_ONLY.has(p.type)) return A.sessionNotesPath(FOLDER, this.file);
+      if (p.type === "new_entry") return "New: " + (p.proposed.name || p.target.name);
+      if (p.type === "event") {
+        for (const x of Array.isArray(p.proposed.participants) ? p.proposed.participants : []) {
+          const m = /\[\[([^\]|#]+)/.exec(String(x));
+          const hit = m && env.resolve(m[1], "");
+          if (hit) return hit;
+        }
+      }
+      if (M.needsChoice(p, this.review)) {
+        const named = !p.target.uncertain && p.target.name ? env.resolve(p.target.name, "") : null;
+        if (named) return named;
+        const stagedNew = !p.target.uncertain && this.file.proposals.find((x) => x.type === "new_entry" && this.review.decisions[x.id] && ["staged", "applied"].includes(this.review.decisions[x.id].status) && (x.proposed.name || x.target.name).toLowerCase() === p.target.name.toLowerCase());
+        return stagedNew ? "New: " + (stagedNew.proposed.name || stagedNew.target.name) : null;
+      }
+      return p.target.path || (p.target.name ? env.resolve(p.target.name, "") : null);
+    }
+    targetWords(p) {
+      const path = this.targetPath(p);
+      if (path && path.startsWith("New: ")) return path.slice(5);
+      if (path) return baseName(path);
+      return p.target.name || "?";
+    }
+    verbOf(p) {
+      if (M.NOTES_ONLY.has(p.type)) return "Into the session notes";
+      if (p.type === "contradiction") return "Against the note";
+      if (p.type === "new_entry" && !this.review.retargets[p.id]) return "New " + categoryFor(p.proposed.category).category + " entry";
+      if (p.type === "field" || p.type === "place_in_place") return "Fill on";
+      if (p.type === "tie") return "Tie from";
+      return "Write to";
+    }
+    canStage(p) {
+      if (p.type === "contradiction") return "A contradiction is never written automatically: open the note, or mark it as not a mistake.";
+      if (M.needsChoice(p, this.review) && !this.targetPath(p)) return p.target.uncertain ? "Who this is about is uncertain. Choose the note first." : "There is no note for “" + p.target.name + "” yet. Choose one, or stage its new entry first.";
+      return "";
+    }
+
+    // ----- audio -----
+    play(sec) {
+      if (!this.audioSrc) return;
+      if (!this.audio) {
+        this.audio = this.contentEl.createEl("audio", { cls: "azur-sess-audio", attr: { preload: "none" } });
+        this.audio.src = this.audioSrc;
+        this.audio.addEventListener("pause", () => { this.playing = null; this.renderPlayer(); });
+        this.audio.addEventListener("ended", () => { this.playing = null; this.renderPlayer(); });
+      }
+      if (this.playing !== null && Math.abs(this.playing - sec) < 0.5 && !this.audio.paused) { this.audio.pause(); return; }
+      try {
+        this.audio.currentTime = Math.max(0, sec);
+        const r = this.audio.play();
+        if (r && r.catch) r.catch((e) => { this.error = "The recording could not play: " + e.message; this.render(); });
+        this.playing = sec;
+      } catch (e) { this.error = "The recording could not play: " + e.message; }
+      this.renderPlayer();
+    }
+    playButton(parent, sec, label, cls) {
+      const b = parent.createEl("button", { cls: "azur-sess-play " + (cls || ""), text: label, attr: { type: "button" } });
+      if (!this.audioSrc) { b.disabled = true; b.setAttribute("title", NO_AUDIO); b.setAttribute("aria-label", NO_AUDIO); }
+      else { b.setAttribute("aria-label", "Play from " + M.hms(sec)); b.addEventListener("click", () => this.play(sec)); }
+      return b;
+    }
+
+    // ----- actions -----
+    act(p, type, extra) {
+      this.error = "";
+      this.message = "";
+      if (type === "accept") {
+        const why = this.canStage(p);
+        if (why) { this.error = why; if (!p.type.startsWith("contra")) this.mode = { [p.id]: "who" }; this.render(); return; }
+      }
+      const changed = this.dispatch(Object.assign({ type, id: p.id }, extra || {}));
+      if (changed && ["accept", "reject", "park", "notCanon", "dismiss"].includes(type)) { this.mode = {}; if (this.openId === p.id) this.openId = ""; }
+      this.render();
+    }
+    acceptAllQuick() {
+      const ids = this.inScene(this.scene).filter((p) => M.queueOf(p, this.review) === "quick" && M.isOpen(p, this.review) && !this.canStage(p)).map((p) => p.id);
+      this.dispatch({ type: "acceptMany", ids });
+      this.render();
+    }
+    focusProposal(id) {
+      const p = this.byId(id);
+      if (!p) return;
+      this.focusId = id;
+      this.openId = id;
+      this.mode = {};
+      const q = M.queueOf(p, this.review);
+      if (M.isOpen(p, this.review) || q === "parked") this.queue = q;
+      if (p.scene !== this.scene) this.scene = p.scene;
+      this.render();
+      const card = this.shell.querySelector(".azur-sess-card[data-id=\"" + CSS.escape(id) + "\"]");
+      if (card) card.scrollIntoView({ block: "nearest" });
+    }
+    showEvidence(p, ev) {
+      if (p.scene !== this.scene) { this.scene = p.scene; this.render(); }
+      this.focusId = p.id;
+      this.render();
+      const loc = (this.located.get(p.id) || []).find((x) => x.start === ev.start && x.quote === ev.quote);
+      const line = loc && loc.para >= 0 ? this.shell.querySelector(".azur-sess-line[data-para=\"" + loc.para + "\"]") : null;
+      if (line) line.scrollIntoView({ block: "center" });
+      else this.message = "That moment is outside this scene's transcript.";
+      this.play(ev.start);
+    }
+    pickTarget(p) {
+      if (!plugin.azurEntryForm || !plugin.azurEntryForm.pickNote) { this.error = "The entry picker is not available."; this.render(); return; }
+      plugin.azurEntryForm.pickNote((file) => { this.act(p, "retarget", { path: file.path }); this.mode = {}; this.render(); },
+        (file) => inWorld(file.path) && azurIsEntryFm(app.metadataCache.getFileCache(file)?.frontmatter));
+    }
+    openNote(path) {
+      const f = fileAt(path);
+      if (!f || !azurPathVisible(path)) { this.error = "That note is not in the vault, or not shown to you."; this.render(); return; }
+      app.workspace.getLeaf("tab").openFile(f).catch((e) => { this.error = "Could not open " + f.basename + ": " + e.message; this.render(); });
+    }
+    async planFor(p) {
+      if (this.plans.has(p.id)) return this.plans.get(p.id);
+      const deps = this.review.staged.filter((id) => { const x = this.byId(id); return x && x.type === "new_entry" && id !== p.id; });
+      const promise = A.planSession(this.file, this.review, env, deps.concat(p.id)).catch((e) => ({ error: e && e.message ? e.message : String(e) }));
+      this.plans.set(p.id, promise);
+      return promise;
+    }
+    async startApply() {
+      if (this.busy || !this.review.staged.length) return;
+      this.busy = true;
+      this.error = "";
+      this.message = "";
+      this.renderStage();
+      let plan;
+      try { plan = await A.planSession(this.file, this.review, env); } catch (e) { this.error = "Could not plan the changes: " + e.message; }
+      this.busy = false;
+      this.renderStage();
+      if (!plan) return;
+      const blocked = Object.entries(plan.items).filter(([, it]) => !it.ok);
+      const n = Object.values(plan.items).filter((it) => it.ok).length;
+      new ConfirmModal(plan.notes.length ? "Apply " + n + " change" + (n === 1 ? "" : "s") + " to " + plan.notes.length + " note" + (plan.notes.length === 1 ? "" : "s") : "Nothing can be applied yet",
+        (body) => {
+          body.createEl("p", { cls: "azur-sess-muted", text: "Each note gets exactly the lines below. If a note changes before you confirm, nothing is written. The text before and after is kept, so the session can be reverted." });
+          for (const note of plan.notes) this.renderDiff(body, note);
+          if (blocked.length) {
+            body.createDiv({ cls: "azur-sess-lab azur-sess-subhead", text: "Not written, still staged (" + blocked.length + ")" });
+            for (const [id, it] of blocked) {
+              const p = this.byId(id);
+              const row = body.createDiv({ cls: "azur-sess-blocked" });
+              row.createSpan({ cls: "azur-sess-lab", text: M.TYPE_LABEL[p.type] });
+              row.createSpan({ text: p.summary + " — " + it.message });
+            }
+          }
+        }, plan.notes.length ? "Write to " + plan.notes.length + " note" + (plan.notes.length === 1 ? "" : "s") : "", () => this.apply(plan)).open();
+    }
+    async apply(plan) {
+      if (this.busy) return;
+      this.busy = true;
+      this.renderStage();
+      try {
+        const receipt = await A.applySessionPlan(io, plan, { at: stamp() });
+        this.dispatch({ type: "applied", receipt });
+        await this.saving;
+        this.message = "Written: " + receipt.proposals.length + " change" + (receipt.proposals.length === 1 ? "" : "s") + " in " + receipt.notes.length + " note" + (receipt.notes.length === 1 ? "" : "s") + ".";
+        new obsidian.Notice("Session review: " + this.message);
+      } catch (e) {
+        this.error = e && e.message ? e.message : String(e);
+      } finally {
+        this.busy = false;
+        this.render();
+      }
+    }
+    startRevert() {
+      const notes = A.receiptNotes(this.review.applied);
+      if (!notes.length || this.busy) return;
+      const made = notes.filter((n) => n.created).length;
+      new ConfirmModal("Revert this session", (body) => {
+        body.createEl("p", { text: (notes.length - made) + " note" + (notes.length - made === 1 ? "" : "s") + " go back to the text they had before the apply" + (made ? "; " + made + " note" + (made === 1 ? "" : "s") + " the apply made go to the trash" : "") + "." });
+        body.createEl("p", { cls: "azur-sess-muted", text: "A note you changed since the apply stops the revert, and then nothing is touched." });
+        const list = body.createEl("ul");
+        for (const n of notes) list.createEl("li", { text: n.path + (n.created ? " (made by the apply)" : "") });
+      }, "Revert", () => this.revert()).open();
+    }
+    async revert() {
+      this.busy = true;
+      this.renderStage();
+      try {
+        await A.revertSessionReceipts(io, this.review.applied);
+        this.dispatch({ type: "reverted" });
+        await this.saving;
+        this.message = "Reverted: every note is back as it was. The changes are staged again.";
+        new obsidian.Notice("Session review: " + this.message);
+      } catch (e) {
+        this.error = e && e.message ? e.message : String(e);
+      } finally {
+        this.busy = false;
+        this.render();
+      }
+    }
+
+    // ----- the page -----
+    btn(parent, text, fn, cls, attrs) {
+      const b = parent.createEl("button", { cls: "azur-sess-btn " + (cls || ""), text, attr: Object.assign({ type: "button" }, attrs || {}) });
+      b.addEventListener("click", fn);
+      return b;
+    }
+    render() {
+      const root = this.shell;
+      if (!root) return;
+      const keepLines = root.querySelector(".azur-sess-lines")?.scrollTop || 0;
+      const keepCards = root.querySelector(".azur-sess-cards")?.scrollTop || 0;
+      root.empty();
+      this.barEl = root.createEl("header", { cls: "azur-view-bar azur-sess-bar" });
+      this.renderBar();
+      azurFoldViewHeader(this, plugin, root, this.barEl, { panels: [] });
+      if (!this.file) { this.renderEmpty(root); return; }
+      this.renderScenes(root);
+      const body = root.createDiv({ cls: "azur-sess-body" });
+      this.leftEl = body.createEl("section", { cls: "azur-sess-left", attr: { "aria-label": "Transcript of the scene" } });
+      this.rightEl = body.createEl("section", { cls: "azur-sess-right", attr: { "aria-label": "Proposals for the scene" } });
+      this.renderLeft(this.leftEl);
+      this.renderRight(this.rightEl);
+      this.stageEl = root.createDiv({ cls: "azur-sess-stage", attr: { role: "status" } });
+      this.renderStage();
+      const l = root.querySelector(".azur-sess-lines"), c = root.querySelector(".azur-sess-cards");
+      if (l) l.scrollTop = keepLines;
+      if (c) c.scrollTop = keepCards;
+    }
+    renderBar() {
+      const bar = this.barEl;
+      bar.createEl("h2", { cls: "azur-view-title azur-sess-title", text: "Session review" });
+      if (this.file) {
+        const f = this.file;
+        const open = f.proposals.filter((p) => M.isOpen(p, this.review)).length;
+        const parts = ["Session of " + (f.sessionDate || "?")];
+        if (f.inWorldDate.value) parts.push("in-world " + f.inWorldDate.value + (f.inWorldDate.status ? " (" + f.inWorldDate.status + ")" : ""));
+        parts.push("covers " + M.hms(f.coversSeconds[0]) + " to " + M.hms(f.coversSeconds[1]));
+        parts.push(f.proposals.length + " proposals, " + open + " still open");
+        bar.createSpan({ cls: "azur-sess-lab azur-sess-sub", text: parts.join(" · ") });
+      }
+      bar.createSpan({ cls: "azur-sess-grow" });
+      bar.createSpan({ cls: "azur-sess-principle", text: "The recording is evidence, not canon. Nothing is written until you accept and apply it." });
+      if (proposalFiles(app).length > 1) this.btn(bar, "Another session", () => openPicker(plugin, (path) => this.setFile(path)), "");
+    }
+    renderEmpty(root) {
+      const box = root.createDiv({ cls: "azur-sess-empty" });
+      if (this.loadError) {
+        box.createEl("h3", { cls: "azur-sess-h", text: "This proposals file cannot be read" });
+        box.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: this.loadError });
+        box.createEl("p", { cls: "azur-sess-muted", text: this.path });
+      }
+      const files = proposalFiles(app);
+      if (!files.length) {
+        if (!this.loadError) box.createEl("h3", { cls: "azur-sess-h", text: "No session to review yet" });
+        box.createEl("p", { text: "Session review reads a proposals file, for example “2026-12-05 proposals.json”, written by the transcription pipeline into the folder “" + FOLDER + "”, next to the transcript note it names." });
+        box.createEl("p", { cls: "azur-sess-muted", text: "That folder is kept out of the world, the player export and Hindsight. Nothing in your notes changes until you accept a proposal and apply it." });
+      } else if (!this.loadError || files.length > 1) {
+        box.createEl("h3", { cls: "azur-sess-h", text: "Choose a session" });
+        const list = box.createDiv({ cls: "azur-sess-filelist" });
+        for (const f of files) this.btn(list, f.basename, () => this.setFile(f.path), "azur-sess-filebtn");
+      }
+      this.btn(box, "Look again", () => this.loadSession(), "");
+    }
+    renderScenes(root) {
+      const f = this.file;
+      const nav = root.createEl("nav", { cls: "azur-sess-scenes", attr: { "aria-label": "Scenes" } });
+      const head = nav.createDiv({ cls: "azur-sess-sceneshead" });
+      head.createSpan({ cls: "azur-sess-lab azur-sess-acc", text: "Scenes" });
+      const skipped = f.scenes.filter((s) => s.skipped).length;
+      head.createSpan({ cls: "azur-sess-lab", text: f.scenes.length + " scenes" + (skipped ? " · " + skipped + " left out as table talk" : "") + " · marks under a scene are its proposals" });
+      const track = nav.createDiv({ cls: "azur-sess-track" });
+      f.scenes.forEach((s, i) => {
+        const list = this.inScene(s.scene);
+        const left = list.filter((p) => M.isOpen(p, this.review)).length;
+        const on = s.scene === this.scene;
+        const b = track.createEl("button", { cls: "azur-sess-scene" + (on ? " is-on" : "") + (s.skipped ? " is-skipped" : "") + (list.length && !left ? " is-done" : ""),
+          attr: { type: "button", "aria-pressed": String(on), "aria-label": s.title + ", " + M.hms(s.start) + " to " + M.hms(s.end) + (s.skipped ? ", left out" : "") + ", " + left + " left", title: s.title } });
+        b.style.flexGrow = String(Math.max(1, Math.round(s.end - s.start)));
+        b.createSpan({ cls: "azur-sess-scenenum", text: String(i + 1) });
+        b.createSpan({ cls: "azur-sess-scenetitle", text: s.skipped ? "Table talk" : s.title });
+        b.createSpan({ cls: "azur-sess-sceneleft", text: left ? left + " left" : list.length ? "✓" : "" });
+        const pips = b.createSpan({ cls: "azur-sess-pips", attr: { "aria-hidden": "true" } });
+        for (const p of list) {
+          const d = this.review.decisions[p.id];
+          pips.createSpan({ cls: "azur-sess-pip" + (d ? " is-" + d.status : M.queueOf(p, this.review) === "needs_call" ? " is-call" : "") });
+        }
+        b.addEventListener("click", () => { this.scene = s.scene; this.openId = ""; this.mode = {}; this.queue = this.bestQueue(s.scene); this.render(); });
+      });
+    }
+    renderPlayer() {
+      const el = this.playerEl;
+      if (!el || !el.isConnected) return;
+      el.empty();
+      el.createSpan({ cls: "azur-sess-dot" + (this.playing !== null ? " is-on" : "") });
+      el.createSpan({ cls: "azur-sess-lab", text: !this.audioSrc ? NO_AUDIO + " (" + (this.file.recording || "no file named") + ")" : this.playing !== null ? "Playing from " + M.hms(this.playing) : "Audio paused" });
+      if (this.audioSrc && this.playing !== null) this.btn(el, "Pause", () => this.audio && this.audio.pause(), "azur-sess-small");
+    }
+    renderLeft(left) {
+      const f = this.file;
+      const idx = f.scenes.findIndex((s) => s.scene === this.scene);
+      const s = f.scenes[idx];
+      const head = left.createDiv({ cls: "azur-sess-thead" });
+      head.createSpan({ cls: "azur-sess-tnum", text: String(idx + 1) });
+      const t = head.createDiv({ cls: "azur-sess-ttitle" });
+      t.createSpan({ cls: "azur-sess-h", text: s.title });
+      t.createSpan({ cls: "azur-sess-lab", text: M.hms(s.start) + " to " + M.hms(s.end) + " · " + this.inScene(s.scene).length + " proposals" + (s.kinds.length ? " · " + s.kinds.join(", ").replace(/_/g, " ") : "") });
+      this.playButton(head, s.start, "Play the scene", "azur-sess-btn");
+      if (s.summary || s.skipped) left.createDiv({ cls: "azur-sess-scenesum" + (s.skipped ? " is-skipped" : ""), text: (s.skipped ? "Left out by the pipeline" + (s.skipReason ? ": " + s.skipReason : "") + ". " : "") + s.summary });
+      this.playerEl = left.createDiv({ cls: "azur-sess-player" });
+      this.renderPlayer();
+      const lines = left.createDiv({ cls: "azur-sess-lines" });
+      if (this.transcriptMissing) { lines.createDiv({ cls: "azur-sess-muted azur-sess-pad", text: this.transcriptMissing }); return; }
+      const paraIds = M.sceneParagraphs(this.paras, s);
+      if (!paraIds.length) { lines.createDiv({ cls: "azur-sess-muted azur-sess-pad", text: "The transcript has nothing at this time." }); return; }
+      const hitsBy = new Map(), chipsBy = new Map();
+      for (const [id, evs] of this.located) {
+        for (const e of evs) {
+          if (e.para < 0 || !paraIds.includes(e.para)) continue;
+          if (e.fallback) { if (!chipsBy.has(e.para)) chipsBy.set(e.para, []); chipsBy.get(e.para).push({ id, e }); }
+          else { if (!hitsBy.has(e.para)) hitsBy.set(e.para, []); hitsBy.get(e.para).push({ id, from: e.from, to: e.to }); }
+        }
+      }
+      for (const i of paraIds) {
+        const para = this.paras[i];
+        const row = lines.createDiv({ cls: "azur-sess-line" + (this.playing !== null && this.playing >= para.start && this.playing < para.end ? " is-playing" : ""), attr: { "data-para": String(i) } });
+        const margin = row.createDiv({ cls: "azur-sess-margin" });
+        this.playButton(margin, para.start, "▶", "azur-sess-playline");
+        margin.createSpan({ cls: "azur-sess-ts", text: para.ts });
+        const text = row.createDiv({ cls: "azur-sess-text", attr: { lang: "ru" } });
+        for (const piece of M.paragraphPieces(para.text, hitsBy.get(i) || [])) {
+          if (!piece.ids.length) { text.appendText(piece.text); continue; }
+          const ds = piece.ids.map((id) => this.review.decisions[id]?.status).filter(Boolean);
+          const state = ds.length === piece.ids.length ? (ds.every((x) => x === "rejected" || x === "not_canon" || x === "dismissed") ? " is-dropped" : ds.some((x) => x === "staged" || x === "applied") ? " is-staged" : " is-parked") : "";
+          const hot = text.createEl("button", { cls: "azur-sess-hot" + state + (piece.ids.includes(this.focusId) ? " is-focus" : ""), text: piece.text,
+            attr: { type: "button", "aria-label": "Evidence for: " + piece.ids.map((id) => this.byId(id)?.summary || id).join("; ") } });
+          hot.addEventListener("click", () => this.focusProposal(piece.ids.includes(this.focusId) && piece.ids.length > 1 ? piece.ids[(piece.ids.indexOf(this.focusId) + 1) % piece.ids.length] : piece.ids[0]));
+        }
+        for (const { id, e } of chipsBy.get(i) || []) {
+          const chip = row.createDiv({ cls: "azur-sess-chiprow" });
+          const b = this.btn(chip, M.hms(e.start) + " · " + (e.quote.length > 60 ? e.quote.slice(0, 58) + "…" : e.quote), () => this.focusProposal(id), "azur-sess-tschip" + (id === this.focusId ? " is-focus" : ""));
+          b.setAttribute("title", "This quote runs across two paragraphs, so it is marked by its time");
+        }
+      }
+    }
+    renderRight(right) {
+      const list = this.inScene(this.scene);
+      const counts = M.queueCounts(list, this.review);
+      const qrow = right.createDiv({ cls: "azur-sess-qrow", attr: { role: "group", "aria-label": "Queues" } });
+      for (const q of ["quick", "needs_call", "parked"]) {
+        const b = this.btn(qrow, "", () => { this.queue = q; this.openId = ""; this.mode = {}; this.render(); }, "azur-sess-queue" + (q === this.queue ? " is-on" : ""), { "aria-pressed": String(q === this.queue) });
+        b.createSpan({ text: M.QUEUE_LABEL[q] });
+        b.createSpan({ cls: "azur-sess-qn", text: String(counts[q]) });
+      }
+      qrow.createSpan({ cls: "azur-sess-grow" });
+      if (this.queue === "quick" && counts.quick) this.btn(qrow, "Accept all " + counts.quick + " quick", () => this.acceptAllQuick(), "is-on");
+      right.createEl("p", { cls: "azur-sess-hint", text: QUEUE_HINT[this.queue] });
+      if (this.error) right.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: this.error });
+      if (this.message) right.createDiv({ cls: "azur-sess-note", text: this.message });
+      if (this.warnings.length) right.createDiv({ cls: "azur-sess-muted", text: "Skipped in the file: " + this.warnings.join(" ") });
+      const cards = right.createDiv({ cls: "azur-sess-cards" });
+      const shown = list.filter((p) => (this.queue === "parked" ? M.queueOf(p, this.review) === "parked" : M.isOpen(p, this.review) && M.queueOf(p, this.review) === this.queue));
+      for (const p of shown) this.renderCard(cards, p);
+      if (!shown.length) cards.createDiv({ cls: "azur-sess-clear", text: this.queue === "parked" ? "Nothing parked in this scene." : "This queue is clear for the scene." });
+      const handled = list.filter((p) => this.review.decisions[p.id] && this.review.decisions[p.id].status !== "parked");
+      if (handled.length) {
+        cards.createDiv({ cls: "azur-sess-lab azur-sess-handledhead", text: "Handled in this scene: " + handled.length });
+        for (const p of handled) {
+          const d = this.review.decisions[p.id];
+          const row = cards.createDiv({ cls: "azur-sess-handled" });
+          row.createSpan({ cls: "azur-sess-chip azur-sess-status is-" + d.status, text: STATUS_WORD[d.status] || d.status });
+          const tl = row.createSpan({ cls: "azur-sess-handledtitle", text: p.summary + (d.reason ? " · " + d.reason : "") });
+          tl.setAttribute("title", p.summary);
+          if (d.status !== "applied") this.btn(row, "Undo", () => this.act(p, "undo"), "azur-sess-link", { "aria-label": "Undo: " + p.summary });
+        }
+      }
+    }
+    renderCard(parent, p) {
+      const isOpen = this.openId === p.id;
+      const mode = this.mode[p.id];
+      const d = this.review.decisions[p.id];
+      const card = parent.createEl("article", { cls: "azur-sess-card" + (isOpen ? " is-open" : "") + (this.focusId === p.id ? " is-focus" : ""), attr: { "data-id": p.id, "data-type": p.type } });
+      const top = card.createDiv({ cls: "azur-sess-top" });
+      top.createSpan({ cls: "azur-sess-chip azur-sess-type", text: M.TYPE_LABEL[p.type] });
+      top.createSpan({ cls: "azur-sess-chip azur-sess-auth is-" + p.authority, text: M.AUTHORITY_LABEL[p.authority] });
+      if (p.decidedAtTable) top.createSpan({ cls: "azur-sess-chip azur-sess-table", text: "Decided at the table" });
+      if (p.audience === "gm_only") top.createSpan({ cls: "azur-sess-chip azur-sess-gm", text: "GM only" });
+      if (p.mentions > 1) top.createSpan({ cls: "azur-sess-chip azur-sess-said", text: "said " + p.mentions + " times" });
+      top.createSpan({ cls: "azur-sess-grow" });
+      if (p.confidence !== null) top.createSpan({ cls: "azur-sess-lab", text: Math.round(p.confidence * 100) + "% sure" });
+      if (p.evidence.length) this.playButton(top, p.evidence[0].start, "▶ " + M.hms(p.evidence[0].start), "azur-sess-tsbtn");
+      card.createDiv({ cls: "azur-sess-cardtitle", text: p.summary || M.originalText(p) });
+      const trow = card.createDiv({ cls: "azur-sess-target" });
+      trow.createSpan({ cls: "azur-sess-lab", text: this.verbOf(p) });
+      const tpath = this.targetPath(p);
+      const tname = trow.createSpan({ cls: "azur-sess-targetname" + (tpath ? "" : " is-missing"), text: p.type === "contradiction" ? baseName(p.proposed.note_path || p.target.path || p.target.name) : M.NOTES_ONLY.has(p.type) ? baseName(A.sessionNotesPath(FOLDER, this.file)) : this.targetWords(p) });
+      if (tpath && !tpath.startsWith("New: ")) tname.setAttribute("title", tpath);
+      const re = this.review.retargets[p.id];
+      if (re && p.target.name) trow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "was " + p.target.name });
+      if (p.target.uncertain && !re && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "Uncertain who this is: choose with Wrong person." });
+      else if (!tpath && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "No note yet for “" + p.target.name + "”." });
+      else if (p.type === "new_entry" && p.target.uncertain && !re) trow.createSpan({ cls: "azur-sess-how", text: "It may be someone already in the vault; if so, use Wrong person." });
+      const first = (this.located.get(p.id) || [])[0];
+      if (first && first.quote) {
+        const qb = card.createDiv({ cls: "azur-sess-quote", attr: { lang: "ru" } });
+        const qbtn = this.btn(qb, "“" + first.quote + "”", () => this.showEvidence(p, first), "azur-sess-quotebtn");
+        qbtn.setAttribute("title", "Show it in the transcript");
+      }
+      if (Object.hasOwn(this.review.edits, p.id)) card.createDiv({ cls: "azur-sess-edited", text: "Edited: " + this.review.edits[p.id] });
+
+      if (mode === "edit") {
+        const box = card.createDiv({ cls: "azur-sess-sub" });
+        box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Edit what will be written" + (p.type === "tie" ? " (the period, like 0680..)" : "") });
+        const ta = box.createEl("textarea", { cls: "azur-sess-input", attr: { rows: "3", "aria-label": "Text to write" } });
+        ta.value = this.drafts[p.id] ?? (M.effectiveProposed(p, this.review)[M.editKey(p)] ?? "");
+        ta.addEventListener("input", () => { this.drafts[p.id] = ta.value; });
+        const row = box.createDiv({ cls: "azur-sess-acts" });
+        this.btn(row, "Done", () => { const text = ta.value; delete this.drafts[p.id]; this.mode = {}; this.act(p, "edit", { text, original: M.originalText(p) }); }, "is-on");
+        this.btn(row, "Back to the proposal", () => { delete this.drafts[p.id]; this.mode = {}; this.act(p, "edit", { text: "", original: M.originalText(p) }); }, "");
+        setTimeout(() => ta.focus(), 0);
+      } else if (mode === "reject") {
+        const box = card.createDiv({ cls: "azur-sess-sub" });
+        box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Why reject it?" });
+        const row = box.createDiv({ cls: "azur-sess-acts" });
+        for (const r of M.REJECT_REASONS) this.btn(row, r, () => this.act(p, "reject", { reason: r }), "azur-sess-small");
+        box.createDiv({ cls: "azur-sess-muted", text: "The reason is kept with the decision, for the next run of the pipeline." });
+      } else if (mode === "who") {
+        const box = card.createDiv({ cls: "azur-sess-sub" });
+        box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Who or what was it about?" });
+        const row = box.createDiv({ cls: "azur-sess-acts" });
+        const seen = new Set();
+        for (const n of this.file.names.filter((x) => x.status === "EXISTING" && x.mapsTo).sort((a, b) => b.heard - a.heard)) {
+          if (seen.size >= 8 || seen.has(n.mapsTo) || !fileAt(n.mapsTo) || !inWorld(n.mapsTo)) continue;
+          seen.add(n.mapsTo);
+          this.btn(row, n.group, () => { this.mode = {}; this.act(p, "retarget", { path: n.mapsTo }); }, "azur-sess-small" + (re === n.mapsTo ? " is-on" : ""), { title: n.mapsTo });
+        }
+        for (const x of this.file.proposals.filter((y) => y.type === "new_entry" && y.id !== p.id && this.review.staged.includes(y.id))) {
+          this.btn(row, "New: " + (x.proposed.name || x.target.name), () => { this.mode = {}; this.act(p, "retarget", { path: "new:" + x.id }); }, "azur-sess-small" + (re === "new:" + x.id ? " is-on" : ""), { title: "The new entry staged in this session" });
+        }
+        this.btn(row, "Search the vault…", () => this.pickTarget(p), "azur-sess-small");
+        if (re) this.btn(row, "As proposed", () => { this.mode = {}; this.act(p, "retarget", { path: "" }); }, "azur-sess-small");
+        box.createDiv({ cls: "azur-sess-muted", text: "Names from this session's name list, new entries you staged, or any entry you can see." });
+      }
+
+      if (isOpen) this.renderMore(card, p);
+
+      const acts = card.createDiv({ cls: "azur-sess-acts" });
+      const toggle = (m) => { this.mode = this.mode[p.id] === m ? {} : { [p.id]: m }; this.render(); };
+      const showBtn = () => this.btn(acts, isOpen ? "Hide the change" : "Show the change", () => { this.openId = isOpen ? "" : p.id; this.mode = {}; this.render(); }, "azur-sess-small is-dashed", { "aria-expanded": String(isOpen) });
+      if (d && d.status === "parked") {
+        this.btn(acts, "Back to the queue", () => this.act(p, "undo"), "azur-sess-small is-on");
+        showBtn();
+      } else if (p.type === "contradiction") {
+        const np = p.proposed.note_path || p.target.path;
+        if (np) this.btn(acts, "Open the note", () => this.openNote(np), "azur-sess-small is-on");
+        this.btn(acts, "Not a mistake", () => this.act(p, "dismiss"), "azur-sess-small");
+        this.btn(acts, "Park for later", () => this.act(p, "park"), "azur-sess-small");
+        showBtn();
+      } else {
+        const accept = this.btn(acts, p.authority === "player_guess" ? "Keep as an idea" : "Accept", () => this.act(p, "accept"), "azur-sess-small is-on");
+        const why = this.canStage(p);
+        if (why) accept.setAttribute("title", why);
+        if (M.editKey(p)) this.btn(acts, "Edit", () => toggle("edit"), "azur-sess-small" + (mode === "edit" ? " is-pressed" : ""), { "aria-expanded": String(mode === "edit") });
+        this.btn(acts, "Reject", () => toggle("reject"), "azur-sess-small" + (mode === "reject" ? " is-pressed" : ""), { "aria-expanded": String(mode === "reject") });
+        this.btn(acts, "Park for later", () => this.act(p, "park"), "azur-sess-small");
+        this.btn(acts, "Table talk, not canon", () => this.act(p, "notCanon"), "azur-sess-small");
+        if (!M.NOTES_ONLY.has(p.type)) this.btn(acts, "Wrong person", () => toggle("who"), "azur-sess-small" + (mode === "who" ? " is-pressed" : ""), { "aria-expanded": String(mode === "who") });
+        showBtn();
+      }
+    }
+    renderMore(card, p) {
+      const more = card.createDiv({ cls: "azur-sess-more" });
+      more.createEl("p", { cls: "azur-sess-muted", text: M.AUTHORITY_NOTE[p.authority] + (p.audience === "gm_only" ? " GM only: written inside a secret callout, so players do not see it." : "") + (p.decidedAtTable ? " The table settled it out loud." : "") });
+      if (p.reasoning) more.createEl("p", { cls: "azur-sess-reason", text: "Why the pipeline thinks so: " + p.reasoning });
+      if (p.revisedFrom) more.createEl("p", { cls: "azur-sess-muted", text: "Revised from an earlier reading: " + (typeof p.revisedFrom === "string" ? p.revisedFrom : JSON.stringify(p.revisedFrom)) });
+      const evs = this.located.get(p.id) || [];
+      if (evs.length) {
+        more.createDiv({ cls: "azur-sess-lab azur-sess-subhead", text: evs.length > 1 ? "Evidence: said " + p.mentions + " times, " + evs.length + " quotes" : "Evidence" });
+        for (const e of evs) {
+          const row = more.createDiv({ cls: "azur-sess-evrow" });
+          this.playButton(row, e.start, "▶ " + M.hms(e.start), "azur-sess-tsbtn");
+          const q = this.btn(row, e.quote || "(no quote)", () => this.showEvidence(p, e), "azur-sess-evquote", { lang: "ru", title: e.fallback ? "Found by its time only" : "Show it in the transcript" });
+          if (e.fallback) q.addClass("is-fallback");
+        }
+      }
+      if (p.type === "contradiction") {
+        more.createDiv({ cls: "azur-sess-lab azur-sess-subhead", text: "The recording against the vault" });
+        const sides = more.createDiv({ cls: "azur-sess-sides" });
+        const a = sides.createDiv({ cls: "azur-sess-side" });
+        a.createDiv({ cls: "azur-sess-lab", text: "In the recording" });
+        a.createDiv({ text: String(p.proposed.transcript_says || "") });
+        const b = sides.createDiv({ cls: "azur-sess-side" });
+        b.createDiv({ cls: "azur-sess-lab", text: "In the note " + baseName(p.proposed.note_path || p.target.path || "") });
+        b.createDiv({ text: String(p.proposed.note_says || "") });
+        more.createEl("p", { cls: "azur-sess-muted", text: "Contradictions are never applied. Open the note to change it by hand, or mark it as not a mistake." });
+        return;
+      }
+      more.createDiv({ cls: "azur-sess-lab azur-sess-subhead", text: "The change, exactly as it will be written" });
+      const holder = more.createDiv({ cls: "azur-sess-diffholder" });
+      holder.createDiv({ cls: "azur-sess-muted", text: "Working out the change…" });
+      this.planFor(p).then((plan) => {
+        if (!holder.isConnected) return;
+        holder.empty();
+        if (plan.error) { holder.createDiv({ cls: "azur-sess-error", text: plan.error }); return; }
+        const it = plan.items[p.id];
+        if (!it || !it.ok) { holder.createDiv({ cls: "azur-sess-error", text: (it && it.kind === "conflict" ? "Conflict: " : "Cannot be written yet: ") + (it ? it.message : "unknown") }); return; }
+        for (const note of plan.notes.filter((n) => n.ids.includes(p.id))) this.renderDiff(holder, note);
+        holder.createDiv({ cls: "azur-sess-lab azur-sess-src", text: "Source: " + A.sourceLink(this.file, p).replace(/^\(|\)$/g, "") });
+      });
+    }
+    renderDiff(parent, note) {
+      const box = parent.createDiv({ cls: "azur-sess-diff" });
+      const head = box.createDiv({ cls: "azur-sess-file" });
+      head.createSpan({ text: note.path });
+      head.createSpan({ cls: "azur-sess-lab azur-sess-acc", text: note.created ? "new note" : "changed" });
+      for (const r of A.diffHunks(A.lineDiff(note.before, note.after), 2)) {
+        const row = box.createDiv({ cls: "azur-sess-drow" + (r.op === "+" ? " is-add" : r.op === "-" ? " is-del" : r.op === "…" ? " is-gap" : "") });
+        row.createSpan({ cls: "azur-sess-dop", text: r.op === " " ? "" : r.op });
+        row.createSpan({ cls: "azur-sess-dtext", text: r.t });
+      }
+    }
+    renderStage() {
+      const bar = this.stageEl;
+      if (!bar || !bar.isConnected || !this.file) return;
+      bar.empty();
+      const counts = M.stagedCounts(this.file, this.review, (p) => this.targetPath(p));
+      if (this.review.applied.length) {
+        const notes = A.receiptNotes(this.review.applied);
+        const ids = this.review.applied.reduce((n, r) => n + r.proposals.length, 0);
+        const rec = bar.createDiv({ cls: "azur-sess-receipt" });
+        rec.createSpan({ cls: "azur-sess-mark", text: "✓" });
+        const words = rec.createDiv({ cls: "azur-sess-receiptwords" });
+        words.createSpan({ cls: "azur-sess-h", text: "Applied to " + notes.length + " note" + (notes.length === 1 ? "" : "s") });
+        words.createSpan({ cls: "azur-sess-lab", text: ids + " change" + (ids === 1 ? "" : "s") + " written · each links to its moment in the transcript · before and after kept in the review file" });
+        const chips = rec.createDiv({ cls: "azur-sess-chips" });
+        for (const n of notes.slice(0, 5)) chips.createSpan({ cls: "azur-sess-notechip", text: baseName(n.path), attr: { title: n.path } });
+        if (notes.length > 5) chips.createSpan({ cls: "azur-sess-notechip", text: "+" + (notes.length - 5) });
+        const rv = this.btn(rec, "Revert this session", () => this.startRevert(), "azur-sess-revert");
+        rv.disabled = this.busy;
+      }
+      const st = bar.createDiv({ cls: "azur-sess-staged" });
+      st.createSpan({ cls: "azur-sess-count", text: counts.staged + " staged in " + counts.notes + " note" + (counts.notes === 1 ? "" : "s") });
+      const chips = st.createDiv({ cls: "azur-sess-chips" });
+      for (const n of counts.perNote.slice(0, 6)) chips.createSpan({ cls: "azur-sess-notechip", text: n.name + " ×" + n.n, attr: { title: n.path } });
+      if (counts.perNote.length > 6) chips.createSpan({ cls: "azur-sess-notechip", text: "+" + (counts.perNote.length - 6) });
+      st.createSpan({ cls: "azur-sess-grow" });
+      const msg = this.busy ? "Working…" : this.message || "Each change links back to its moment in the recording.";
+      st.createSpan({ cls: "azur-sess-stagemsg", text: msg });
+      const apply = this.btn(st, "Apply " + counts.staged + " to the vault", () => this.startApply(), "is-on azur-sess-apply");
+      apply.disabled = this.busy || !counts.staged;
+    }
+  }
+  return SessionView;
+}
+
+function openPicker(plugin, onChoose) {
+  const obsidian = require("obsidian");
+  const files = proposalFiles(plugin.app);
+  class Picker extends obsidian.FuzzySuggestModal {
+    constructor() { super(plugin.app); this.setPlaceholder("Choose the session to review"); }
+    getItems() { return files; }
+    getItemText(f) { return f.basename; }
+    onChooseItem(f) { onChoose(f.path); }
+  }
+  new Picker().open();
+}
+
+// ---------- registration ----------
+
+function azurSessionReview(plugin) {
+  const app = plugin.app;
+  const View = defineView(plugin);
+  plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+  const open = async (path) => {
+    try {
+      const ws = app.workspace;
+      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+      if (!leaf) {
+        leaf = ws.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: path || "" } });
+      } else if (leaf.view instanceof View && path) await leaf.view.setFile(path);
+      await ws.revealLeaf(leaf);
+    } catch (e) { console.error("Lorebook Session review: open failed", e); }
+  };
+  plugin.addCommand({
+    id: "open-session-review", name: "Open Session review",
+    callback: () => {
+      const files = proposalFiles(app);
+      if (files.length > 1) openPicker(plugin, (path) => open(path));
+      else open(files.length ? files[0].path : "");
+    },
+  });
+}
+
+module.exports = { VIEW_TYPE, azurSessionReview, proposalFiles, reviewPathOf };
 },
 "settings-storage": function (require, module, exports) {
 "use strict";
