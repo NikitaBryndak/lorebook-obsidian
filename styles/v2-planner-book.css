@@ -1,0 +1,236 @@
+/* The planner's Acts board uses the same controls and selection as the other views. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-header .azur-pg-project {
+  flex-basis: 13.75rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-header .azur-pg-brand > .azur-pg-icon {
+  display: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-header .azur-pg-modes {
+  gap: 2px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-main.azur-pg-acts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-acts > :is(.azur-pg-checks, .azur-pg-board-key) {
+  grid-column: 1 / -1;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-acts > .azur-pg-list h2 {
+  min-height: 2.6em;
+  margin-block-end: 12px;
+}
+@container lorebook-plot (min-width: 70rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-pg-main.azur-pg-acts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container lorebook-plot (max-width: 38rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-pg-main.azur-pg-acts {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-pg-acts > .azur-pg-list {
+    min-height: 0;
+  }
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-card="fact"] {
+  --pg-badge-c: var(--lb2-teach);
+  border-color: var(--lb2-line);
+  border-style: solid;
+  box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-card="possibility"] {
+  --pg-badge-c: var(--lb2-rival);
+  border-color: var(--lb2-rival);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row[data-plot-card="draft"] {
+  --pg-badge-c: var(--lb2-muted);
+  border-color: var(--lb2-muted);
+  border-style: dashed;
+  box-shadow: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-list .azur-pg-list-row:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  border-color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-card-badge {
+  order: -1;
+  padding: 2px 7px;
+  color: var(--pg-badge-c);
+  border: 1px solid color-mix(in srgb, var(--pg-badge-c) 58%, var(--lb2-line));
+  font-family: var(--lb2-label);
+  font-weight: var(--lb2-label-weight);
+  font-size: .68rem;
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-card-status {
+  color: var(--lb2-muted);
+  font-size: .78rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-pg-card-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Compile options and the folio sit beside the opening pages on wide screens. */
+:root.lorebook-v2 body[class*="lb2-"] .modal:has(.azur-ms-workspace) {
+  width: min(86rem, 94vw);
+  max-height: 94vh;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-workspace {
+  container: lorebook-manuscript / inline-size;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-workspace.azur-view-controls-folded .azur-ms-work { grid-template-columns: minmax(0, 1fr); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-header {
+  margin-block-end: 20px;
+  background: var(--lb2-card);
+  border-color: var(--lb2-edge);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--lb2-muted);
+  font: italic 1.08rem var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-header .azur-ms-actions {
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 26%);
+  align-items: start;
+  gap: clamp(12px, 2cqi, 26px);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-preview .azur-ms-spread {
+  margin-block-start: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-preview .azur-ms-page {
+  min-height: clamp(22rem, 60cqi, 43rem);
+  padding: clamp(18px, 4cqi, 50px) clamp(16px, 3cqi, 42px) 40px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-page + .azur-ms-page-r {
+  border-inline-start: 1px solid var(--lb2-rule);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-spread .azur-ms-page-l {
+  border-inline-end: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-ornaments) .azur-ms-orn {
+  display: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-page-no {
+  position: absolute;
+  inset: auto 0 16px;
+  color: var(--lb2-muted);
+  font: .72rem var(--lb2-label);
+  text-align: center;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-passage {
+  max-height: clamp(13rem, 37cqi, 30rem);
+  overflow: auto;
+  color: var(--lb2-ink);
+  font: 1.02rem/1.68 var(--lb2-body);
+  text-align: justify;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-passage > :first-child {
+  margin-block-start: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-passage > p.first::first-letter {
+  float: left;
+  margin: .07em .14em 0 0;
+  color: var(--lb2-acc);
+  font: var(--lb2-display-weight) 3.6em/.8 var(--lb2-display);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-scene-break {
+  min-height: 1em;
+  margin-block: 14px;
+  color: var(--lb2-acc-2);
+  text-align: center;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-sidebar {
+  display: grid;
+  gap: 16px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-panel {
+  min-width: 0;
+  padding: 14px;
+  background: var(--lb2-card);
+  border: 1px solid var(--lb2-edge);
+  border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-panel > :first-child {
+  margin-block-start: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-panel .azur-ms-check {
+  min-height: 30px;
+  font-size: .9rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-picker {
+  width: 100%;
+  margin-block-end: 10px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-preview {
+  padding: 12px;
+  background: var(--lb2-card-2);
+  border: 1px solid var(--lb2-edge);
+  text-align: center;
+}
+:root.lorebook-v2 body.lb2-chronicle .azur-ms-folio-preview {
+  border: 3px double var(--lb2-rule);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-portrait {
+  display: block;
+  width: min(100%, 9.4rem);
+  aspect-ratio: 15 / 19;
+  margin: 0 auto 12px;
+  object-fit: cover;
+  object-position: 48% 22%;
+  box-shadow: var(--lb2-frame);
+}
+:root.lorebook-v2 body.lb2-atlas .azur-ms-folio-portrait {
+  border-radius: 50% 50% 0 0;
+  filter: sepia(.25);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-name {
+  color: var(--lb2-acc);
+  font: var(--lb2-display-weight) 2rem/1.08 var(--lb2-display);
+  overflow-wrap: anywhere;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-role {
+  margin-block: 4px;
+  color: var(--lb2-muted);
+  font: italic .98rem var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-facts {
+  margin-block: 6px;
+  color: var(--lb2-muted);
+  font: .72rem/1.4 var(--lb2-label);
+  text-transform: var(--lb2-label-case);
+  letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-ms-folio-preview button {
+  margin-block-start: 10px;
+}
+@container lorebook-manuscript (max-width: 46rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-ms-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container lorebook-manuscript (max-width: 31rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-ms-preview .azur-ms-spread {
+    display: block;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-ms-preview .azur-ms-page {
+    min-height: 15rem;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-ms-page + .azur-ms-page-r {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--lb2-rule);
+  }
+}

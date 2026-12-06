@@ -3,6 +3,7 @@
 const { LOREBOOK_ATLAS_FOLDER, LOREBOOK_DEMO_FOLDER } = require("./config");
 const { Notice, TFile } = require("obsidian");
 const { azurEnsureFolder } = require("./vault-setup");
+const { azurFoldViewHeader } = require("./view-controls");
 const { azurLoreGraphFor, azurLoreLinkTarget } = require("./world-history");
 const { azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope, azurOutputFolder } = require("./world-scope");
 
@@ -394,6 +395,7 @@ function azurLivingAtlas(plugin) {
       const body = shell.createDiv({ cls: "azur-atlas-body" });
       this.paintMap(body, map);
       const rail = body.createEl("aside", { cls: "azur-atlas-rail" });
+      azurFoldViewHeader(this, plugin, shell, header, { panels: [rail] });
       this.paintLocations(rail);
       this.details = rail.createEl("section", { cls: "azur-atlas-details", attr: { "aria-label": "Location details" } });
       this.updateSelection();
@@ -431,7 +433,7 @@ function azurLivingAtlas(plugin) {
         return;
       }
       status.textContent = "Loading map image…";
-      const tools = surface.createDiv({ cls: "azur-atlas-map-tools", attr: { hidden: "" } });
+      const tools = surface.createDiv({ cls: "azur-atlas-map-tools azur-view-control-panel", attr: { hidden: "" } });
       const hint = tools.createEl("p", { cls: "azur-atlas-map-hint" });
       const zoom = tools.createDiv({ cls: "azur-atlas-zoom", attr: { role: "group", "aria-label": "Map zoom" } });
       const less = action(zoom, "−", "zoom-out", () => moveZoom(this.camera.step - 1));

@@ -1,6 +1,7 @@
 "use strict";
 
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { coverName } = require("./cover");
 const { AZUR_PRIVACY, azurAudienceList, azurAuthorLoad, azurAuthorSave, azurBasesPick, azurBasesVerdicts, azurCanSee, azurMayChange, azurNormGroups, azurPathVisible, azurPrivNorm, azurSecretAudience, azurVisibleLines } = require("./privacy-model");
 
 // ===== privacy: setting the viewer, private notes, secret callouts, the file explorer =====
@@ -390,9 +391,32 @@ function azurPrivacySetup(plugin) {
       const el = this.contentEl;
       el.empty();
       el.addClass("azur-privacy-modal", "azur-dialog");
-      el.createEl("h2", { text: "Show this note to…" });
-      el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
       const fm = fmOf(this.file) || {};
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (v2) {
+        el.addClass("azur-privacy-note-workspace");
+        const title = el.createDiv({ cls: "azur-privacy-head" });
+        title.createEl("h2", { text: "Privacy" });
+        if (P.viewer) title.createSpan({ cls: "azur-privacy-note", text: `You are ${P.viewer} on this device` });
+        if (plugin.azurExport?.open) {
+          const exportButton = title.createEl("button", { cls: "azur-privacy-export-link", text: "Export for players", attr: { type: "button" } });
+          exportButton.addEventListener("click", () => plugin.azurExport.open());
+        }
+        const summary = el.createDiv({ cls: "azur-privacy-note-summary" });
+        const link = coverName(fm.cover_image);
+        const cover = link && app.metadataCache.getFirstLinkpathDest(link, this.file.path);
+        if (cover && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(cover.extension)) {
+          summary.createEl("img", { cls: "azur-privacy-note-picture", attr: { src: app.vault.getResourcePath(cover), alt: "" } });
+        }
+        const labels = summary.createDiv();
+        labels.createDiv({ cls: "azur-privacy-note-label", text: "Show this note to" });
+        labels.createEl("h3", { text: this.file.basename });
+        const current = azurAudienceRaw(fm.visible_to);
+        labels.createDiv({ cls: "azur-privacy-note", text: `Current audience · ${current === null ? "Everyone" : current.length ? "Chosen groups and people" : "Only the author"}` });
+      } else {
+        el.createEl("h2", { text: "Show this note to…" });
+        el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
+      }
       this.control = azurAudienceControl(plugin, el, Object.hasOwn(fm, "visible_to") ? fm.visible_to : null);
       const bar = el.createDiv({ cls: "azur-privacy-bar" });
       const save = bar.createEl("button", { cls: "mod-cta", text: "Save", attr: { type: "button" } });

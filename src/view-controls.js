@@ -14,6 +14,55 @@ function azurDateFilterValue(value) {
   return validLoreDate(value) ? loreDateValue(value) : undefined;
 }
 
+function azurWatchV2(view, refresh) {
+  const doc = view.contentEl.ownerDocument;
+  const Observer = doc.defaultView?.MutationObserver;
+  if (!Observer) return;
+  const root = doc.documentElement;
+  let enabled = root.classList.contains("lorebook-v2");
+  const watcher = new Observer(() => {
+    const next = root.classList.contains("lorebook-v2");
+    if (next === enabled) return;
+    enabled = next;
+    refresh();
+  });
+  watcher.observe(root, { attributeFilter: ["class"] });
+  view.register(() => watcher.disconnect());
+}
+
+let foldableHeaderCount = 0;
+
+function azurFoldViewHeader(view, plugin, root, header, { key = view.getViewType(), panels = [], onToggle } = {}) {
+  const id = header.id || `azur-view-controls-${++foldableHeaderCount}`;
+  header.id = id;
+  const makeButton = (parent, label, icon, expanded) => parent.createEl("button", {
+    cls: "azur-view-header-toggle", text: icon,
+    attr: { type: "button", "aria-label": label, title: label, "aria-controls": id, "aria-expanded": String(expanded) },
+  });
+  const fold = makeButton(header, "Hide controls", "⌃", true);
+  const overlay = root.createDiv({ cls: "azur-view-restore" });
+  root.prepend(overlay);
+  const show = makeButton(overlay, "Show controls", "⌄", false);
+  header.addClass("azur-view-foldable-header", "azur-view-control-panel");
+  for (const panel of panels) panel.addClass("azur-view-control-panel");
+
+  function display(folded) {
+    root.classList.toggle("azur-view-controls-folded", folded);
+    overlay.hidden = !folded;
+  }
+  function toggle(folded) {
+    display(folded);
+    (folded ? show : fold).focus({ preventScroll: true });
+    onToggle?.(folded);
+    if (!plugin.settings) return;
+    plugin.settings.foldedViewHeaders = { ...plugin.settings.foldedViewHeaders, [key]: folded };
+    Promise.resolve(plugin.saveSettings?.()).catch((error) => console.error("Lorebook: could not save folded controls", error));
+  }
+  fold.addEventListener("click", () => toggle(true));
+  show.addEventListener("click", () => toggle(false));
+  display(plugin.settings?.foldedViewHeaders?.[key] === true);
+}
+
 // ---------- filters stay out of the way ----------
 // A "Filters" button that carries a count of what is switched on, and a panel that stays folded until it is
 // pressed. Every view keeps its search and its main actions in view; the rest of the controls sit behind this.
@@ -86,6 +135,8 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurEntryAsOf,
+  azurWatchV2,
+  azurFoldViewHeader,
   azurDateFilterValue,
   azurFilterToggle,
   azurYearInputs,

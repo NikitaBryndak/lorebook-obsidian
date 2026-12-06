@@ -1,7 +1,7 @@
 "use strict";
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
-const { azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart, validLoreDate } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart, validLoreDate } = require("./calendar");
 const { CFG, LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { PLOT_FOLDER } = require("./plot-model");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
@@ -441,6 +441,7 @@ function azurNewEntry(plugin) {
       this.initialInspirationImages = JSON.stringify(this.datedImageLines(this.inspirationImages, "inspiration_images"));
       this.removedImages = new Set();
       this.focusRelationships = init?.focusRelationships === true;
+      this.datedPortraitYear = init?.datedPortraitYear;
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
       this.details = new Map();
@@ -597,7 +598,10 @@ function azurNewEntry(plugin) {
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
       this.tabList = contentEl.createDiv({ cls: "azur-entry-tabs", attr: { role: "tablist", "aria-label": "Entry sections" } });
-      this.tabScroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      const v2 = contentEl.ownerDocument?.documentElement.classList.contains("lorebook-v2");
+      const columns = v2 ? contentEl.createDiv({ cls: "azur-entry-columns" }) : contentEl;
+      this.tabScroll = columns.createDiv({ cls: "azur-entry-body" });
+      this.entryPreview = v2 ? columns.createEl("aside", { cls: "azur-entry-preview", attr: { "aria-label": "Entry preview" } }) : null;
       this.editorTabs = [];
       this.activeEditorTab = null;
       const props = this.propertiesSection = this.makeEditorTab("Overview");
@@ -667,6 +671,7 @@ function azurNewEntry(plugin) {
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
+        this.refreshEntryPreview();
       };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
@@ -763,6 +768,7 @@ function azurNewEntry(plugin) {
       gallery.createEl("h3", { text: "Additional images" });
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally when it applies. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
+      if (this.datedPortraitYear !== undefined) picSec.open();
 
       const textSec = this.makeEditorTab("Content");
       const textBody = textSec.body;
@@ -771,7 +777,7 @@ function azurNewEntry(plugin) {
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
-          ta.onChange((v) => { this.argument = v; });
+          ta.onChange((v) => { this.argument = v; this.refreshEntryPreview(); });
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
@@ -835,6 +841,37 @@ function azurNewEntry(plugin) {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target && e.target.tagName !== "BUTTON") { e.preventDefault(); this.submit(); }
       });
       this.updatePath();
+    }
+
+    refreshEntryPreview() {
+      const preview = this.entryPreview;
+      if (!preview) return;
+      preview.empty();
+      const source = this.relationshipSource();
+      const cover = this.importedCover?.file || linkFile(this.cover, source);
+      preview.createEl("h3", { text: "Preview" });
+      if (cover && azurPathVisible(cover.path)) {
+        preview.createEl("img", { cls: "azur-entry-preview-cover", attr: { src: this.app.vault.getResourcePath(cover), alt: "" } });
+      }
+      preview.createEl("h4", { text: this.file?.basename || cleanName(this.name) || "Untitled entry" });
+      preview.createDiv({ cls: "azur-entry-preview-category", text: this.category });
+      if (this.argument.trim()) preview.createEl("p", { text: this.argument.trim() });
+
+      const scope = azurScope(plugin.settings, source);
+      const visible = new Map(), unresolved = new Set();
+      for (const { link } of [...this.relationshipDrafts, ...(this.itemDrafts || [])]) {
+        if (!link) continue;
+        const file = linkFile(link, source);
+        if (file && scope(file.path)) visible.set(file.path, file.basename);
+        else if (!file) unresolved.add(this.relationshipIdentity(link, source));
+      }
+      const count = visible.size + unresolved.size;
+      if (!count) return;
+      preview.createEl("h3", { text: "Linked entries" });
+      const list = preview.createEl("ul");
+      for (const name of [...visible.values()].slice(0, 5)) list.createEl("li", { text: name });
+      if (visible.size > 5) preview.createDiv({ text: `${visible.size - 5} more` });
+      if (unresolved.size) preview.createDiv({ cls: "azur-entry-preview-unresolved", text: `${unresolved.size} unresolved ${unresolved.size === 1 ? "link" : "links"}` });
     }
 
     makeEditorTab(title) {
@@ -1188,6 +1225,7 @@ function azurNewEntry(plugin) {
           const relationshipCount = this.relationshipDrafts.length - factionCount;
           section.setBadge(relationshipCount ? String(relationshipCount) : "");
           factionTies.setBadge(factionCount ? String(factionCount) : "");
+          this.refreshEntryPreview();
         },
         setIcon: obsidian.setIcon,
       };
@@ -1286,6 +1324,7 @@ function azurNewEntry(plugin) {
     // Where the new note will be saved, and a warning when a note of that name exists.
     updatePath() {
       if (!this.pathEl) return;
+      this.refreshEntryPreview();
       if (this.file) { this.pathEl.setText(this.file.path); this.pathEl.removeClass("is-warn"); return; }
       const name = cleanName(this.name);
       const path = this.targetPath(name || "Name");
@@ -1384,7 +1423,12 @@ function azurNewEntry(plugin) {
         });
       };
       parent.createEl("button", { text: "+ Add image", cls: "azur-entry-gallery-add", attr: { type: "button" } })
-        .addEventListener("click", () => { this.inspirationImages.push({ from: null, to: null, image: "" }); render(); });
+        .addEventListener("click", () => {
+          const from = this.datedPortraitYear;
+          if (from !== undefined) this.datedImages.push({ from, to: null, image: "" });
+          else this.inspirationImages.push({ from: null, to: null, image: "" });
+          render();
+        });
       render();
     }
 
@@ -1712,9 +1756,17 @@ function azurNewEntry(plugin) {
           });
         } else {
           setting.addText((t) => {
+            const formatted = f.kind === "date" && this.entryPreview
+              ? setting.controlEl.createSpan({ cls: "azur-entry-date-preview" }) : null;
+            const showDate = (raw) => {
+              if (!formatted) return;
+              const date = validLoreDate(raw);
+              formatted.setText(date ? azurCalendar.formatDate(CFG.calendar, CFG.months, date) : "");
+            };
             textLabel(t, f.label || f.key).setPlaceholder(f.kind === "date" ? LORE_DATE_FORMAT : "")
               .setValue(current)
-              .onChange((v) => (this.values[f.key] = v));
+              .onChange((v) => { this.values[f.key] = v; showDate(v); });
+            showDate(current);
           });
         }
       }
@@ -2069,7 +2121,7 @@ function azurNewEntry(plugin) {
     if (f.kind === "date") return dateText(raw);
     return String(raw);
   };
-  const editEntry = async (file, { focusRelationships = false } = {}) => {
+  const editEntry = async (file, { focusRelationships = false, datedPortraitYear } = {}) => {
     const text = await plugin.app.vault.read(file);
     const fm = readFrontmatter(text);
     const schema = azurEntrySchema(plugin.settings);
@@ -2082,7 +2134,7 @@ function azurNewEntry(plugin) {
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
-      focusRelationships,
+      focusRelationships, datedPortraitYear,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",

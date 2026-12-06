@@ -2,8 +2,10 @@
 
 const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateEnd, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
-const { membershipLinks } = require("./relationship-history");
-const { azurDateFilterValue, azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
+const { CHARACTER_RELATIONSHIPS, RELATIONSHIP_PERIODS, membershipLinks } = require("./relationship-history");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { isCharacterCategory } = require("./shared-focus");
+const { azurDateFilterValue, azurFilterToggle, azurFoldViewHeader, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
 const { chronicleWithPlots } = require("./plot-chronicle");
@@ -156,6 +158,7 @@ function buildTimeline(entries, resolvePath) {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
       cover: String(flatList(fm.cover_image)[0] ?? ""), type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
+      ties: linkSet(Object.fromEntries([...Object.keys(CHARACTER_RELATIONSHIPS), RELATIONSHIP_PERIODS].map((key) => [key, fm[key]])), e.path, resolvePath),
       places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
@@ -187,7 +190,7 @@ function buildTimeline(entries, resolvePath) {
     min = Math.min(...items.map((i) => i.start.t));
     max = Math.max(...items.map((i) => (i.end ? i.end.t : i.start.t)));
   }
-  return { items, lanes, min, max, problems };
+  return { items, byPath, lanes, min, max, problems };
 }
 
 
@@ -317,8 +320,11 @@ function makeView(obsidian, plugin) {
       const root = this.contentEl;
       root.empty();
       root.addClass("azur-timeline");
-      this.buildHeader(root);
+      const header = this.buildHeader(root);
       this.problemsEl = root.createDiv({ cls: "azur-timeline-problems" });
+      azurFoldViewHeader(this, plugin, root, header, {
+        panels: [this.yearRow, this.filtersEl, this.problemsEl], onToggle: () => this.onResize(),
+      });
       this.body = root.createDiv({ cls: "azur-timeline-body" });
       this.inner = this.body.createDiv({ cls: "azur-timeline-inner" });
       this.card = root.createDiv({ cls: "azur-timeline-card" });
@@ -341,16 +347,22 @@ function makeView(obsidian, plugin) {
       this.registerEvent(app.vault.on("delete", () => this.refreshSoon()));
       this.registerEvent(app.vault.on("rename", () => this.refreshSoon()));
       this.refresh();
+      this.followCharacter(azurLinkedFocus(plugin), false);
     }
-    async onClose() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+    async onClose() { this.stopLink?.(); if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
     onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
 
     buildHeader(root) {
       const h = root.createEl("header", { cls: "azur-timeline-head azur-view-bar" });
       // Keep the year window alongside the main controls and other filters in their own panel.
       const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
-      const f = root.createDiv({ cls: "azur-timeline-filters" });
+      const f = this.filtersEl = root.createDiv({ cls: "azur-timeline-filters" });
       h.createEl("h2", { cls: "azur-timeline-title azur-view-title", text: "Timeline" });
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "timeline", toolbar: h, cls: "azur-timeline-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+        onUnlink: () => this.renderVisible(),
+      });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
       const btn = (parent, text, fn, cls) => {
         const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
@@ -446,6 +458,7 @@ function makeView(obsidian, plugin) {
       this.statusEl = f.createDiv({ cls: "azur-timeline-chips azur-timeline-statuses" });
       btn(f, "Reset filters", () => this.resetFilters(), "azur-timeline-reset");
       this.countFilters();
+      return h;
     }
 
     syncYearRange() {
@@ -776,17 +789,36 @@ function makeView(obsidian, plugin) {
       });
     }
 
+    followCharacter(path, glide = true) {
+      if (!path || !isCharacterCategory(this.model?.byPath.get(path)?.category)) return;
+      this.renderVisible();
+      for (const lane of this.lanes || []) {
+        const entry = lane.entries.find(({ it }) => it.path === path);
+        if (!entry) continue;
+        const body = this.body;
+        const row = this.headH + LANE_PAD + entry.row * this.rowH;
+        const top = lane.el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop + row;
+        body.scrollTo({
+          top: Math.max(0, top - body.clientHeight / 2),
+          left: Math.max(0, entry.x - (body.clientWidth - this.gutter) / 2),
+          behavior: glide && azurMotionOn(body) ? "smooth" : "instant",
+        });
+        return;
+      }
+    }
+
     renderVisible() {
       if (!this.lanes) return;
       const b = this.body;
+      const focus = azurLinkedFocus(plugin), character = this.model?.byPath.get(focus);
       const lo = b.scrollLeft - (this.gutter || LABEL_W) - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
       // The world year, drawn as a line across the lanes (only in the v2 look).
-      const wy = plugin.worldYear;
-      if (document.documentElement.classList.contains("lorebook-v2") && typeof wy === "number" && wy >= this.dMin && wy <= this.dMax) {
+      const nowDate = this.v2 ? parseWorldDate(plugin.worldYear) : null;
+      if (nowDate && nowDate.t >= this.dMin && nowDate.t <= this.dMax) {
         const now = this.grid.createDiv({ cls: "azur-timeline-now" });
-        now.style.left = this.sx(wy) + "px";
-        now.createSpan({ text: "Now · " + wy });
+        now.style.left = this.sx(nowDate.t) + "px";
+        now.createSpan({ text: "Now · " + (nowDate.month ? formatWorldDate(nowDate, this.months(), CFG.calendar) : nowDate.year) });
       }
       for (const y of this.ticks) {
         const x = this.sx(y);
@@ -801,6 +833,9 @@ function makeView(obsidian, plugin) {
           if (e.hi < lo || (e.lo ?? e.x) > hi) continue;
           want.add(e);
           if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
+          const el = L.els.get(e);
+          el.toggleClass("is-linked-focus", e.it.path === focus);
+          el.toggleClass("is-linked-tie", !!character && (character.ties.has(e.it.path) || e.it.ties.has(focus)));
         }
         for (const [e, el] of L.els) if (!want.has(e)) { el.remove(); L.els.delete(e); }
       }
@@ -827,6 +862,7 @@ function makeView(obsidian, plugin) {
       el.addEventListener("mouseleave", () => { this.cardPath = null; this.cardTapped = null; this.card.removeClass("is-open"); });
       el.addEventListener("click", (ev) => {
         if (this.dragged) return;
+        if (isCharacterCategory(it.category) && azurBroadcastFocus(plugin, it.path, "timeline")) this.renderVisible();
         // on a touch screen the first tap shows the card, the second tap opens the note
         if (azurIsTouch() && this.cardTapped !== it.path) { this.cardTapped = it.path; this.showCard(it, ev); return; }
         this.openNote(it.path, ev.ctrlKey || ev.metaKey);

@@ -1,0 +1,101 @@
+/* Radio and player export share the active look's palette and portrait treatment. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-station-chips { display: flex; gap: 4px; margin-inline-start: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-station-chip { min-height: 32px; font-size: .78rem; white-space: nowrap; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-station-chip:disabled { opacity: .55; cursor: default; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio-head { flex-wrap: wrap; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-now-label:not([hidden]) { display: block; order: -1; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio-now-label, .azur-radio-mini-source, .azur-export-count-label, .azur-privacy-note-label) {
+  color: var(--lb2-muted);
+  font: var(--lb2-label-weight) .73rem var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-mini-source:not(:empty) {
+  display: block; max-width: 20%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-mini-track {
+  display: block; flex: 0 1 16%; height: 4px; background: var(--lb2-card-2); overflow: hidden;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio-mini-fill { display: block; height: 100%; background: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-item { min-height: 52px; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio-queue-picture, .azur-export-roster-picture, .azur-privacy-note-picture) {
+  width: 42px; height: 42px; flex: none; object-fit: cover; object-position: 50% 24%;
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); background: var(--lb2-card-2);
+}
+:root.lorebook-v2 body.lb2-atlas img:is(.azur-radio-queue-picture, .azur-export-roster-picture, .azur-privacy-note-picture) { filter: sepia(.25); }
+:root.lorebook-v2 body[class*="lb2-"] span.azur-radio-queue-picture {
+  display: grid; place-items: center; color: var(--lb2-member); font-family: var(--lb2-display); font-size: 1.15rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-radio[data-state="mini"] { width: min(460px, calc(100vw - 24px)); }
+@media (min-width: 920px) {
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio[data-state="full"] { width: min(820px, calc(100vw - 32px)); }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio[data-state="full"] .azur-radio-full {
+    display: grid; grid-template-columns: minmax(260px, 42fr) minmax(0, 58fr);
+    grid-template-areas: "head head" "now queue" "position queue" "controls queue";
+    grid-template-rows: auto 1fr auto auto; gap: 12px 24px; padding-bottom: 16px;
+  }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-head { grid-area: head; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-now { grid-area: now; justify-content: flex-start; padding-top: 10px; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-cover-main { width: min(240px, 100%); height: auto; aspect-ratio: 1; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-progress { grid-area: position; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-transport { grid-area: controls; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-upnext {
+    grid-area: queue; min-width: 0; margin: 0; border-inline-start: 1px solid var(--lb2-rule);
+  }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-upnext .azur-radio-disclose { border-top: 0; }
+  :root.lorebook-v2 body[class*="lb2-"]:not(.is-phone) .azur-radio-list { max-height: min(390px, 46vh); }
+}
+@media (max-width: 520px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-station-chips { display: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-radio .azur-radio-mini-source:not(:empty) { display: none; }
+}
+
+:root.lorebook-v2 body[class*="lb2-"] .modal:has(.azur-export-workspace) { width: min(64rem, 94vw); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-layout {
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr); align-items: start; gap: 18px; margin-top: 16px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-panel {
+  min-width: 0; padding: 16px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-panel :is(input, select) { min-width: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-counts {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-block: 16px;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-count {
+  border: 1px solid var(--lb2-edge); background: var(--lb2-card-2); padding: 10px 3px; text-align: center;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-count-value {
+  color: var(--lb2-acc); font: var(--lb2-display-weight) 2.25rem/1.15 var(--lb2-display);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-export-roster, .azur-privacy-note-summary) h3 {
+  margin: 0 0 4px; color: var(--lb2-acc); font: var(--lb2-display-weight) 1.45rem var(--lb2-display);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-list { margin: 0; padding: 0; max-height: 42vh; overflow-y: auto; list-style: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-row {
+  display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 5px 0; border-bottom: 1px dotted var(--lb2-rule);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-picture { width: 32px; height: 32px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge {
+  flex: none; padding: 2px 6px; border: 1px solid currentColor; font-family: var(--lb2-label); font-size: .72rem;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge.is-included { color: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge.is-excluded { color: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-privacy-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-privacy-export-link { margin-inline-start: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-privacy-note-summary {
+  display: flex; align-items: center; gap: 12px; margin-block: 10px 16px; padding: 12px;
+  border: 1px solid var(--lb2-edge); background: var(--lb2-card-2);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-privacy-note-picture { width: 54px; height: 54px; }
+@media (max-width: 760px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-export-layout { grid-template-columns: minmax(0, 1fr); }
+}
+:root.lorebook-v2 body.lb2-still :is(.azur-radio .azur-radio-btn, .azur-radio-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
+  animation: none; transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio .azur-radio-btn, .azur-radio-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
+    animation: none; transition: none;
+  }
+}

@@ -1,0 +1,73 @@
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction { container: azur-faction / inline-size; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(16rem, 1fr);
+  align-items: start;
+  margin-inline: calc(-1 * var(--lb-faction-gutter, 18px));
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-main { min-width: 0; padding: 12px 18px 26px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-view-controls-folded .azur-faction-layout { grid-template-columns: minmax(0, 1fr); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 24px;
+  padding: 24px;
+  border-inline-start: 1px solid var(--lb2-edge);
+  background: var(--lb2-card);
+  color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-title {
+  margin: 0 0 10px;
+  padding-block-end: 6px;
+  border-block-end: 1px solid var(--lb2-rule);
+  color: var(--lb2-acc);
+  font: var(--lb2-label-weight) .85rem var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-select {
+  max-width: 100%;
+  margin-block-end: 8px;
+  color: var(--lb2-ink);
+  background: var(--lb2-card-2);
+  border: 1px solid var(--lb2-edge);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-compare-row { padding: 7px 0; border-block-end: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-compare-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-compare-name { color: var(--lb2-acc); font: var(--lb2-display-weight) 1.2rem var(--lb2-display); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-faction-rail-label, .azur-faction-person-detail) {
+  color: var(--lb2-muted);
+  font: var(--lb2-label-weight) .68rem var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-compare-detail { margin-block: 4px 0; color: var(--lb2-muted); overflow-wrap: anywhere; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members { display: grid; gap: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members .azur-faction-chip { width: 100%; flex-direction: row; align-items: center; gap: 10px; text-align: start; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members .azur-faction-cname { width: auto; margin: 0; text-align: start; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members .azur-faction-portrait { width: 40px; height: 40px; flex: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members summary { cursor: pointer; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members details[open] > summary { margin-block-end: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail-members details > .azur-faction-chip + .azur-faction-chip { margin-block-start: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-leadership-box { display: grid; justify-items: start; gap: 8px; margin-block-start: 14px; padding: 12px; border: 1px dashed var(--lb2-rule); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-move { order: 1; margin-inline-start: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-tier { flex-direction: column; align-items: center; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar { min-width: min(100%, 22rem); flex-wrap: wrap; gap: 6px 12px; padding-block: 5px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar-head { flex: 0 1 auto; flex-wrap: wrap; overflow-wrap: anywhere; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar .azur-faction-chip { min-width: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar .azur-faction-cname { white-space: normal; overflow-wrap: anywhere; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar.is-expanded { border-color: var(--lb2-acc); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rank-toggle { height: auto; min-height: 28px; padding: 4px 7px; border: 1px solid var(--lb2-edge); background: transparent; box-shadow: none; cursor: pointer; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-rank-toggle:hover { border-color: var(--lb2-acc); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction-expanded { width: min(96%, 40rem); padding: 8px 12px; border: 1px solid var(--lb2-edge); border-block-start: 0; background: var(--lb2-card); }
+
+@container azur-faction (width < 780px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-faction-layout { grid-template-columns: minmax(0, 1fr); }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail { border-inline-start: 0; border-block-start: 1px solid var(--lb2-edge); }
+}
+@container azur-faction (width < 420px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-faction-bar .azur-faction-chips { margin-inline-start: 0; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-faction-main { padding-inline: 12px; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail { padding-inline: 16px; }
+}

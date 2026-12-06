@@ -318,6 +318,20 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-form .azur-entry-tab[aria-selected="true"] { color: var(--lb2-acc); background: transparent; font-weight: var(--lb2-label-weight); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-form .azur-entry-tab .azur-entry-badge { background: transparent; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); font-size: .65rem; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-body { padding: 16px 8px 8px 0; counter-reset: lb2-fold; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 15rem); gap: 20px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview { overflow: auto; max-block-size: clamp(18rem, 57vh, 40rem); margin-block: 16px 8px; padding: 12px; border: 1px solid var(--lb2-edge); background: var(--lb2-card); color: var(--lb2-ink); overflow-wrap: anywhere; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview h3 { margin: 0 0 10px; font: var(--lb2-label-weight) .75rem var(--lb2-label); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview h4 { margin: 8px 0 4px; font: var(--lb2-display-weight) 1.5rem var(--lb2-display); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-category { margin-block-end: 12px; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-cover { display: block; inline-size: 100%; block-size: auto; max-block-size: min(17rem, 38vh); object-fit: contain; border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview ul { margin-block: 0 6px; padding-inline-start: 1.2rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-unresolved { color: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-date-preview { flex: 0 1 auto; text-align: start; font-size: .85rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-date-preview:empty { display: none; }
+@media (max-width: 840px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-entry-columns { display: block; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview { display: none; }
+}
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-basics { border-bottom: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-row { align-items: center; gap: 10px; min-height: 34px; padding: 2px 0; flex-wrap: wrap; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-rowlabel {
@@ -383,7 +397,7 @@
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .7rem;
   letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
 }
-:root.lorebook-v2 body[class*="lb2-"] .azur-hub-search-row { min-height: 44px; margin-top: 12px; background: var(--lb2-card); border: 1px solid var(--lb2-acc); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-hub-search-row { min-height: 44px; margin-top: 12px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub .azur-hub-search-row input { font-family: var(--lb2-body); font-size: 1.05rem; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-layout { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: 24px; margin-top: 18px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-nav { gap: 2px; border-inline-end: 0; padding-inline-end: 0; }

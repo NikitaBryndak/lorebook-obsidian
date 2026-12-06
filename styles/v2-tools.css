@@ -162,6 +162,7 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-dict-tip { margin-top: 16px; font-style: italic; font-size: .88rem; line-height: 1.45; color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-dict-main { flex: 1 1 0; min-width: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang { max-width: none; margin: 0 0 22px; column-count: 2; column-gap: 36px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dict-lettergroup { break-inside: avoid; margin-block-end: 10px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-head { column-span: all; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--lb2-rule); gap: 4px 14px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-dict-lang-name {
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .8rem;
@@ -249,3 +250,19 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch { display: inline-block; width: 1.1rem; height: .75rem; border: 1px dashed var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch.is-fact { border: 1px solid var(--lb2-line); background: var(--lb2-card); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-swatch.is-possibility { border-color: var(--lb2-rival); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-body { gap: 30px; padding: 26px 32px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-heading h3 { font: var(--lb2-display-weight) clamp(2rem, 5cqi, 3.25rem) var(--lb2-display); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-cal-heading > span, .azur-cal-hint) { font-family: var(--lb2-body); font-style: italic; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-month-chip { padding: 5px 10px; background: var(--lb2-acc); color: var(--lb2-on-acc); font-family: var(--lb2-label); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-bar :is(button, .azur-cal-year) { background: var(--lb2-card); color: var(--lb2-ink); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-bar button:hover:not(:disabled) { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-cal-weekday, .azur-cal-day-number) { color: var(--lb2-muted); font-family: var(--lb2-label); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-day { background: var(--lb2-card-2); border-color: var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-day.has-entries { background: var(--lb2-card); border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-day.has-entries .azur-cal-day-number { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-entry { color: var(--lb2-ink); font-family: var(--lb2-body); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-entry img { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cal-tools-panel { background: var(--lb2-card); border-color: var(--lb2-edge); border-radius: var(--lb2-radius); }
+@container lore-calendar (width < 620px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-cal-body { padding-inline: 12px; }
+}

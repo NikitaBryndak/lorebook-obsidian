@@ -2,10 +2,12 @@
 
 const { azurLoreDate, LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateEnd, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { spanOverlaps } = require("./diplomacy-roster");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { isCharacterCategory } = require("./shared-focus");
 const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurDateFilterValue, azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFoldViewHeader, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -1198,6 +1200,10 @@ function defineView(plugin) {
       year.addEventListener("change", applyYear);
       year.addEventListener("keydown", (event) => { if (event.key === "Enter") applyYear(); });
       const tools = bar.createDiv({ cls: "azur-family-tools" });
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "family", toolbar: tools, cls: "azur-family-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+      });
       this.legendBtn = btn(tools, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(tools, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       this.saveBtn = btn(tools, (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2")) ? "Save" : "Save picture", () => this.savePicture()); this.saveBtn.setAttribute("title", "Save picture");
@@ -1208,6 +1214,9 @@ function defineView(plugin) {
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
       this.legendEl = this.areaEl.createDiv({ cls: "azur-family-legend" });
       this.footEl = root.createDiv({ cls: "azur-family-foot" });
+      azurFoldViewHeader(this, plugin, root, bar, {
+        panels: [this.legendEl, this.footEl], onToggle: () => { if (this.autoFit) { this.fit(); this.centerFocus(); } },
+      });
       this.registerDomEvent(this.canvasEl, "wheel", (ev) => this.onWheel(ev), { passive: false });
       this.registerDomEvent(this.canvasEl, "mousedown", (ev) => this.onDown(ev));
       azurPinch(this.canvasEl, (f, x, y) => this.zoomAt(f, x, y), (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
@@ -1232,8 +1241,10 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: focus listener failed", e); }
       if (!this.file) this.follow(true);
       this.render();
+      this.followCharacter(azurLinkedFocus(plugin));
     }
     async onClose() {
+      this.stopLink?.();
       this.closed = true;
       this.followSoon.cancel(); this.renderSoon.cancel(); this.focusSoon.cancel(); this.yearSoon.cancel();
       try { if (typeof this.unsubFocus === "function") this.unsubFocus(); } catch (e) { console.error("Lorebook Family: focus unsubscribe failed", e); }
@@ -1241,23 +1252,33 @@ function defineView(plugin) {
       if (this.endDrag) this.endDrag();
     }
     onResize() { if (this.autoFit && this.tree) this.fit(); }
+    followCharacter(path) {
+      if (!path || this.isKindTree() || !azurScope(plugin.settings, this.file?.path)(path)) return;
+      const file = app.vault.getAbstractFileByPath(path);
+      if (!isEntryFile(file) || !azurPathVisible(path) || !isCharacterCategory(fmOf(file)?.category)) return;
+      if (this.file?.path !== path) this.setFile(file, false, false, true);
+    }
     follow(silent) {
       try {
         const mv = app.workspace.getActiveViewOfType(obsidian.MarkdownView), f = mv && mv.file;
         if (f && isEntryFile(f)) this.setFile(f, silent);
       } catch (e) { console.error("Lorebook Family: follow failed", e); }
     }
-    setFile(f, silent, noHistory) {
+    setFile(f, silent, noHistory, glide) {
       if (this.file && this.file.path === f.path) return;
       if (this.file && !noHistory) { this.history.push(this.file.path); if (this.history.length > 40) this.history.shift(); }
       this.file = f;
       this.autoFit = true;
-      if (!silent) this.render();
+      if (!silent) this.render(glide);
     }
     goBack() {
       while (this.history.length) {
         const f = app.vault.getAbstractFileByPath(this.history.pop());
-        if (f instanceof obsidian.TFile) { this.setFile(f, false, true); return; }
+        if (f instanceof obsidian.TFile) {
+          this.setFile(f, false, true);
+          if (!this.isKindTree() && isCharacterCategory(fmOf(f)?.category)) azurBroadcastFocus(plugin, f.path, "family");
+          return;
+        }
       }
     }
     openNote(path, ev) {
@@ -1274,6 +1295,7 @@ function defineView(plugin) {
     activate(path, ev) {
       if (this.dragged) { this.dragged = false; return; }
       const f = app.vault.getAbstractFileByPath(path);
+      if (!this.isKindTree() && isEntryFile(f) && azurPathVisible(path) && isCharacterCategory(fmOf(f)?.category)) azurBroadcastFocus(plugin, path, "family");
       if ((ev.ctrlKey || ev.metaKey) && f instanceof obsidian.TFile) this.setFile(f);
       else this.openNote(path, ev);
     }
@@ -1360,11 +1382,13 @@ function defineView(plugin) {
       const L = this.tree.layout;
       this.scale = Math.max(document.body.classList.contains("is-phone") ? 0.5 : 0.15, Math.min(1, (c.clientWidth - 16) / L.width, (c.clientHeight - 16) / L.height)); this.applySize();
     }
-    centerFocus() {
+    centerFocus(glide = false) {
       const c = this.canvasEl, b = this.tree && this.file && this.tree.layout.nodes.get(this.file.path);
       if (!c || !b) return;
-      c.scrollLeft = Math.max(0, (b.x + b.w / 2) * this.scale - c.clientWidth / 2);
-      c.scrollTop = Math.max(0, (b.y + b.h / 2) * this.scale - c.clientHeight / 2);
+      const left = Math.max(0, (b.x + b.w / 2) * this.scale - c.clientWidth / 2);
+      const top = Math.max(0, (b.y + b.h / 2) * this.scale - c.clientHeight / 2);
+      if (glide && azurMotionOn(c)) c.scrollTo({ left, top, behavior: "smooth" });
+      else { c.scrollLeft = left; c.scrollTop = top; }
     }
     // zoom by a factor, keeping the point under (clientX, clientY) where it is
     zoomAt(factor, clientX, clientY) {
@@ -1482,7 +1506,7 @@ function defineView(plugin) {
       paras.forEach((t) => e.createEl("p", { text: t }));
       if (example) e.createEl("pre", { text: example });
     }
-    render() {
+    render(glide = false) {
       try {
         const c = this.canvasEl;
         if (!c) return;
@@ -1514,7 +1538,7 @@ function defineView(plugin) {
           ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]]\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
         this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t); this.updateLegend();
-        if (this.autoFit) { this.fit(); this.centerFocus(); }
+        if (this.autoFit) { this.fit(); this.centerFocus(glide); }
         else { this.applySize(); c.scrollLeft = keepL; c.scrollTop = keepT; }
       } catch (e) { console.error("Lorebook Family: render failed", e); }
     }

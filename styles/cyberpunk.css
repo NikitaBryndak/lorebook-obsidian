@@ -366,7 +366,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   color: var(--az-ink);
 }
 :where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(.tooltip, .notice) { border: 1px solid var(--cyber-rule); }
-:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+:where(:root:not(.lorebook-plain)) .azur-theme-cyberpunk :is(button, a, input, select, textarea, [tabindex]):not(.azur-hub-search):focus-visible {
   outline: 2px solid var(--az-lapis);
   outline-offset: 1px;
 }

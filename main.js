@@ -595,6 +595,177 @@ module.exports = {
   azurBoards,
 };
 },
+"calendar-view": function (require, module, exports) {
+"use strict";
+
+const { azurCalendar, azurLoreDate, loreDateEnd } = require("./calendar");
+const { CFG } = require("./config");
+const { azurPathVisible } = require("./privacy-model");
+const { azurLoreGraphFor, azurLoreLinkTarget } = require("./world-history");
+const { azurIsHistoricalEvent } = require("./world-scope");
+const { isCharacterCategory } = require("./shared-focus");
+const { azurFoldViewHeader } = require("./view-controls");
+
+const VIEW_TYPE = "azur-calendar";
+const MAX_YEAR = 9999;
+
+function monthEntries(records, calendar, year, month) {
+  const days = new Map();
+  for (const entry of records) {
+    const date = azurLoreDate(entry.fm.start, calendar);
+    if (date?.month !== month || azurCalendar.dayProblem(calendar, date)) continue;
+    const birthday = isCharacterCategory(entry.category);
+    if (birthday ? date.year > year : date.year !== year || !azurIsHistoricalEvent(entry)) continue;
+    if (azurCalendar.dayProblem(calendar, { year, month, day: date.day })) continue;
+    const died = birthday && azurLoreDate(entry.fm.end, calendar);
+    if (died && year * 10000 + month * 100 + date.day > loreDateEnd(died)) continue;
+    const label = birthday ? (year === date.year ? `${entry.name} is born` : `${entry.name} turns ${year - date.year}`) : entry.name;
+    if (!days.has(date.day)) days.set(date.day, []);
+    days.get(date.day).push({ entry, label });
+  }
+  for (const entries of days.values()) entries.sort((a, b) => a.label.localeCompare(b.label));
+  return days;
+}
+
+function registerCalendar(plugin, renderDateTools) {
+  const { ItemView, Notice } = require("obsidian");
+  const { app } = plugin;
+
+  class CalendarView extends ItemView {
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Calendar"; }
+    getIcon() { return "calendar-range"; }
+    getState() { return { ...super.getState?.(), path: this.scopePath, year: this.year, month: this.month }; }
+    async setState(state, result) {
+      this.scopePath = typeof state?.path === "string" ? state.path : "";
+      if (Number.isInteger(state?.year) && state.year >= 0 && state.year <= MAX_YEAR) this.year = state.year;
+      if (Number.isInteger(state?.month) && state.month >= 1 && state.month <= 12) this.month = state.month;
+      if (super.setState) await super.setState(state, result);
+      if (this.grid) this.refresh();
+    }
+    get scopeFile() { return this.scopePath ? app.vault.getAbstractFileByPath(this.scopePath) : null; }
+
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-calendar");
+      const bar = root.createEl("header", { cls: "azur-view-bar azur-cal-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Calendar" });
+      const btn = (text, label, fn) => {
+        const button = bar.createEl("button", { text, attr: { type: "button", "aria-label": label } });
+        button.addEventListener("click", fn);
+        return button;
+      };
+      this.prev = btn("‹", "Previous month", () => this.move(-1));
+      this.monthLabel = bar.createSpan({ cls: "azur-cal-month-chip", attr: { "aria-live": "polite" } });
+      this.next = btn("›", "Next month", () => this.move(1));
+      this.yearInput = bar.createEl("input", { cls: "azur-cal-year", attr: { type: "number", min: "0", max: String(MAX_YEAR), step: "1", "aria-label": "Calendar year" } });
+      this.yearInput.addEventListener("change", () => {
+        const requested = this.yearInput.valueAsNumber;
+        if (Number.isInteger(requested) && requested >= 0 && requested <= MAX_YEAR) this.show(requested, this.month);
+        else this.yearInput.value = String(this.year);
+      });
+
+      const body = root.createDiv({ cls: "azur-cal-body" });
+      const sheet = body.createEl("section", { attr: { "aria-label": "Calendar month" } });
+      const heading = sheet.createDiv({ cls: "azur-cal-heading" });
+      this.heading = heading.createEl("h3");
+      this.era = heading.createSpan();
+      this.grid = sheet.createDiv({ cls: "azur-cal-grid" });
+      this.hint = sheet.createDiv({ cls: "azur-cal-hint" });
+      const calc = body.createEl("aside", { cls: "azur-cal-tools", attr: { "aria-label": "Date calculator" } });
+      const tools = calc.createDiv({ cls: "azur-cal-tools-panel" });
+      renderDateTools(tools, () => this.scopeFile);
+      btn("Date calculator", "Go to date calculator", () => tools.querySelector("input")?.focus()).addClass("azur-cal-jump");
+      azurFoldViewHeader(this, plugin, root, bar, { panels: [calc] });
+
+      const queue = () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.refresh(), 350); };
+      this.registerEvent(app.metadataCache.on("changed", queue));
+      this.registerEvent(app.vault.on("delete", queue));
+      this.registerEvent(app.vault.on("rename", (file, oldPath) => {
+        if (oldPath === this.scopePath) this.scopePath = file.path;
+        queue();
+      }));
+      this.refresh();
+    }
+    async onClose() { clearTimeout(this.timer); this.grid = null; }
+    onLorebookYearChange() {
+      const date = azurLoreDate(plugin.worldYear);
+      if (date) this.show(date.year, date.month ?? this.month);
+    }
+    move(amount) {
+      const index = this.year * 12 + this.month - 1 + amount;
+      if (index >= 0 && index < (MAX_YEAR + 1) * 12) this.show(Math.floor(index / 12), index % 12 + 1);
+    }
+    show(year, month) {
+      this.year = year;
+      this.month = month;
+      this.renderMonth();
+      app.workspace.requestSaveLayout?.();
+    }
+    refresh() {
+      if (!this.grid) return;
+      this.records = azurLoreGraphFor(plugin, this.scopeFile).records;
+      const seed = azurLoreDate(plugin.worldYear) || azurLoreDate(this.records.find((entry) => entry.path === this.scopePath)?.fm.start);
+      this.year ??= seed?.year ?? 1;
+      this.month ??= seed?.month ?? 1;
+      this.renderMonth();
+    }
+    renderMonth() {
+      if (!this.grid) return;
+      const { year, month } = this, calendar = azurCalendar.clean(CFG.calendar);
+      const name = CFG.monthsEnabled === false ? `Month ${month}` : CFG.months[month - 1];
+      const yearLabel = azurCalendar.eraLabel(calendar, year);
+      const weekdays = calendar.weekdays;
+      this.monthLabel.setText(`${name} · ${year}`);
+      this.heading.setText(name);
+      this.era.setText(String(yearLabel));
+      this.yearInput.value = String(year);
+      this.prev.disabled = year === 0 && month === 1;
+      this.next.disabled = year === MAX_YEAR && month === 12;
+      this.grid.empty();
+      this.grid.style.setProperty("--azur-cal-columns", String(weekdays.length || 6));
+      const weekday = azurCalendar.weekdayOf(calendar, { year, month, day: 1 });
+      for (const day of weekdays) this.grid.createDiv({ cls: "azur-cal-weekday", text: day });
+      for (let i = 0; i < (weekday?.index ?? 0); i++) this.grid.createDiv({ attr: { "aria-hidden": "true" } });
+      const entries = monthEntries(this.records, calendar, year, month);
+      const length = Math.max(azurCalendar.daysInMonth(calendar, year, month), ...entries.keys());
+      for (let day = 1; day <= length; day++) {
+        const items = entries.get(day) || [];
+        const cell = this.grid.createDiv({ cls: "azur-cal-day" + (items.length ? " has-entries" : "") });
+        cell.createDiv({ cls: "azur-cal-day-number", text: String(day) });
+        for (const { entry, label } of items) this.renderEntry(cell, entry, label);
+      }
+      this.hint.setText(weekdays.length ? "" : "Set weekday names in Calendar settings to align days by weekday.");
+    }
+    renderEntry(cell, entry, label) {
+      const button = cell.createEl("button", { cls: "azur-cal-entry", attr: { type: "button" } });
+      const link = azurLoreLinkTarget([entry.fm.cover_image].flat(Infinity)[0]);
+      const cover = link && app.metadataCache.getFirstLinkpathDest(link, entry.path);
+      if (cover) button.createEl("img", { attr: { src: app.vault.getResourcePath(cover), alt: "", loading: "lazy" } });
+      button.createSpan({ text: label });
+      button.addEventListener("click", (event) => {
+        if (!azurPathVisible(entry.path)) return;
+        const leaf = app.workspace.getLeaf(event.ctrlKey || event.metaKey);
+        (leaf === this.leaf ? app.workspace.getLeaf("tab") : leaf).openFile(entry.file).catch((error) => console.error("Lorebook Calendar: open failed", error));
+      });
+    }
+  }
+
+  plugin.registerView(VIEW_TYPE, (leaf) => new CalendarView(leaf));
+  plugin.addCommand({ id: "open-calendar", name: "Open Calendar", callback: async () => {
+    const ws = app.workspace;
+    try {
+      const existing = ws.getLeavesOfType(VIEW_TYPE)[0];
+      const leaf = existing || ws.getLeaf("tab");
+      if (!existing) await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { path: ws.getActiveFile()?.path || "" } });
+      await ws.revealLeaf(leaf);
+    } catch (error) { new Notice(`Could not open Calendar: ${error.message}`); }
+  } });
+}
+
+module.exports = { monthEntries, registerCalendar };
+},
 "calendar": function (require, module, exports) {
 "use strict";
 
@@ -1430,7 +1601,7 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   spotifyCards: true, foldProperties: true, foldTies: true,
   contents: true, explorerMarks: true, worldDates: true, coverShape: true, ties: true,
   menuRecent: [], menuCollapsed: {}, lastEntryType: "", lastEntryCategory: "", livePreviewCover: false, boardFolder: "", worldGraph: true, worldGraphPos: {}, worldGraphLabels: "hover", worldGraphThreads: "one", hoverCard: true, folioFolder: "", relations: true, mentions: true, timeline: true, factionChart: true, familyTree: true, locationTree: true, worldStats: true, dictionary: true, manuscripts: true, manuscriptFolder: "", manuscriptLast: null, allCommands: false, themePreset: "azur", lookEnabled: true, stylingVersion: "classic", v2Look: "chronicle", v2Motion: true, v2Ornaments: true,
-  coverSync: true, imageFolder: LOREBOOK_FILES_FOLDER,
+  coverSync: true, linkViews: true, imageFolder: LOREBOOK_FILES_FOLDER,
   radio: false, radioOpen: false, radioStation: "all", radioShuffle: true, radioMini: false, radioPos: null,
   radioEngine: "app", spotifyClientId: "", spotifyAuth: null,
   entryFolders: { Encyclopedia: "04 - Encyclopedia", Location: LOREBOOK_ATLAS_FOLDER, History: LOREBOOK_HISTORY_FOLDER },
@@ -1654,8 +1825,8 @@ function azurDateCalculator(plugin) {
   }
 
   // Every entry with a readable start date, by name.
-  const datedEntries = () => {
-    const graph = azurLoreGraphFor(plugin, plugin.app.workspace.getActiveFile());
+  const datedEntries = (file) => {
+    const graph = azurLoreGraphFor(plugin, file);
     return graph.records
       .filter((r) => azurIsEntryFm(r.fm) && azurLoreDate(r.fm.start))
       .map((r) => {
@@ -1665,117 +1836,123 @@ function azurDateCalculator(plugin) {
       .sort((a, b) => a.name.localeCompare(b.name));
   };
 
+  function renderDateTools(contentEl, scopeFile) {
+    contentEl.addClass("azur-datecalc");
+    const v2 = contentEl.ownerDocument?.documentElement.classList.contains("lorebook-v2") ?? document.documentElement.classList.contains("lorebook-v2");
+    const cal = () => CFG.calendar;
+    const months = () => CFG.months;
+
+    if (!cal() || !cal().monthDays) {
+      contentEl.createDiv({ cls: "azur-datecalc-note", text: "No month lengths are set in the Calendar settings, so every month counts as 30 days here." });
+    }
+
+    const tool = (title) => {
+      const box = contentEl.createDiv({ cls: "azur-datecalc-tool" });
+      box.createEl("h4", { cls: "azur-datecalc-title", text: title });
+      return box;
+    };
+    const input = (box, label, placeholder, extra) => {
+      const row = box.createDiv({ cls: "azur-datecalc-field" });
+      row.createEl("label", { text: label });
+      return row.createEl("input", { cls: "azur-datecalc-input", attr: Object.assign({
+        type: "text", placeholder: placeholder || LORE_DATE_FORMAT, "aria-label": label, autocomplete: "off", spellcheck: "false",
+      }, extra || {}) });
+    };
+    const resultBox = (box) => box.createDiv({ cls: "azur-datecalc-result", attr: { "aria-live": "polite" } });
+    const say = (el, lines, isError) => {
+      el.empty();
+      el.toggleClass("is-error", !!isError);
+      for (const line of lines) el.createDiv({ text: line });
+    };
+    // When one of the parsed dates is empty or wrong, say so (nothing while it is merely empty) and return true.
+    const settle = (el, parsed) => {
+      const bad = parsed.find((p) => p.error !== undefined);
+      if (!bad) return false;
+      say(el, bad.error ? [bad.error] : [], !!bad.error);
+      return true;
+    };
+
+    // (a) difference between two dates
+    const diff = tool("Difference between two dates");
+    const diffA = input(diff, "From");
+    const diffB = input(diff, "To");
+    const diffOut = resultBox(diff);
+    const updateDiff = () => {
+      const parsed = [parseDate(cal(), months(), diffA.value), parseDate(cal(), months(), diffB.value)];
+      if (settle(diffOut, parsed)) return;
+      say(diffOut, differenceLines(cal(), months(), parsed[0].date, parsed[1].date));
+    };
+    diffA.addEventListener("input", updateDiff);
+    diffB.addEventListener("input", updateDiff);
+
+    // (b) add to a date
+    const add = tool("Add to a date");
+    const addDate = input(add, "Date");
+    const addAmount = input(add, "Add", "for example 90, or -3", { inputmode: "numeric" });
+    const unitRow = add.createDiv({ cls: "azur-datecalc-field" });
+    unitRow.createEl("label", { text: "Unit" });
+    const unit = unitRow.createEl("select", { cls: "dropdown azur-datecalc-input", attr: { "aria-label": "Unit" } });
+    for (const u of Object.keys(UNITS)) unit.createEl("option", { value: u, text: u });
+    const addOut = resultBox(add);
+    const updateAdd = () => {
+      const parsed = parseDate(cal(), months(), addDate.value);
+      if (settle(addOut, [parsed])) return;
+      const raw = addAmount.value.trim();
+      if (!raw) { say(addOut, []); return; }
+      const amount = parseAmount(raw);
+      if (amount === null) { say(addOut, ["Write the amount as a whole number."], true); return; }
+      say(addOut, addLines(cal(), months(), parsed.date, amount, unit.value));
+    };
+    addDate.addEventListener("input", updateAdd);
+    addAmount.addEventListener("input", updateAdd);
+    unit.addEventListener("change", updateAdd);
+
+    // (c) age of an entry on a date
+    const ageBox = tool("Age on a date");
+    let chosen = null;
+    const pickRow = ageBox.createDiv({ cls: "azur-datecalc-field" });
+    pickRow.createEl("label", { text: "Entry" });
+    const pick = pickRow.createEl("button", { cls: "azur-datecalc-pick", text: "Choose an entry…", attr: { type: "button" } });
+    const ageOn = input(ageBox, "On");
+    const ageOut = resultBox(ageBox);
+    const updateAge = () => {
+      if (!chosen) { say(ageOut, ["Choose an entry that has a start date."]); return; }
+      const parsed = parseDate(cal(), months(), ageOn.value);
+      if (settle(ageOut, [parsed])) return;
+      say(ageOut, ageLines(cal(), months(), chosen.name, chosen.date, parsed.date));
+    };
+    pick.addEventListener("click", () => {
+      const items = datedEntries(scopeFile());
+      if (!items.length) { new obsidian.Notice("No entry has a valid start date yet."); return; }
+      new EntryPicker(plugin.app, items, (item) => {
+        chosen = item;
+        pick.setText(`${item.name} (${item.startText})`);
+        updateAge();
+      }).open();
+    });
+    ageOn.addEventListener("input", updateAge);
+    updateAge();
+    if (v2) contentEl.insertBefore(ageBox, add);
+    // Lorebook v2 lists the months of the calendar under the tools, as the board does.
+    const names = (months() || []).filter(Boolean);
+    if (CFG.monthsEnabled !== false && names.length && v2) {
+      const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
+      box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
+      box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
+    }
+  }
+
   class DateCalculatorModal extends obsidian.Modal {
     onOpen() {
-      const { contentEl, modalEl } = this;
       this.setTitle("Date calculator");
-      modalEl.addClass("azur-datecalc-modal");
-      contentEl.addClass("azur-datecalc");
-      const cal = () => CFG.calendar;
-      const months = () => CFG.months;
-
-      if (!cal() || !cal().monthDays) {
-        contentEl.createDiv({ cls: "azur-datecalc-note", text: "No month lengths are set in the Calendar settings, so every month counts as 30 days here." });
-      }
-
-      const tool = (title) => {
-        const box = contentEl.createDiv({ cls: "azur-datecalc-tool" });
-        box.createEl("h4", { cls: "azur-datecalc-title", text: title });
-        return box;
-      };
-      const input = (box, label, placeholder, extra) => {
-        const row = box.createDiv({ cls: "azur-datecalc-field" });
-        row.createEl("label", { text: label });
-        return row.createEl("input", { cls: "azur-datecalc-input", attr: Object.assign({
-          type: "text", placeholder: placeholder || LORE_DATE_FORMAT, "aria-label": label, autocomplete: "off", spellcheck: "false",
-        }, extra || {}) });
-      };
-      const resultBox = (box) => box.createDiv({ cls: "azur-datecalc-result", attr: { "aria-live": "polite" } });
-      const say = (el, lines, isError) => {
-        el.empty();
-        el.toggleClass("is-error", !!isError);
-        for (const line of lines) el.createDiv({ text: line });
-      };
-      // When one of the parsed dates is empty or wrong, say so (nothing while it is merely empty) and return true.
-      const settle = (el, parsed) => {
-        const bad = parsed.find((p) => p.error !== undefined);
-        if (!bad) return false;
-        say(el, bad.error ? [bad.error] : [], !!bad.error);
-        return true;
-      };
-
-      // (a) difference between two dates
-      const diff = tool("Difference between two dates");
-      const diffA = input(diff, "From");
-      const diffB = input(diff, "To");
-      const diffOut = resultBox(diff);
-      const updateDiff = () => {
-        const parsed = [parseDate(cal(), months(), diffA.value), parseDate(cal(), months(), diffB.value)];
-        if (settle(diffOut, parsed)) return;
-        say(diffOut, differenceLines(cal(), months(), parsed[0].date, parsed[1].date));
-      };
-      diffA.addEventListener("input", updateDiff);
-      diffB.addEventListener("input", updateDiff);
-
-      // (b) add to a date
-      const add = tool("Add to a date");
-      const addDate = input(add, "Date");
-      const addAmount = input(add, "Add", "for example 90, or -3", { inputmode: "numeric" });
-      const unitRow = add.createDiv({ cls: "azur-datecalc-field" });
-      unitRow.createEl("label", { text: "Unit" });
-      const unit = unitRow.createEl("select", { cls: "dropdown azur-datecalc-input", attr: { "aria-label": "Unit" } });
-      for (const u of Object.keys(UNITS)) unit.createEl("option", { value: u, text: u });
-      const addOut = resultBox(add);
-      const updateAdd = () => {
-        const parsed = parseDate(cal(), months(), addDate.value);
-        if (settle(addOut, [parsed])) return;
-        const raw = addAmount.value.trim();
-        if (!raw) { say(addOut, []); return; }
-        const amount = parseAmount(raw);
-        if (amount === null) { say(addOut, ["Write the amount as a whole number."], true); return; }
-        say(addOut, addLines(cal(), months(), parsed.date, amount, unit.value));
-      };
-      addDate.addEventListener("input", updateAdd);
-      addAmount.addEventListener("input", updateAdd);
-      unit.addEventListener("change", updateAdd);
-
-      // (c) age of an entry on a date
-      const ageBox = tool("Age on a date");
-      let chosen = null;
-      const pickRow = ageBox.createDiv({ cls: "azur-datecalc-field" });
-      pickRow.createEl("label", { text: "Entry" });
-      const pick = pickRow.createEl("button", { cls: "azur-datecalc-pick", text: "Choose an entry…", attr: { type: "button" } });
-      const ageOn = input(ageBox, "On");
-      const ageOut = resultBox(ageBox);
-      const updateAge = () => {
-        if (!chosen) { say(ageOut, ["Choose an entry that has a start date."]); return; }
-        const parsed = parseDate(cal(), months(), ageOn.value);
-        if (settle(ageOut, [parsed])) return;
-        say(ageOut, ageLines(cal(), months(), chosen.name, chosen.date, parsed.date));
-      };
-      pick.addEventListener("click", () => {
-        const items = datedEntries();
-        if (!items.length) { new obsidian.Notice("No entry has a valid start date yet."); return; }
-        new EntryPicker(this.app, items, (item) => {
-          chosen = item;
-          pick.setText(`${item.name} (${item.startText})`);
-          updateAge();
-        }).open();
-      });
-      ageOn.addEventListener("input", updateAge);
-      updateAge();
-      // Lorebook v2 lists the months of the calendar under the tools, as the board does.
-      const names = (months() || []).filter(Boolean);
-      if (CFG.monthsEnabled !== false && names.length && document.documentElement.classList.contains("lorebook-v2")) {
-        const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
-        box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
-        box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
-      }
+      this.modalEl.addClass("azur-datecalc-modal");
+      renderDateTools(this.contentEl, () => plugin.app.workspace.getActiveFile());
     }
     onClose() { this.contentEl.empty(); }
   }
 
   plugin.addCommand({ id: "date-calculator", name: "Date calculator", callback: () => new DateCalculatorModal(plugin.app).open() });
+  require("./calendar-view").registerCalendar(plugin, renderDateTools);
 }
 azurDateCalculator.helpers = { parseDate, parseAmount, differenceLines, addLines, ageLines, isoText };
 return azurDateCalculator;
@@ -1823,7 +2000,7 @@ module.exports = { parseDatedImages, datedImageLine, datedImagesForYear };
 
 const { azurFmVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
 
 // ---------- Dictionary: the words of invented languages ----------
 // An entry of the category Language describes a language (its family, script and alphabet); an entry of the
@@ -2111,6 +2288,7 @@ function defineView(plugin, api) {
         api.addWord(lang || null, none ? this.query.trim() : "");
       });
       this.bodyEl = root.createDiv({ cls: "azur-dict-body" });
+      azurFoldViewHeader(this, plugin, root, bar);
       this.follow();
       this.registerEvent(app.workspace.on("file-open", () => this.follow()));
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));
@@ -2164,32 +2342,44 @@ function defineView(plugin, api) {
         return;
       }
       const found = api.groups(dict, this.language, this.query);
-      if (!found.length) {
+      const v2 = this.contentEl.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (!found.length && !v2) {
         body.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
         return;
       }
       // Lorebook v2 draws the board's three columns: the languages, the words, a definition card. In the classic
       // look none of this exists and the words keep their single column.
-      const v2 = document.documentElement.classList.contains("lorebook-v2");
       let host = body, card = null;
       if (v2) {
-        const nav = body.createEl("nav", { cls: "azur-dict-nav", attr: { "aria-label": "Languages" } });
+        const nav = body.createEl("nav", { cls: "azur-dict-nav azur-view-control-panel", attr: { "aria-label": "Languages" } });
         nav.createDiv({ cls: "azur-dict-nav-head", text: "Languages" });
         const all = api.groups(dict, "", "");
         const item = (key, name, count) => {
-          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (this.language === key ? " is-active" : ""), attr: { type: "button" } });
+          const selected = this.language === key;
+          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (selected ? " is-active" : ""), attr: { type: "button", "aria-pressed": String(selected) } });
           b.createDiv({ cls: "azur-dict-nav-name", text: name });
           b.createDiv({ cls: "azur-dict-nav-count", text: count + (count === 1 ? " word" : " words") });
-          b.addEventListener("click", () => { this.language = key; this.selectEl.value = key; this.draw(); });
+          b.addEventListener("click", () => {
+            this.language = key;
+            this.selectEl.value = key;
+            this.draw();
+            body.querySelector('.azur-dict-nav-item[aria-pressed="true"]')?.focus();
+          });
         };
         item("", "All languages", all.reduce((n, g) => n + g.words.length, 0));
         for (const g of all) item(g.language.key, g.language.name, g.words.length);
         nav.createDiv({ cls: "azur-dict-tip", text: "The words of a language sort by its own alphabet when you set one." });
         host = body.createDiv({ cls: "azur-dict-main" });
-        const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition" } });
-        side.createDiv({ cls: "azur-dict-nav-head", text: "Definition" });
-        card = side.createDiv({ cls: "azur-dict-card" });
-        side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+        if (found.length) {
+          const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition preview" } });
+          side.createDiv({ cls: "azur-dict-nav-head", text: "In your writing" });
+          card = side.createDiv({ cls: "azur-dict-card" });
+          side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+        }
+      }
+      if (!found.length) {
+        host.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
+        return;
       }
       const showCard = (lang, w) => {
         if (!card) return;
@@ -2201,8 +2391,41 @@ function defineView(plugin, api) {
         if (w.meaning) card.createDiv({ cls: "azur-dict-card-meaning", text: w.meaning });
       };
       let shown = false;
-      found.forEach((g, gi) => {
-        const lang = g.language, sec = host.createDiv({ cls: "azur-dict-lang" });
+      const indices = new Map([...dict.languages.keys()].map((key, index) => [key, index]));
+      const addRow = (section, lang, w) => {
+        const row = section.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
+        row.createSpan({ cls: "azur-dict-word", text: w.name });
+        if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (indices.get(lang.key) % 2 ? " is-alt" : ""), text: lang.name });
+        if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
+        if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
+        if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
+        row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
+        row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
+        if (card) {
+          row.addEventListener("mouseenter", () => showCard(lang, w));
+          row.addEventListener("focus", () => showCard(lang, w));
+          if (!shown) { shown = true; showCard(lang, w); }
+        }
+      };
+      const listWords = (section, words, alphabet) => {
+        let previous = null, block = section;
+        for (const word of words) {
+          const letter = initialOf(word.name, alphabet);
+          if (letter !== previous) {
+            block = v2 ? section.createDiv({ cls: "azur-dict-lettergroup" }) : section;
+            block.createDiv({ cls: "azur-dict-letter", text: letter });
+            previous = letter;
+          }
+          addRow(block, dict.languages.get(word.languageKey), word);
+        }
+      };
+      if (v2 && !this.language) {
+        const section = host.createDiv({ cls: "azur-dict-lang" });
+        listWords(section, sortWords(found.flatMap(({ words }) => words)), []);
+        return;
+      }
+      for (const { language: lang, words } of found) {
+        const sec = host.createDiv({ cls: "azur-dict-lang" });
         const head = sec.createDiv({ cls: "azur-dict-lang-head" });
         const title = head.createSpan({ cls: "azur-dict-lang-name", text: lang.name });
         if (lang.path) {
@@ -2214,26 +2437,9 @@ function defineView(plugin, api) {
         }
         const about = [lang.family, lang.script].filter(Boolean).join(" · ");
         if (about) head.createSpan({ cls: "azur-dict-lang-about", text: about });
-        head.createSpan({ cls: "azur-dict-count", text: g.words.length + (g.words.length === 1 ? " word" : " words") });
-        let letter = null;
-        for (const w of g.words) {
-          const l = initialOf(w.name, lang.alphabet);
-          if (l !== letter) { letter = l; sec.createDiv({ cls: "azur-dict-letter", text: l }); }
-          const row = sec.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
-          row.createSpan({ cls: "azur-dict-word", text: w.name });
-          if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (gi % 2 ? " is-alt" : ""), text: lang.name });
-          if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
-          if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
-          if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
-          row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
-          row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
-          if (v2) {
-            row.addEventListener("mouseenter", () => showCard(lang, w));
-            row.addEventListener("focus", () => showCard(lang, w));
-            if (!shown) { shown = true; showCard(lang, w); }
-          }
-        }
-      });
+        head.createSpan({ cls: "azur-dict-count", text: words.length + (words.length === 1 ? " word" : " words") });
+        listWords(sec, words, lang.alphabet);
+      }
     }
   }
   return { DictionaryView };
@@ -3178,7 +3384,7 @@ module.exports = { factionRosters, isFactionNode, spanOverlaps, visibleRoster };
 "use strict";
 
 const { AZUR_TEMPORARY_FACTION, allianceActor, canFormAlliance } = require("./alliances");
-const { azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart, validLoreDate } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart, validLoreDate } = require("./calendar");
 const { CFG, LOREBOOK_HISTORY_FOLDER } = require("./config");
 const { PLOT_FOLDER } = require("./plot-model");
 const { COVER_IMAGE_RE, COVER_WIDTH, coverName, syncCover } = require("./cover");
@@ -3618,6 +3824,7 @@ function azurNewEntry(plugin) {
       this.initialInspirationImages = JSON.stringify(this.datedImageLines(this.inspirationImages, "inspiration_images"));
       this.removedImages = new Set();
       this.focusRelationships = init?.focusRelationships === true;
+      this.datedPortraitYear = init?.datedPortraitYear;
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
       this.details = new Map();
@@ -3774,7 +3981,10 @@ function azurNewEntry(plugin) {
       // where the note will be saved, kept up to date as the name and category change
       this.pathEl = contentEl.createDiv({ cls: "azur-entry-path" });
       this.tabList = contentEl.createDiv({ cls: "azur-entry-tabs", attr: { role: "tablist", "aria-label": "Entry sections" } });
-      this.tabScroll = contentEl.createDiv({ cls: "azur-entry-body" });
+      const v2 = contentEl.ownerDocument?.documentElement.classList.contains("lorebook-v2");
+      const columns = v2 ? contentEl.createDiv({ cls: "azur-entry-columns" }) : contentEl;
+      this.tabScroll = columns.createDiv({ cls: "azur-entry-body" });
+      this.entryPreview = v2 ? columns.createEl("aside", { cls: "azur-entry-preview", attr: { "aria-label": "Entry preview" } }) : null;
       this.editorTabs = [];
       this.activeEditorTab = null;
       const props = this.propertiesSection = this.makeEditorTab("Overview");
@@ -3844,6 +4054,7 @@ function azurNewEntry(plugin) {
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
+        this.refreshEntryPreview();
       };
       showCover();
       pic.addButton((b) => b.setButtonText("Choose from vault").onClick(() => {
@@ -3940,6 +4151,7 @@ function azurNewEntry(plugin) {
       gallery.createEl("h3", { text: "Additional images" });
       gallery.createEl("p", { cls: "azur-entry-gallery-help", text: "Choose how each image is used and optionally when it applies. Removed images go to trash when you save if they have no other references." });
       this.renderImageCollection(gallery);
+      if (this.datedPortraitYear !== undefined) picSec.open();
 
       const textSec = this.makeEditorTab("Content");
       const textBody = textSec.body;
@@ -3948,7 +4160,7 @@ function azurNewEntry(plugin) {
         .setName("Argumentum (one or two sentences, optional)")
         .addTextArea((ta) => {
           ta.setPlaceholder("Short summary shown in a callout").setValue(this.argument);
-          ta.onChange((v) => { this.argument = v; });
+          ta.onChange((v) => { this.argument = v; this.refreshEntryPreview(); });
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
@@ -4012,6 +4224,37 @@ function azurNewEntry(plugin) {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target && e.target.tagName !== "BUTTON") { e.preventDefault(); this.submit(); }
       });
       this.updatePath();
+    }
+
+    refreshEntryPreview() {
+      const preview = this.entryPreview;
+      if (!preview) return;
+      preview.empty();
+      const source = this.relationshipSource();
+      const cover = this.importedCover?.file || linkFile(this.cover, source);
+      preview.createEl("h3", { text: "Preview" });
+      if (cover && azurPathVisible(cover.path)) {
+        preview.createEl("img", { cls: "azur-entry-preview-cover", attr: { src: this.app.vault.getResourcePath(cover), alt: "" } });
+      }
+      preview.createEl("h4", { text: this.file?.basename || cleanName(this.name) || "Untitled entry" });
+      preview.createDiv({ cls: "azur-entry-preview-category", text: this.category });
+      if (this.argument.trim()) preview.createEl("p", { text: this.argument.trim() });
+
+      const scope = azurScope(plugin.settings, source);
+      const visible = new Map(), unresolved = new Set();
+      for (const { link } of [...this.relationshipDrafts, ...(this.itemDrafts || [])]) {
+        if (!link) continue;
+        const file = linkFile(link, source);
+        if (file && scope(file.path)) visible.set(file.path, file.basename);
+        else if (!file) unresolved.add(this.relationshipIdentity(link, source));
+      }
+      const count = visible.size + unresolved.size;
+      if (!count) return;
+      preview.createEl("h3", { text: "Linked entries" });
+      const list = preview.createEl("ul");
+      for (const name of [...visible.values()].slice(0, 5)) list.createEl("li", { text: name });
+      if (visible.size > 5) preview.createDiv({ text: `${visible.size - 5} more` });
+      if (unresolved.size) preview.createDiv({ cls: "azur-entry-preview-unresolved", text: `${unresolved.size} unresolved ${unresolved.size === 1 ? "link" : "links"}` });
     }
 
     makeEditorTab(title) {
@@ -4365,6 +4608,7 @@ function azurNewEntry(plugin) {
           const relationshipCount = this.relationshipDrafts.length - factionCount;
           section.setBadge(relationshipCount ? String(relationshipCount) : "");
           factionTies.setBadge(factionCount ? String(factionCount) : "");
+          this.refreshEntryPreview();
         },
         setIcon: obsidian.setIcon,
       };
@@ -4463,6 +4707,7 @@ function azurNewEntry(plugin) {
     // Where the new note will be saved, and a warning when a note of that name exists.
     updatePath() {
       if (!this.pathEl) return;
+      this.refreshEntryPreview();
       if (this.file) { this.pathEl.setText(this.file.path); this.pathEl.removeClass("is-warn"); return; }
       const name = cleanName(this.name);
       const path = this.targetPath(name || "Name");
@@ -4561,7 +4806,12 @@ function azurNewEntry(plugin) {
         });
       };
       parent.createEl("button", { text: "+ Add image", cls: "azur-entry-gallery-add", attr: { type: "button" } })
-        .addEventListener("click", () => { this.inspirationImages.push({ from: null, to: null, image: "" }); render(); });
+        .addEventListener("click", () => {
+          const from = this.datedPortraitYear;
+          if (from !== undefined) this.datedImages.push({ from, to: null, image: "" });
+          else this.inspirationImages.push({ from: null, to: null, image: "" });
+          render();
+        });
       render();
     }
 
@@ -4889,9 +5139,17 @@ function azurNewEntry(plugin) {
           });
         } else {
           setting.addText((t) => {
+            const formatted = f.kind === "date" && this.entryPreview
+              ? setting.controlEl.createSpan({ cls: "azur-entry-date-preview" }) : null;
+            const showDate = (raw) => {
+              if (!formatted) return;
+              const date = validLoreDate(raw);
+              formatted.setText(date ? azurCalendar.formatDate(CFG.calendar, CFG.months, date) : "");
+            };
             textLabel(t, f.label || f.key).setPlaceholder(f.kind === "date" ? LORE_DATE_FORMAT : "")
               .setValue(current)
-              .onChange((v) => (this.values[f.key] = v));
+              .onChange((v) => { this.values[f.key] = v; showDate(v); });
+            showDate(current);
           });
         }
       }
@@ -5246,7 +5504,7 @@ function azurNewEntry(plugin) {
     if (f.kind === "date") return dateText(raw);
     return String(raw);
   };
-  const editEntry = async (file, { focusRelationships = false } = {}) => {
+  const editEntry = async (file, { focusRelationships = false, datedPortraitYear } = {}) => {
     const text = await plugin.app.vault.read(file);
     const fm = readFrontmatter(text);
     const schema = azurEntrySchema(plugin.settings);
@@ -5259,7 +5517,7 @@ function azurNewEntry(plugin) {
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
-      focusRelationships,
+      focusRelationships, datedPortraitYear,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",
@@ -5702,9 +5960,12 @@ module.exports = {
 "use strict";
 
 const { splitFactionRole } = require("./note-text");
-const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
+const { factionRosters, spanOverlaps } = require("./diplomacy-roster");
+const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
+const { openHouseLeadership } = require("./house-leadership-form");
+const { azurHideSecretsFor, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { FACTION_ROLES, entryRelationshipPeriods, factionRoles, factionRoleTitle, membershipLinks, periodOverlaps } = require("./relationship-history");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
 const { azurIsFactionCategory, azurScope } = require("./world-scope");
 
 const azurFactions = (function () {
@@ -5887,7 +6148,7 @@ function makeDebounce(fn, ms) {
 }
 
 // Lorebook v2 is checked every time the chart is drawn, so switching the styling on needs no reload.
-const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
+const v2On = (root) => root?.ownerDocument?.documentElement.classList.contains("lorebook-v2") === true;
 
 function fmtCount(n) {
   return typeof n === "number" ? n.toLocaleString("en-US") : "?";
@@ -5895,7 +6156,7 @@ function fmtCount(n) {
 
 // ---------- view ----------
 
-function defineView(plugin) {
+function defineView(plugin, moveChart) {
   const obsidian = require("obsidian");
   const app = plugin.app;
   const excluded = () => {
@@ -5907,7 +6168,8 @@ function defineView(plugin) {
     return (c && c.frontmatter) || null;
   };
   const isMarkdownFile = (f) => f instanceof obsidian.TFile && f.extension === "md";
-  const isFactionFile = (f) => isMarkdownFile(f) && azurIsFactionCategory(fmOf(f)?.category);
+  const isFactionFile = (f) => isMarkdownFile(f) && azurPathVisible(f.path) && azurIsFactionCategory(fmOf(f)?.category);
+  const isHouse = (fm) => /^house$/i.test(flat(fm?.category)[0]?.trim() || "");
 
   function collectFactions(focusPath) {
     const inScope = azurScope(plugin.settings, focusPath);
@@ -5920,6 +6182,19 @@ function defineView(plugin) {
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  function memberInfo(f, fm, matchesFaction) {
+    const datedRoles = factionRoles(fm).filter(({ link }) => matchesFaction(link));
+    const titles = new Set(datedRoles.map(({ title }) => factionRoleTitle(title).toLowerCase()));
+    const legacyRoles = flat(fm.role).map(splitFactionRole)
+      .filter(({ faction, title }) => !faction || (matchesFaction(faction) && !titles.has(title.toLowerCase())))
+      .map(({ title }) => linkName(title)).filter(Boolean);
+    const activeRoles = datedRoles.filter((role) => plugin.worldYear == null ? role.to === null : periodOverlaps(role, plugin.worldYear));
+    return {
+      path: f.path, name: f.basename, roles: [...new Set([...legacyRoles, ...activeRoles.map(({ title }) => factionRoleTitle(title))])],
+      cover: flat(fm.cover_image)[0] || "",
+    };
   }
 
   function scanMembers(faction) {
@@ -5937,22 +6212,30 @@ function defineView(plugin) {
       if (!membershipLinks(fm).some(matchesFaction)) continue;
       const periods = entryRelationshipPeriods(fm).filter(({ key, link }) => key === "members" && matchesFaction(link));
       if (periods.length && !periods.some((period) => periodOverlaps(period, plugin.worldYear))) continue;
-      const datedRoles = factionRoles(fm).filter(({ link }) => matchesFaction(link));
-      const titles = new Set(datedRoles.map(({ title }) => factionRoleTitle(title).toLowerCase()));
-      const legacyRoles = flat(fm.role).map(splitFactionRole)
-        .filter(({ faction, title }) => !faction || (matchesFaction(faction) && !titles.has(title.toLowerCase())))
-        .map(({ title }) => linkName(title)).filter(Boolean);
-      const activeRoles = datedRoles.filter((role) => plugin.worldYear == null ? role.to === null : periodOverlaps(role, plugin.worldYear));
-      const roles = [...new Set([...legacyRoles, ...activeRoles.map(({ title }) => factionRoleTitle(title))])];
-      out.push({
-        path: f.path,
-        name: f.basename,
-        roles,
-        cover: fm.cover_image ? flat(fm.cover_image)[0] : "",
-      });
+      out.push(memberInfo(f, fm, matchesFaction));
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path;
+
+  function rosterContext(focusPath) {
+    const { buildWorldGraph } = require("./world-graph-model");
+    const inScope = azurScope(plugin.settings, focusPath);
+    const entries = [];
+    for (const file of app.vault.getMarkdownFiles()) {
+      const fm = inScope(file.path) && fmOf(file);
+      if (fm) entries.push({ path: file.path, name: file.basename, category: flat(fm.category)[0] || "", fm, file });
+    }
+    const graph = buildWorldGraph(entries, resolve);
+    const rosters = factionRosters(graph);
+    const houses = entries.filter(({ fm }) => isHouse(fm) && azurEntryAsOf(fm, plugin.worldYear))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+    const members = (path) => (rosters.get(path)?.members || []).filter(({ node, spans }) =>
+      azurEntryAsOf(node.fm, plugin.worldYear) && spans.some((span) => spanOverlaps(span, plugin.worldYear)))
+      .map(({ node }) => memberInfo({ path: node.id, basename: node.name }, node.fm, (link) => resolve(linkTarget(link), node.id) === path));
+    return { houses, graph, members };
   }
 
   class FactionView extends obsidian.ItemView {
@@ -5962,6 +6245,9 @@ function defineView(plugin) {
       this.tok = 0;
       this.memberPaths = new Set();
       this.factionPaths = new Set();
+      this.comparisonPath = "";
+      this.housePath = "";
+      this.expandedRank = null;
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 600);
     }
@@ -5976,7 +6262,7 @@ function defineView(plugin) {
         this.file = isMarkdownFile(file) ? file : null;
       }
       await super.setState(state, result);
-      this.render();
+      await this.render();
     }
 
     async onOpen() {
@@ -5987,8 +6273,12 @@ function defineView(plugin) {
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         const fm = cache && cache.frontmatter;
         if (file.path === this.file?.path || this.factionPaths.has(file.path) || azurIsFactionCategory(fm?.category) ||
-          (this.file && (this.memberPaths.has(file.path) || fm?.members || fm?.[FACTION_ROLES] || fm?.parent_factions))) this.renderSoon();
+          (this.file && (this.memberPaths.has(file.path) || fm?.members || fm?.[FACTION_ROLES] || fm?.parent_factions ||
+            (v2On(this.contentEl) && (isHouse(fm) || /^Faction Membership$/i.test(String(fm?.category || ""))))))) this.renderSoon();
       }));
+      this.registerEvent(app.vault.on("delete", () => this.renderSoon()));
+      this.registerEvent(app.vault.on("rename", () => this.renderSoon()));
+      azurWatchV2(this, () => this.render());
       if (!this.file) this.follow(true);
       this.render();
     }
@@ -6018,7 +6308,7 @@ function defineView(plugin) {
 
     openNote(path, ev) {
       const f = app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof obsidian.TFile)) return;
+      if (!(f instanceof obsidian.TFile) || !azurPathVisible(path)) return;
       let leaf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
       if (leaf === this.leaf) leaf = app.workspace.getLeaf("tab");
       leaf.openFile(f).catch((e) => console.error("Lorebook Factions: open failed", e));
@@ -6036,14 +6326,111 @@ function defineView(plugin) {
       return dest ? app.vault.getResourcePath(dest) : null;
     }
 
-    chip(parent, m) {
+    chip(parent, m, detail = "") {
       const b = parent.createEl("button", { cls: "azur-faction-chip", attr: { title: m.name, "aria-label": m.name } });
       const p = b.createDiv({ cls: "azur-faction-portrait" });
       const src = this.coverUrl(m);
       if (src) p.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
       else p.createSpan({ text: (m.name.trim()[0] || "?").toUpperCase() });
-      b.createDiv({ cls: "azur-faction-cname", text: m.name });
+      const label = b.createDiv({ cls: "azur-faction-cname", text: m.name });
+      if (detail) label.createDiv({ cls: "azur-faction-person-detail", text: detail });
       b.addEventListener("click", (ev) => this.openNote(m.path, ev));
+    }
+
+    rankDisclosure(tier, bar, members, name, key) {
+      if (members.length < 2) return;
+      const toggle = bar.createEl("button", { cls: "azur-faction-andmore azur-faction-rank-toggle", text: "and " + (members.length - 1) + " more",
+        attr: { type: "button", "aria-label": "Show all " + name + " members" } });
+      const list = tier.createDiv({ cls: "azur-faction-expanded", attr: { role: "group", "aria-label": name + " roster" } });
+      let populated = false;
+      const sync = () => {
+        const expanded = this.expandedRank === key;
+        list.hidden = !expanded;
+        bar.classList.toggle("is-expanded", expanded);
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", (expanded ? "Hide " : "Show all ") + name + " members");
+        toggle.textContent = expanded ? "Show fewer" : "and " + (members.length - 1) + " more";
+        if (expanded && !populated) {
+          const chips = list.createDiv({ cls: "azur-faction-chips" });
+          members.slice(1).forEach((member) => this.chip(chips, member));
+          populated = true;
+        }
+      };
+      this.rankClosers.push(sync);
+      toggle.addEventListener("click", () => {
+        this.expandedRank = this.expandedRank === key ? null : key;
+        this.rankClosers.forEach((update) => update());
+      });
+      sync();
+    }
+
+    renderRail(parent, context, comparisons, comparison, compareRanks, house) {
+      if (!comparisons.length && !context.houses.length) return;
+      const rail = parent.createEl("aside", { cls: "azur-faction-rail azur-view-control-panel", attr: { "aria-label": "Faction comparison and house leadership" } });
+      const chooser = (section, choices, selected, name, field) => {
+        if (choices.length < 2) return;
+        const select = section.createEl("select", { cls: "azur-faction-rail-select", attr: { "aria-label": name } });
+        choices.forEach(({ path, name: text }) => select.createEl("option", { value: path, text }));
+        select.value = selected.path;
+        select.addEventListener("change", () => { this[field] = select.value; this.railFocus = name; this.render(); });
+      };
+      if (comparison) {
+        const section = rail.createEl("section");
+        section.createEl("h3", { cls: "azur-faction-rail-title", text: comparison.name + " · ranks" });
+        chooser(section, comparisons, comparison, "Compare faction", "comparisonPath");
+        const joined = assignMembers(compareRanks, context.members(comparison.path));
+        for (const rank of compareRanks) {
+          const row = section.createDiv({ cls: "azur-faction-compare-row" });
+          const title = row.createDiv({ cls: "azur-faction-compare-head" });
+          title.createSpan({ cls: "azur-faction-compare-name", text: rank.rank });
+          const count = plugin.worldYear == null ? rank.count : joined.byRank.get(rank.rank.toLowerCase()).length;
+          if (count !== null) title.createSpan({ cls: "azur-faction-rail-label", text: fmtCount(count) });
+          if (rank.extra) row.createDiv({ cls: "azur-faction-compare-detail", text: rank.extra });
+        }
+        if (!compareRanks.length) section.createEl("p", { cls: "azur-faction-compare-detail", text: "No ranks table found." });
+      }
+      if (house) {
+        const section = rail.createEl("section");
+        section.createEl("h3", { cls: "azur-faction-rail-title", text: house.name + " · leadership" });
+        chooser(section, context.houses, house, "Choose house", "housePath");
+        const year = plugin.worldYear;
+        const range = year == null ? null : { from: year, to: year };
+        const roles = new Map();
+        const record = (link, role) => {
+          const path = resolve(linkTarget(link), house.path);
+          const node = context.graph.nodes.get(path);
+          if (node?.actor === "character" && azurEntryAsOf(node.fm, year) && !roles.has(path)) roles.set(path, { node, role });
+        };
+        const leadership = houseLeadership(house.fm[HOUSE_LEADERSHIP]).filter((entry) => leadershipInRange(entry, range));
+        for (const role of ["head", "heir"]) {
+          const dated = leadership.filter((entry) => entry.role === role);
+          const links = dated.length ? dated.map((entry) => entry.link) : flat(house.fm[role === "head" ? "house_head" : "house_heirs"]);
+          links.forEach((link) => record(link, role === "head" ? "Head" : "Heir"));
+        }
+        const leaders = section.createDiv({ cls: "azur-faction-rail-members" });
+        for (const { node, role } of roles.values()) {
+          this.chip(leaders, { path: node.id, name: node.name, cover: flat(node.fm.cover_image)[0] }, role);
+        }
+        const members = context.members(house.path).filter((member) => !roles.has(member.path));
+        members.slice(0, 2).forEach((member) => this.chip(leaders, member, "Member"));
+        if (members.length > 2) {
+          const more = leaders.createEl("details");
+          more.createEl("summary", { text: (members.length - 2) + " more members" });
+          members.slice(2).forEach((member) => this.chip(more, member, "Member"));
+        }
+        const headVisible = [...roles.values()].some(({ role }) => role === "Head");
+        const editable = azurMayChange(house.fm);
+        if (!headVisible || editable) {
+          const leadershipBox = section.createDiv({ cls: "azur-faction-leadership-box" });
+          if (!headVisible) leadershipBox.createDiv({ text: year == null ? "No head of the house is visible." : "No head of the house is visible for this date." });
+          if (editable) leadershipBox.createEl("button", { cls: "mod-cta", text: "Record leadership", attr: { type: "button" } })
+            .addEventListener("click", () => { if (azurPathVisible(house.path)) openHouseLeadership(plugin, house.file); });
+        }
+      }
+      if (this.railFocus) {
+        Array.from(rail.querySelectorAll("select")).find((select) => select.getAttribute("aria-label") === this.railFocus)?.focus();
+        this.railFocus = null;
+      }
     }
 
     onLorebookYearChange() { this.render(); }
@@ -6051,16 +6438,22 @@ function defineView(plugin) {
       const token = ++this.tok;
       const root = this.contentEl;
       try {
+        const v2 = v2On(root);
         let fm = this.file && fmOf(this.file);
-        const file = azurIsFactionCategory(fm?.category) ? this.file : null;
+        const file = isFactionFile(this.file) ? this.file : null;
         // A restored file may still be waiting for metadata. Keep it pending until its category is known.
-        if (fm && !file) this.file = null;
+        if (this.file && !file && (fm || !azurPathVisible(this.file.path))) this.file = null;
         const ents = collectFactions(file && file.path);
-        const markdown = file ? await app.vault.cachedRead(file) : "";
+        const comparisons = v2 && file ? ents.filter((entry) => entry.path !== file.path) : [];
+        const comparison = comparisons.find(({ path }) => path === this.comparisonPath) || comparisons[0];
+        const [markdown, comparisonMarkdown] = await Promise.all([
+          file ? app.vault.cachedRead(file) : "",
+          comparison ? app.vault.cachedRead(comparison.file).catch(() => "") : "",
+        ]);
         if (token !== this.tok) return;
         if (file) {
           fm = fmOf(file);
-          if (!azurIsFactionCategory(fm?.category)) return this.render();
+          if (!isFactionFile(file)) return this.render();
         }
         const scroll = root.scrollTop;
         root.empty();
@@ -6074,7 +6467,9 @@ function defineView(plugin) {
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
           return;
         }
-        const members = scanMembers(file);
+        const context = v2 ? rosterContext(file.path) : null;
+        const house = context?.houses.find(({ path }) => path === this.housePath) || context?.houses[0];
+        const members = context ? context.members(file.path) : scanMembers(file);
         this.memberPaths = new Set(members.map((m) => m.path));
         const ranks = parseRankTable(azurHideSecretsFor(markdown, fm));
         const assigned = assignMembers(ranks, members);
@@ -6084,8 +6479,14 @@ function defineView(plugin) {
         const rows = chartRows(shownRanks, assigned, { maxNames: 8 });
         const chain = parentChain(file.path, ents.map((e) => ({ path: e.path, name: e.name, parents: e.parents })));
         const subs = ents.filter((e) => e.path !== file.path && e.parents.some((p) => linkName(p).toLowerCase() === file.basename.toLowerCase()));
+        const comparisonAvailable = comparison && isFactionFile(comparison.file);
+        const compareOptions = comparisons.filter(({ file }) => isFactionFile(file));
+        const compareRanks = comparisonAvailable ? parseRankTable(azurHideSecretsFor(comparisonMarkdown, fmOf(comparison.file))) : [];
+        const withRail = v2 && (comparisonAvailable || house);
+        const layout = withRail ? root.createDiv({ cls: "azur-faction-layout" }) : root;
+        const main = withRail ? layout.createDiv({ cls: "azur-faction-main" }) : root;
 
-        const head = root.createDiv({ cls: "azur-faction-head" });
+        const head = main.createDiv({ cls: "azur-faction-head" });
         if (chain.length) {
           const bc = head.createDiv({ cls: "azur-faction-crumbs" });
           chain.slice().reverse().forEach((c) => {
@@ -6093,10 +6494,8 @@ function defineView(plugin) {
             a.addEventListener("click", (ev) => this.gotoFaction(c.path, ev));
           });
         }
-        if (v2On()) {
-          // the crest beside the name; it is hidden until the v2 style sheet shows it
+        if (v2) {
           const crest = head.createDiv({ cls: "azur-faction-crest" });
-          crest.style.display = "none";
           const src = this.coverUrl({ cover: flat(fm.cover_image)[0] || "", path: file.path });
           if (src) crest.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
           else crest.createSpan({ text: (file.basename.trim()[0] || "?").toUpperCase() });
@@ -6107,51 +6506,48 @@ function defineView(plugin) {
         if (meta.length) head.createDiv({ cls: "azur-faction-meta", text: meta.join("  /  ") });
 
         if (!ranks.length) {
-          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
+          const e = main.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No ranks table found" });
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
         } else {
           const toolbar = root.querySelector(".azur-faction-toolbar");
-          if (v2On() && toolbar) {
+          if (v2 && toolbar) {
             const counted = rows.every((r) => typeof r.count === "number");
             const sum = rows.reduce((t, r) => t + (typeof r.count === "number" ? r.count : 0), 0);
             const note = toolbar.createSpan({ cls: "azur-faction-summary",
-              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · about " + fmtCount(sum) + " members" : "") });
+              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · " + (plugin.worldYear == null ? "about " : "") + fmtCount(sum) + " members" : "") });
             note.style.display = "none";
           }
-          const pyr = root.createDiv({ cls: "azur-faction-pyramid" });
+          const pyr = main.createDiv({ cls: "azur-faction-pyramid" });
+          this.rankClosers = [];
           rows.forEach((r, i) => {
             if (i > 0) pyr.createDiv({ cls: "azur-faction-link" });
             const tier = pyr.createDiv({ cls: "azur-faction-tier" });
             const bar = tier.createDiv({ cls: "azur-faction-bar" + (i % 2 ? " is-alt" : "") });
-            bar.style.width = r.widthPct + "%";
+            const width = v2 ? 34 + 62 * i / Math.max(1, rows.length - 1) : r.widthPct;
+            bar.style.width = width + "%";
             const top = bar.createDiv({ cls: "azur-faction-bar-head" });
             top.createSpan({ cls: "azur-faction-rank", text: r.rank });
             top.createSpan({ cls: "azur-faction-count", text: fmtCount(r.count) });
             if (r.extra) bar.createDiv({ cls: "azur-faction-extra", text: r.extra });
             if (r.shown.length) {
               const chips = bar.createDiv({ cls: "azur-faction-chips" });
-              r.shown.forEach((m) => this.chip(chips, m));
-              if (r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
-              if (v2On() && r.shown.length + r.more > 1) {
-                // v2 shows the first member and this line instead of the whole row of portraits
-                const rest = bar.createDiv({ cls: "azur-faction-andmore", text: "and " + (r.shown.length + r.more - 1) + " more",
-                  attr: { title: r.shown.map((m) => m.name).join(", ") + (r.more ? " and " + r.more + " more" : "") } });
-                rest.style.display = "none";
-              }
+              (v2 ? r.shown.slice(0, 1) : r.shown).forEach((m) => this.chip(chips, m));
+              if (!v2 && r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
+              if (v2) this.rankDisclosure(tier, bar, assigned.byRank.get(r.rank.toLowerCase()), r.rank, file.path + "\0" + i);
             }
           });
         }
 
         if (assigned.unranked.length) {
-          const sec = root.createDiv({ cls: "azur-faction-section" });
+          const sec = main.createDiv({ cls: "azur-faction-section" });
           sec.createEl("h3", { text: "Unranked members" });
           const chips = sec.createDiv({ cls: "azur-faction-chips" });
           assigned.unranked.forEach((m) => this.chip(chips, m));
         }
         if (subs.length) {
-          const sec = root.createDiv({ cls: "azur-faction-section" });
+          const sec = main.createDiv({ cls: "azur-faction-section" });
           sec.createEl("h3", { text: "Sub-factions" });
           const list = sec.createDiv({ cls: "azur-faction-subs" });
           subs.forEach((s) => {
@@ -6161,6 +6557,7 @@ function defineView(plugin) {
             b.addEventListener("click", (ev) => this.gotoFaction(s.path, ev));
           });
         }
+        if (withRail) this.renderRail(layout, context, compareOptions, comparisonAvailable ? comparison : null, compareRanks, house);
         root.scrollTop = scroll;
       } catch (e) {
         console.error("Lorebook Factions: render failed", e);
@@ -6179,6 +6576,12 @@ function defineView(plugin) {
         const f = app.vault.getAbstractFileByPath(sel.value);
         this.setFile(f);
       });
+      if (v2On(root)) {
+        const inSide = !!app.workspace.rightSplit && this.leaf.getRoot?.() === app.workspace.rightSplit;
+        bar.createEl("button", { cls: "azur-faction-move", text: inSide ? "Open in tab" : "Open in side panel", attr: { type: "button" } })
+          .addEventListener("click", () => moveChart(file, !inSide));
+      }
+      azurFoldViewHeader(this, plugin, root, bar);
     }
   }
   return { FactionView, isFactionFile };
@@ -6190,7 +6593,7 @@ function azurFactions(plugin) {
   try {
     if (plugin.settings && plugin.settings.factionChart === false) return;
     const obsidian = require("obsidian");
-    const { FactionView, isFactionFile } = defineView(plugin);
+    const { FactionView, isFactionFile } = defineView(plugin, (file, side) => open(file, side));
     plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
 
     const open = async (file, side, sidebarOnly = false) => {
@@ -6370,10 +6773,12 @@ module.exports = { MEMBERSHIP_LOG, membershipLog };
 
 const { azurLoreDate, LORE_DATE_FORMAT, LORE_DATE_TOKEN, loreDateEnd, loreDateValue, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { spanOverlaps } = require("./diplomacy-roster");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { isCharacterCategory } = require("./shared-focus");
 const { RELATIONSHIP_PERIODS, CHARACTER_RELATIONSHIPS, characterCategory, entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
 const { azurTieBond, azurTieDetails, azurTieFor, azurTieNorm, azurTieSplit, azurTieStrings, azurTieYaml, spouseDates } = require("./note-text");
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurDateFilterValue, azurEntryAsOf, azurIsTouch, azurPinch } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFoldViewHeader, azurIsTouch, azurPinch } = require("./view-controls");
 const { azurOutputFolder, azurScope } = require("./world-scope");
 
 const azurFamily = (function () {
@@ -7566,6 +7971,10 @@ function defineView(plugin) {
       year.addEventListener("change", applyYear);
       year.addEventListener("keydown", (event) => { if (event.key === "Enter") applyYear(); });
       const tools = bar.createDiv({ cls: "azur-family-tools" });
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "family", toolbar: tools, cls: "azur-family-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+      });
       this.legendBtn = btn(tools, "Legend", () => { this.legend = !this.legend; this.updateToolbar(); this.updateLegend(); });
       btn(tools, "Fit", () => { this.autoFit = true; this.fit(); this.centerFocus(); });
       this.saveBtn = btn(tools, (typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2")) ? "Save" : "Save picture", () => this.savePicture()); this.saveBtn.setAttribute("title", "Save picture");
@@ -7576,6 +7985,9 @@ function defineView(plugin) {
       this.canvasEl = this.areaEl.createDiv({ cls: "azur-family-canvas" });
       this.legendEl = this.areaEl.createDiv({ cls: "azur-family-legend" });
       this.footEl = root.createDiv({ cls: "azur-family-foot" });
+      azurFoldViewHeader(this, plugin, root, bar, {
+        panels: [this.legendEl, this.footEl], onToggle: () => { if (this.autoFit) { this.fit(); this.centerFocus(); } },
+      });
       this.registerDomEvent(this.canvasEl, "wheel", (ev) => this.onWheel(ev), { passive: false });
       this.registerDomEvent(this.canvasEl, "mousedown", (ev) => this.onDown(ev));
       azurPinch(this.canvasEl, (f, x, y) => this.zoomAt(f, x, y), (el, t, fn, o) => this.registerDomEvent(el, t, fn, o));
@@ -7600,8 +8012,10 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook Family: focus listener failed", e); }
       if (!this.file) this.follow(true);
       this.render();
+      this.followCharacter(azurLinkedFocus(plugin));
     }
     async onClose() {
+      this.stopLink?.();
       this.closed = true;
       this.followSoon.cancel(); this.renderSoon.cancel(); this.focusSoon.cancel(); this.yearSoon.cancel();
       try { if (typeof this.unsubFocus === "function") this.unsubFocus(); } catch (e) { console.error("Lorebook Family: focus unsubscribe failed", e); }
@@ -7609,23 +8023,33 @@ function defineView(plugin) {
       if (this.endDrag) this.endDrag();
     }
     onResize() { if (this.autoFit && this.tree) this.fit(); }
+    followCharacter(path) {
+      if (!path || this.isKindTree() || !azurScope(plugin.settings, this.file?.path)(path)) return;
+      const file = app.vault.getAbstractFileByPath(path);
+      if (!isEntryFile(file) || !azurPathVisible(path) || !isCharacterCategory(fmOf(file)?.category)) return;
+      if (this.file?.path !== path) this.setFile(file, false, false, true);
+    }
     follow(silent) {
       try {
         const mv = app.workspace.getActiveViewOfType(obsidian.MarkdownView), f = mv && mv.file;
         if (f && isEntryFile(f)) this.setFile(f, silent);
       } catch (e) { console.error("Lorebook Family: follow failed", e); }
     }
-    setFile(f, silent, noHistory) {
+    setFile(f, silent, noHistory, glide) {
       if (this.file && this.file.path === f.path) return;
       if (this.file && !noHistory) { this.history.push(this.file.path); if (this.history.length > 40) this.history.shift(); }
       this.file = f;
       this.autoFit = true;
-      if (!silent) this.render();
+      if (!silent) this.render(glide);
     }
     goBack() {
       while (this.history.length) {
         const f = app.vault.getAbstractFileByPath(this.history.pop());
-        if (f instanceof obsidian.TFile) { this.setFile(f, false, true); return; }
+        if (f instanceof obsidian.TFile) {
+          this.setFile(f, false, true);
+          if (!this.isKindTree() && isCharacterCategory(fmOf(f)?.category)) azurBroadcastFocus(plugin, f.path, "family");
+          return;
+        }
       }
     }
     openNote(path, ev) {
@@ -7642,6 +8066,7 @@ function defineView(plugin) {
     activate(path, ev) {
       if (this.dragged) { this.dragged = false; return; }
       const f = app.vault.getAbstractFileByPath(path);
+      if (!this.isKindTree() && isEntryFile(f) && azurPathVisible(path) && isCharacterCategory(fmOf(f)?.category)) azurBroadcastFocus(plugin, path, "family");
       if ((ev.ctrlKey || ev.metaKey) && f instanceof obsidian.TFile) this.setFile(f);
       else this.openNote(path, ev);
     }
@@ -7728,11 +8153,13 @@ function defineView(plugin) {
       const L = this.tree.layout;
       this.scale = Math.max(document.body.classList.contains("is-phone") ? 0.5 : 0.15, Math.min(1, (c.clientWidth - 16) / L.width, (c.clientHeight - 16) / L.height)); this.applySize();
     }
-    centerFocus() {
+    centerFocus(glide = false) {
       const c = this.canvasEl, b = this.tree && this.file && this.tree.layout.nodes.get(this.file.path);
       if (!c || !b) return;
-      c.scrollLeft = Math.max(0, (b.x + b.w / 2) * this.scale - c.clientWidth / 2);
-      c.scrollTop = Math.max(0, (b.y + b.h / 2) * this.scale - c.clientHeight / 2);
+      const left = Math.max(0, (b.x + b.w / 2) * this.scale - c.clientWidth / 2);
+      const top = Math.max(0, (b.y + b.h / 2) * this.scale - c.clientHeight / 2);
+      if (glide && azurMotionOn(c)) c.scrollTo({ left, top, behavior: "smooth" });
+      else { c.scrollLeft = left; c.scrollTop = top; }
     }
     // zoom by a factor, keeping the point under (clientX, clientY) where it is
     zoomAt(factor, clientX, clientY) {
@@ -7850,7 +8277,7 @@ function defineView(plugin) {
       paras.forEach((t) => e.createEl("p", { text: t }));
       if (example) e.createEl("pre", { text: example });
     }
-    render() {
+    render(glide = false) {
       try {
         const c = this.canvasEl;
         if (!c) return;
@@ -7882,7 +8309,7 @@ function defineView(plugin) {
           ], "parents:\n  - \"[[Yaroslav]]\"\n  - \"[[Ingigerd]]\"\nspouses:\n  - \"[[Elisaveta]]\"\nchildren:\n  - \"[[Vsevolod]]\"");
         }
         this.tree = t; this.shown = new Set(t.layout.nodes.keys()); this.draw(t); this.updateLegend();
-        if (this.autoFit) { this.fit(); this.centerFocus(); }
+        if (this.autoFit) { this.fit(); this.centerFocus(glide); }
         else { this.applySize(); c.scrollLeft = keepL; c.scrollTop = keepT; }
       } catch (e) { console.error("Lorebook Family: render failed", e); }
     }
@@ -8182,11 +8609,96 @@ function azurExplorerMarks(plugin) {
 
 module.exports = { azurExplorerMarks };
 },
+"focus-link": function (require, module, exports) {
+"use strict";
+
+const { createSharedFocus, isCharacterCategory } = require("./shared-focus");
+const { azurPathVisible } = require("./privacy-model");
+const { azurIsEntryFm } = require("./world-scope");
+
+// ---------- Shared focus, the Obsidian side ----------
+// The plugin owns one bus (plugin.sharedFocus, see shared-focus.js). This file starts it, turns the note you open into
+// a focus, and gives each view its "Linked" toggle and its subscription.
+
+function azurSharedFocus(plugin) {
+  const bus = createSharedFocus({
+    linked: !plugin.settings || plugin.settings.linkViews !== false,
+    onLinkedChange: (on) => {
+      if (!plugin.settings) return;
+      plugin.settings.linkViews = on;
+      Promise.resolve(plugin.saveSettings && plugin.saveSettings()).catch((error) => console.error("Lorebook: could not save the link setting", error));
+    },
+  });
+  plugin.sharedFocus = bus;
+  const app = plugin.app;
+  if (app && app.workspace && typeof app.workspace.on === "function") {
+    // Opening a note (or moving to its tab) puts that entry in focus; each view decides whether it follows it.
+    plugin.registerEvent(app.workspace.on("file-open", (file) => {
+      try {
+        if (!file || file.extension !== "md" || !azurPathVisible(file.path)) return;
+        const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+        if (azurIsEntryFm(fm) && isCharacterCategory(fm.category) && file.path !== bus.get().path) bus.set(file.path, "note");
+      } catch (error) { console.error("Lorebook: shared focus could not follow the open note", error); }
+    }));
+  }
+  return bus;
+}
+
+// Tell the other views that the user chose this entry. Never throws.
+function azurBroadcastFocus(plugin, path, source) {
+  try { return !!(plugin && plugin.sharedFocus && path && plugin.sharedFocus.set(path, source)); }
+  catch (error) { console.error("Lorebook: shared focus failed", error); return false; }
+}
+
+// The entry the other views are focused on, or "" while the views are not linked.
+function azurLinkedFocus(plugin) {
+  const bus = plugin && plugin.sharedFocus;
+  return bus && bus.linked ? bus.get().path : "";
+}
+
+// Motion is off when the look says so (`lb2-still`) or the system asks for reduced motion: views then jump, not glide.
+function azurMotionOn(element) {
+  try {
+    const doc = element?.ownerDocument || document;
+    if (doc.body.classList.contains("lb2-still")) return false;
+    return !doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) { return true; }
+}
+
+// Puts the "Linked" toggle in a toolbar and starts listening. `id` names the view, so its own choices are not answered
+// with a second animation. Returns a function that stops both; call it when the view closes.
+function azurFocusLink(view, plugin, { id, onFocus, onUnlink, toolbar, cls }) {
+  const bus = plugin && plugin.sharedFocus;
+  if (!bus) return () => {};
+  const stops = [];
+  if (toolbar) {
+    const button = toolbar.createEl("button", {
+      cls: (cls ? cls + " " : "") + "azur-linkbtn",
+      attr: { type: "button", "aria-label": "Link selection across views", title: "When linked, choosing a character in one view brings the other open views to them." },
+    });
+    button.createSpan({ cls: "azur-linkbtn-mark", attr: { "aria-hidden": "true" } });
+    button.createSpan({ cls: "azur-linkbtn-text", text: "Linked" });
+    const sync = (on) => { button.setAttribute("aria-pressed", String(!!on)); button.classList.toggle("is-on", !!on); };
+    sync(bus.linked);
+    button.addEventListener("click", () => bus.setLinked(!bus.linked));
+    stops.push(bus.subscribeLinked(sync));
+  }
+  stops.push(bus.subscribe((focus) => { if (focus.source !== id) onFocus(focus); }));
+  if (onUnlink) stops.push(bus.subscribeLinked((linked) => { if (!linked) onUnlink(); }));
+  let done = false;
+  const stop = () => { if (done) return; done = true; while (stops.length) stops.pop()(); };
+  if (view && typeof view.register === "function") view.register(stop);
+  return stop;
+}
+
+module.exports = { azurSharedFocus, azurBroadcastFocus, azurLinkedFocus, azurFocusLink, azurMotionOn };
+},
 "folio": function (require, module, exports) {
 "use strict";
 
 const { CFG } = require("./config");
 const { azurRelations } = require("./relations-wheel");
+const { azurFmVisible, azurHideSecretsFor, azurRewriteLinks } = require("./privacy-model");
 const { azurWorldGraph } = require("./world-graph");
 const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
@@ -8241,11 +8753,11 @@ const FACTS = [
   ["Era", "era"], ["Member of", "members"], ["Part of", "part_of"], ["Governed by", "governing_faction"], ["Population", "population"],
   ["Places", "associated_locations"], ["Owner", "owners"],
 ];
-function folioFacts(fm, max) {
+function folioFacts(fm, max, clean = plainText) {
   const out = [];
   for (const [label, key] of FACTS) {
     if (key === "owners" && !azurIsItemCategory(fm?.category)) continue;
-    const v = flat(fm && fm[key]).map(plainText).filter((x) => x && x !== "[]");
+    const v = flat(fm && fm[key]).map(clean).filter((x) => x && x !== "[]");
     if (v.length) out.push([label, v.join(", ")]);
     if (out.length >= (max || 7)) break;
   }
@@ -8447,17 +8959,22 @@ function azurFolioSetup(plugin) {
   }
 
   async function make(file) {
-    const fm = fmOf(file);
-    if (!azurIsEntryFm(fm)) { new Notice("Open a Lorebook entry first."); return null; }
+    const fm = file instanceof TFile && file.extension === "md" ? fmOf(file) : null;
+    if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) { new Notice("Open a visible Lorebook entry first."); return null; }
     const notice = new Notice("Drawing the folio of " + file.basename + "…", 0);
     try {
       const md = await app.vault.cachedRead(file);
+      const cleanLinks = (text) => azurRewriteLinks(text, (target) => {
+        const linked = app.metadataCache.getFirstLinkpathDest(target, file.path);
+        return !linked || linked.extension !== "md" || azurFmVisible(fmOf(linked));
+      }, () => "").text;
       const category = flat(fm.category)[0] || String(fm.type || "");
       const kindNames = {};
       for (const k of azurRelations.helpers.radioKinds) kindNames[k.id] = k.label;
-      const summary = plainText(azurRelations.helpers.extractSummary(md) || "");
+      const summary = plainText(cleanLinks(azurRelations.helpers.extractSummary(azurHideSecretsFor(md, fm)) || ""));
+      const facts = folioFacts(fm, 7, (field) => plainText(cleanLinks(field)));
       const model = {
-        name: file.basename, category, dates: folioDates(fm, category), facts: folioFacts(fm, 7), summary,
+        name: file.basename, category, dates: folioDates(fm, category), facts, summary,
         ties: folioTies(tiesOf(file), kindNames, azurWorldGraph.helpers.KIND_PRIORITY, 6, 8),
         world: (CFG.worldName || "").trim() || app.vault.getName(),
       };
@@ -8493,6 +9010,7 @@ function azurFolioSetup(plugin) {
     }
   }
 
+  plugin.azurMakeFolio = make;
   plugin.addCommand({
     id: "make-folio",
     name: "Make a folio of this entry",
@@ -9294,12 +9812,668 @@ function removeGeneratedInspiration(text) {
 
 module.exports = { removeGeneratedInspiration };
 },
+"life-of": function (require, module, exports) {
+"use strict";
+
+const { azurLoreDate, azurLoreDateText, loreDateValueText, loreRangeEnd, loreRangeStart } = require("./calendar");
+const { parseDatedImages } = require("./dated-images");
+const { azurPathVisible, azurFmVisible } = require("./privacy-model");
+const { azurTieBond, azurTieDetails, azurTieFor } = require("./note-text");
+const { factionRoles, periodLinkTarget } = require("./relationship-history");
+const { azurIsEntryFm, azurIsHistoricalEvent, azurScope } = require("./world-scope");
+const { azurLoreGraph } = require("./world-history");
+const { azurFoldViewHeader } = require("./view-controls");
+const { KIND_PRIORITY, buildWorldGraph, flat, roleWord, targetOf } = require("./world-graph-model");
+
+// ---------- Life of a character ----------
+// A character page read as a life. A year is chosen on a scrubber; the portrait dated for that year, the ties that
+// exist that year, the role held and the factions belonged to all follow it, beside a vertical line of dated events.
+// Every fact comes from what the notes already say: `start` and `end` (born, died), the relationship history
+// (`relationship_periods`, marriage dates written after a spouse), `faction_roles`, the faction notes' `membership_log`
+// and Faction membership entries, and `dated_images`. Nothing is invented: what the notes do not date stays out of the
+// line, and a part with nothing to show says so. Display only: it never writes to a note.
+const VIEW_TYPE = "azur-life";
+
+// ---------- pure helpers (the tests use them) ----------
+
+const yearStart = (y) => y * 10000;
+const yearEnd = (y) => y * 10000 + 9999;
+const yearOfOrdinal = (o) => Math.floor(o / 10000);
+const finite = (n) => Number.isFinite(n);
+// 6110000 -> "0611"; 6110304 -> "0611-03-04"; the end of a year-only date is the year again
+function ordinalText(o) {
+  const y = yearOfOrdinal(o), rest = o - y * 10000;
+  return azurLoreDateText(rest === 0 || rest === 9999 ? { year: y } : { year: y, month: Math.floor(rest / 100), day: rest % 100 });
+}
+const nameOfPath = (p) => String(p || "").replace(/\\/g, "/").split("/").pop().replace(/\.md$/i, "");
+
+// The ordinal spans (start, end, either may be open) a tie carries. A tie with none is undated: it has always been.
+function tieSpans(tie) {
+  const out = [];
+  for (const p of tie.periods || []) out.push({ s: loreRangeStart(p.from), e: loreRangeEnd(p.to) });
+  for (const h of tie.historySpans || []) out.push({ s: h.startOrdinal ?? -Infinity, e: h.endOrdinal ?? Infinity });
+  for (const l of tie.legacySpans || []) out.push({ s: l.startOrdinal ?? -Infinity, e: l.endOrdinal ?? Infinity });
+  return mergeSpans(out);
+}
+// Spans that touch or overlap become one. Sorted by start.
+function mergeSpans(spans) {
+  const sorted = spans.filter((x) => x.s <= x.e).slice().sort((a, b) => a.s - b.s || a.e - b.e), out = [];
+  for (const sp of sorted) {
+    const last = out[out.length - 1];
+    if (last && sp.s <= last.e + 1) last.e = Math.max(last.e, sp.e);
+    else out.push({ s: sp.s, e: sp.e });
+  }
+  return out;
+}
+// Does a span touch any part of the year?
+const spanInYear = (sp, year) => year === null ? sp.s === -Infinity && sp.e === Infinity : sp.s <= yearEnd(year) && sp.e >= yearStart(year);
+
+// What each role (the other entry, as the character sees it) is called on the line and in the chip, and the colour
+// it takes. `out` writes the event for the other's name; `adopted` and the like replace it for a parent or child.
+const TIES = {
+  friend: { kind: "Friend", chip: "friends", tone: "friend", out: (n) => "Befriends " + n },
+  rival: { kind: "Rival", chip: "rival", tone: "rival", out: (n) => n + " becomes a rival" },
+  enemy: { kind: "Enemy", chip: "enemy", tone: "enemy", out: (n) => n + " becomes an enemy" },
+  hates: { kind: "Hatred", chip: "hates", tone: "enemy", out: (n) => "Comes to hate " + n },
+  "hated by": { kind: "Hatred", chip: "hated by", tone: "enemy", out: (n) => "Hated by " + n },
+  fears: { kind: "Fear", chip: "fears", tone: "rival", out: (n) => "Comes to fear " + n },
+  "feared by": { kind: "Fear", chip: "feared by", tone: "rival", out: (n) => "Feared by " + n },
+  "romantic interest in": { kind: "Romance", chip: "smitten", tone: "heart", out: (n) => "Falls for " + n },
+  "romantic interest from": { kind: "Romance", chip: "admired", tone: "heart", out: (n) => "Admired romantically by " + n },
+  lover: { kind: "Lovers", chip: "lovers", tone: "heart", out: (n) => "Becomes lovers with " + n },
+  spouse: { kind: "Married", chip: "married", tone: "heart", out: (n) => "Marries " + n },
+  partner: { kind: "Partners", chip: "partners", tone: "heart", out: (n) => "Partners with " + n },
+  kin: { kind: "Kin", chip: "kin", tone: "kin", out: (n) => "Becomes kin of " + n },
+  sibling: { kind: "Sibling", chip: "sibling", tone: "kin", out: (n) => "Becomes a sibling of " + n },
+  parent: { kind: "Parent", chip: "parent", tone: "kin", out: (n) => "Becomes a child of " + n },
+  child: { kind: "Child", chip: "child", tone: "kin", out: (n) => "Becomes a parent of " + n },
+  mentor: { kind: "Taught", chip: "mentor", tone: "teach", out: (n) => "Is taught by " + n },
+  mentee: { kind: "Teaches", chip: "pupil", tone: "teach", out: (n) => "Teaches " + n },
+  respects: { kind: "Respect", chip: "respects", tone: "teach", out: (n) => "Comes to respect " + n },
+  "respected by": { kind: "Respect", chip: "respected", tone: "teach", out: (n) => "Respected by " + n },
+  subordinate: { kind: "Command", chip: "commands", tone: "teach", out: (n) => "Takes " + n + " as a subordinate" },
+  superior: { kind: "Command", chip: "answers to", tone: "teach", out: (n) => "Comes under " + n },
+  creator: { kind: "Creator", chip: "creator", tone: "teach", out: (n) => "Is created by " + n },
+  creation: { kind: "Creation", chip: "creation", tone: "teach", out: (n) => "Creates " + n },
+  counterpart: { kind: "Counterpart", chip: "counterpart", tone: "rival", out: (n) => "Counterpart of " + n },
+  "complicated bond": { kind: "Bond", chip: "complicated", tone: "rival", out: (n) => "A complicated bond with " + n },
+  ally: { kind: "Ally", chip: "ally", tone: "friend", out: (n) => "Becomes an ally of " + n },
+};
+const BONDS = {
+  adopted: { child: ["Adopted", "adopted", (n) => "Adopts " + n], parent: ["Adopted", "adopted", (n) => "Is adopted by " + n] },
+  step: { child: ["Step", "stepchild", (n) => "Gains a stepchild, " + n], parent: ["Step", "stepparent", (n) => "Gains a stepparent, " + n] },
+  foster: { child: ["Foster", "foster child", (n) => "Fosters " + n], parent: ["Foster", "foster parent", (n) => "Is fostered by " + n] },
+};
+const tieWords = (role, bond) => {
+  const base = TIES[role] || { kind: role ? role[0].toUpperCase() + role.slice(1) : "Tie", chip: role || "tie", tone: "kin", out: (n) => role + " " + n };
+  const b = bond && BONDS[bond] && BONDS[bond][role];
+  return b ? { kind: b[0], chip: b[1], tone: base.tone, out: b[2] } : base;
+};
+
+// The latest dated portrait whose date is not after the year (a portrait that has ended before it does not count).
+// With nothing dated at all, the entry's cover stands in. `image` is "" when there is nothing to show for the year.
+function portraitForYear(fm, year) {
+  const images = parseDatedImages(fm && fm.dated_images);
+  let best = null;
+  for (const p of images) {
+    if (!spanInYear({ s: loreRangeStart(p.from), e: loreRangeEnd(p.to) }, year)) continue;
+    if (!best || loreRangeStart(p.from) > loreRangeStart(best.from)) best = p;
+  }
+  if (best) {
+    const when = best.from !== null ? " dated " + loreDateValueText(best.from) : best.to !== null ? " until " + loreDateValueText(best.to) : "";
+    return { image: best.image, dated: !!when, from: best.from, caption: "Portrait" + when + (best.description ? " · " + best.description : "") };
+  }
+  if (images.length) {
+    const first = images.map((p) => loreRangeStart(p.from)).filter(finite).sort((a, b) => a - b)[0];
+    const caption = year === null ? "No portrait for an undated year" : first !== undefined && yearStart(year) < first ? "Nothing dated before " + yearOfOrdinal(first) : "Nothing dated for " + year;
+    return { image: "", dated: true, from: null, caption };
+  }
+  const cover = flat(fm && fm.cover_image)[0];
+  return cover ? { image: cover, dated: false, from: null, caption: "Cover image, not dated" } : { image: "", dated: false, from: null, caption: "No dated portraits yet" };
+}
+
+// The character's whole life, read from the world graph: every dated event, every tie and faction with the spans it
+// held, the roles, the portraits. `opts.resolve(target, sourcePath)` finds a note path from a link; without it, names match.
+function lifeModel(graph, id, opts = {}) {
+  const node = graph && graph.nodes.get(id);
+  if (!node || node.unresolved || node.actor !== "character") return null;
+  const fm = node.fm || {};
+  const events = [];
+  const add = (ord, kind, tone, text, extra = {}) => {
+    if (!finite(ord)) return;
+    events.push({ ord, year: yearOfOrdinal(ord), date: ordinalText(ord), kind, tone, text, image: "", ...extra });
+  };
+  const born = azurLoreDate(fm.start), died = azurLoreDate(fm.end);
+  if (born) add(born.ordinal, "Born", "kin", "Born");
+  if (died) add(died.ordinal, "Died", "muted", "Dies");
+  for (const event of opts.events || []) {
+    const date = azurLoreDate(event.fm.start);
+    if (date) add(date.ordinal, "Event", "teach", event.name, { ref: event.path });
+  }
+
+  const ownDetails = azurTieDetails(fm);
+  const people = new Map(), factions = new Map();
+  for (const { to, edge } of graph.adj.get(id) || []) {
+    const other = graph.nodes.get(to);
+    if (!other || other.unresolved || to === id) continue;
+    for (const tie of edge.ties || []) {
+      const spans = tieSpans(tie), outgoing = tie.from === id;
+      if (other.actor === "organization") {
+        if (tie.key !== "members" && tie.key !== "contains") continue;
+        if (!factions.has(to)) factions.set(to, { id: to, name: other.name, dated: [], undated: false });
+        const f = factions.get(to);
+        if (spans.length) f.dated.push(...spans); else f.undated = true;
+      } else if (other.actor === "character") {
+        if (!outgoing && ["romantic", "afraid_of", "deep_hatred", "respect"].includes(tie.key)) continue;
+        const role = roleWord(tie.key, outgoing);
+        let bond = null;
+        if (role === "parent" || role === "child") {
+          const said = azurTieFor(ownDetails, "[[" + other.name + "]]") || azurTieFor(azurTieDetails(other.fm), "[[" + node.name + "]]");
+          bond = azurTieBond(tie.text) || azurTieBond(said);
+        }
+        if (!people.has(to)) people.set(to, { id: to, name: other.name, entries: [] });
+        people.get(to).entries.push({ key: tie.key, kind: tie.kind, role, bond, spans, born: other.born });
+      }
+    }
+  }
+
+  // the faction lanes: dated spans win over a plain "member of" line
+  const lanes = [];
+  const roles = factionRoles(fm).flatMap((r) => {
+    const target = periodLinkTarget(r.link), path = opts.resolve ? opts.resolve(target, id) : null;
+    const hit = path && graph.nodes.get(path);
+    if (path && !hit) return [];
+    return [{ s: loreRangeStart(r.from), e: loreRangeEnd(r.to), title: String(r.title || "").trim(), name: hit ? hit.name : nameOfPath(target), id: hit ? hit.id : "" }];
+  });
+  for (const f of factions.values()) {
+    const spans = mergeSpans(f.dated);
+    if (!spans.length && !f.undated) continue;
+    const own = roles.filter((r) => r.id === f.id || (!r.id && r.name.toLowerCase() === f.name.toLowerCase()));
+    lanes.push({ id: f.id, name: f.name, spans: spans.length ? spans : [{ s: -Infinity, e: Infinity }], dated: spans.length > 0 });
+    spans.forEach((sp) => {
+      const title = finite(sp.s) ? own.find((r) => r.s <= sp.s && r.e >= sp.s)?.title : "";
+      if (finite(sp.s)) add(sp.s, "Joined", "member", "Joins " + f.name + (title ? " as " + title : ""), { ref: f.id });
+      if (finite(sp.e)) add(sp.e, "Left", "member", "Leaves " + f.name, { ref: f.id });
+    });
+  }
+
+  // the ties: one record per person, with each way they were tied
+  const ties = [];
+  for (const p of people.values()) {
+    const entries = p.entries;
+    entries.forEach((en) => {
+      const w = tieWords(en.role, en.bond);
+      en.words = w;
+      en.spans.forEach((sp) => { if (finite(sp.s)) add(sp.s, w.kind, w.tone, w.out(p.name), { ref: p.id }); });
+    });
+    const starts = entries.flatMap((en) => en.spans.map((sp) => sp.s)).filter(finite);
+    ties.push({ ...p, order: starts.length ? Math.min(...starts) : -Infinity });
+  }
+  ties.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+
+  // the portraits
+  const portraits = parseDatedImages(fm.dated_images);
+  for (const p of portraits) {
+    if (p.from !== null) add(loreRangeStart(p.from), "Portrait", "teach", p.description || "A new portrait", { image: p.image });
+    else if (p.to !== null) add(loreRangeEnd(p.to), "Portrait", "teach", "Portrait dated up to " + loreDateValueText(p.to), { image: p.image });
+  }
+
+  // one line per fact: the same event written twice (a log and a period saying the same) is shown once
+  const seen = new Set();
+  const list = events.filter((e) => { const k = e.ord + "|" + e.kind + "|" + e.text; if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((e, i) => ({ ...e, seq: i })).sort((a, b) => a.ord - b.ord || a.seq - b.seq).map((e, i) => ({ ...e, index: i }));
+  const years = list.map((e) => e.year);
+  return {
+    id, name: node.name, born: born ? born.year : null, died: died ? died.year : null,
+    events: list, ties, lanes, roles, portraits, cover: flat(fm.cover_image)[0] || "", fm,
+    minYear: years.length ? Math.min(...years) : null, maxYear: years.length ? Math.max(...years) : null,
+  };
+}
+
+// The index of the event in force in a year: the last one on or before it, or -1 when the year is before them all.
+function activeEvent(events, year) {
+  let at = -1;
+  events.forEach((e, i) => { if (e.year <= year) at = i; });
+  return at;
+}
+// The year of the event before (dir -1) or after (dir +1) a year; the first or last year at the ends.
+function stepYear(events, year, dir) {
+  if (!events.length) return year;
+  if (dir < 0) { const before = events.filter((e) => e.year < year); return (before.length ? before[before.length - 1] : events[0]).year; }
+  return (events.find((e) => e.year > year) || events[events.length - 1]).year;
+}
+// One entry of the ties list in a year: the way they are tied then (the latest dated one, else the strongest plain
+// one), or null when no tie of theirs holds that year.
+function tieInYear(tie, year) {
+  const live = [];
+  for (const en of tie.entries) {
+    if (!en.spans.length) { if (year === null || en.born == null || en.born <= year) live.push({ en, s: -Infinity }); continue; }
+    const hit = en.spans.filter((sp) => spanInYear(sp, year));
+    if (hit.length) live.push({ en, s: Math.max(...hit.map((sp) => sp.s)) });
+  }
+  if (!live.length) return null;
+  const dated = live.filter((x) => finite(x.s));
+  const pick = dated.length ? dated.reduce((a, b) => (b.s > a.s ? b : a)) : live.slice().sort((a, b) => KIND_PRIORITY.indexOf(a.en.kind) - KIND_PRIORITY.indexOf(b.en.kind))[0];
+  return { id: tie.id, name: tie.name, chip: pick.en.words.chip, tone: pick.en.words.tone, since: finite(pick.s) ? yearOfOrdinal(pick.s) : null, all: live.map((x) => x.en.words.chip) };
+}
+const tiesInYear = (model, year) => model.ties.map((t) => tieInYear(t, year)).filter(Boolean);
+// The factions belonged to in a year, and since when (the year the spell began, or null when it is undated).
+function factionsInYear(model, year) {
+  const out = [];
+  for (const lane of model.lanes) {
+    const sp = lane.spans.find((x) => spanInYear(x, year));
+    if (sp) out.push({ id: lane.id, name: lane.name, since: finite(sp.s) ? yearOfOrdinal(sp.s) : null });
+  }
+  return out;
+}
+// "Ghost of the Chancellery": the titles held in a year (from `faction_roles`), else plain membership.
+function roleInYear(model, year) {
+  if (model.born !== null && year < model.born) return "Before birth, in " + model.born;
+  if (model.died !== null && year > model.died) return "Died in " + model.died;
+  const held = model.roles.filter((r) => r.s <= yearEnd(year) && r.e >= yearStart(year)).sort((a, b) => b.s - a.s);
+  if (held.length) return held.slice(0, 2).map((r) => (r.title ? r.title + " of " : "Member of ") + r.name).join(" · ");
+  const f = factionsInYear(model, year);
+  return f.length ? "Member of " + f.slice(0, 2).map((x) => x.name).join(" and ") : "";
+}
+// Where a moment falls on the scrubber's axis, 0 to 1 (open ends sit on the edges).
+function axisFraction(model, ordinal) {
+  const lo = model.minYear, span = Math.max(1, model.maxYear - lo);
+  if (ordinal === -Infinity) return 0;
+  if (ordinal === Infinity) return 1;
+  return Math.max(0, Math.min(1, (ordinal / 10000 - lo) / span));
+}
+const yearFraction = (model, year) => axisFraction(model, yearStart(year));
+// The bars of one lane, in percent of the axis.
+function laneBars(model, lane) {
+  return lane.spans.map((sp) => {
+    const a = axisFraction(model, sp.s), b = axisFraction(model, sp.e === Infinity ? Infinity : Math.min(sp.e, yearStart(model.maxYear) + 9999));
+    return { left: a * 100, width: Math.max(0.8, (b - a) * 100), from: yearOfOrdinal(sp.s), open: sp.e === Infinity, undated: !lane.dated, start: sp.s };
+  });
+}
+const axisLabels = (model) => {
+  const lo = model.minYear, hi = model.maxYear, span = hi - lo;
+  return span < 3 ? [lo, hi].filter((v, i, a) => a.indexOf(v) === i) : [0, 1, 2, 3].map((i) => Math.round(lo + span * i / 3));
+};
+
+module.exports = {
+  VIEW_TYPE,
+  activeEvent, axisLabels, factionsInYear, laneBars, lifeModel, mergeSpans, ordinalText, portraitForYear, roleInYear,
+  spanInYear, stepYear, tieSpans, tiesInYear, yearFraction,
+  azurLife: null,
+};
+
+// ---------- the view ----------
+
+function defineView(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const catOf = (fm) => { const c = flat(fm && fm.category)[0]; return c ? String(c) : ""; };
+  const motionAllowed = () => {
+    try {
+      if (document.body.classList.contains("lb2-still")) return false;
+      return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (e) { return true; }
+  };
+
+  class LifeView extends obsidian.ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.file = "";
+      this.model = null;
+      this.graph = null;
+      this.year = null;
+      this.rows = null;
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return this.model ? "Life of " + this.model.name : "Life of…"; }
+    getIcon() { return "hourglass"; }
+    getState() { return { ...super.getState?.(), file: this.file }; }
+    async setState(state, result) {
+      if (state && typeof state.file === "string" && state.file) {
+        const changed = state.file !== this.file;
+        this.file = state.file;
+        if (changed) this.year = null;
+        if (changed && this.built) this.rebuild();
+      }
+      if (super.setState) await super.setState(state, result);
+    }
+    setFile(path) { this.file = path; this.year = null; this.rebuild(); }
+
+    async onOpen() {
+      this.built = true;
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-wg", "azur-life");
+      this.bodyEl = root.createDiv({ cls: "azur-life-shell" });
+      const refresh = () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.rebuild(), 900); };
+      this.registerEvent(app.metadataCache.on("changed", refresh));
+      this.registerEvent(app.vault.on("delete", refresh));
+      this.registerEvent(app.vault.on("rename", refresh));
+      try {
+        const af = plugin.azurFocus;
+        if (af && typeof af.onChange === "function") this.register(af.onChange(() => { clearTimeout(this.focusTimer); this.focusTimer = setTimeout(() => this.refreshPictures(), 500); }));
+      } catch (e) { console.error("Lorebook Life of: focus listener failed", e); }
+      this.rebuild();
+    }
+    async onClose() { clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.scrollTimer); }
+
+    refresh() { this.rebuild(); }
+
+    // ----- data -----
+    rebuild() {
+      clearTimeout(this.scrollTimer);
+      const scope = azurScope(plugin.settings, this.file);
+      const entries = [];
+      for (const f of app.vault.getMarkdownFiles()) {
+        if (!scope(f.path)) continue;
+        const c = app.metadataCache.getFileCache(f), fm = c && c.frontmatter;
+        if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) continue;
+        entries.push({ path: f.path, name: f.basename, category: catOf(fm), type: String(fm.type || ""), fm });
+      }
+      const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path;
+      this.graph = buildWorldGraph(entries, resolve, { showUnresolved: false });
+      const events = azurLoreGraph(entries, resolve).incoming(this.file, "participants").filter(azurIsHistoricalEvent);
+      this.model = lifeModel(this.graph, this.file, { resolve, events });
+      try { this.leaf.updateHeader?.(); } catch (e) { /* the tab keeps its old title until the next redraw */ }
+      const m = this.model;
+      if (m && m.minYear !== null) this.year = this.year === null ? m.maxYear : Math.max(m.minYear, Math.min(m.maxYear, this.year));
+      else this.year = null;
+      this.render();
+      this.apply(true);
+    }
+    pathOf(link, from) { return link ? app.metadataCache.getFirstLinkpathDest(targetOf(link), from)?.path || "" : ""; }
+    srcOf(link, from) {
+      const dest = link && app.metadataCache.getFirstLinkpathDest(targetOf(link), from);
+      return dest ? app.vault.getResourcePath(dest) : "";
+    }
+    // a portrait picture, with the focus the plugin keeps for faces
+    setImage(img, link, fm, from) {
+      const src = this.srcOf(link, from);
+      if (!src) { img.removeAttribute("src"); img.dataset.link = ""; return false; }
+      if (img.dataset.link !== link) { img.src = src; img.dataset.link = link; }
+      try {
+        const focus = plugin.azurFocus, pic = { ...fm, cover_image: link };
+        if (focus) {
+          const p = focus.get(pic, from);
+          if (p) img.style.objectPosition = p.x + "% " + p.y + "%";
+          Promise.resolve(focus.ensure(pic, from)).catch(() => {});
+        }
+      } catch (e) { /* the default crop is fine */ }
+      return true;
+    }
+    refreshPictures() { if (this.model) this.apply(true); }
+
+    // ----- the page -----
+    btn(parent, text, fn, label, cls = "azur-wg-btn") {
+      const b = parent.createEl("button", { cls, text, attr: { type: "button" } });
+      if (label) b.setAttribute("aria-label", label);
+      b.addEventListener("click", fn);
+      return b;
+    }
+    openNote() {
+      const file = app.vault.getAbstractFileByPath(this.file);
+      if (!(file instanceof obsidian.TFile) || !azurPathVisible(file.path)) return;
+      const ws = app.workspace;
+      ws.getLeaf("tab").openFile(file).catch((e) => console.error("Lorebook Life of: open failed", e));
+    }
+    addPortrait() {
+      const file = app.vault.getAbstractFileByPath(this.file);
+      if (!plugin.azurEntryForm?.canEdit(file)) return;
+      plugin.azurEntryForm.edit(file, { datedPortraitYear: this.year }).catch((e) => console.error("Lorebook Life of: portrait editor failed", e));
+    }
+    addEvent() {
+      if (!azurPathVisible(this.file)) return;
+      plugin.azurEntryForm?.open({
+        type: "History", category: "Historical Event", historySource: this.file,
+        values: { start: loreDateValueText(this.year), participants: [`[[${this.file.replace(/\.md$/i, "")}]]`] },
+        onCreated: () => this.refresh(),
+      });
+    }
+    openLocalGraph() {
+      const ws = app.workspace;
+      Promise.resolve(ws.getLeaf("tab").setViewState({ type: "azur-localgraph", active: true, state: { focus: this.file } }))
+        .catch((e) => console.error("Lorebook Life of: local graph failed", e));
+    }
+
+    render() {
+      const root = this.bodyEl, m = this.model;
+      root.empty();
+      this.rows = null;
+      const bar = root.createEl("header", { cls: "azur-wg-toolbar azur-view-bar" });
+      bar.createEl("h2", { cls: "azur-wg-title azur-view-title", text: m ? "Life of " + m.name : "Life of…" });
+      if (!m) {
+        const none = root.createDiv({ cls: "azur-life-empty-page" });
+        none.createDiv({ text: "No character available for this view." });
+        return;
+      }
+      this.btn(bar, "Open the page", () => this.openNote(), "Open this character's note");
+      if (plugin.hubCommands && plugin.hubCommands.has("open-local-graph")) this.btn(bar, "Show in the local graph", () => this.openLocalGraph(), "Show this character in the local graph");
+
+      const body = root.createDiv({ cls: "azur-life-body" });
+      const left = body.createEl("aside", { cls: "azur-life-left", attr: { "aria-label": m.name + " in the selected year" } });
+      const centre = body.createEl("section", { cls: "azur-life-centre", attr: { "aria-label": "The life line" } });
+      const right = body.createEl("aside", { cls: "azur-life-right", attr: { "aria-label": "Factions" } });
+      const scrub = root.createDiv({ cls: "azur-life-scrub" });
+      azurFoldViewHeader(this, plugin, root, bar, { panels: [scrub] });
+      const R = this.rows = { centre, scrub, ties: new Map(), members: new Map(), events: [], bars: [] };
+
+      // left: the year, the role, the portrait, the ties
+      left.createDiv({ cls: "azur-life-eyebrow", text: "In the year" });
+      R.year = left.createDiv({ cls: "azur-life-year" });
+      R.role = left.createDiv({ cls: "azur-life-role" });
+      R.pic = left.createDiv({ cls: "azur-life-pic" });
+      R.imgs = [R.pic.createEl("img", { cls: "azur-life-img", attr: { alt: m.name } }), R.pic.createEl("img", { cls: "azur-life-img", attr: { alt: m.name } })];
+      R.front = 0;
+      R.empty = R.pic.createEl("button", { cls: "azur-life-picempty", attr: { type: "button", "aria-label": "Add a portrait for this year" } });
+      R.empty.createSpan({ cls: "azur-life-lab", text: "No portrait yet" });
+      R.empty.createSpan({ cls: "azur-life-addline", text: "Add one for this year" });
+      R.empty.addEventListener("click", () => this.addPortrait());
+      R.cap = left.createDiv({ cls: "azur-life-lab azur-life-cap" });
+      left.createEl("h3", { cls: "azur-life-h", text: "Ties this year" });
+      R.tieList = left.createDiv({ cls: "azur-life-list" });
+      for (const t of m.ties) {
+        const row = R.tieList.createDiv({ cls: "azur-life-row azur-life-tie is-off" });
+        const img = row.createEl("img", { cls: "azur-life-thumb", attr: { alt: "" } });
+        row.createSpan({ cls: "azur-life-rowname", text: t.name });
+        const chip = row.createSpan({ cls: "azur-life-chip" });
+        R.ties.set(t.id, { row, img, chip });
+      }
+      R.noTies = left.createDiv({ cls: "azur-life-none", text: "No ties recorded yet." });
+
+      // the life line
+      const line = centre.createDiv({ cls: "azur-life-line" });
+      if (!m.events.length) {
+        const e = line.createEl("button", { cls: "azur-life-picempty azur-life-nothing", attr: { type: "button" } });
+        e.createSpan({ cls: "azur-life-lab", text: "Nothing dated yet" });
+        e.createSpan({ cls: "azur-life-addline", text: "Add something that happened to " + m.name });
+        e.addEventListener("click", () => this.addEvent());
+      }
+      for (const ev of m.events) {
+        const b = line.createEl("button", { cls: "azur-life-ev", attr: { type: "button", "aria-label": "Go to " + ev.year + ": " + ev.text } });
+        b.dataset.tone = ev.tone;
+        b.createSpan({ cls: "azur-life-evyear", text: String(ev.year) });
+        b.createSpan({ cls: "azur-life-dotcol" }).createSpan({ cls: "azur-life-dot" });
+        const card = b.createSpan({ cls: "azur-life-card" });
+        if (ev.image && this.srcOf(ev.image, m.id)) {
+          const th = card.createEl("img", { cls: "azur-life-thumb is-event", attr: { alt: "" } });
+          this.setImage(th, ev.image, m.fm, m.id);
+        }
+        const words = card.createSpan({ cls: "azur-life-words" });
+        words.createSpan({ cls: "azur-life-kind", text: ev.kind + (/^\d{4}-/.test(ev.date) ? " · " + ev.date : "") });
+        words.createSpan({ cls: "azur-life-evtext", text: ev.text });
+        b.addEventListener("click", () => this.setYear(ev.year));
+        R.events.push(b);
+      }
+
+      // right: the gantt and the factions of the year
+      right.createEl("h3", { cls: "azur-life-h", text: "Joined and left" });
+      if (m.lanes.length && m.minYear !== null) {
+        const axis = right.createDiv({ cls: "azur-life-axis" });
+        for (const y of axisLabels(m)) axis.createSpan({ text: String(y) });
+        const gantt = right.createDiv({ cls: "azur-life-gantt" });
+        gantt.style.height = m.lanes.length * 34 + "px";
+        m.lanes.forEach((lane, i) => {
+          const el = gantt.createDiv({ cls: "azur-life-lane" });
+          el.style.top = i * 34 + "px";
+          const bars = laneBars(m, lane);
+          for (const b of bars) {
+            const bar = el.createSpan({ cls: "azur-life-bar" + (b.open ? " is-open" : "") + (b.undated ? " is-undated" : ""), attr: { title: lane.name } });
+            bar.style.left = b.left + "%"; bar.style.width = b.width + "%";
+            R.bars.push({ el: bar, start: b.start });
+          }
+          const label = el.createSpan({ cls: "azur-life-lanename", text: lane.name.replace(/^The /, "") });
+          label.style.left = Math.min(bars[0].left + 1, 62) + "%";
+        });
+        R.now = gantt.createDiv({ cls: "azur-life-now" });
+      } else right.createDiv({ cls: "azur-life-none is-on", text: "No dated faction memberships." });
+      R.memberHead = right.createEl("h3", { cls: "azur-life-h azur-life-h2" });
+      R.memberList = right.createDiv({ cls: "azur-life-list" });
+      for (const lane of m.lanes) {
+        const row = R.memberList.createDiv({ cls: "azur-life-row azur-life-member is-off" });
+        row.createSpan({ cls: "azur-life-fdot" });
+        row.createSpan({ cls: "azur-life-rowname", text: lane.name });
+        R.members.set(lane.id, { row, since: row.createSpan({ cls: "azur-life-lab" }) });
+      }
+      R.noMembers = right.createDiv({ cls: "azur-life-none", text: "No faction yet." });
+      const add = right.createEl("button", { cls: "azur-life-add", text: "Add something that happened to " + m.name, attr: { type: "button" } });
+      add.addEventListener("click", () => this.addEvent());
+
+      // the scrubber
+      R.prev = this.btn(scrub, "Earlier", () => this.setYear(stepYear(m.events, this.year, -1)), "Previous event");
+      const mid = scrub.createDiv({ cls: "azur-life-scrubmid" });
+      const ticks = mid.createDiv({ cls: "azur-life-ticks" });
+      for (const ev of m.events) { const t = ticks.createSpan({ cls: "azur-life-tick" }); t.dataset.tone = ev.tone; t.style.left = yearFraction(m, ev.year) * 100 + "%"; }
+      R.range = mid.createEl("input", { cls: "azur-life-range", attr: { type: "range", "aria-label": "Year", step: "1" } });
+      if (m.minYear !== null) { R.range.min = String(m.minYear); R.range.max = String(m.maxYear); }
+      R.range.disabled = m.minYear === null || m.minYear === m.maxYear;
+      R.range.addEventListener("input", () => this.setYear(Math.round(Number(R.range.value))));
+      R.next = this.btn(scrub, "Later", () => this.setYear(stepYear(m.events, this.year, 1)), "Next event");
+      if (m.minYear === null) { R.prev.disabled = true; R.next.disabled = true; }
+    }
+
+    setYear(y) {
+      if (!this.model || this.model.minYear === null) return;
+      this.year = Math.max(this.model.minYear, Math.min(this.model.maxYear, y));
+      this.apply(false);
+    }
+
+    // everything that follows the year; the stylesheet eases each change
+    apply(quiet) {
+      const m = this.model, R = this.rows;
+      if (!m || !R) return;
+      const year = this.year;
+      R.year.setText(year === null ? "" : String(year));
+      R.role.setText(year === null ? "" : roleInYear(m, year));
+      if (year !== null) R.range.value = String(year);
+      // the portrait: a new picture fades in over the old one
+      const pick = portraitForYear(m.fm, year);
+      const next = R.imgs[1 - R.front], cur = R.imgs[R.front];
+      let shown = false;
+      if (pick.image) {
+        if (cur.dataset.link === pick.image && cur.classList.contains("is-front")) shown = true;
+        else if (this.setImage(next, pick.image, m.fm, m.id)) {
+          next.classList.add("is-front"); cur.classList.remove("is-front"); R.front = 1 - R.front; shown = true;
+        }
+      }
+      if (!shown) R.imgs.forEach((i) => i.classList.remove("is-front"));
+      R.empty.classList.toggle("is-on", !shown);
+      R.cap.setText(pick.caption);
+      // the ties
+      const live = new Map(tiesInYear(m, year).map((t) => [t.id, t]));
+      for (const [id, rec] of R.ties) {
+        const t = live.get(id);
+        rec.row.classList.toggle("is-off", !t);
+        if (!t) continue;
+        rec.chip.setText(t.chip);
+        rec.chip.dataset.tone = t.tone;
+        if (t.all.length > 1) rec.chip.setAttribute("title", t.all.join(", ")); else rec.chip.removeAttribute("title");
+        const node = this.graph && this.graph.nodes.get(id), link = node ? portraitForYear(node.fm, year).image : "";
+        if (!(link && this.setImage(rec.img, link, node.fm, id))) { rec.img.removeAttribute("src"); rec.img.dataset.link = ""; }
+        rec.img.classList.toggle("is-blank", !rec.img.getAttribute("src"));
+      }
+      R.noTies.classList.toggle("is-on", live.size === 0);
+      // the factions
+      const inFac = new Map(factionsInYear(m, year).map((f) => [f.id, f]));
+      for (const [id, rec] of R.members) {
+        const f = inFac.get(id);
+        rec.row.classList.toggle("is-off", !f);
+        if (f) rec.since.setText(f.since !== null ? "since " + f.since : "");
+      }
+      R.noMembers.classList.toggle("is-on", inFac.size === 0);
+      R.memberHead.setText(year === null ? "Faction memberships" : "In " + year + " " + m.name + " belongs to");
+      if (R.now) R.now.style.left = yearFraction(m, year) * 100 + "%";
+      for (const b of R.bars) b.el.classList.toggle("is-future", finite(b.start) && yearOfOrdinal(b.start) > year);
+      // the life line: the event in force is raised, the later ones fall back
+      const at = activeEvent(m.events, year);
+      R.events.forEach((b, i) => {
+        b.classList.toggle("is-active", i === at);
+        b.classList.toggle("is-later", i > at);
+        if (i === at) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      });
+      R.prev.disabled = year === null || year <= m.minYear;
+      R.next.disabled = year === null || year >= m.maxYear;
+      if (at >= 0 && R.events[at]) this.reveal(R.events[at], quiet);
+    }
+    // bring the active event to the middle of the line
+    reveal(el, quiet) {
+      const c = this.rows.centre;
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = setTimeout(() => {
+        try {
+          const top = el.offsetTop - c.clientHeight / 2 + el.offsetHeight / 2;
+          c.scrollTo({ top: Math.max(0, top), behavior: quiet || !motionAllowed() ? "auto" : "smooth" });
+        } catch (e) { /* the line stays where it is */ }
+      }, quiet ? 0 : 30);
+    }
+  }
+  return LifeView;
+}
+
+// ---------- registration ----------
+
+function azurLife(plugin) {
+  const obsidian = require("obsidian");
+  const app = plugin.app;
+  const View = defineView(plugin);
+  plugin.registerView(VIEW_TYPE, (leaf) => new View(leaf));
+  const isCharacter = (file) => {
+    if (!file || file.extension !== "md" || !azurPathVisible(file.path)) return false;
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    return azurIsEntryFm(fm) && /^character$/i.test(catOf(fm));
+  };
+  const catOf = (fm) => { const c = flat(fm && fm.category)[0]; return c ? String(c) : ""; };
+  const open = async (file) => {
+    try {
+      const ws = app.workspace;
+      let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+      if (!leaf) {
+        leaf = ws.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path } });
+      } else if (leaf.view instanceof View) leaf.view.setFile(file.path);
+      await ws.revealLeaf(leaf);
+    } catch (e) { console.error("Lorebook Life of: open failed", e); }
+  };
+  plugin.addCommand({ id: "open-life-of", name: "Life of this character", checkCallback: (checking) => {
+    const f = app.workspace.getActiveFile();
+    if (!isCharacter(f)) return false;
+    if (!checking) open(f);
+    return true;
+  } });
+  plugin.registerEvent(app.workspace.on("file-menu", (menu, file) => {
+    if (file instanceof obsidian.TFile && isCharacter(file)) menu.addItem((item) => item.setTitle("Show the life of…").setIcon("hourglass").onClick(() => open(file)));
+  }));
+}
+
+azurLife.helpers = module.exports;
+module.exports.azurLife = azurLife;
+},
 "living-atlas": function (require, module, exports) {
 "use strict";
 
 const { LOREBOOK_ATLAS_FOLDER, LOREBOOK_DEMO_FOLDER } = require("./config");
 const { Notice, TFile } = require("obsidian");
 const { azurEnsureFolder } = require("./vault-setup");
+const { azurFoldViewHeader } = require("./view-controls");
 const { azurLoreGraphFor, azurLoreLinkTarget } = require("./world-history");
 const { azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope, azurOutputFolder } = require("./world-scope");
 
@@ -9691,6 +10865,7 @@ function azurLivingAtlas(plugin) {
       const body = shell.createDiv({ cls: "azur-atlas-body" });
       this.paintMap(body, map);
       const rail = body.createEl("aside", { cls: "azur-atlas-rail" });
+      azurFoldViewHeader(this, plugin, shell, header, { panels: [rail] });
       this.paintLocations(rail);
       this.details = rail.createEl("section", { cls: "azur-atlas-details", attr: { "aria-label": "Location details" } });
       this.updateSelection();
@@ -9728,7 +10903,7 @@ function azurLivingAtlas(plugin) {
         return;
       }
       status.textContent = "Loading map image…";
-      const tools = surface.createDiv({ cls: "azur-atlas-map-tools", attr: { hidden: "" } });
+      const tools = surface.createDiv({ cls: "azur-atlas-map-tools azur-view-control-panel", attr: { hidden: "" } });
       const hint = tools.createEl("p", { cls: "azur-atlas-map-hint" });
       const zoom = tools.createDiv({ cls: "azur-atlas-zoom", attr: { role: "group", "aria-label": "Map zoom" } });
       const less = action(zoom, "−", "zoom-out", () => moveZoom(this.camera.step - 1));
@@ -10111,9 +11286,11 @@ module.exports = {
 "local-graph": function (require, module, exports) {
 "use strict";
 
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus } = require("./focus-link");
 const { azurRelations } = require("./relations-wheel");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurFoldViewHeader } = require("./view-controls");
 const { KIND_PRIORITY, buildWorldGraph, catColourVar, flat, hash, threadWords } = require("./world-graph-model");
 
 // ---------- Local graph: one entry at the centre, every tie around it ----------
@@ -10302,6 +11479,8 @@ function defineView(plugin, drawPortrait) {
         this.syncButtons();
       }, "Let the picture sway gently when you are not touching it");
       this.followBtn = btn("Follow note", () => { this.follow = !this.follow; this.syncButtons(); }, "Move to the entry you open in a tab");
+      // Shared focus: a character chosen in another view comes to the middle here, and a portrait chosen here is told to them.
+      this.stopLink = azurFocusLink(this, plugin, { id: "local", toolbar: bar, cls: "azur-wg-btn", onFocus: (f) => this.onSharedFocus(f) });
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Centre", () => this.recentre(), "Return to the middle and fit the picture", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "Zoom out", zg).classList.add("azur-wg-zoom");
@@ -10316,6 +11495,7 @@ function defineView(plugin, drawPortrait) {
       this.cardEl = this.stageEl.createDiv({ cls: "azur-wg-card azur-lg-card is-open" });
       this.legendEl = this.stageEl.createDiv({ cls: "azur-wg-legend azur-lg-legend", attr: { "aria-hidden": "true" } });
       this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
+      azurFoldViewHeader(this, plugin, root, bar, { panels: [this.cardEl, this.legendEl] });
 
       if (typeof ResizeObserver !== "undefined") {
         const ro = new ResizeObserver(() => { clearTimeout(this.sizeTimer); this.sizeTimer = setTimeout(() => this.relayout(), 120); });
@@ -10339,12 +11519,22 @@ function defineView(plugin, drawPortrait) {
       } catch (e) { console.error("Lorebook Local graph: focus listener failed", e); }
       this.syncButtons();
       this.rebuild(true);
+      this.onSharedFocus({ path: azurLinkedFocus(plugin) });
       this.tickBound = (now) => this.tick(now);
       this.raf = requestAnimationFrame(this.tickBound);
     }
     async onClose() {
       cancelAnimationFrame(this.raf); this.raf = 0;
       clearTimeout(this.timer); clearTimeout(this.sizeTimer); clearTimeout(this.focusTimer);
+      if (this.stopLink) { this.stopLink(); this.stopLink = null; }
+    }
+
+    // A character chosen in another view (or a note opened) while the views are linked: the camera glides to them.
+    // Anything that is not a character, or is not in this picture, is left alone.
+    onSharedFocus({ path }) {
+      const node = this.graph && this.graph.nodes.get(path);
+      if (node?.actor !== "character" || path === this.focus) return;
+      this.setFocus(path, { quiet: true });
     }
 
     syncButtons() {
@@ -10468,7 +11658,8 @@ function defineView(plugin, drawPortrait) {
       this.manual = false;
       this.relayout(previous || "spawn");
       this.renderCard();
-      if (!quiet) this.save(); else this.save();
+      this.save();
+      if (!quiet && this.graph.nodes.get(id).actor === "character") azurBroadcastFocus(plugin, id, "local");
     }
     goBack() {
       while (this.history.length) {
@@ -10479,6 +11670,7 @@ function defineView(plugin, drawPortrait) {
           this.relayout(previous);
           this.renderCard();
           this.save();
+          if (this.graph.nodes.get(id).actor === "character") azurBroadcastFocus(plugin, id, "local");
           break;
         }
       }
@@ -10730,7 +11922,7 @@ module.exports = { azurLocalGraph, localLayout, defaultFocus, VIEW_TYPE };
 "use strict";
 
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurEntryAsOf, azurFilterToggle } = require("./view-controls");
+const { azurEntryAsOf, azurFilterToggle, azurFoldViewHeader } = require("./view-controls");
 
 const azurLocations = (function () {
 "use strict";
@@ -11080,6 +12272,7 @@ function defineView(plugin) {
       tg.createSpan({ text: "Show people" });
       this.peopleBox.addEventListener("change", () => { st.people = this.peopleBox.checked; this.persist(); this.refresh(); });
       this.chipsEl = fp.createDiv({ cls: "azur-locations-chips", attr: { role: "group", "aria-label": "Category filter" } });
+      azurFoldViewHeader(this, plugin, root, bar);
     }
     render() {
       try {
@@ -11298,6 +12491,8 @@ module.exports = {
 },
 "manuscript": function (require, module, exports) {
 "use strict";
+
+const { azurFoldViewHeader } = require("./view-controls");
 
 const { readFrontmatter } = require("./frontmatter");
 const { plotFolderPath, plotKind } = require("./plot-model");
@@ -12192,7 +13387,7 @@ function azurManuscriptSetup(plugin) {
       }
     }
     return {
-      file, name: file.basename, path: file.path, fm, links,
+      file, name: file.basename, path: file.path, fm, links, entries,
       resolveEntry: (target, from) => { const e = mdOf(target, from); return e ? entries.get(e.path) || null : null; },
       noteCanSee: (f) => azurFmVisible(f), secretCanSee: canSeeSecretFor,
     };
@@ -12284,13 +13479,30 @@ function azurManuscriptSetup(plugin) {
     draw() {
       const el = this.contentEl;
       el.empty();
-      el.createEl("h2", { text: "Compile manuscript" });
-      el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
-      // Lorebook v2 only: the first two pages of the book, drawn from the same model the compile uses.
-      this.spreadEl = document.documentElement.classList.contains("lorebook-v2") ? el.createDiv({ cls: "azur-ms-spread" }) : null;
-      this.listEl = el.createDiv({ cls: "azur-ms-chapters" });
-      this.totalEl = el.createDiv({ cls: "azur-privacy-note azur-ms-total" });
-      const group = (title) => { const box = el.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      let tools = el, actions, workspace = el;
+      el.toggleClass("azur-ms-workspace", v2);
+      this.spreadEl = this.folioEl = null;
+      if (v2) {
+        const header = el.createEl("header", { cls: "azur-ms-header azur-view-bar" });
+        header.createEl("h2", { cls: "azur-view-title", text: "Manuscript" });
+        const title = plainTitle(flat(this.loaded.fm.title)[0] || "") || this.loaded.name;
+        header.createSpan({ cls: "azur-ms-source", text: title, attr: { title: this.file.path } });
+        actions = header.createDiv({ cls: "azur-privacy-bar azur-ms-actions" });
+        const body = el.createDiv({ cls: "azur-ms-work" });
+        workspace = body.createDiv({ cls: "azur-ms-preview" });
+        this.spreadEl = workspace.createDiv({ cls: "azur-ms-spread", attr: { "aria-label": "Opening pages" } });
+        const side = body.createEl("aside", { cls: "azur-ms-sidebar" });
+        azurFoldViewHeader(this, plugin, el, header, { key: "azur-manuscript-preview", panels: [side] });
+        tools = side.createDiv({ cls: "azur-ms-panel" });
+        this.folioEl = side.createDiv({ cls: "azur-ms-panel azur-ms-folio" });
+      } else {
+        el.createEl("h2", { text: "Compile manuscript" });
+        el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
+      }
+      this.listEl = workspace.createDiv({ cls: "azur-ms-chapters" });
+      this.totalEl = workspace.createDiv({ cls: "azur-privacy-note azur-ms-total" });
+      const group = (title) => { const box = tools.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
       const check = (box, key, label, redraw) => {
         const row = box.createEl("label", { cls: "azur-ms-check" });
         const input = row.createEl("input", { type: "checkbox" });
@@ -12299,24 +13511,24 @@ function azurManuscriptSetup(plugin) {
         input.addEventListener("change", () => { this.opts[key] = input.checked; if (redraw) this.paint(); this.sync(); });
         return input;
       };
-      const formats = group("Formats");
+      const formats = group(v2 ? "Compile as" : "Formats");
       check(formats, "md", "Markdown note");
       check(formats, "html", "HTML (print-ready)");
       check(formats, "epub", "EPUB");
       const parts = group("In the book");
-      check(parts, "titlePage", "Title page (with dedication and epigraph)");
+      check(parts, "titlePage", "Title page (with dedication and epigraph)", v2);
       check(parts, "contents", "Contents page");
       check(parts, "cast", "Cast list (\"Dramatis personae\")");
       check(parts, "gazetteer", "Gazetteer");
       check(parts, "hideSecrets", "Leave out every secret callout", true);
-      const row = el.createDiv({ cls: "azur-privacy-row" });
+      const row = tools.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Scene break" });
       const sel = row.createEl("select", { cls: "dropdown" });
       for (const orn of ORNAMENTS) sel.createEl("option", { value: orn.id, text: orn.label });
       sel.value = this.opts.ornament;
-      sel.addEventListener("change", () => { this.opts.ornament = sel.value; });
-      this.statusEl = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
-      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      sel.addEventListener("change", () => { this.opts.ornament = sel.value; if (this.spreadEl) this.paintSpread(); });
+      this.statusEl = tools.createDiv({ cls: "azur-privacy-note azur-export-status", attr: { role: "status" } });
+      const bar = actions || el.createDiv({ cls: "azur-privacy-bar" });
       this.go = bar.createEl("button", { cls: "mod-cta", text: "Compile", attr: { type: "button" } });
       const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
       cancel.addEventListener("click", () => this.close());
@@ -12346,24 +13558,94 @@ function azurManuscriptSetup(plugin) {
       }
       if (!k) this.listEl.createDiv({ cls: "azur-audience-empty", text: "This manuscript lists no chapters yet. Add [[links]] under chapters in its properties." });
       if (this.spreadEl) this.paintSpread();
+      if (this.folioEl) this.paintFolio();
       const t = this.model.totals;
       this.totalEl.setText(t.chapters + " chapters, " + t.words + " words" + (t.skipped ? ", " + t.skipped + " skipped" : "") + (AZUR_PRIVACY.viewer ? "" : ". Privacy is off: no name is set on this device, so nothing is hidden by it."));
     }
     paintSpread() {
       const box = this.spreadEl, m = this.model;
       box.empty();
+      box.setAttribute("lang", m.language);
+      if (!this.opts.titlePage) {
+        this.paintChapter(box, m.chapters[0]);
+        if (m.chapters[1]) this.paintChapter(box, m.chapters[1]);
+        return;
+      }
       const left = box.createDiv({ cls: "azur-ms-page azur-ms-page-l" });
+      if (plugin.settings.worldName) left.createDiv({ cls: "azur-ms-byline", text: plugin.settings.worldName });
       left.createDiv({ cls: "azur-ms-book-title", text: m.title });
       if (m.subtitle) left.createDiv({ cls: "azur-ms-book-sub", text: m.subtitle });
       left.createDiv({ cls: "azur-ms-orn", attr: { "aria-hidden": "true" } });
       if (m.author) left.createDiv({ cls: "azur-ms-byline", text: m.author });
+      left.createSpan({ cls: "azur-ms-page-no", text: "i", attr: { "aria-hidden": "true" } });
+      this.paintChapter(box, m.chapters[0]);
+    }
+    paintChapter(box, c) {
       const right = box.createDiv({ cls: "azur-ms-page azur-ms-page-r" });
-      const c = m.chapters[0];
       if (!c) { right.createDiv({ cls: "azur-ms-chap-sub", text: "No chapters yet" }); return; }
       if (c.kicker) right.createDiv({ cls: "azur-ms-chap-kicker", text: c.kicker });
       right.createDiv({ cls: "azur-ms-chap-title", text: c.title });
-      const plain = String(c.scenes[0] || "").replace(/^#+\s.*$/gm, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`>]/g, "").replace(/\s+/g, " ").trim();
-      if (plain) right.createEl("p", { cls: "azur-ms-prose", text: plain.length > 360 ? plain.slice(0, 360).replace(/\s+\S*$/, "") + "…" : plain });
+      const passage = right.createDiv({ cls: "azur-ms-passage", attr: { tabindex: "0", "aria-label": "Opening of " + c.title } });
+      for (const [index, scene] of c.scenes.slice(0, 2).entries()) {
+        if (index) passage.createDiv({ cls: "azur-ms-scene-break", text: ornamentOf(this.opts.ornament).text, attr: { "aria-label": "Scene break" } });
+        // This is the compiler's escaped Markdown output, not raw chapter HTML.
+        const template = passage.ownerDocument.createElement("template");
+        template.innerHTML = mdToHtml(scene, { firstClass: index === 0 ? "first" : "after-break" });
+        passage.appendChild(template.content);
+      }
+      right.createSpan({ cls: "azur-ms-page-no", text: String(c.index), attr: { "aria-hidden": "true" } });
+    }
+    paintFolio() {
+      const box = this.folioEl;
+      box.empty();
+      box.createEl("h3", { cls: "azur-ms-group-title", text: "Character folio" });
+      const characters = this.model.cast.filter(({ path }) => {
+        const file = app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile && azurFmVisible(fmOf(file));
+      });
+      if (!characters.length) {
+        box.createDiv({ cls: "azur-privacy-note", text: "Link a character in a chapter to preview their folio here." });
+        return;
+      }
+      const selected = characters.find(({ path }) => path === this.folioPath)?.path || characters[0].path;
+      let picker;
+      if (characters.length > 1) {
+        picker = box.createEl("select", { cls: "azur-ms-folio-picker", attr: { "aria-label": "Choose a character" } });
+        for (const { path, name } of characters) picker.createEl("option", { value: path, text: name });
+        picker.value = selected;
+      }
+      const preview = box.createDiv({ cls: "azur-ms-folio-preview" });
+      const paint = (path) => {
+        const entry = this.loaded.entries.get(path), file = app.vault.getAbstractFileByPath(path);
+        const fm = file instanceof TFile ? fmOf(file) : null;
+        preview.empty();
+        if (!entry || !fm || !azurFmVisible(fm)) return;
+        this.folioPath = path;
+        const picture = coverName(fm.cover_image);
+        const image = picture && app.metadataCache.getFirstLinkpathDest(picture, path);
+        if (image && /^(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i.test(image.extension)) {
+          const portrait = preview.createEl("img", { cls: "azur-ms-folio-portrait", attr: { src: app.vault.getResourcePath(image), alt: "" } });
+          portrait.addEventListener("error", () => portrait.remove(), { once: true });
+        }
+        preview.createDiv({ cls: "azur-ms-folio-name", text: entry.name });
+        const safeField = (value) => textBlock(azurRewriteLinks(flat(value).join(", "), (target) => {
+          const ref = mdOf(target, path);
+          return !ref || azurFmVisible(fmOf(ref));
+        }, () => "").text);
+        const role = safeField(fm.role);
+        if (role) preview.createDiv({ cls: "azur-ms-folio-role", text: role });
+        const facts = [safeField(fm.species), safeField(fm.status), safeField(fm.start)].filter(Boolean);
+        if (facts.length) preview.createDiv({ cls: "azur-ms-folio-facts", text: facts.join(" · ") });
+        if (plugin.azurMakeFolio) {
+          const save = preview.createEl("button", { text: "Make folio", attr: { type: "button" } });
+          save.addEventListener("click", async () => {
+            save.disabled = true;
+            try { await plugin.azurMakeFolio(file); } finally { save.disabled = false; }
+          });
+        }
+      };
+      if (picker) picker.addEventListener("change", () => paint(picker.value));
+      paint(selected);
     }
     sync() {
       const any = this.opts.md || this.opts.html || this.opts.epub;
@@ -12374,9 +13656,12 @@ function azurManuscriptSetup(plugin) {
       this.go.disabled = true;
       this.statusEl.setText("Compiling…");
       try {
-        plugin.settings.manuscriptLast = cleanOptions(this.opts);
+        if (!azurFmVisible(fmOf(this.file))) throw new Error("This manuscript is no longer visible.");
+        const opts = cleanOptions(this.opts);
+        const loaded = await gather(this.file);
+        plugin.settings.manuscriptLast = opts;
         await plugin.saveSettings();
-        const r = await compile(this.loaded, this.opts);
+        const r = await compile(loaded, opts);
         this.close();
         const md = r.made.find((f) => /\.md$/i.test(f.path));
         if (md) { try { await app.workspace.getLeaf("tab").openFile(md); } catch (e) { /* the files are written either way */ } }
@@ -12796,15 +14081,18 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-plot-point", icon: "milestone", label: "New Chronicle point", desc: "Capture an event or an idea" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
+  { sec: "People & factions", id: "open-relationship-matrix", icon: "grid-3x3", label: "Relationship matrix", desc: "Compare character pairs and add ties" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
   { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
   { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit character ties or item ownership and their dates" },
   { sec: "Explore", id: "open-world-graph", icon: "share-2", label: "World graph", desc: "Every relation as a network of portraits, and the chain between two entries" },
   { sec: "Explore", id: "open-local-graph", ctx: true, icon: "target", label: "Local graph", desc: "One entry in the middle, with every tie within two steps drifting around it" },
+  { sec: "Explore", id: "open-life-of", ctx: true, icon: "hourglass", label: "Life of this character", desc: "Browse dated portraits, ties and faction memberships by year" },
   { sec: "People & factions", id: "board-from-entry", ctx: true, icon: "layout-dashboard", label: "Board from relations", desc: "An editable canvas of who this entry is tied to" },
   { sec: "People & factions", id: "board-from-family", ctx: true, icon: "workflow", label: "Board from family", desc: "An editable canvas of the family, by generation" },
   { sec: "People & factions", id: "open-faction-chart", alt: "open-faction-chart-side", icon: "git-fork", label: "Faction chart", desc: "A chain of command, as a pyramid" },
   { sec: "Explore", id: "open-timeline", icon: "gantt-chart", label: "Timeline", desc: "Every dated entry on one chart" },
+  { sec: "Explore", id: "open-calendar", icon: "calendar-range", label: "Calendar", desc: "Browse birthdays and events by month" },
   { sec: "Explore", id: "open-location-tree", icon: "map", label: "Location tree", desc: "Places nested by what they belong to, with people" },
   { sec: "Explore", id: "open-story-threads", icon: "milestone", label: "Story Threads", desc: "Causes, cast, places and consequences of an event" },
   { sec: "Explore", id: "open-plot-planner", icon: "route", label: "Chronicle Planner", desc: "Connect events, people, and possibilities across periods of history" },
@@ -13191,6 +14479,8 @@ module.exports = {
 "note-contents": function (require, module, exports) {
 "use strict";
 
+const { azurMotionOn } = require("./focus-link");
+
 // ===== module: contents =====
 // Folds the Properties panel when a note is opened. Display only: the reader can
 // still open it, and it stays open until they switch to another note.
@@ -13336,12 +14626,11 @@ function azurMarginContents(plugin) {
     try {
       const pos = entry.topOf();
       if (pos !== null) {
-        // Animated by hand: the browser's own smooth scroll is switched off when
-        // Windows has animations turned off, and a click here should always glide.
         const target = Math.max(0, pos - 24);
         const from = scrollEl.scrollTop;
         const dist = target - from;
         if (state && state.cancelGlide) state.cancelGlide();
+        if (!azurMotionOn(scrollEl)) { scrollEl.scrollTop = target; return; }
         if (Math.abs(dist) < 2) return;
         const duration = Math.min(900, 350 + Math.abs(dist) * 0.25);
         const t0 = performance.now();
@@ -14221,7 +15510,7 @@ module.exports = {
 const { lbStrings } = require("./config");
 const { coverName } = require("./cover");
 const { azurKnownPeople } = require("./privacy-controls");
-const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
+const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurFmVisible, azurPathVisible, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { isWorldPath } = require("./world-scope");
 const { readFrontmatter } = require("./frontmatter");
 const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
@@ -14260,6 +15549,19 @@ function azurExportFolderProblem(env, target) {
   return "";
 }
 
+async function azurExportSources(vault, files, originals) {
+  const notes = [], plotNotes = new Set();
+  for (const file of files) {
+    if (!isWorldPath(file.path)) continue;
+    const raw = await vault.cachedRead(file);
+    const fm = readFrontmatter(raw);
+    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
+    notes.push({ path: file.path, fm, file });
+    if (originals) originals.set(file.path, raw);
+  }
+  return { notes, plotNotes };
+}
+
 async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty) {
   const { fs, path } = env;
   const app = plugin.app, vault = app.vault, groups = AZUR_PRIVACY.groupsRaw || {};
@@ -14279,15 +15581,8 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
 
   // which notes go
   const md = vault.getMarkdownFiles();
-  const notes = [], originals = new Map(), plotNotes = new Set();
-  for (const file of md) {
-    if (!isWorldPath(file.path)) continue;
-    const raw = await vault.cachedRead(file);
-    const fm = readFrontmatter(raw);
-    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
-    notes.push({ path: file.path, fm });
-    originals.set(file.path, raw);
-  }
+  const originals = new Map();
+  const { notes, plotNotes } = await azurExportSources(vault, md, originals);
   const plan = azurExportPlan(notes, audience, groups);
   const kept = new Set(plan.kept);
   const fmByPath = new Map(notes.map((n) => [n.path, n.fm]));
@@ -14455,45 +15750,43 @@ function azurExportSetup(plugin) {
       const el = this.contentEl;
       el.empty();
       el.addClass("azur-privacy-modal", "azur-dialog");
-      el.createEl("h2", { text: "Export for a group" });
-      el.createDiv({ cls: "azur-privacy-note", text: "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (v2) el.addClass("azur-export-workspace");
+      el.createEl("h2", { text: v2 ? "Export for players" : "Export for a group" });
+      el.createDiv({ cls: "azur-privacy-note", text: v2 ? "Build a separate vault with the notes the selected audience may read." : "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
       const groups = AZUR_PRIVACY.groupsRaw || {};
       const choices = Object.keys(groups).map((g) => ({ type: "group", name: g, text: g + " (group)" }))
         .concat(azurKnownPeople(plugin).map((p) => ({ type: "person", name: p, text: p })));
       if (!choices.length) { el.createDiv({ cls: "azur-audience-empty", text: "There are no groups yet. Add them in the Lorebook settings, under Privacy." }); return; }
-      if (document.documentElement.classList.contains("lorebook-v2")) {
-        // Lorebook v2 only: what the export does, as the plan the board shows. These are the rules the export already follows.
-        const plan = el.createEl("ul", { cls: "azur-export-steps" });
-        for (const s of ["Notes the chosen group may not read are left out", "Secret callouts meant for others are taken out", "Links to left-out notes become plain words", "Your own notes are never changed"]) {
-          const li = plan.createEl("li");
-          li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
-          li.createSpan({ text: s });
-        }
-      }
-      const row = el.createDiv({ cls: "azur-privacy-row" });
+      const body = v2 ? el.createDiv({ cls: "azur-export-layout" }) : el;
+      const form = v2 ? body.createEl("section", { cls: "azur-export-panel", attr: { "aria-label": "Export plan" } }) : body;
+      const row = form.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Export for" });
-      const select = row.createEl("select", { cls: "dropdown azur-export-audience" });
+      const select = row.createEl("select", { cls: "dropdown azur-export-audience", attr: { "aria-label": "Export for" } });
       choices.forEach((c, i) => select.createEl("option", { value: String(i), text: c.text }));
-      const row2 = el.createDiv({ cls: "azur-privacy-row" });
+      const audience = () => azurExportAudience(choices[Number(select.value)], groups);
+      if (v2) this.drawPreview(body, form, select, audience, groups);
+      const row2 = form.createDiv({ cls: "azur-privacy-row" });
       row2.createSpan({ text: "Folder" });
-      const folder = row2.createEl("input", { type: "text", cls: "azur-export-folder", attr: { placeholder: "A folder outside this vault" } });
+      const folder = row2.createEl("input", { type: "text", cls: "azur-export-folder", attr: { placeholder: "A folder outside this vault", "aria-label": "Export folder" } });
       folder.value = plugin.settings.exportFolder || "";
-      const status = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
-      const bar = el.createDiv({ cls: "azur-privacy-bar" });
-      const go = bar.createEl("button", { cls: "mod-cta", text: "Export", attr: { type: "button" } });
+      const status = form.createDiv({ cls: "azur-privacy-note azur-export-status", attr: { role: "status" } });
+      const bar = form.createDiv({ cls: "azur-privacy-bar" });
+      const go = bar.createEl("button", { cls: "mod-cta", text: v2 ? "Build the export" : "Export", attr: { type: "button" } });
       const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
       cancel.addEventListener("click", () => this.close());
       go.addEventListener("click", async () => {
-        const choice = choices[Number(select.value)];
-        const bad = azurExportFolderProblem(this.env, folder.value);
+        const selectedAudience = audience();
+        const destination = folder.value.trim();
+        const bad = azurExportFolderProblem(this.env, destination);
         if (bad) { status.setText(bad); return; }
         go.disabled = true;
         status.setText("Exporting…");
         try {
-          plugin.settings.exportFolder = folder.value.trim();
+          plugin.settings.exportFolder = destination;
           await plugin.saveSettings();
-          const report = await azurRunExport(plugin, this.env, azurExportAudience(choice, groups), folder.value,
-            () => new Promise((resolve) => new SureModal(app, folder.value, resolve).open()));
+          const report = await azurRunExport(plugin, this.env, selectedAudience, destination,
+            () => new Promise((resolve) => new SureModal(app, destination, resolve).open()));
           if (!report) { go.disabled = false; status.setText("Cancelled."); return; }
           this.close();
           new ReportModal(app, report).open();
@@ -14504,19 +15797,73 @@ function azurExportSetup(plugin) {
         }
       });
     }
+    drawPreview(body, form, select, audience, groups) {
+      const summary = form.createDiv({ cls: "azur-export-counts", attr: { "aria-live": "polite" } });
+      const counts = ["Notes go", "Notes left out", "Records copied"].map((label) => {
+        const card = summary.createDiv({ cls: "azur-export-count" });
+        const value = card.createDiv({ cls: "azur-export-count-value", text: "–" });
+        card.createDiv({ cls: "azur-export-count-label", text: label });
+        return value;
+      });
+      counts[2].setText("0");
+      const steps = form.createEl("ul", { cls: "azur-export-steps" });
+      for (const text of [
+        "Private notes the audience cannot read are left out",
+        "Secret callouts meant for others are removed",
+        "Links to excluded notes become plain text",
+        "Generated Records are rebuilt in the players’ vault",
+        "Linked attachments travel with their notes",
+      ]) {
+        const li = steps.createEl("li");
+        li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
+        li.createSpan({ text });
+      }
+      const roster = body.createEl("aside", { cls: "azur-export-panel azur-export-roster", attr: { "aria-label": "Who sees what" } });
+      roster.createEl("h3", { text: "Who sees what" });
+      const list = roster.createEl("ul", { cls: "azur-export-roster-list" });
+      const status = roster.createEl("p", { cls: "azur-privacy-note", text: "Reading the notes…" });
+      let sources;
+      const render = () => {
+        if (!sources || !body.isConnected) return;
+        const plan = azurExportPlan(sources, audience(), groups);
+        const kept = new Set(plan.kept);
+        counts[0].setText(String(plan.kept.length));
+        counts[1].setText(String(plan.left.length));
+        list.empty();
+        // A name in this device’s preview still requires local visibility.
+        const visible = sources.filter(({ fm, path }) => azurFmVisible(fm) && azurPathVisible(path));
+        for (const note of visible.slice(0, 100)) {
+          const item = list.createEl("li", { cls: "azur-export-roster-row" });
+          const link = coverName(note.fm?.cover_image);
+          const image = link && app.metadataCache.getFirstLinkpathDest(link, note.path);
+          if (image && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(image.extension)) {
+            item.createEl("img", { cls: "azur-export-roster-picture", attr: { src: app.vault.getResourcePath(image), alt: "", loading: "lazy" } });
+          }
+          item.createSpan({ cls: "azur-export-roster-name", text: note.file.basename });
+          const included = kept.has(note.path);
+          item.createSpan({ cls: "azur-export-roster-badge " + (included ? "is-included" : "is-excluded"), text: included ? "Included" : "Left out" });
+        }
+        status.setText(!visible.length ? "No notes visible on this device." : visible.length > 100 ? "Showing 100 of " + visible.length + " notes visible on this device." : "");
+      };
+      select.addEventListener("change", render);
+      azurExportSources(app.vault, app.vault.getMarkdownFiles()).then(({ notes }) => {
+        sources = notes.sort((a, b) => a.file.basename.localeCompare(b.file.basename) || a.path.localeCompare(b.path));
+        render();
+      }).catch((error) => {
+        console.error("Lorebook export preview could not be loaded", error);
+        if (body.isConnected) status.setText("Preview unavailable. The export will recheck your notes.");
+      });
+    }
     onClose() { this.contentEl.empty(); }
   }
 
-  plugin.addCommand({
-    id: "export-for-group",
-    name: "Export for a group…",
-    callback: () => {
-      const env = azurExportEnv(plugin);
-      if (!env) { new Notice("Export needs Obsidian on a computer."); return; }
-      new ExportModal(app, env).open();
-    },
-  });
-  plugin.azurExport = { run: (audience, folder, confirm) => azurRunExport(plugin, azurExportEnv(plugin), audience, folder, confirm || (async () => true)) };
+  const open = () => {
+    const env = azurExportEnv(plugin);
+    if (!env) { new Notice("Export needs Obsidian on a computer."); return; }
+    new ExportModal(app, env).open();
+  };
+  plugin.addCommand({ id: "export-for-group", name: "Export for a group…", callback: open });
+  plugin.azurExport = { open, run: (audience, folder, confirm) => azurRunExport(plugin, azurExportEnv(plugin), audience, folder, confirm || (async () => true)) };
   plugin.register(() => { delete plugin.azurExport; });
 }
 
@@ -15500,10 +16847,11 @@ const { PlotCanvas } = require("./plot-canvas");
 const { tidyLayout } = require("./graph-layout");
 const { makePlotStore } = require("./plot-store");
 const { filePicker, openPlotEditor, plotButton, statusLabel, TEXT_FIELDS } = require("./plot-editor");
-const { azurDateFilterValue } = require("./view-controls");
+const { azurDateFilterValue, azurFoldViewHeader } = require("./view-controls");
 
 const VIEW_TYPE = "azur-plot-planner";
 const MODES = [["graph", "Graph"], ["notes", "Notes"], ["chronology", "Chronology"]];
+const V2_MODES = { graph: "Board", notes: "Acts", chronology: "On the timeline" };
 const canEdit = (node) => !!node?.item && azurMayChange(node.fm);
 const plural = (n, noun, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`;
 const calendarDate = (date) => azurCalendar.formatDate(CFG.calendar, CFG.months, date, { weekday: false });
@@ -15901,6 +17249,7 @@ function makePlotView(plugin, store) {
       this.surface.empty();
       this.connectBar = null;
       this.search = null;
+      const v2 = this.surface.ownerDocument.documentElement.classList.contains("lorebook-v2");
       const header = this.surface.createEl("header", { cls: "azur-pg-header azur-view-bar" });
       const brand = header.createDiv({ cls: "azur-pg-brand" });
       icon(brand, "route");
@@ -15916,19 +17265,21 @@ function makePlotView(plugin, store) {
       }
       select.value = this.planPath;
       select.addEventListener("change", () => this.choosePlan(this.index.plans.get(select.value)));
-      const actions = header.createDiv({ cls: "azur-pg-header-actions" });
-      if (plugin.azurOpenTimeline) plotButton(actions, "Timeline", () => plugin.azurOpenTimeline(this.planPath, this.years));
-      const add = plotButton(actions, "New note", () => this.newMenu(add), "mod-cta");
-      if (this.pendingSource) plotButton(actions, "Plot around this note", () => this.captureSource());
-
-      const tools = this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
-      const modes = tools.createDiv({ cls: "azur-pg-modes" });
+      const tools = v2 ? null : this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
+      const modeHost = v2 ? header : tools;
+      const modes = modeHost.createEl("div", { cls: "azur-pg-modes", attr: { role: "group", "aria-label": "Planner view" } });
       for (const [mode, label] of MODES) {
-        const button = plotButton(modes, label, () => this.setMode(mode));
+        const button = plotButton(modes, v2 ? V2_MODES[mode] : label, () => this.setMode(mode));
         button.dataset.plotMode = mode;
         button.setAttribute("aria-pressed", String(this.mode === mode));
       }
-      const search = tools.createEl("label", { cls: "azur-pg-search" });
+      const actions = header.createDiv({ cls: "azur-pg-header-actions" });
+      if (plugin.azurOpenTimeline) plotButton(actions, "Timeline", () => plugin.azurOpenTimeline(this.planPath, this.years));
+      const add = plotButton(actions, v2 ? "Add a card" : "New note", () => this.newMenu(add), "mod-cta");
+      if (this.pendingSource) plotButton(actions, "Plot around this note", () => this.captureSource());
+
+      const toolBar = tools || this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
+      const search = toolBar.createEl("label", { cls: "azur-pg-search" });
       icon(search, "search");
       this.search = search.createEl("input", { type: "search", placeholder: "Find a note…", attr: { "aria-label": "Find a note" } });
       this.search.value = this.query;
@@ -15940,7 +17291,7 @@ function makePlotView(plugin, store) {
         this.selectNode(node);
         this.canvas?.centre(this.layout.get(node.path));
       });
-      const viewTools = tools.createDiv({ cls: "azur-pg-tools" });
+      const viewTools = toolBar.createDiv({ cls: "azur-pg-tools" });
       this.renderYears(viewTools);
       if (this.mode === "graph") {
         this.focusButton = plotButton(viewTools, "Focus", () => {
@@ -15971,6 +17322,7 @@ function makePlotView(plugin, store) {
       this.body = this.surface.createDiv({ cls: `azur-pg-body${this.detailsClosed ? " hide-inspector" : ""}` });
       this.main = this.body.createEl("section", { cls: "azur-pg-main", attr: { "aria-label": this.mode === "graph" ? "Plot graph" : "Plot notes" } });
       this.details = this.body.createEl("aside", { cls: "azur-pg-inspector", attr: { "aria-label": "Selected note" } });
+      azurFoldViewHeader(this, plugin, this.surface, header, { panels: [toolBar, this.connectBar, this.details] });
       if (this.mode === "graph") {
         this.renderStage();
         this.canvasPlan = this.planPath;
@@ -16052,13 +17404,13 @@ function makePlotView(plugin, store) {
         select: (node) => this.selectNode(node), open: (node) => this.openFile(node.file), menu: (node, event) => this.nodeMenu(node, event),
         portrait: (node) => this.portrait(node), pin: (node) => { this.positions().set(node.path, { x: node.x, y: node.y }); this.saveState(); },
       });
-      const controls = stage.createDiv({ cls: "azur-pg-controls azur-pg-overlay" });
+      const controls = stage.createDiv({ cls: "azur-pg-controls azur-pg-overlay azur-view-control-panel" });
       plotButton(controls, "−", () => this.canvas.zoom(1 / 1.25)).setAttribute("aria-label", "Zoom out");
       plotButton(controls, "+", () => this.canvas.zoom(1.25)).setAttribute("aria-label", "Zoom in");
       plotButton(controls, "Fit", () => this.canvas.fit());
       plotButton(controls, "Tidy layout", () => this.tidyScene()).title = "Rearrange visible notes to reduce crossed lines and crowding";
-      this.legend = stage.createDiv({ cls: "azur-pg-legend azur-pg-overlay", attr: { "aria-label": "Graph legend" } });
-      this.relationKey = stage.createDiv({ cls: "azur-pg-relation-key azur-pg-overlay", attr: { "aria-label": "Relationship line types" } });
+      this.legend = stage.createDiv({ cls: "azur-pg-legend azur-pg-overlay azur-view-control-panel", attr: { "aria-label": "Graph legend" } });
+      this.relationKey = stage.createDiv({ cls: "azur-pg-relation-key azur-pg-overlay azur-view-control-panel", attr: { "aria-label": "Relationship line types" } });
       this.stageState = stage.createDiv({ cls: "azur-pg-stage-state azur-pg-overlay" });
     }
 
@@ -16165,10 +17517,17 @@ function makePlotView(plugin, store) {
 
     drawList() {
       this.main.empty();
+      const v2 = this.main.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      this.main.toggleClass("azur-pg-acts", v2 && this.mode === "notes");
       const items = [...this.project.order, ...this.project.unplaced];
       if (this.mode === "chronology") {
         this.listSection("World chronology", items.filter((item) => item.date).sort((a, b) => a.date.ordinal - b.date.ordinal), (item) => calendarDate(item.date));
         this.listSection("Undated", items.filter((item) => !item.date));
+      } else if (v2) {
+        this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item), null, true);
+        this.listSection("Arcs and threads", [...this.project.arcs, ...this.project.threads], null, true);
+        this.listSection("Story order", this.project.order, (item) => `Position ${this.project.positions.get(item) + 1}`, true);
+        this.listSection("Possibilities and unplaced points", [...this.project.possibilities, ...this.project.unplaced], null, true);
       } else {
         this.listSection("Story order", this.project.order, (item) => String(this.project.positions.get(item) + 1));
         this.listSection("Unplaced plot points", this.project.unplaced);
@@ -16176,7 +17535,7 @@ function makePlotView(plugin, store) {
         this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item));
       }
       this.showChecks(this.main);
-      if (document.documentElement.classList.contains("lorebook-v2")) this.boardLegend();
+      if (v2) this.boardLegend();
     }
 
     // Lorebook v2 draws the lists as the columns of a board; its key says what the card edges mean.
@@ -16189,16 +17548,36 @@ function makePlotView(plugin, store) {
       }
     }
 
-    listSection(label, items, position) {
+    listSection(label, items, position, showEmpty = false) {
       const matches = items.map((item) => this.graph.nodes.get(item.path)).filter((node) => this.inYears(node) && this.matches(node));
-      if (!matches.length && label !== "Story order" && label !== "World chronology") return;
+      if (!matches.length && !showEmpty && label !== "Story order" && label !== "World chronology") return;
       const section = this.main.createEl("section", { cls: "azur-pg-list" });
       section.createEl("h2", { text: label });
-      if (!matches.length) { section.createEl("p", { cls: "azur-plot-muted", text: "No matching plot points." }); return; }
+      if (!matches.length) { section.createEl("p", { cls: "azur-plot-muted", text: showEmpty ? "No matching cards." : "No matching plot points." }); return; }
+      const v2 = section.ownerDocument.documentElement.classList.contains("lorebook-v2");
       for (const node of matches) {
         const row = this.noteButton(section, node, "azur-pg-list-row");
-        if (position) row.createSpan({ cls: "azur-plot-muted", text: position(node.item) });
-        else row.createSpan({ cls: "azur-plot-muted", text: node.status ? statusLabel(node.status) : NODE_TYPES[node.kind].label });
+        const status = position ? position(node.item) : node.status ? statusLabel(node.status) : NODE_TYPES[node.kind].label;
+        if (v2) {
+          const fromNotes = !node.item && !node.period && (node.kind === "character" || node.kind === "event" || node.kind === "lore");
+          const type = fromNotes ? "fact" : node.kind === "possibility" ? "possibility" : "draft";
+          row.dataset.plotCard = type;
+          row.createSpan({ cls: "azur-pg-card-badge", text: { fact: "Fact", possibility: "Possibility", draft: "Draft" }[type] });
+          row.createSpan({ cls: "azur-pg-card-status", text: status });
+          this.renderCardFaces(row, node);
+        } else row.createSpan({ cls: "azur-plot-muted", text: status });
+      }
+    }
+
+    renderCardFaces(card, node) {
+      const related = (this.graph.adj.get(node.path) || []).map(({ to }) => this.graph.nodes.get(to))
+        .filter((other) => other.kind === "character" || other.kind === "lore");
+      const faces = [node, ...related].map((other) => ({ src: this.portrait(other), name: other.title })).filter(({ src }) => src);
+      if (!faces.length) return;
+      const gallery = card.createSpan({ cls: "azur-pg-card-faces" });
+      for (const { src, name } of faces.slice(0, 6)) {
+        const image = gallery.createEl("img", { cls: "azur-pg-face", attr: { src, alt: name, title: name, loading: "lazy" } });
+        image.addEventListener("error", () => { image.remove(); if (!gallery.childElementCount) gallery.remove(); }, { once: true });
       }
     }
 
@@ -16209,7 +17588,7 @@ function makePlotView(plugin, store) {
       if (!node.item) button.dataset.plotSource = "note";
       button.setAttribute("aria-pressed", String(node.path === this.selectionPath));
       icon(button, NODE_TYPES[node.kind].icon);
-      if (document.documentElement.classList.contains("lorebook-v2")) {
+      if (cls !== "azur-pg-list-row" && parent.ownerDocument.documentElement.classList.contains("lorebook-v2")) {
         const face = this.portrait(node);
         if (face) {
           button.addClass("has-face");
@@ -16815,6 +18194,9 @@ const { azurSetupVaultCommand } = require("./vault-setup");
 const { azurWanted } = require("./wanted");
 const { azurWorldGraph } = require("./world-graph");
 const { azurLocalGraph } = require("./local-graph");
+const { azurLife } = require("./life-of");
+const { azurRelationshipMatrix } = require("./relationship-matrix");
+const { azurSharedFocus } = require("./focus-link");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -16907,6 +18289,7 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
+    try { azurSharedFocus(this); } catch (e) { console.error("Lorebook: shared focus failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
 
@@ -16962,6 +18345,8 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurWorldGraph(this); } catch (e) { console.error("Lorebook: azurWorldGraph failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurLocalGraph(this, this.worldGraphPortrait); } catch (e) { console.error("Lorebook: azurLocalGraph failed to start", e); }
+    try { azurLife(this); } catch (e) { console.error("Lorebook: Life of a character failed to start", e); }
+    try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
@@ -17349,6 +18734,7 @@ module.exports = {
 "use strict";
 
 const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { coverName } = require("./cover");
 const { AZUR_PRIVACY, azurAudienceList, azurAuthorLoad, azurAuthorSave, azurBasesPick, azurBasesVerdicts, azurCanSee, azurMayChange, azurNormGroups, azurPathVisible, azurPrivNorm, azurSecretAudience, azurVisibleLines } = require("./privacy-model");
 
 // ===== privacy: setting the viewer, private notes, secret callouts, the file explorer =====
@@ -17738,9 +19124,32 @@ function azurPrivacySetup(plugin) {
       const el = this.contentEl;
       el.empty();
       el.addClass("azur-privacy-modal", "azur-dialog");
-      el.createEl("h2", { text: "Show this note to…" });
-      el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
       const fm = fmOf(this.file) || {};
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (v2) {
+        el.addClass("azur-privacy-note-workspace");
+        const title = el.createDiv({ cls: "azur-privacy-head" });
+        title.createEl("h2", { text: "Privacy" });
+        if (P.viewer) title.createSpan({ cls: "azur-privacy-note", text: `You are ${P.viewer} on this device` });
+        if (plugin.azurExport?.open) {
+          const exportButton = title.createEl("button", { cls: "azur-privacy-export-link", text: "Export for players", attr: { type: "button" } });
+          exportButton.addEventListener("click", () => plugin.azurExport.open());
+        }
+        const summary = el.createDiv({ cls: "azur-privacy-note-summary" });
+        const link = coverName(fm.cover_image);
+        const cover = link && app.metadataCache.getFirstLinkpathDest(link, this.file.path);
+        if (cover && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(cover.extension)) {
+          summary.createEl("img", { cls: "azur-privacy-note-picture", attr: { src: app.vault.getResourcePath(cover), alt: "" } });
+        }
+        const labels = summary.createDiv();
+        labels.createDiv({ cls: "azur-privacy-note-label", text: "Show this note to" });
+        labels.createEl("h3", { text: this.file.basename });
+        const current = azurAudienceRaw(fm.visible_to);
+        labels.createDiv({ cls: "azur-privacy-note", text: `Current audience · ${current === null ? "Everyone" : current.length ? "Chosen groups and people" : "Only the author"}` });
+      } else {
+        el.createEl("h2", { text: "Show this note to…" });
+        el.createDiv({ cls: "azur-privacy-note", text: this.file.basename });
+      }
       this.control = azurAudienceControl(plugin, el, Object.hasOwn(fm, "visible_to") ? fm.visible_to : null);
       const bar = el.createDiv({ cls: "azur-privacy-bar" });
       const save = bar.createEl("button", { cls: "mod-cta", text: "Save", attr: { type: "button" } });
@@ -18729,6 +20138,7 @@ module.exports = {
 "use strict";
 
 const { CFG } = require("./config");
+const { coverName } = require("./cover");
 const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
 const { RADIO_APP_REDIRECT, RADIO_APP_SCOPES, RADIO_APP_WINDOW, RADIO_SECTION_NAMES, RADIO_UPNEXT_COUNT, azurSetSpotifyViewHeight, azurSpotifyView, radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioInjectCode, radioNoteName, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioSameSong, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 
@@ -18757,7 +20167,7 @@ function azurRadio(plugin) {
     ready: false, // webview dom-ready seen at least once
     autoplay: false, // autoplay flag for the next injection
     lastEnded: 0,
-    upOpen: false,
+    upOpen: typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2"),
     noteHasSongs: false,
     qseq: 0,
     bseq: 0,
@@ -18858,6 +20268,14 @@ function azurRadio(plugin) {
     } catch (e) {
       return "";
     }
+  }
+
+  function sourcePortrait(path) {
+    if (!path || !azurPathVisible(path)) return "";
+    const file = app.vault.getAbstractFileByPath(path);
+    const name = file && coverName(app.metadataCache.getFileCache(file)?.frontmatter?.cover_image);
+    const image = name && app.metadataCache.getFirstLinkpathDest(name, path);
+    return image && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(image.extension) ? app.vault.getResourcePath(image) : "";
   }
 
   function pumpMeta() {
@@ -18970,7 +20388,11 @@ function azurRadio(plugin) {
   }
 
   // a new name on this device or new groups: what was indexed may now be seen differently
-  if (plugin.privacyListeners) plugin.privacyListeners.push(() => { state.index.clear(); if (state.indexPromise) { state.indexPromise = null; state.indexed = false; ensureIndexed(); } });
+  if (plugin.privacyListeners) plugin.privacyListeners.push(() => {
+    state.index.clear();
+    scheduleRender();
+    if (state.indexPromise) { state.indexPromise = null; state.indexed = false; ensureIndexed(); }
+  });
 
   function ensureIndexed() {
     if (state.indexPromise) return state.indexPromise;
@@ -19737,7 +21159,7 @@ function azurRadio(plugin) {
   function appTick() {
     state.timers.tick = null;
     if (state.disposed || !state.open || !state.playing || !appMode()) return;
-    if (state.dock && state.dock.dataset.state !== "mini") {
+    if (state.dock) {
       state.position += 1;
       renderProgress();
     }
@@ -19964,10 +21386,15 @@ function azurRadio(plugin) {
     const mini = h("div", "azur-radio-mini");
     els.miniCover = makeCover("azur-radio-cover-mini");
     els.miniTitle = h("span", "azur-radio-mini-title", "Radio");
+    els.miniSource = h("span", "azur-radio-mini-source");
+    const miniTrack = h("span", "azur-radio-mini-track");
+    miniTrack.setAttribute("aria-hidden", "true");
+    els.miniFill = h("span", "azur-radio-mini-fill");
+    miniTrack.append(els.miniFill);
     els.miniPlay = makeBtn("play", "Play", togglePlay, "azur-radio-engine");
     els.miniNext = makeBtn("skip-forward", "Next song", () => goNext(true), "azur-radio-engine");
     els.miniExpand = makeBtn("chevron-up", "Expand radio", () => setMini(false), "azur-radio-collapse");
-    mini.append(els.miniCover, els.miniTitle, els.miniPlay, els.miniNext, els.miniExpand);
+    mini.append(els.miniCover, els.miniTitle, els.miniSource, miniTrack, els.miniPlay, els.miniNext, els.miniExpand);
 
     // Expanded layout.
     const full = h("div", "azur-radio-full");
@@ -19978,8 +21405,22 @@ function azurRadio(plugin) {
     select.setAttribute("aria-label", "Station");
     select.addEventListener("change", safe(() => setStation(select.value, true), "station change failed"));
     els.select = select;
+    const stations = h("div", "azur-radio-station-chips");
+    stations.setAttribute("role", "group");
+    stations.setAttribute("aria-label", "Quick stations");
+    els.stationChips = [
+      { name: "All songs", match: (value) => value === "all" },
+      { name: "Characters", match: (value) => value.toLowerCase() === "cat:character" },
+      { name: "Factions", match: (value) => value.toLowerCase() === "cat:faction" },
+    ].map(({ name, match }) => {
+      const button = h("button", "azur-radio-btn azur-radio-station-chip", name);
+      button.type = "button";
+      button.addEventListener("click", safe(() => setStation(button.value, true), "station change failed"));
+      stations.append(button);
+      return { button, match };
+    });
     els.collapse = makeBtn("chevron-down", "Minimise radio", () => setMini(true), "azur-radio-collapse");
-    head.append(select, els.collapse);
+    head.append(stations, select, els.collapse);
 
     const now = h("div", "azur-radio-now");
     els.cover = makeCover("azur-radio-cover-main");
@@ -19987,6 +21428,7 @@ function azurRadio(plugin) {
     els.title = h("div", "azur-radio-title", "No song yet");
     els.from = h("div", "azur-radio-from");
     els.fromWord = h("span", "azur-radio-from-word", "from ");
+    els.nowLabel = h("span", "azur-radio-now-label", "Now playing");
     els.fromLink = h("a", "azur-radio-link");
     els.fromLink.setAttribute("href", "#");
     els.fromLink.addEventListener("click", safe((ev) => {
@@ -19995,7 +21437,7 @@ function azurRadio(plugin) {
     }, "open note failed"));
     els.from.append(els.fromWord, els.fromLink);
     els.cat = h("div", "azur-radio-cat");
-    info.append(els.title, els.from, els.cat);
+    info.append(els.nowLabel, els.title, els.from, els.cat);
     now.append(els.cover, info);
 
     const progress = h("div", "azur-radio-progress azur-radio-engine");
@@ -20105,9 +21547,10 @@ function azurRadio(plugin) {
 
   async function openNote(song) {
     const path = song.sourcePath || song.source;
+    if (!path || !azurPathVisible(path)) return;
     let file = path ? app.vault.getAbstractFileByPath(path) : null;
     if (!file || file.extension !== "md") file = app.metadataCache.getFirstLinkpathDest(radioNoteName(path), "");
-    if (file) await app.workspace.getLeaf(false).openFile(file);
+    if (file && azurPathVisible(file.path)) await app.workspace.getLeaf(false).openFile(file);
   }
 
   // ---------- rendering ----------
@@ -20138,7 +21581,9 @@ function azurRadio(plugin) {
   function renderNow() {
     const els = state.els;
     if (!state.dock) return;
-    const cur = state.current;
+    const current = state.current;
+    const path = current?.sourcePath || current?.source;
+    const cur = current && path && azurPathVisible(path) ? current : null;
     let title;
     if (cur) title = titleOf(cur);
     else if (state.indexing) title = "Gathering songs...";
@@ -20146,6 +21591,8 @@ function azurRadio(plugin) {
     setText(els.title, title);
     els.title.setAttribute("title", title);
     setText(els.miniTitle, title);
+    setText(els.miniSource, cur ? radioNoteName(path) : "");
+    els.nowLabel.hidden = !cur;
     if (cur) {
       setText(els.fromLink, radioNoteName(cur.sourcePath || cur.source));
       els.from.hidden = false;
@@ -20155,7 +21602,7 @@ function azurRadio(plugin) {
       els.from.hidden = true;
       setText(els.cat, "");
     }
-    const thumb = thumbOf(cur);
+    const thumb = thumbOf(cur) || (cur && document.documentElement.classList.contains("lorebook-v2") ? sourcePortrait(path) : "");
     setCover(els.cover, thumb);
     setCover(els.miniCover, thumb);
   }
@@ -20178,6 +21625,7 @@ function azurRadio(plugin) {
     const d = state.duration;
     const pct = d > 0 ? Math.max(0, Math.min(100, (state.position / d) * 100)) : 0;
     els.fill.style.width = pct.toFixed(1) + "%";
+    els.miniFill.style.width = pct.toFixed(1) + "%";
     els.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
     setText(els.elapsed, radioFormatTime(state.position));
     setText(els.total, radioFormatTime(d));
@@ -20201,6 +21649,12 @@ function azurRadio(plugin) {
       }
     }
     if (els.select.value !== want) els.select.value = want;
+    for (const { button, match } of els.stationChips) {
+      const value = list.find((station) => match(station.value))?.value || "";
+      button.value = value;
+      button.disabled = !value;
+      button.setAttribute("aria-pressed", String(!!value && match(want)));
+    }
   }
 
   function renderButtons() {
@@ -20224,14 +21678,18 @@ function azurRadio(plugin) {
     els.disclose.classList.toggle("is-open", state.upOpen);
     els.list.hidden = !state.upOpen;
     if (!state.upOpen) return;
-    const items = state.pos >= 0 ? state.queue.slice(state.pos + 1, state.pos + 1 + RADIO_UPNEXT_COUNT) : [];
+    const v2 = document.documentElement.classList.contains("lorebook-v2");
+    setText(els.discloseText, v2 ? "Next, from your notes" : "Up next");
+    const items = state.pos >= 0 ? state.queue.slice(state.pos + 1, state.pos + 1 + RADIO_UPNEXT_COUNT)
+      .map((song, offset) => ({ song, target: state.pos + 1 + offset }))
+      .filter(({ song }) => azurPathVisible(song.sourcePath || song.source)) : [];
     els.list.textContent = "";
     if (!items.length) {
       const empty = h("li", "azur-radio-empty", state.queue.length ? "The round ends here and restarts in a new order." : "No songs queued yet.");
       els.list.appendChild(empty);
       return;
     }
-    items.forEach((song, i) => {
+    items.forEach(({ song, target }, i) => {
       wantMeta(song, false);
       const li = h("li", "azur-radio-li");
       const b = h("button", "azur-radio-item");
@@ -20242,13 +21700,17 @@ function azurRadio(plugin) {
         h("span", "azur-radio-item-title", titleOf(song)),
         h("span", "azur-radio-item-note", radioNoteName(song.sourcePath || song.source))
       );
-      b.append(num, text);
-      if (document.documentElement.classList.contains("lorebook-v2")) {
+      if (v2) {
+        const path = song.sourcePath || song.source;
+        const src = sourcePortrait(path);
+        const portrait = h(src ? "img" : "span", "azur-radio-queue-picture", src ? undefined : Array.from(radioNoteName(path))[0] || "");
+        if (src) { portrait.src = src; portrait.alt = ""; portrait.loading = "lazy"; }
+        else portrait.setAttribute("aria-hidden", "true");
+        b.append(portrait, text);
         // Lorebook v2 only: the kind of note the song comes from, as a small tag at the end of the row.
-        const kind = categoryOfPath(song.sourcePath || song.source);
+        const kind = categoryOfPath(path);
         if (kind) { const tag = h("span", "azur-radio-kind", kind); tag.dataset.kind = kind.toLowerCase(); b.append(tag); }
-      }
-      const target = state.pos + 1 + i;
+      } else b.append(num, text);
       b.addEventListener("click", safe(() => jumpTo(target), "jump failed"));
       li.appendChild(b);
       els.list.appendChild(li);
@@ -20867,11 +22329,14 @@ module.exports = {
 "relations-wheel": function (require, module, exports) {
 "use strict";
 
-const { LORE_DATE_FORMAT } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT } = require("./calendar");
+const { CFG } = require("./config");
+const { azurHiddenLink, azurHideSecretsFor } = require("./privacy-model");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
-const { azurDateFilterValue, azurEntryAsOf } = require("./view-controls");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipKeysForCategory, relationshipPeriodText } = require("./relationship-history");
+const { azurDateFilterValue, azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
+const { hash } = require("./graph-core");
 
 const azurRelations = (function () {
 "use strict";
@@ -20892,9 +22357,25 @@ const radioKinds = [
   { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
-// Lorebook v2 is checked every time the wheel is drawn, so switching the styling on needs no reload.
-const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
+const RELATION_PRESENTATION = {
+  allies: ["Ally", "friend"], friends: ["Friend", "friend"], rivals: ["Rival", "rival"], enemies: ["Enemy", "enemy"],
+  deep_hatred: ["Hatred", "enemy", "Hated by"], afraid_of: ["Fears", "rival", "Feared by"],
+  romantic: ["Romantic interest", "heart", "Admirer"], lovers: ["Lover", "heart"],
+  spouses: ["Spouse", "heart"], partners: ["Partner", "heart"], siblings: ["Sibling", "kin"],
+  parents: ["Parent", "kin", "Child"], children: ["Child", "kin", "Parent"], family: ["Kin", "kin"],
+  mentors: ["Teacher", "teach", "Student"], subordinates: ["Subordinate", "teach", "Commands"],
+  respect: ["Respects", "kin", "Respected by"], members: ["Membership", "member"], parent_factions: ["Parent faction", "member"],
+  owners: ["Owner", "member", "Owned item"], creators: ["Creator", "teach", "Creation"],
+  counterparts: ["Counterpart", "rival"], complicated: ["Complicated bond", "rival"],
+};
+const TONE_LABELS = { heart: "Romance", kin: "Family and respect", teach: "Teachers and command", friend: "Friends and allies",
+  rival: "Rivalry and fears", enemy: "Enemies and hatred", member: "Membership and ownership" };
+
+function relationPresentation(key, incoming = false) {
+  const [word, tone, reverse] = RELATION_PRESENTATION[key] || ["", ""];
+  return { word: incoming && reverse ? reverse : word, tone };
+}
 
 // Single place where relation property keys map to a colour kind.
 const KIND_MAP = {
@@ -20967,7 +22448,7 @@ function makeResolver(entries, resolvePath) {
   }
   return (raw, sourcePath) => {
     const target = azurLoreLinkTarget(raw);
-    const path = target && resolvePath(target, sourcePath);
+    const path = target && resolvePath?.(target, sourcePath);
     if (path) return byPath.get(path) || null;
     if (target.includes("/")) return null;
     const n = linkName(raw).toLowerCase();
@@ -21042,7 +22523,7 @@ function buildWheel(centerPath, entries, opts) {
   if (!center) return { center: null, nodes: [], bubbles: [] };
   const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
-  const edges = new Map(), periodsByPath = new Map();
+  const edges = new Map(), periodsByPath = new Map(), unresolved = new Map();
   const history = entryRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
   for (const { from, to, key, periods } of history.values()) {
     if (from !== centerPath && to !== centerPath) continue;
@@ -21061,7 +22542,14 @@ function buildWheel(centerPath, entries, opts) {
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
         const t = resolve(item, e.path);
-        if (!t || t.path === e.path || history.has(relationshipId({ key, from: e.path, to: t.path }))) continue;
+        if (!t) {
+          if (!opts.showUnresolved || opts.category || e.path !== centerPath || !/^\s*\[\[[^\]]+\]\]\s*$/.test(item)) continue;
+          const target = azurLoreLinkTarget(item);
+          if (!target || opts.resolvePath?.(target, e.path) || unresolved.has(target.toLowerCase())) continue;
+          unresolved.set(target.toLowerCase(), { path: null, name: linkName(item), out: KIND_MAP[key], outKey: key });
+          continue;
+        }
+        if (t.path === e.path || history.has(relationshipId({ key, from: e.path, to: t.path }))) continue;
         const k = e.path + "\u0000" + t.path;
         if (!edges.has(k)) edges.set(k, { key, kind: KIND_MAP[key] });
       }
@@ -21086,6 +22574,7 @@ function buildWheel(centerPath, entries, opts) {
     nodes.push(n);
   }
   nodes.sort((a, b) => b.strength - a.strength || String(a.name).localeCompare(String(b.name)));
+  nodes.push(...Array.from(unresolved.values()).sort((a, b) => a.name.localeCompare(b.name)));
   nodes.length = Math.min(nodes.length, max);
   const cand = [];
   for (const n of nodes) {
@@ -21118,12 +22607,62 @@ function describeEdges(centerName, node) {
   return lines;
 }
 
+function wheelHistory(centerPath, entries, resolvePath, year) {
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  const resolve = makeResolver(entries, resolvePath);
+  const groups = new Map(), years = [];
+  for (const { from, to, key, periods } of entryRelationshipHistory(entries, (target, source) => resolve(target, source)?.path).values()) {
+    if (from !== centerPath && to !== centerPath) continue;
+    const incoming = from !== centerPath;
+    const other = byPath.get(incoming ? from : to);
+    if (!groups.has(other.path)) groups.set(other.path, { other, tracks: [] });
+    groups.get(other.path).tracks.push({ key, periods, ...relationPresentation(key, incoming) });
+    for (const period of periods) {
+      for (const value of [period.from, period.to]) {
+        const date = azurLoreDate(value);
+        if (date) years.push(date.year);
+      }
+    }
+  }
+  const selected = azurLoreDate(year);
+  if (selected) years.push(selected.year);
+  return {
+    groups: [...groups.values()].sort((a, b) => a.other.name.localeCompare(b.other.name) || a.other.path.localeCompare(b.other.path)),
+    first: years.reduce((a, b) => Math.min(a, b), Infinity),
+    last: years.reduce((a, b) => Math.max(a, b), -Infinity),
+  };
+}
+
+function wheelPeriodPosition(value, includeLastDay, cal) {
+  const date = azurLoreDate(value, cal);
+  if (!date) return includeLastDay ? Infinity : -Infinity;
+  const dayOffset = includeLastDay ? 1 : 0;
+  if (date.month === undefined) return date.year + dayOffset;
+  if (!cal?.monthDays) return date.year + ((date.month - 1) * 31 + date.day - 1 + dayOffset) / (12 * 31);
+  const first = azurCalendar.toDayNumber(cal, { year: date.year, month: 1, day: 1 });
+  return date.year + (azurCalendar.toDayNumber(cal, date) - first + dayOffset) / azurCalendar.daysInYear(cal, date.year);
+}
+
+function wheelHistoryLanes(tracks, begin, finish, calendar) {
+  const byStart = tracks.flatMap(({ word, tone, periods }) => periods.map((period) => ({ word, tone, period,
+    left: Math.max(wheelPeriodPosition(period.from, false, calendar), begin),
+    right: Math.min(wheelPeriodPosition(period.to, true, calendar), finish),
+  }))).sort((a, b) => a.left - b.left || a.right - b.right);
+  const lanes = [];
+  for (const span of byStart) {
+    let lane = lanes.find((entries) => entries.at(-1).right <= span.left);
+    if (!lane) { lane = []; lanes.push(lane); }
+    lane.push(span);
+  }
+  return lanes;
+}
+
 // ---------------------------------------------------------------- view side
 
 const summaryCache = new Map(); // path -> {mtime, text}
 
 function svgEl(tag, attrs, parent, text) {
-  const n = document.createElementNS(SVG_NS, tag);
+  const n = (parent?.ownerDocument || document).createElementNS(SVG_NS, tag);
   for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, String(attrs[k]));
   if (text != null) n.textContent = text;
   if (parent) parent.appendChild(n);
@@ -21159,10 +22698,14 @@ function makeViewClass() {
       this.ignorePath = null;
       this.token = 0;
       this.catKey = null;
+      this.drift = plugin.settings?.relationsWheelDrift !== false;
+      this.driftNodes = [];
+      this.driftFrame = null;
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Relations"; }
     getIcon() { return "network"; }
+    isV2() { return this.contentEl.ownerDocument.documentElement.classList.contains("lorebook-v2"); }
 
     later(name, ms, fn) {
       clearTimeout(this.timers[name]);
@@ -21176,8 +22719,10 @@ function makeViewClass() {
         const root = this.contentEl;
         root.empty();
         root.addClass("azur-relations-root");
+        azurWatchV2(this, () => this.render());
         this.buildToolbar(root);
         this.boardEl = root.createDiv({ cls: "azur-relations-board" });
+        this.watchDrift(root.ownerDocument);
         const ws = this.app.workspace;
         this.registerEvent(ws.on("active-leaf-change", (leaf) => {
           const v = leaf && leaf.view;
@@ -21197,7 +22742,64 @@ function makeViewClass() {
     }
     async onClose() {
       for (const k in this.timers) clearTimeout(this.timers[k]);
+      clearTimeout(this._focusTimer);
       this.token++;
+      this.stopDrift();
+      this.driftNodes = [];
+    }
+
+    watchDrift(doc) {
+      this.driftWindow = doc.defaultView;
+      this.reducedMotion = this.driftWindow.matchMedia("(prefers-reduced-motion: reduce)");
+      const update = () => this.syncDrift();
+      this.reducedMotion.addEventListener("change", update);
+      this.register(() => this.reducedMotion.removeEventListener("change", update));
+      this.registerDomEvent(doc, "visibilitychange", update);
+      const observer = new this.driftWindow.MutationObserver(update);
+      observer.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
+      this.register(() => observer.disconnect());
+    }
+
+    syncDrift() {
+      this.driftBtn?.setAttribute("aria-pressed", String(this.drift));
+      const doc = this.contentEl.ownerDocument;
+      if (!this.drift || !this.driftNodes.length || doc.hidden || this.reducedMotion?.matches || doc.body.classList.contains("lb2-still")) {
+        this.stopDrift();
+        return;
+      }
+      if (this.driftFrame !== null || !this.driftWindow) return;
+      let start;
+      const tick = (now) => {
+        this.driftFrame = null;
+        if (!this.boardEl.isConnected) return;
+        this.driftFrame = this.driftWindow.requestAnimationFrame(tick);
+        if (!this.boardEl.clientWidth) return;
+        start ??= now;
+        const time = (now - start) / 1000;
+        const amplitude = 4 * (1 - Math.exp(-1.5 * time));
+        for (const node of this.driftNodes) {
+          const t = time * node.speed;
+          const dx = amplitude * (Math.sin(t + node.phase) + .5 * Math.sin(t * 1.7 + node.phase2));
+          const dy = amplitude * (Math.cos(t * .9 + node.phase2) + .5 * Math.sin(t * 1.9 + node.phase));
+          this.positionDriftNode(node, dx, dy);
+        }
+      };
+      this.driftFrame = this.driftWindow.requestAnimationFrame(tick);
+    }
+
+    positionDriftNode({ group, point, links }, dx, dy) {
+      group.setAttribute("transform", `translate(${(point.x + dx).toFixed(2)} ${(point.y + dy).toFixed(2)})`);
+      for (const { line, end, x, y } of links) {
+        line.setAttribute(`x${end}`, (x + dx).toFixed(2));
+        line.setAttribute(`y${end}`, (y + dy).toFixed(2));
+      }
+    }
+
+    stopDrift() {
+      if (this.driftFrame === null) return;
+      this.driftWindow.cancelAnimationFrame(this.driftFrame);
+      this.driftFrame = null;
+      for (const node of this.driftNodes) this.positionDriftNode(node, 0, 0);
     }
 
     isEntry(file) {
@@ -21228,8 +22830,19 @@ function makeViewClass() {
     buildToolbar(root) {
       const bar = root.createEl("header", { cls: "azur-relations-toolbar azur-view-bar" });
       bar.createEl("h2", { cls: "azur-view-title", text: "Relations wheel" });
+      this.centerName = bar.createSpan({ cls: "azur-relations-current", attr: { hidden: "" } });
       this.backBtn = bar.createEl("button", { text: "Back", cls: "azur-relations-btn" });
       this.backBtn.addEventListener("click", () => this.back());
+      this.driftBtn = bar.createEl("button", { text: "Drift", cls: "azur-relations-btn azur-relations-drift", attr: {
+        type: "button", "aria-pressed": String(this.drift), title: "Let the portraits drift gently around the wheel",
+      } });
+      this.driftBtn.addEventListener("click", () => {
+        this.drift = !this.drift;
+        this.syncDrift();
+        if (!this.plugin.settings) return;
+        this.plugin.settings.relationsWheelDrift = this.drift;
+        Promise.resolve(this.plugin.saveSettings?.()).catch((error) => logErr("saving drift preference failed", error));
+      });
       const lbl = bar.createEl("label", { cls: "azur-relations-toggle" });
       const cb = lbl.createEl("input", { type: "checkbox" });
       lbl.createSpan({ text: "Show everyone" });
@@ -21245,11 +22858,18 @@ function makeViewClass() {
         this.render();
       });
       this.syncYear();
+      azurFoldViewHeader(this, this.plugin, root, bar, { onToggle: () => this.fitWheel() });
+    }
+    fitWheel() {
+      const svg = this.boardEl?.querySelector(".azur-relations-svg");
+      if (!svg || this.isV2()) return;
+      const folded = this.contentEl.classList.contains("azur-view-controls-folded");
+      svg.setAttribute("viewBox", folded ? "0 0 740 760" : "0 0 1000 760");
     }
     syncYear() {
       if (!this.yearInput) return;
-      this.yearInput.disabled = plugin.worldYear != null;
-      this.yearInput.value = plugin.worldYear ?? this.year ?? "";
+      this.yearInput.disabled = this.plugin.worldYear != null;
+      this.yearInput.value = this.plugin.worldYear ?? this.year ?? "";
     }
     onLorebookYearChange() {
       this.syncYear();
@@ -21287,35 +22907,45 @@ function makeViewClass() {
         const mtime = e.file.stat ? e.file.stat.mtime : 0;
         let hit = summaryCache.get(e.path);
         if (!hit || hit.mtime !== mtime) {
-          let text = "";
-          try { text = extractSummary(await this.app.vault.cachedRead(e.file)); } catch (err) { logErr("read failed " + e.path, err); }
-          hit = { mtime, text };
+          let md = "";
+          try { md = await this.app.vault.cachedRead(e.file); } catch (err) { logErr("read failed " + e.path, err); }
+          hit = { mtime, md };
           summaryCache.set(e.path, hit);
         }
-        e.summary = hit.text;
+        const hideLinks = (content) => content.replace(/!?\[\[[^\]]+\]\]/g, (link) => azurHiddenLink(link, e.path) ? "" : link);
+        e.summary = extractSummary(hideLinks(azurHideSecretsFor(hit.md, e.fm)));
+        e.quote = hideLinks(e.quote);
       }
     }
 
     async render() {
       const tok = ++this.token;
       try {
-        const entries = this.collectEntries().filter((entry) => azurEntryAsOf(entry.fm, plugin.worldYear ?? this.year));
+        const allEntries = this.collectEntries();
+        const year = this.plugin.worldYear ?? this.year;
+        const entries = allEntries.filter((entry) => azurEntryAsOf(entry.fm, year));
         this.refreshToolbar(entries);
         const byPath = new Map(entries.map((e) => [e.path, e]));
+        const subject = byPath.get(this.centerPath);
+        this.centerName.hidden = !this.isV2() || !subject;
+        this.centerName.setText(subject?.name || "");
         if (!this.centerPath || !byPath.has(this.centerPath)) {
           this.involved = new Set();
+          this.stopDrift();
+          this.driftNodes = [];
           this.boardEl.empty();
           this.boardEl.createDiv({ cls: "azur-relations-empty azur-ui-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
-        const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: plugin.worldYear ?? this.year,
+        const opts = { max: 24, showAll: this.showAll, showUnresolved: this.isV2(), category: this.category || null, year,
           resolvePath: (target, sourcePath) => this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path };
         let wheel = buildWheel(this.centerPath, entries, opts);
         await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));
         if (tok !== this.token) return;
         wheel = buildWheel(this.centerPath, entries, opts);
         this.involved = new Set([wheel.center.path, ...wheel.nodes.map((n) => n.path)]);
-        this.draw(wheel, byPath);
+        const history = this.isV2() ? wheelHistory(this.centerPath, allEntries, opts.resolvePath, year) : null;
+        this.draw(wheel, byPath, history);
       } catch (e) { logErr("render failed", e); }
     }
 
@@ -21395,6 +23025,7 @@ function makeViewClass() {
 
     async openNote(path) {
       try {
+        if (!azurScope(this.plugin.settings, this.centerPath)(path)) return;
         const f = this.app.vault.getAbstractFileByPath(path);
         if (!(f instanceof obsidian.TFile)) return;
         const ws = this.app.workspace;
@@ -21406,9 +23037,68 @@ function makeViewClass() {
       } catch (e) { logErr("open note failed", e); }
     }
 
-    draw(wheel, byPath) {
-      const W = 1000, H = 760, cx = 370, cy = 402, R = 270;
+    drawHistory(wheel, byPath, { groups, first, last }) {
+      const panel = this.boardEl.createEl("aside", { cls: "azur-relations-history azur-view-control-panel", attr: { "aria-label": "Relationship history" } });
+      panel.createEl("h3", { cls: "azur-relations-history-title", text: "How each tie changed" });
+      const begin = first, finish = last + 1, range = finish - begin;
+      if (!groups.length) panel.createEl("p", { cls: "azur-relations-history-empty", text: "No dated relationship periods recorded." });
+      for (const { other, tracks } of groups) {
+        const group = panel.createEl("section", { cls: "azur-relations-history-pair" });
+        const btn = group.createEl("button", { cls: "azur-relations-history-person", attr: { type: "button" } });
+        const portrait = this.portrait(other);
+        if (portrait) btn.createEl("img", { cls: "azur-relations-history-portrait", attr: { src: portrait, alt: "", loading: "lazy" } });
+        else btn.createSpan({ cls: "azur-relations-history-portrait is-initial", text: Array.from(other.name)[0]?.toUpperCase() || "?", attr: { "aria-hidden": "true" } });
+        btn.createSpan({ text: `${wheel.center.name} and ${other.name}` });
+        btn.addEventListener("click", () => this.openNote(other.path));
+        for (const lane of wheelHistoryLanes(tracks, begin, finish, CFG.calendar)) {
+          const track = group.createDiv({ cls: "azur-relations-history-track", attr: { "aria-hidden": "true" } });
+          for (const { word, tone, period, left, right } of lane) {
+            const span = track.createSpan({ cls: "azur-relations-history-segment", attr: { "data-tone": tone, title: `${word} ${relationshipPeriodText(period)}` } });
+            span.style.insetInlineStart = `${(left - begin) / range * 100}%`;
+            span.style.inlineSize = `${(right - left) / range * 100}%`;
+            span.classList.toggle("is-open-start", period.from == null);
+            span.classList.toggle("is-open-end", period.to == null);
+            if ((right - left) / range >= .23) span.setText(word);
+          }
+        }
+        group.createDiv({ cls: "azur-relations-history-note", text: tracks.map(({ word, periods }) => `${word} · ${periods.map(relationshipPeriodText).join(", ")}`).join(" · ") });
+      }
+      if (groups.length) {
+        const axis = panel.createDiv({ cls: "azur-relations-history-axis", attr: { "aria-hidden": "true" } });
+        const years = new Set(Array.from({ length: 4 }, (_, i) => Math.round(first + (last - first) * i / 3)));
+        for (const year of years) axis.createSpan({ text: String(year) });
+      }
+      const file = byPath.get(wheel.center.path)?.file, entryForm = this.plugin.azurEntryForm;
+      if (file && entryForm?.canEdit?.(file) && relationshipKeysForCategory(wheel.center.category).length) {
+        panel.createEl("button", { cls: "azur-relations-history-add", text: "Add a period", attr: { type: "button" } })
+          .addEventListener("click", () => entryForm.edit(file, { focusRelationships: true }).catch((error) => logErr("open the relationship editor failed", error)));
+      }
+      if (wheel.bubbles.length) {
+        const summaries = panel.createEl("details", { cls: "azur-relations-history-summaries" });
+        summaries.createEl("summary", { text: "Related notes" });
+        for (const bubble of wheel.bubbles) {
+          const row = summaries.createDiv({ cls: "azur-relations-history-summary" });
+          row.createEl("button", { cls: "azur-relations-history-person", text: bubble.name, attr: { type: "button" } })
+            .addEventListener("click", () => this.openNote(bubble.path));
+          row.createEl("p", { text: bubble.text });
+        }
+      }
+      const tones = new Set(wheel.nodes.flatMap(({ outKey, inKey }) => [outKey, inKey].map((key) => relationPresentation(key).tone)).filter(Boolean));
+      if (tones.size) {
+        const legend = panel.createEl("details", { cls: "azur-relations-history-summaries" });
+        legend.createEl("summary", { text: "Relation colors" });
+        const list = legend.createEl("ul", { cls: "azur-relations-history-legend" });
+        for (const tone of tones) list.createEl("li", { text: TONE_LABELS[tone], attr: { "data-tone": tone } });
+      }
+    }
+
+    draw(wheel, byPath, history) {
+      const v2 = !!history;
+      const W = v2 ? 880 : 1000, H = 760, cx = v2 ? 440 : 370, cy = v2 ? 366 : 402, R = v2 ? 250 : 270;
+      const centerSize = v2 ? 100 : 150, nodeSize = v2 ? 50 : 62;
       const c = wheel.center;
+      this.stopDrift();
+      this.driftNodes = [];
       this.boardEl.empty();
       const svg = svgEl("svg", { class: "azur-relations-svg", viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `Relations of ${c.name}` }, this.boardEl);
       const defs = svgEl("defs", {}, svg);
@@ -21416,12 +23106,12 @@ function makeViewClass() {
         const mk = svgEl("marker", { id: `azur-relations-mk-${k.id}`, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: "userSpaceOnUse", orient: "auto" }, defs);
         svgEl("path", { d: "M0,0 L10,5 L0,10 z", class: `azur-relations-arrowhead azur-relations-k-${k.id}` }, mk);
       }
-      if (v2On()) {
+      if (v2) {
         // round clips for the Atlas look; the dotted rings are hidden until the v2 style sheet shows them
-        for (const size of [150, 62, 40]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
+        for (const size of [centerSize, nodeSize]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
       }
       svgEl("rect", { class: "azur-relations-bg", x: 0, y: 0, width: W, height: H }, svg);
-      if (v2On()) for (const r of [R, R * 0.6]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
+      if (v2) for (const r of [R, R * 0.68]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 14, y: 14, width: W - 28, height: H - 28 }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 22, y: 22, width: W - 44, height: H - 44 }, svg);
       svgEl("text", { class: "azur-relations-title", x: W / 2, y: 68, "text-anchor": "middle" }, svg, clip(`Relations of ${c.name}`, 44));
@@ -21433,44 +23123,71 @@ function makeViewClass() {
           transform: `translate(${(cx + Math.cos(a) * 116).toFixed(1)} ${(cy + Math.sin(a) * 116).toFixed(1)}) rotate(${((a * 180) / Math.PI + 90 + (i % 2 ? 30 : -30)).toFixed(1)})` }, svg);
       }
 
-      const pos = layoutRing(wheel.nodes.length, cx, cy, R);
+      const pos = layoutRing(wheel.nodes.length, cx, cy, R).map((point, i) =>
+        v2 && i % 2 === 0 ? { ...point, x: cx + (point.x - cx) * .68, y: cy + (point.y - cy) * .68 } : point);
       const arrows = svgEl("g", { class: "azur-relations-arrows" }, svg);
-      const line = (a, b, kind) => svgEl("line", { class: `azur-relations-line azur-relations-k-${kind}`, x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1), "marker-end": `url(#azur-relations-mk-${kind})` }, arrows);
+      const movingEnds = wheel.nodes.map(() => []);
+      const line = (a, b, kind, key) => svgEl("line", {
+        class: `azur-relations-line azur-relations-k-${kind}`, x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1),
+        "marker-end": v2 ? null : `url(#azur-relations-mk-${kind})`,
+        "data-tone": v2 ? relationPresentation(key).tone : null,
+        "data-relation": v2 ? key : null,
+      }, arrows);
       wheel.nodes.forEach((n, i) => {
         const p = pos[i];
         const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
         const ux = dx / d, uy = dy / d, nx = -uy, ny = ux;
-        const s1 = 36 / Math.max(Math.abs(ux), Math.abs(uy)) + 3;
-        const off = n.out && n.in ? 4.5 : 0;
-        const a = { x: cx + ux * 128, y: cy + uy * 128 }, b = { x: p.x - ux * s1, y: p.y - uy * s1 };
-        if (n.out) line({ x: a.x + nx * off, y: a.y + ny * off }, { x: b.x + nx * off, y: b.y + ny * off }, n.out);
-        if (n.in) line({ x: b.x - nx * off, y: b.y - ny * off }, { x: a.x - nx * off, y: a.y - ny * off }, n.in);
+        const s1 = (v2 ? nodeSize / 2 + 2 : 36) / Math.max(Math.abs(ux), Math.abs(uy)) + 3;
+        const centerOffset = v2 ? centerSize / 2 + 3 : 128;
+        const distinct = n.out && n.in && (!v2 || n.outKey !== n.inKey);
+        const off = distinct ? 4.5 : 0;
+        const a = { x: cx + ux * centerOffset, y: cy + uy * centerOffset }, b = { x: p.x - ux * s1, y: p.y - uy * s1 };
+        if (n.out) {
+          const point = { x: b.x + nx * off, y: b.y + ny * off };
+          const edge = line({ x: a.x + nx * off, y: a.y + ny * off }, point, n.out, n.outKey);
+          movingEnds[i].push({ line: edge, end: 2, ...point });
+        }
+        if (n.in && (!v2 || !n.out || distinct)) {
+          const point = { x: b.x - nx * off, y: b.y - ny * off };
+          const edge = line(point, { x: a.x - nx * off, y: a.y - ny * off }, n.in, n.inKey);
+          movingEnds[i].push({ line: edge, end: 1, ...point });
+        }
       });
 
       wheel.nodes.forEach((n, i) => {
-        const g = this.medallion(svg, pos[i].x, pos[i].y, 62, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node", byPath.get(n.path));
+        const g = this.medallion(svg, pos[i].x, pos[i].y, nodeSize, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node", byPath.get(n.path));
+        const id = n.path || n.name;
+        this.driftNodes.push({
+          group: g, point: pos[i], links: movingEnds[i], speed: .32 + .25 * hash(id + "speed"),
+          phase: 2 * Math.PI * hash(id + "x"), phase2: 2 * Math.PI * hash(id + "y"),
+        });
         const tip = describeEdges(c.name, n);
-        const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
+        const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), n.path ? "Ctrl-click re-centres" : "No note yet"].join("\n");
         svgEl("title", {}, g, title);
         // The arrows come from the centre, so the name goes on the outer side of the portrait.
-        const above = pos[i].y < cy - 40, word = KIND_LABEL[n.out || n.in];
-        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2On() && word ? -55 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        const above = pos[i].y < cy - 40;
+        const { word, tone } = relationPresentation(n.outKey || n.inKey, !n.outKey || n.outInferred);
+        g.setAttribute("data-tone", tone);
+        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2 && word ? -48 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
         // v2 names the tie in its colour under the name; hidden until the v2 style sheet shows it
-        if (v2On() && word) svgEl("text", { class: `azur-relations-word azur-relations-k-${n.out || n.in}`, display: "none", x: 0, y: above ? -42 : 62, "text-anchor": "middle" }, g, word);
-        this.wire(g, n.path, title.replace(/\n/g, ". "), true);
+        if (v2 && word) svgEl("text", { class: "azur-relations-word", display: "none", x: 0, y: above ? -35 : 62, "text-anchor": "middle" }, g, n.path ? word : `${word} · no note`);
+        if (n.path) this.wire(g, n.path, title.replace(/\n/g, ". "), true);
+        else g.classList.add("azur-relations-missing");
       });
 
-      const cg = this.medallion(svg, cx, cy, 150, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center", byPath.get(c.path));
+      const cg = this.medallion(svg, cx, cy, centerSize, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center", byPath.get(c.path));
       svgEl("title", {}, cg, `${c.name}\nClick opens the note`);
       svgEl("rect", { class: "azur-relations-plate", x: -75, y: 46, width: 150, height: 26 }, cg);
-      svgEl("text", { class: "azur-relations-plate-text", x: 0, y: 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
+      svgEl("text", { class: "azur-relations-plate-text", x: 0, y: v2 ? 80 : 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
       this.wire(cg, c.path, `Open ${c.name}`, false);
+      this.syncDrift();
+      if (v2) { this.drawHistory(wheel, byPath, history); return; }
 
       // Speech bubbles on the right.
       const bx = 700, bw = 262, bh = 120;
       wheel.bubbles.forEach((b, i) => {
         const by = 92 + i * 130;
-        const g = svgEl("g", { class: `azur-relations-bubble azur-relations-k-${b.kind}` }, svg);
+        const g = svgEl("g", { class: `azur-relations-bubble azur-view-control-panel azur-relations-k-${b.kind}` }, svg);
         svgEl("polygon", { class: "azur-relations-bubble-box", points: `${bx},${by + 34} ${bx - 14},${by + 46} ${bx},${by + 58}` }, g);
         svgEl("rect", { class: "azur-relations-bubble-box", x: bx, y: by, width: bw, height: bh }, g);
         this.medallion(g, bx + 32, by + 34, 40, b.name, this.portrait(byPath.get(b.path)), "azur-relations-mini", byPath.get(b.path));
@@ -21485,13 +23202,15 @@ function makeViewClass() {
       const used = radioKinds.filter((k) => wheel.nodes.some((n) => n.out === k.id || n.in === k.id));
       if (used.length) {
         const ly = 92 + wheel.bubbles.length * 130 + 14;
-        svgEl("text", { class: "azur-relations-legend-title", x: bx, y: ly }, svg, "Legend");
+        const legend = svgEl("g", { class: "azur-view-control-panel" }, svg);
+        svgEl("text", { class: "azur-relations-legend-title", x: bx, y: ly }, legend, "Legend");
         used.forEach((k, i) => {
           const y = ly + 22 + i * 22;
-          svgEl("line", { class: `azur-relations-line azur-relations-k-${k.id}`, x1: bx, y1: y - 4, x2: bx + 40, y2: y - 4, "marker-end": `url(#azur-relations-mk-${k.id})` }, svg);
-          svgEl("text", { class: "azur-relations-legend-text", x: bx + 54, y }, svg, k.label);
+          svgEl("line", { class: `azur-relations-line azur-relations-k-${k.id}`, x1: bx, y1: y - 4, x2: bx + 40, y2: y - 4, "marker-end": `url(#azur-relations-mk-${k.id})` }, legend);
+          svgEl("text", { class: "azur-relations-legend-text", x: bx + 54, y }, legend, k.label);
         });
       }
+      this.fitWheel();
     }
   };
 }
@@ -21537,7 +23256,7 @@ function azurRelations(plugin) {
 
 azurRelations.helpers = {
   azurRelations, radioKinds, relationKind, buildWheel, layoutRing, firstSentence,
-  extractSummary, wrapText, describeEdges, KIND_MAP, VIEW_TYPE, PHRASE, INV_PHRASE,
+  extractSummary, wrapText, describeEdges, wheelHistory, wheelHistoryLanes, KIND_MAP, VIEW_TYPE, PHRASE, INV_PHRASE,
 };
 return azurRelations;
 })();
@@ -21552,6 +23271,8 @@ module.exports = {
 const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-editor");
 const { LORE_DATE_FORMAT, loreDateValue } = require("./calendar");
 const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText } = require("./relationship-history");
+
+let relationshipOptionsSequence = 0;
 
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
@@ -21582,9 +23303,14 @@ function mountRelationships(body, options) {
   if (!fixedKey) {
     search = toolbar.createEl("input", { type: "search", placeholder: "Search names and relationship types", attr: { "aria-label": "Filter relationships" } });
     search.addEventListener("input", () => { view.query = search.value; render(); });
-    const optionsMenu = toolbar.createEl("details", { cls: "azur-relationship-options" });
-    optionsMenu.createEl("summary", { text: "View options" });
-    const settings = optionsMenu.createDiv({ cls: "azur-relationship-options-body" });
+    const id = `azur-relationship-options-${++relationshipOptionsSequence}`;
+    const settings = body.createDiv({ cls: "azur-relationship-options-body", attr: { id, hidden: "" } });
+    const optionsButton = button(toolbar, "View options", () => {
+      settings.hidden = !settings.hidden;
+      optionsButton.setAttribute("aria-expanded", String(!settings.hidden));
+    });
+    optionsButton.setAttribute("aria-expanded", "false");
+    optionsButton.setAttribute("aria-controls", id);
     select(settings, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
     select(settings, "Sort by", [["name", "Name A-Z"], ["start", "Earliest start"], ["end", "Latest end"]], view.sort, (value) => { view.sort = value; render(); }, true);
   }
@@ -22184,12 +23910,461 @@ module.exports = {
   validateRelationshipPeriods,
 };
 },
+"relationship-matrix": function (require, module, exports) {
+"use strict";
+
+const { loreRangeEnd, loreRangeStart } = require("./calendar");
+const { factionRosters } = require("./diplomacy-roster");
+const { applyFrontmatter, readFrontmatter } = require("./frontmatter");
+const { VIEW_TYPE: LOCAL_GRAPH } = require("./local-graph");
+const { azurAudienceList, azurFmVisible, azurMayChange, azurPathVisible, azurPrivNorm } = require("./privacy-model");
+const { rebuildRecord, diplomacyRecordOptions } = require("./record");
+const { emptyPeriod, loadRelationships, relationshipChanges } = require("./relationship-editor");
+const { CHARACTER_RELATIONSHIPS, characterCategory, relationshipId } = require("./relationship-history");
+const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurFoldViewHeader } = require("./view-controls");
+const { buildWorldGraph, filterGraph, flat, presence, targetOf, tieSentence } = require("./world-graph-model");
+
+const VIEW_TYPE = "azur-relationship-matrix";
+const LIMIT = 30;
+const KINDS = {
+  heart: { name: "Heart", glyph: "H", keys: ["spouses", "partners", "lovers", "romantic"], add: "partners" },
+  kin: { name: "Kin", glyph: "K", keys: ["parents", "children", "siblings", "family"], add: "family" },
+  teach: { name: "Teachers", glyph: "T", keys: ["mentors", "subordinates"], add: "mentors" },
+  friend: { name: "Friends", glyph: "F", keys: ["friends"], add: "friends" },
+  rival: { name: "Rivals", glyph: "R", keys: ["rivals"], add: "rivals" },
+  enemy: { name: "Enemies", glyph: "E", keys: ["enemies", "deep_hatred"], add: "enemies" },
+  member: { name: "Membership", glyph: "M", keys: [] },
+  other: { name: "Other", glyph: "O", keys: [] },
+};
+const ADD_KEYS = new Set(Object.values(KINDS).map((kind) => kind.add).filter(Boolean));
+const KEY_TONE = new Map(Object.entries(KINDS).flatMap(([tone, { keys }]) => keys.map((key) => [key, tone])));
+const TONE_ORDER = Object.keys(KINDS);
+const pairId = (a, b) => JSON.stringify([a, b].sort());
+const byName = (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+const groupType = (node) => /^house$/i.test(node.category) ? 0 : 1;
+
+const spanStart = (span) => span.startOrdinal ?? span.s * 10000;
+const spanEnd = (span) => span.endOrdinal ?? (span.e ?? Infinity) * 10000 + 9999;
+
+function commonMembership(a, b, year) {
+  const from = loreRangeStart(year), to = loreRangeEnd(year);
+  let since = Infinity;
+  for (const x of a) for (const y of b) {
+    const start = Math.max(spanStart(x), spanStart(y));
+    if (Math.max(start, from) <= Math.min(spanEnd(x), spanEnd(y), to)) since = Math.min(since, start);
+  }
+  return since;
+}
+
+// Count only visible pairs in the grid. Limit the pair scan before intersecting rosters.
+function buildRelationshipMatrix(graph, { group = "", year = null, limit = LIMIT } = {}) {
+  const candidates = Array.from(graph.nodes.values()).filter((node) =>
+    node.actor === "character" && !node.unresolved && presence(node, year, year) !== "before");
+  const characters = new Map(candidates.map((node) => [node.id, node]));
+  const links = new Map();
+  const degree = new Map(candidates.map((node) => [node.id, 0]));
+  for (const edge of filterGraph(graph, { year }).edges) {
+    if (!characters.has(edge.a) || !characters.has(edge.b)) continue;
+    const seen = new Set();
+    const ties = edge.ties.filter((tie) => {
+      if (!Object.hasOwn(CHARACTER_RELATIONSHIPS, tie.key)) return false;
+      const id = relationshipId(tie);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (!ties.length) continue;
+    links.set(pairId(edge.a, edge.b), ties);
+    for (const path of [edge.a, edge.b]) degree.set(path, degree.get(path) + 1);
+  }
+  const byCharacter = new Map(candidates.map((node) => [node.id, new Map()]));
+  const groups = [];
+  const from = loreRangeStart(year), to = loreRangeEnd(year);
+  for (const [id, roster] of factionRosters(graph)) {
+    const node = graph.nodes.get(id);
+    if (presence(node, year, year) === "before") continue;
+    const members = new Map();
+    for (const entry of roster.members) {
+      if (!characters.has(entry.node.id)) continue;
+      const spans = entry.spans.filter((span) => spanStart(span) <= to && spanEnd(span) >= from);
+      if (spans.length) {
+        members.set(entry.node.id, spans);
+        byCharacter.get(entry.node.id).set(id, spans);
+      }
+    }
+    if (members.size) groups.push({ ...node, members });
+  }
+  groups.sort((a, b) => groupType(a) - groupType(b) || byName(a, b));
+  const chosen = groups.find((entry) => entry.id === group);
+  const ordering = new Map(groups.map((entry, index) => [entry.id, index]));
+  const firstGroup = (id) => Math.min(Infinity, ...Array.from(byCharacter.get(id).keys(), (path) => ordering.get(path)));
+  const eligible = chosen ? candidates.filter(({ id }) => chosen.members.has(id)) : candidates;
+  const rows = eligible.slice().sort((a, b) => degree.get(b.id) - degree.get(a.id) || byName(a, b)).slice(0, limit)
+    .sort((a, b) => firstGroup(a.id) - firstGroup(b.id) || byName(a, b));
+  const pairs = new Map(), counts = new Map(rows.map((node) => [node.id, 0]));
+  for (const [index, a] of rows.entries()) for (const b of rows.slice(index + 1)) {
+    const id = pairId(a.id, b.id);
+    const ties = (links.get(id) || []).map((tie) => ({ ...tie, tone: KEY_TONE.get(tie.key) || "other" }));
+    const memberships = byCharacter.get(a.id), other = byCharacter.get(b.id);
+    for (const [path, spans] of memberships) {
+      if (!other.has(path)) continue;
+      const since = commonMembership(spans, other.get(path), year);
+      if (since < Infinity) ties.push({ tone: "member", organization: graph.nodes.get(path), since: Number.isFinite(since) ? Math.floor(since / 10000) : null });
+    }
+    if (!ties.length) continue;
+    ties.sort((a, b) => TONE_ORDER.indexOf(a.tone) - TONE_ORDER.indexOf(b.tone));
+    pairs.set(id, ties);
+    for (const path of [a.id, b.id]) counts.set(path, counts.get(path) + 1);
+  }
+  const top = rows.filter((node) => counts.get(node.id)).slice()
+    .sort((a, b) => counts.get(b.id) - counts.get(a.id) || byName(a, b)).slice(0, 5);
+  return { rows, pairs, groups, counts, top, eligibleCount: eligible.length, possible: rows.length * (rows.length - 1) / 2 };
+}
+
+function audienceKey(fm) {
+  const audience = azurAudienceList(fm.visible_to);
+  return audience === null ? "public" : JSON.stringify([azurPrivNorm(fm.author), [...new Set(audience)].sort()]);
+}
+
+// Use the same drafts and frontmatter changes as Edit relationships. Obsidian processes one
+// file at a time, so guard both snapshots and roll back any partial write when still untouched.
+async function writeMatrixRelationship(app, from, to, key, { remove = false, inScope = () => true } = {}) {
+  if (!ADD_KEYS.has(key) || from === to || ![from, to].every((path) => inScope(path) && azurPathVisible(path))) {
+    throw new Error("Choose two visible characters in the same world.");
+  }
+  const files = [from, to].map((path) => app.vault.getAbstractFileByPath(path));
+  if (files.some((file) => file?.extension !== "md")) throw new Error("A character note is unavailable.");
+  const states = await Promise.all(files.map(async (file) => {
+    const before = await app.vault.read(file);
+    return { file, before, fm: readFrontmatter(before) };
+  }));
+  if (states.some(({ fm }) => !azurIsEntryFm(fm) || !characterCategory(flat(fm.category)[0]) || !azurFmVisible(fm) || !azurMayChange(fm))) {
+    throw new Error("Both character notes must be editable and visible.");
+  }
+  if (audienceKey(states[0].fm) !== audienceKey(states[1].fm)) {
+    throw new Error("The character notes have different audiences. Use the relationship editor to review the link.");
+  }
+  // A mentor is recorded on the student's note. Reciprocal kinds use the same key on both notes.
+  const changes = key === "mentors" ? states.slice(0, 1) : states;
+  for (const [index, state] of changes.entries()) {
+    const { file, fm } = state, other = files[1 - index];
+    const wiki = `[[${other.path.replace(/\.md$/i, "")}]]`;
+    const identify = (link) => app.metadataCache.getFirstLinkpathDest(targetOf(link), file.path)?.path || targetOf(link);
+    if (identify(wiki) !== other.path) throw new Error(`Could not make an unambiguous link to ${other.basename}.`);
+    const original = loadRelationships(fm, [key], identify).filter((card) => identify(card.link) === other.path);
+    if (remove && (original.length !== 1 || original[0].dated.length || original[0].legacy.length !== 1 || original[0].legacy[0] !== wiki)) {
+      throw new Error("The relationship has changed. Review it in the relationship editor.");
+    }
+    if (!remove && original.length) throw new Error("This relationship already exists. Review it in the relationship editor.");
+    const next = remove ? [] : [{ key, link: wiki, periods: [emptyPeriod()] }];
+    const value = relationshipChanges(fm, original, next, identify, (_, raw) => raw)[key];
+    const lines = value?.length ? [key + ":", ...value.map((row) => "  - " + JSON.stringify(row))] : null;
+    const updated = applyFrontmatter(state.before, { [key]: lines, updated: ["updated: " + new Date().toISOString()] });
+    state.after = rebuildRecord(updated, file.basename, diplomacyRecordOptions(app, file.path));
+  }
+  const completed = [];
+  try {
+    for (const state of changes) {
+      const { file, before, after } = state;
+      await app.vault.process(file, (current) => {
+        if (current !== before || !inScope(file.path) || !azurPathVisible(file.path)) {
+          throw new Error(`The note changed while saving: ${file.basename}.`);
+        }
+        return after;
+      });
+      completed.push(state);
+    }
+  } catch (error) {
+    const failures = [];
+    for (const { file, before, after } of completed.reverse()) {
+      try {
+        await app.vault.process(file, (text) => {
+          if (text !== after && text !== before) throw new Error("Concurrent edit");
+          return before;
+        });
+      } catch (_) { failures.push(file.basename); }
+    }
+    if (failures.length) throw new Error(`${error.message} Review ${failures.join(", ")} for a partial update.`);
+    throw error;
+  }
+}
+
+function azurRelationshipMatrix(plugin) {
+  const { ItemView, Notice } = require("obsidian");
+  const { app } = plugin;
+  class MatrixView extends ItemView {
+    constructor(leaf) {
+      super(leaf);
+      this.group = "";
+      this.scopePath = "";
+      this.off = new Set();
+      this.added = new Map();
+      this.cells = [];
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return "Relationship matrix"; }
+    getIcon() { return "grid-3x3"; }
+    getState() { return { ...super.getState?.(), group: this.group, path: this.scopePath }; }
+    async setState(state, result) {
+      this.scopePath = typeof state?.path === "string" ? state.path : "";
+      this.group = typeof state?.group === "string" ? state.group : "";
+      if (super.setState) await super.setState(state, result);
+      this.refresh();
+    }
+    get scope() { return azurScope(plugin.settings, this.scopePath); }
+    async onOpen() {
+      const root = this.contentEl;
+      root.empty();
+      root.addClass("azur-matrix");
+      const bar = root.createEl("header", { cls: "azur-view-bar azur-matrix-bar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Relationship matrix" });
+      const legend = bar.createDiv({ cls: "azur-matrix-kinds", attr: { role: "group", "aria-label": "Relationship types" } });
+      for (const [tone, kind] of Object.entries(KINDS)) {
+        const chip = legend.createEl("button", { cls: "azur-matrix-chip", attr: { type: "button", "data-tone": tone, "aria-pressed": String(!this.off.has(tone)) } });
+        chip.createSpan({ cls: "azur-matrix-swatch", attr: { "aria-hidden": "true" } });
+        chip.createSpan({ text: kind.name });
+        chip.addEventListener("click", () => {
+          if (this.off.has(tone)) this.off.delete(tone); else this.off.add(tone);
+          chip.setAttribute("aria-pressed", String(!this.off.has(tone)));
+          this.updateSelection();
+        });
+      }
+      this.groupSelect = bar.createEl("select", { attr: { "aria-label": "Filter by house or faction" } });
+      this.groupSelect.addEventListener("change", () => {
+        this.group = this.groupSelect.value;
+        this.refresh();
+        app.workspace.requestSaveLayout?.();
+      });
+      const body = root.createDiv({ cls: "azur-matrix-body" });
+      this.grid = body.createDiv({ cls: "azur-matrix-grid", attr: { tabindex: "0", "aria-label": "Scroll relationship matrix" } });
+      this.panel = body.createEl("aside", { cls: "azur-matrix-panel", attr: { "aria-label": "Selected pair" } });
+      azurFoldViewHeader(this, plugin, root, bar, { panels: [this.panel] });
+      const queue = () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.refresh(), 200); };
+      this.registerEvent(app.metadataCache.on("changed", queue));
+      this.registerEvent(app.vault.on("delete", queue));
+      this.registerEvent(app.vault.on("rename", (file, oldPath) => { if (oldPath === this.scopePath) this.scopePath = file.path; queue(); }));
+      this.refresh();
+    }
+    async onClose() { clearTimeout(this.timer); this.grid = null; }
+    onLorebookYearChange() { this.refresh(); }
+    refresh() {
+      if (!this.grid) return;
+      const inScope = this.scope;
+      const records = app.vault.getMarkdownFiles().filter((file) => inScope(file.path)).flatMap((file) => {
+        const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+        return azurIsEntryFm(fm) && azurFmVisible(fm) ? [{ path: file.path, name: file.basename, fm, category: flat(fm.category)[0] || "" }] : [];
+      });
+      this.graph = buildWorldGraph(records, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path);
+      this.model = buildRelationshipMatrix(this.graph, { group: this.group, year: plugin.worldYear });
+      const { groups, rows } = this.model;
+      if (!groups.some((group) => group.id === this.group)) this.group = "";
+      this.groupSelect.replaceChildren();
+      this.groupSelect.createEl("option", { text: "All houses and factions", value: "" });
+      for (const group of groups) this.groupSelect.createEl("option", { text: group.name, value: group.id });
+      this.groupSelect.value = this.group;
+      if (!this.selected?.every((path) => rows.some(({ id }) => id === path))) this.selected = null;
+      this.renderGrid();
+      this.updateSelection();
+      this.renderPair();
+    }
+    portrait(parent, node) {
+      const image = flat(node.fm.cover_image)[0];
+      const cover = image && app.metadataCache.getFirstLinkpathDest(targetOf(image), node.id);
+      if (cover) {
+        parent.createEl("img", { cls: "azur-matrix-portrait", attr: { src: app.vault.getResourcePath(cover), alt: "", loading: "lazy" } });
+      } else {
+        parent.createSpan({ cls: "azur-matrix-portrait azur-matrix-initial", text: Array.from(node.name)[0], attr: { "aria-hidden": "true" } });
+      }
+    }
+    renderGrid() {
+      this.grid.replaceChildren();
+      const { rows, pairs, possible, eligibleCount } = this.model;
+      const status = this.grid.createDiv({ cls: "azur-matrix-status" });
+      status.setText(`${pairs.size} of ${possible} pairs tied · ${rows.length}${eligibleCount > rows.length ? ` of ${eligibleCount}` : ""} characters`);
+      this.cells = [];
+      this.headers = [];
+      if (!rows.length) {
+        this.grid.createEl("p", { text: "No characters in scope." });
+        return;
+      }
+      const table = this.grid.createEl("table", { cls: "azur-matrix-table", attr: { "aria-label": "Character relationship pairs, ordered by house and faction" } });
+      const head = table.createEl("thead").createEl("tr");
+      head.createEl("th", { cls: "azur-matrix-corner", text: "House, then faction", attr: { scope: "col" } });
+      const header = (row, node, scope) => {
+        const th = row.createEl("th", { cls: "azur-matrix-" + scope, attr: { scope } });
+        const label = th.createDiv({ cls: "azur-matrix-header" });
+        this.portrait(label, node);
+        label.createSpan({ text: node.name });
+        this.headers.push({ el: th, path: node.id });
+      };
+      rows.forEach((node) => header(head, node, "col"));
+      const body = table.createEl("tbody");
+      for (const [r, a] of rows.entries()) {
+        const row = body.createEl("tr");
+        header(row, a, "row");
+        for (const [c, b] of rows.entries()) {
+          const cell = row.createEl("td");
+          if (r === c) {
+            cell.addClass("azur-matrix-diagonal");
+            cell.setAttribute("aria-label", "Same character");
+            this.cells.push(null);
+            continue;
+          }
+          const id = pairId(a.id, b.id);
+          const ties = pairs.get(id) || [];
+          const button = cell.createEl("button", { cls: "azur-matrix-cell", attr: { type: "button", tabindex: "-1", "aria-pressed": "false" } });
+          const label = `${a.name} and ${b.name}: ${ties.length ? [...new Set(ties.map(({ tone }) => KINDS[tone].name))].join(", ") : "No tie recorded"}`;
+          button.setAttribute("aria-label", label);
+          button.title = label;
+          const index = this.cells.length;
+          this.cells.push({ button, id, from: a.id, to: b.id, ties });
+          button.addEventListener("click", () => {
+            this.selected = [a.id, b.id];
+            this.focusIndex = index;
+            this.updateSelection();
+            this.renderPair();
+          });
+          button.addEventListener("keydown", (event) => this.moveCell(event, r, c));
+        }
+      }
+      this.focusIndex = this.cells.findIndex((cell) => this.selected && cell?.from === this.selected[0] && cell.to === this.selected[1]);
+      if (this.focusIndex < 0) this.focusIndex = this.cells.findIndex(Boolean);
+    }
+    moveCell(event, row, col) {
+      const size = this.model.rows.length;
+      const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+      if (!Object.hasOwn(steps, event.key)) return;
+      event.preventDefault();
+      const [y, x] = steps[event.key];
+      do { row += y; col += x; } while (row === col && row >= 0 && row < size);
+      if (row < 0 || col < 0 || row >= size || col >= size) return;
+      this.focusIndex = row * size + col;
+      this.updateSelection();
+      this.cells[this.focusIndex]?.button.focus();
+    }
+    updateSelection() {
+      const selected = this.selected ? pairId(...this.selected) : "";
+      for (const { el, path } of this.headers || []) el.classList.toggle("is-selected", !!this.selected?.includes(path));
+      for (const [i, cell] of this.cells.entries()) if (cell) {
+        const { button, id, ties } = cell;
+        const tie = ties.find(({ tone }) => !this.off.has(tone)) || ties[0];
+        button.tabIndex = i === this.focusIndex ? 0 : -1;
+        const glyph = tie ? KINDS[tie.tone].glyph : "";
+        if (button.textContent !== glyph) button.textContent = glyph;
+        if (tie) button.dataset.tone = tie.tone;
+        else delete button.dataset.tone;
+        button.classList.toggle("is-ghost", !!tie && this.off.has(tie.tone));
+        button.setAttribute("aria-pressed", String(id === selected));
+      }
+    }
+    openFile(path) {
+      const file = app.vault.getAbstractFileByPath(path);
+      if (file?.extension === "md" && this.scope(path)) app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
+    }
+    openGraph(path) {
+      if (!this.canOpenGraph || !this.scope(path)) return;
+      app.workspace.getLeaf("tab").setViewState({ type: LOCAL_GRAPH, active: true, state: { focus: path } })
+        .catch((error) => new Notice(error.message));
+    }
+    button(parent, text, action, cls) {
+      const button = parent.createEl("button", { text, cls, attr: { type: "button" } });
+      button.addEventListener("click", action);
+      return button;
+    }
+    get canOpenGraph() { return plugin.settings?.worldGraph !== false; }
+    renderPair() {
+      const panel = this.panel;
+      panel.replaceChildren();
+      if (!this.selected) {
+        panel.createEl("p", { text: "Select a pair to view its relationships." });
+      } else {
+        const [a, b] = this.selected.map((id) => this.graph.nodes.get(id));
+        const id = pairId(a.id, b.id);
+        const ties = this.model.pairs.get(id) || [];
+        const title = panel.createEl("h3", { cls: "azur-matrix-pair" });
+        this.portrait(title, a);
+        title.createSpan({ text: a.name + " · " + b.name });
+        this.portrait(title, b);
+        const actions = panel.createDiv({ cls: "azur-matrix-actions" });
+        for (const node of [a, b]) this.button(actions, "Open " + node.name, () => this.openFile(node.id));
+        if (this.canOpenGraph) this.button(actions, "Show local graph", () => this.openGraph(a.id));
+        if (ties.length) for (const tie of ties) {
+          const box = panel.createDiv({ cls: "azur-matrix-tie", attr: { "data-tone": tie.tone } });
+          box.createEl("strong", { text: KINDS[tie.tone].name });
+          box.createDiv({ text: tie.organization ? "Shared membership in " + tie.organization.name + (tie.since === null ? "" : " since " + tie.since) :
+            tieSentence(tie, (path) => this.graph.nodes.get(path).name) });
+        } else {
+          const empty = panel.createDiv({ cls: "azur-matrix-tie azur-matrix-empty" });
+          empty.createEl("p", { text: "No tie recorded for this pair." });
+          const picker = empty.createEl("select", { attr: { "aria-label": "Add relationship type" } });
+          for (const kind of Object.values(KINDS)) if (kind.add) {
+            const label = kind.add === "mentors" ? `${a.name} is taught by ${b.name}` : CHARACTER_RELATIONSHIPS[kind.add];
+            picker.createEl("option", { text: label, value: kind.add });
+          }
+          picker.value = "friends";
+          const add = this.button(empty, "Add the tie", () => this.save(a.id, b.id, picker.value, false), "mod-cta");
+          const editable = [a, b].every(({ fm }) => azurMayChange(fm));
+          const sharedAudience = audienceKey(a.fm) === audienceKey(b.fm);
+          add.disabled = this.saving || !editable || !sharedAudience;
+          if (!editable || !sharedAudience) empty.createEl("p", {
+            text: !editable ? "Both character notes must be editable to add a tie here." : "These notes have different audiences. Review the tie in the relationship editor.",
+          });
+        }
+        const receipt = this.added.get(id);
+        if (receipt) this.button(panel, "Remove the tie just added", () => this.save(...receipt, true)).disabled = this.saving;
+      }
+      if (this.model.top.length) {
+        panel.createEl("h4", { text: "Most tied in this matrix" });
+        const list = panel.createEl("ol", { cls: "azur-matrix-top" });
+        const maximum = this.model.counts.get(this.model.top[0].id);
+        for (const node of this.model.top) {
+          const item = list.createEl("li");
+          this.portrait(item, node);
+          item.createSpan({ text: node.name });
+          const count = this.model.counts.get(node.id);
+          item.createSpan({ cls: "azur-matrix-count", attr: { "aria-hidden": "true" } }).style.setProperty("--azm-count", `${100 * count / maximum}%`);
+          item.createEl("strong", { text: String(count) });
+        }
+      }
+    }
+    async save(from, to, key, remove) {
+      if (this.saving) return;
+      this.saving = true;
+      this.renderPair();
+      try {
+        await writeMatrixRelationship(app, from, to, key, { remove, inScope: this.scope });
+        const id = pairId(from, to);
+        if (remove) this.added.delete(id); else this.added.set(id, [from, to, key]);
+        new Notice(remove ? "Relationship removed." : "Relationship saved.");
+      } catch (error) { new Notice(error.message); }
+      finally {
+        this.saving = false;
+        if (this.grid) this.refresh();
+      }
+    }
+  }
+
+  plugin.registerView(VIEW_TYPE, (leaf) => new MatrixView(leaf));
+  plugin.addCommand({ id: "open-relationship-matrix", name: "Open relationship matrix", callback: async () => {
+    const ws = app.workspace;
+    try {
+      const existing = ws.getLeavesOfType(VIEW_TYPE)[0];
+      const leaf = existing || ws.getLeaf("tab");
+      if (!existing) await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { path: ws.getActiveFile()?.path || "" } });
+      await ws.revealLeaf(leaf);
+    } catch (error) { new Notice(`Could not open the relationship matrix: ${error.message}`); }
+  } });
+}
+
+module.exports = { azurRelationshipMatrix, buildRelationshipMatrix, writeMatrixRelationship };
+},
 "settings-storage": function (require, module, exports) {
 "use strict";
 
 const localKeys = {
   "workspace.json": [
-    "menuRecent", "menuCollapsed", "lastEntryType", "lastEntryCategory", "locationState",
+    "menuRecent", "menuCollapsed", "foldedViewHeaders", "lastEntryType", "lastEntryCategory", "locationState",
     "worldGraphPos", "worldGraphLabels", "worldGraphThreads", "timelineState", "worldYear", "manuscriptLast", "exportFolder",
   ],
   "spotify.json": [
@@ -22325,9 +24500,9 @@ const AZUR_PRESETS = {
 // typefaces and edge treatment; the layout is shared, so every view looks like the same book. The swatches are
 // paper, accent and second accent, light mode then dark mode, for the picker in the settings.
 const LB2_LOOKS = {
-  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#8a6118", "#16110c", "#e0654a", "#d4a94a"] },
-  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#b5562b", "#101a22", "#7fb4d4", "#e08a58"] },
-  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e0554c", "#f2f2ee"] }
+  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#805818", "#16110c", "#e0654a", "#d4a94a"] },
+  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#9a461f", "#101a22", "#7fb4d4", "#e08a58"] },
+  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e76259", "#f2f2ee"] }
 };
 
 function azurColours(plugin) {
@@ -22649,6 +24824,16 @@ function azurMakeSettingTab(plugin) {
           })
         );
       }
+
+      new obsidian.Setting(featuresFields)
+        .setName("Link selection across views")
+        .setDesc("Choosing a character in the Local graph, World graph, Family tree or Timeline brings the other open views to them, and so does opening their note. Each view also has a Linked button.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.linkViews !== false).onChange(async (value) => {
+            if (plugin.sharedFocus) plugin.sharedFocus.setLinked(value);
+            else { plugin.settings.linkViews = value; await plugin.saveSettings(); }
+          })
+        );
 
       new obsidian.Setting(featuresFields)
         .setName("Show every command in the command palette")
@@ -23078,6 +25263,81 @@ module.exports = {
   azurColours,
   azurMakeSettingTab,
 };
+},
+"shared-focus": function (require, module, exports) {
+"use strict";
+
+// ---------- Shared focus: one entry in focus, followed by every open view ----------
+// A tiny bus with no DOM. The Local graph, World graph, Family tree and Timeline each subscribe while they are open and
+// call set() when the user chooses a character inside them. `source` names the view the choice came from, so that view
+// does not animate itself again. While the views are unlinked, set() only remembers the choice: nobody is told, and
+// linking again brings every view to the last choice.
+
+function createSharedFocus({ linked = true, onLinkedChange } = {}) {
+  let current = { path: "", source: "" };
+  let on = linked !== false;
+  let notifying = false;
+  const watchers = new Set(), linkWatchers = new Set();
+  const tell = (set, payload) => {
+    for (const fn of Array.from(set)) {
+      try { fn(payload); } catch (error) { if (typeof console !== "undefined") console.error("Lorebook: shared focus listener failed", error); }
+    }
+  };
+  const bus = {
+    get linked() { return on; },
+    get() { return { path: current.path, source: current.source }; },
+    set(path, source) {
+      const next = typeof path === "string" ? path : "";
+      if (!next || notifying) return false;
+      current = { path: next, source: typeof source === "string" ? source : "" };
+      if (!on) return false;
+      notifying = true;
+      try { tell(watchers, bus.get()); } finally { notifying = false; }
+      return true;
+    },
+    subscribe(fn) {
+      if (typeof fn !== "function") return () => {};
+      watchers.add(fn);
+      return () => { watchers.delete(fn); };
+    },
+    setLinked(value) {
+      const next = !!value;
+      if (next === on) return on;
+      on = next;
+      if (typeof onLinkedChange === "function") { try { onLinkedChange(on); } catch (error) { if (typeof console !== "undefined") console.error("Lorebook: could not keep the link setting", error); } }
+      tell(linkWatchers, on);
+      // linking again: every view comes to the last choice
+      if (on && current.path) bus.set(current.path, "link");
+      return on;
+    },
+    subscribeLinked(fn) {
+      if (typeof fn !== "function") return () => {};
+      linkWatchers.add(fn);
+      return () => { linkWatchers.delete(fn); };
+    },
+  };
+  return bus;
+}
+
+// The views follow characters only: a faction or a place in focus is left alone by them.
+function isCharacterCategory(category) {
+  const first = Array.isArray(category) ? category.flat(Infinity)[0] : category;
+  return String(first ?? "").trim().toLowerCase() === "character";
+}
+
+// A view's pan to a point that is off screen. `view` is { x, y, k } (the screen position of the origin and the zoom),
+// `point` a place in the picture, `stage` { w, h }. Returns the view to move to, or null when the point is already
+// comfortably in sight. The zoom only rises, and only to a gentle minimum, so a far-away picture can be read.
+function panToPoint(view, point, stage, { margin = 80, minZoom = 0.6, maxZoom = 1.2 } = {}) {
+  if (!view || !point || !stage || !(stage.w > 0) || !(stage.h > 0)) return null;
+  const sx = view.x + point.x * view.k, sy = view.y + point.y * view.k;
+  const inside = sx >= margin && sx <= stage.w - margin && sy >= margin && sy <= stage.h - margin;
+  if (inside) return null;
+  const k = view.k < minZoom ? Math.min(minZoom, maxZoom) : view.k;
+  return { x: stage.w / 2 - point.x * k, y: stage.h / 2 - point.y * k, k };
+}
+
+module.exports = { createSharedFocus, isCharacterCategory, panToPoint };
 },
 "spotify-cards": function (require, module, exports) {
 "use strict";
@@ -23827,8 +26087,10 @@ module.exports = {
 
 const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT, loreDateBefore, loreDateEnd, loreDateValue, loreRangeEnd, loreRangeStart } = require("./calendar");
 const { CFG } = require("./config");
-const { membershipLinks } = require("./relationship-history");
-const { azurDateFilterValue, azurFilterToggle, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
+const { CHARACTER_RELATIONSHIPS, RELATIONSHIP_PERIODS, membershipLinks } = require("./relationship-history");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { isCharacterCategory } = require("./shared-focus");
+const { azurDateFilterValue, azurFilterToggle, azurFoldViewHeader, azurIsTouch, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurLorePathInScope, azurScope } = require("./world-scope");
 const { chronicleWithPlots } = require("./plot-chronicle");
@@ -23981,6 +26243,7 @@ function buildTimeline(entries, resolvePath) {
       path: e.path, name: e.name, category: e.category || "Other",
       start, end, open: !hasEnd && /^(alive|active)$/i.test(status.trim()), status,
       cover: String(flatList(fm.cover_image)[0] ?? ""), type: e.type || "", plotOnly: !!e.plotOnly, plotNotes: e.plotNotes || [], links: linkSet(fm, e.path, resolvePath),
+      ties: linkSet(Object.fromEntries([...Object.keys(CHARACTER_RELATIONSHIPS), RELATIONSHIP_PERIODS].map((key) => [key, fm[key]])), e.path, resolvePath),
       places: linkLabels(fm, PLACE_KEYS, e.path, resolvePath), factions: linkLabels(fm, factionKeys(e.category || "Other"), e.path, resolvePath),
     };
     recs.push({ item, fm });
@@ -24012,7 +26275,7 @@ function buildTimeline(entries, resolvePath) {
     min = Math.min(...items.map((i) => i.start.t));
     max = Math.max(...items.map((i) => (i.end ? i.end.t : i.start.t)));
   }
-  return { items, lanes, min, max, problems };
+  return { items, byPath, lanes, min, max, problems };
 }
 
 
@@ -24142,8 +26405,11 @@ function makeView(obsidian, plugin) {
       const root = this.contentEl;
       root.empty();
       root.addClass("azur-timeline");
-      this.buildHeader(root);
+      const header = this.buildHeader(root);
       this.problemsEl = root.createDiv({ cls: "azur-timeline-problems" });
+      azurFoldViewHeader(this, plugin, root, header, {
+        panels: [this.yearRow, this.filtersEl, this.problemsEl], onToggle: () => this.onResize(),
+      });
       this.body = root.createDiv({ cls: "azur-timeline-body" });
       this.inner = this.body.createDiv({ cls: "azur-timeline-inner" });
       this.card = root.createDiv({ cls: "azur-timeline-card" });
@@ -24166,16 +26432,22 @@ function makeView(obsidian, plugin) {
       this.registerEvent(app.vault.on("delete", () => this.refreshSoon()));
       this.registerEvent(app.vault.on("rename", () => this.refreshSoon()));
       this.refresh();
+      this.followCharacter(azurLinkedFocus(plugin), false);
     }
-    async onClose() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+    async onClose() { this.stopLink?.(); if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
     onResize() { if (!this.state.ppy) this.relayoutSoon(); else this.schedule(); }
 
     buildHeader(root) {
       const h = root.createEl("header", { cls: "azur-timeline-head azur-view-bar" });
       // Keep the year window alongside the main controls and other filters in their own panel.
       const yearRow = root.createDiv({ cls: "azur-wg-year azur-timeline-yearrange", attr: { role: "group", "aria-label": "Timeline year range" } });
-      const f = root.createDiv({ cls: "azur-timeline-filters" });
+      const f = this.filtersEl = root.createDiv({ cls: "azur-timeline-filters" });
       h.createEl("h2", { cls: "azur-timeline-title azur-view-title", text: "Timeline" });
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "timeline", toolbar: h, cls: "azur-timeline-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+        onUnlink: () => this.renderVisible(),
+      });
       const z = h.createDiv({ cls: "azur-timeline-zoom" });
       const btn = (parent, text, fn, cls) => {
         const b = parent.createEl("button", { cls: "azur-timeline-btn" + (cls ? " " + cls : ""), text });
@@ -24271,6 +26543,7 @@ function makeView(obsidian, plugin) {
       this.statusEl = f.createDiv({ cls: "azur-timeline-chips azur-timeline-statuses" });
       btn(f, "Reset filters", () => this.resetFilters(), "azur-timeline-reset");
       this.countFilters();
+      return h;
     }
 
     syncYearRange() {
@@ -24601,17 +26874,36 @@ function makeView(obsidian, plugin) {
       });
     }
 
+    followCharacter(path, glide = true) {
+      if (!path || !isCharacterCategory(this.model?.byPath.get(path)?.category)) return;
+      this.renderVisible();
+      for (const lane of this.lanes || []) {
+        const entry = lane.entries.find(({ it }) => it.path === path);
+        if (!entry) continue;
+        const body = this.body;
+        const row = this.headH + LANE_PAD + entry.row * this.rowH;
+        const top = lane.el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop + row;
+        body.scrollTo({
+          top: Math.max(0, top - body.clientHeight / 2),
+          left: Math.max(0, entry.x - (body.clientWidth - this.gutter) / 2),
+          behavior: glide && azurMotionOn(body) ? "smooth" : "instant",
+        });
+        return;
+      }
+    }
+
     renderVisible() {
       if (!this.lanes) return;
       const b = this.body;
+      const focus = azurLinkedFocus(plugin), character = this.model?.byPath.get(focus);
       const lo = b.scrollLeft - (this.gutter || LABEL_W) - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
       // The world year, drawn as a line across the lanes (only in the v2 look).
-      const wy = plugin.worldYear;
-      if (document.documentElement.classList.contains("lorebook-v2") && typeof wy === "number" && wy >= this.dMin && wy <= this.dMax) {
+      const nowDate = this.v2 ? parseWorldDate(plugin.worldYear) : null;
+      if (nowDate && nowDate.t >= this.dMin && nowDate.t <= this.dMax) {
         const now = this.grid.createDiv({ cls: "azur-timeline-now" });
-        now.style.left = this.sx(wy) + "px";
-        now.createSpan({ text: "Now · " + wy });
+        now.style.left = this.sx(nowDate.t) + "px";
+        now.createSpan({ text: "Now · " + (nowDate.month ? formatWorldDate(nowDate, this.months(), CFG.calendar) : nowDate.year) });
       }
       for (const y of this.ticks) {
         const x = this.sx(y);
@@ -24626,6 +26918,9 @@ function makeView(obsidian, plugin) {
           if (e.hi < lo || (e.lo ?? e.x) > hi) continue;
           want.add(e);
           if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
+          const el = L.els.get(e);
+          el.toggleClass("is-linked-focus", e.it.path === focus);
+          el.toggleClass("is-linked-tie", !!character && (character.ties.has(e.it.path) || e.it.ties.has(focus)));
         }
         for (const [e, el] of L.els) if (!want.has(e)) { el.remove(); L.els.delete(e); }
       }
@@ -24652,6 +26947,7 @@ function makeView(obsidian, plugin) {
       el.addEventListener("mouseleave", () => { this.cardPath = null; this.cardTapped = null; this.card.removeClass("is-open"); });
       el.addEventListener("click", (ev) => {
         if (this.dragged) return;
+        if (isCharacterCategory(it.category) && azurBroadcastFocus(plugin, it.path, "timeline")) this.renderVisible();
         // on a touch screen the first tap shows the card, the second tap opens the note
         if (azurIsTouch() && this.cardTapped !== it.path) { this.cardTapped = it.path; this.showCard(it, ev); return; }
         this.openNote(it.path, ev.ctrlKey || ev.metaKey);
@@ -25052,6 +27348,55 @@ function azurDateFilterValue(value) {
   return validLoreDate(value) ? loreDateValue(value) : undefined;
 }
 
+function azurWatchV2(view, refresh) {
+  const doc = view.contentEl.ownerDocument;
+  const Observer = doc.defaultView?.MutationObserver;
+  if (!Observer) return;
+  const root = doc.documentElement;
+  let enabled = root.classList.contains("lorebook-v2");
+  const watcher = new Observer(() => {
+    const next = root.classList.contains("lorebook-v2");
+    if (next === enabled) return;
+    enabled = next;
+    refresh();
+  });
+  watcher.observe(root, { attributeFilter: ["class"] });
+  view.register(() => watcher.disconnect());
+}
+
+let foldableHeaderCount = 0;
+
+function azurFoldViewHeader(view, plugin, root, header, { key = view.getViewType(), panels = [], onToggle } = {}) {
+  const id = header.id || `azur-view-controls-${++foldableHeaderCount}`;
+  header.id = id;
+  const makeButton = (parent, label, icon, expanded) => parent.createEl("button", {
+    cls: "azur-view-header-toggle", text: icon,
+    attr: { type: "button", "aria-label": label, title: label, "aria-controls": id, "aria-expanded": String(expanded) },
+  });
+  const fold = makeButton(header, "Hide controls", "⌃", true);
+  const overlay = root.createDiv({ cls: "azur-view-restore" });
+  root.prepend(overlay);
+  const show = makeButton(overlay, "Show controls", "⌄", false);
+  header.addClass("azur-view-foldable-header", "azur-view-control-panel");
+  for (const panel of panels) panel.addClass("azur-view-control-panel");
+
+  function display(folded) {
+    root.classList.toggle("azur-view-controls-folded", folded);
+    overlay.hidden = !folded;
+  }
+  function toggle(folded) {
+    display(folded);
+    (folded ? show : fold).focus({ preventScroll: true });
+    onToggle?.(folded);
+    if (!plugin.settings) return;
+    plugin.settings.foldedViewHeaders = { ...plugin.settings.foldedViewHeaders, [key]: folded };
+    Promise.resolve(plugin.saveSettings?.()).catch((error) => console.error("Lorebook: could not save folded controls", error));
+  }
+  fold.addEventListener("click", () => toggle(true));
+  show.addEventListener("click", () => toggle(false));
+  display(plugin.settings?.foldedViewHeaders?.[key] === true);
+}
+
 // ---------- filters stay out of the way ----------
 // A "Filters" button that carries a count of what is switched on, and a panel that stays folded until it is
 // pressed. Every view keeps its search and its main actions in view; the rest of the controls sit behind this.
@@ -25124,6 +27469,8 @@ function azurPinch(el, onPinch, reg) {
 
 module.exports = {
   azurEntryAsOf,
+  azurWatchV2,
+  azurFoldViewHeader,
   azurDateFilterValue,
   azurFilterToggle,
   azurYearInputs,
@@ -26004,11 +28351,13 @@ const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
 const { openFactionMembershipForm } = require("./faction-membership-form");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { panToPoint } = require("./shared-focus");
 const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurFoldViewHeader, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurIsFactionCategory, azurScope } = require("./world-scope");
 const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
 const { tidyLayout } = require("./graph-layout");
@@ -26184,8 +28533,7 @@ function defineView(plugin) {
       if (!this.graph || this.mode !== "diplomacy") return;
 
       this.stopFactionTransition?.();
-      const reducedMotion = this.worldEl.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const previous = animate && !reducedMotion && this.worldEl.animate ? this.worldEl.cloneNode(true) : null;
+      const previous = animate && azurMotionOn(this.worldEl) && this.worldEl.animate ? this.worldEl.cloneNode(true) : null;
       if (previous) {
         previous.classList.add("azur-wg-transition-copy");
         previous.setAttribute("aria-hidden", "true");
@@ -26270,6 +28618,11 @@ function defineView(plugin) {
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
       this.yearBtn = btn("Date", () => this.toggleYear(), "", "See the world on a date or within a range");
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "world", toolbar: bar, cls: "azur-wg-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+        onUnlink: () => { this.sharedCharacter = ""; cancelAnimationFrame(this.linkFrame); this.applyState(); },
+      });
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -26345,6 +28698,10 @@ function defineView(plugin) {
       this.cardEl.addEventListener("pointerenter", () => clearTimeout(this.rosterCloseTimer));
       this.cardEl.addEventListener("pointerleave", () => this.scheduleRosterClose());
       this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
+      azurFoldViewHeader(this, plugin, root, bar, {
+        panels: [this.chipsEl, this.yearEl, this.statusEl, this.dossierEl, this.cardEl],
+        onToggle: () => { cancelAnimationFrame(this.linkFrame); this.fit(); },
+      });
 
       // when the Filters panel, the year strip or the path line opens or wraps, the stage moves down or up: keep the
       // picture where it was on the screen instead of letting it jump
@@ -26373,7 +28730,7 @@ function defineView(plugin) {
       this.registerEvent(app.vault.on("rename", again));
       this.refresh(true);
     }
-    async onClose() { this.stopFactionTransition?.(); clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
+    async onClose() { this.stopLink?.(); cancelAnimationFrame(this.linkFrame); this.stopFactionTransition?.(); clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
 
     // ----- data -----
     collect() {
@@ -26787,16 +29144,22 @@ function defineView(plugin) {
     applyState() {
       if (!this.shown) return;
       const q = this.query.trim().toLowerCase();
+      const focused = this.mode === "world" && (this.sharedCharacter || azurLinkedFocus(plugin));
       this.svgEl.classList.toggle("has-match", !!q);
+      this.svgEl.classList.toggle("has-linked-focus", !!focused && this.nodeEls.has(focused));
       for (const [id, rec] of this.nodeEls) {
         const members = this.clusterLayout?.get(id)?.members || [];
         rec.grp.classList.toggle("is-match", !!q && (rec.node.name.toLowerCase().includes(q) ||
           members.some(({ node }) => node.name.toLowerCase().includes(q))));
         rec.grp.classList.toggle("is-path", !!this.path && this.path.nodes.includes(id));
         rec.grp.classList.toggle("is-from", this.pathFrom === id);
+        rec.grp.classList.toggle("is-linked-focus", id === focused);
       }
       const onPath = this.path ? new Set(this.path.edges.map((e) => e.id)) : null;
-      for (const [id, rec] of this.edgeEls) rec.grp.classList.toggle("is-path", !!onPath && onPath.has(id));
+      for (const [id, rec] of this.edgeEls) {
+        rec.grp.classList.toggle("is-path", !!onPath && onPath.has(id));
+        rec.grp.classList.toggle("is-linked-focus", rec.edge.a === focused || rec.edge.b === focused);
+      }
       this.svgEl.classList.toggle("has-path", !!this.path);
       this.pathBtn.toggleClass("is-on", this.pathMode);
       this.pathBtn.setAttribute("aria-pressed", String(this.pathMode));
@@ -27035,6 +29398,27 @@ function defineView(plugin) {
     }
 
     // ----- choosing: open a note, or take part in a path -----
+    followCharacter(path) {
+      if (this.mode !== "world" || this.graph?.nodes.get(path)?.actor !== "character") return;
+      this.sharedCharacter = path;
+      this.applyState();
+      cancelAnimationFrame(this.linkFrame);
+      if (this.dragging || !this.shown?.nodes.has(path)) return;
+      const node = this.graph.nodes.get(path);
+      const next = panToPoint(this.view, node, { w: this.stageEl.clientWidth, h: this.stageEl.clientHeight });
+      if (!next) return;
+      if (!azurMotionOn(this.stageEl)) { this.view = next; this.applyTransform(); return; }
+      const from = { ...this.view }, start = performance.now();
+      const step = (time) => {
+        const t = Math.max(0, Math.min(1, (time - start) / 420));
+        const progress = 1 - (1 - t) ** 3;
+        this.view = { x: from.x + (next.x - from.x) * progress, y: from.y + (next.y - from.y) * progress, k: from.k + (next.k - from.k) * progress };
+        this.applyTransform();
+        if (t < 1) this.linkFrame = requestAnimationFrame(step);
+      };
+      this.linkFrame = requestAnimationFrame(step);
+    }
+
     choose(id, ev) {
       const node = this.graph.nodes.get(id);
       if (node?.unresolved) {
@@ -27046,6 +29430,7 @@ function defineView(plugin) {
         this.showDossier(id, ev.type === "keydown");
         return;
       }
+      if (node?.actor === "character" && azurBroadcastFocus(plugin, id, "world")) this.followCharacter(id);
       this.openNote(id, obsidian.Keymap.isModEvent(ev));
     }
 
@@ -27255,12 +29640,14 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("show-dipwords", dip && this.labelMode !== "off" && this.view.k >= DIP_WORD_ZOOM);
     }
     zoomAt(f, cx, cy) {
+      cancelAnimationFrame(this.linkFrame);
       const r = this.svgEl.getBoundingClientRect();
       this.view = graphZoom(this.view, f, cx - r.left, cy - r.top, this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, MAX_ZOOM);
       this.applyTransform();
     }
     zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
     fit() {
+      cancelAnimationFrame(this.linkFrame);
       const r = this.svgEl.getBoundingClientRect(), list = Array.from(this.shown ? this.shown.nodes : []).map((id) => this.graph.nodes.get(id));
       if (!list.length || !r.width) return;
       const b = this.clusterLayout ? [...this.clusterLayout.values()].reduce((extent, cluster) => {
@@ -27276,6 +29663,7 @@ function defineView(plugin) {
     }
     onDown(ev) {
       if (ev.button !== 0 || (ev.pointerType === "touch" && ev.isPrimary === false)) return;
+      cancelAnimationFrame(this.linkFrame);
       if (ev.target.closest?.(".azur-wg-cluster-member")) return;
       const target = ev.target.closest ? ev.target.closest(".azur-wg-node") : null;
       const rec = target ? Array.from(this.nodeEls.values()).find((r) => r.grp === target) : null;
@@ -27445,12 +29833,14 @@ module.exports = { azurWorldGraph };
 
 const { azurLoreDate, azurLoreDateText, loreDateBefore } = require("./calendar");
 const { TFile } = require("obsidian");
+const { readSummary } = require("./note-text");
+const { azurHiddenLink, azurHideSecretsFor } = require("./privacy-model");
 const { asText } = require("./record");
 const { characterCategory, parseRelationshipPeriod, relationshipRows, validateRelationshipPeriods } = require("./relationship-history");
 const { allianceActor } = require("./alliances");
 const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
 
 function azurLoreLinkTarget(value) {
   if (typeof value !== "string") return "";
@@ -27676,7 +30066,7 @@ function azurStoryThreads(plugin) {
   const eventDate = (record) => {
     const start = azurLoreDate(record.fm.start), end = azurLoreDate(record.fm.end);
     if (!start) return "Undated";
-  return end && end.ordinal !== start.ordinal && !loreDateBefore(end, start) ? `${azurLoreDateText(start)} - ${azurLoreDateText(end)}` : azurLoreDateText(start);
+    return end && end.ordinal !== start.ordinal && !loreDateBefore(end, start) ? `${azurLoreDateText(start)} - ${azurLoreDateText(end)}` : azurLoreDateText(start);
   };
 
   class StoryThreadsView extends ItemView {
@@ -27698,6 +30088,7 @@ function azurStoryThreads(plugin) {
 
     async onOpen() {
       this.contentEl.addClass("azur-story-view");
+      azurWatchV2(this, () => this.render());
       this.registerEvent(workspace.on("active-leaf-change", (leaf) => this.follow(leaf?.view)));
       this.registerEvent(workspace.on("file-open", () => this.follow(activeMarkdown())));
       this.registerEvent(metadataCache.on("changed", () => this.renderSoon()));
@@ -27730,14 +30121,14 @@ function azurStoryThreads(plugin) {
 
     openNote(record, event) {
       const file = vault.getAbstractFileByPath(record.path);
-      if (!isMarkdown(file)) return;
+      if (!isMarkdown(file) || !azurLorePathInScope(plugin, this.file, file.path)) return;
       const recent = workspace.getMostRecentLeaf();
       const leaf = !Keymap.isModEvent(event) && recent?.view instanceof MarkdownView ? recent : workspace.getLeaf("tab");
       return leaf.openFile(file, { active: true }).catch((error) => console.error("Lorebook Story threads: open note failed", error));
     }
 
-    addGroup(root, title, records, focused, empty) {
-      const section = root.createEl("section", { cls: "azur-story-group" });
+    addGroup(root, title, records, focused, empty, layout = "list", tone = "") {
+      const section = root.createEl("section", { cls: `azur-story-group azur-story-group-${layout}`, attr: { "data-tone": tone } });
       section.createEl("h3", { cls: "azur-story-group-title", text: title });
       if (!records.length) {
         section.createEl("p", { cls: "azur-story-empty", text: empty });
@@ -27746,16 +30137,132 @@ function azurStoryThreads(plugin) {
       const list = section.createEl("ul", { cls: "azur-story-list" });
       let focusTarget = null;
       for (const record of records) {
-        const row = list.createEl("li").createEl("button", {
+        const item = list.createEl("li");
+        if (!record.path) {
+          item.addClass("azur-story-missing");
+          item.createSpan({ cls: "azur-story-name", text: record.name });
+          item.createSpan({ cls: "azur-story-date", text: "No note yet" });
+          continue;
+        }
+        const row = item.createEl("button", {
           cls: "azur-story-link",
           attr: { type: "button", title: record.path, "data-azur-story-group": title, "data-azur-story-path": record.path },
         });
+        if (layout === "cast") this.addPortrait(row, record);
+        if (layout === "card") {
+          const label = azurLoreDate(record.fm.start) ? eventDate(record) : record.category;
+          if (label) row.createSpan({ cls: "azur-story-chip", text: label });
+        }
         row.createSpan({ cls: "azur-story-name", text: record.name });
-        if (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        if ((layout === "list" || layout === "thread") && (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category))) {
+          row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        }
+        if (layout === "card") this.addSummary(row, record);
         row.addEventListener("click", (event) => this.openNote(record, event));
         if (focused?.azurStoryGroup === title && focused.azurStoryPath === record.path) focusTarget = row;
       }
       return focusTarget;
+    }
+
+    addPortrait(row, record) {
+      const raw = [].concat(record.fm.cover_image ?? [])[0];
+      const target = azurLoreLinkTarget(raw);
+      const file = target && metadataCache.getFirstLinkpathDest(target, record.path);
+      if (file && !isMarkdown(file)) {
+        row.createEl("img", { cls: "azur-story-portrait", attr: { src: vault.getResourcePath(file), alt: "", loading: "lazy" } });
+      } else {
+        row.createSpan({ cls: "azur-story-portrait azur-story-initial", text: Array.from(record.name)[0]?.toUpperCase() || "?", attr: { "aria-hidden": "true" } });
+      }
+    }
+
+    addSummary(parent, record) {
+      if (!isMarkdown(record.file)) return;
+      vault.cachedRead(record.file).then((md) => {
+        if (!this.contentEl.contains(parent) || !azurLorePathInScope(plugin, this.file, record.path)) return;
+        const summary = readSummary(azurHideSecretsFor(md, record.fm)).replace(/!?\[\[([^\]]+)\]\]/g, (link, target) =>
+          azurHiddenLink(link, record.path) ? "" : target.split("|").at(-1).split("#")[0].split("/").at(-1))
+          .replace(/\s+/g, " ").trim();
+        if (summary) parent.createSpan({ cls: "azur-story-summary", text: summary });
+      }).catch((error) => console.error("Lorebook Story threads: read summary failed", error));
+    }
+
+    causalCards(graph, model, key, existing) {
+      // The event editor allows links to people and organizations as well as to events. Keep them readable
+      // here, independently of the event-only causality checks. A filtered or private note is not a missing note.
+      const records = [...existing], seen = new Set(existing.map((entry) => entry.path));
+      for (const raw of [].concat(model.entry.fm[key] ?? [])) {
+        const target = azurLoreLinkTarget(raw);
+        if (!target) continue;
+        const resolved = metadataCache.getFirstLinkpathDest(target, model.entry.path);
+        const record = resolved && graph.byPath.get(resolved.path);
+        const identity = resolved?.path || target.toLowerCase();
+        if (identity === model.entry.path || seen.has(identity)) continue;
+        if (record && !/^history$/i.test(record.type)) records.push(record);
+        else if (!resolved && /^!?\[\[[^\]]+\]\]$/.test(raw)) records.push({ name: target.split("/").at(-1).replace(/\.md$/i, "") });
+        seen.add(identity);
+      }
+      return records;
+    }
+
+    relatedThread(root, model, graph, focused) {
+      const cast = model.cast.filter((entry) => characterCategory(entry.category));
+      if (!cast.length) return null;
+      const histories = cast.map((entry) => ({ entry, events: azurStoryModel(graph, entry.path).relatedEvents }));
+      const selected = histories.find(({ entry }) => entry.path === this.threadPath) || histories.find(({ events }) => events.length > 1) || histories[0];
+      const thread = root.createDiv({ cls: "azur-story-thread" });
+      if (histories.length > 1) {
+        const select = thread.createEl("select", { cls: "azur-story-thread-select azur-view-control-panel", attr: { "aria-label": "Choose a character thread" } });
+        for (const { entry } of histories) select.createEl("option", { value: entry.path, text: entry.name });
+        select.value = selected.entry.path;
+        select.addEventListener("change", () => {
+          this.threadPath = select.value;
+          this.render();
+          this.contentEl.querySelector(".azur-story-thread-select")?.focus({ preventScroll: true });
+        });
+      }
+      return this.addGroup(thread, `${selected.entry.name}’s thread`, selected.events, focused, "No historical events link to this character yet.", "thread");
+    }
+
+    renderV2(root, model, graph, focused) {
+      const bar = root.createEl("header", { cls: "azur-view-bar azur-story-toolbar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Story Threads" });
+      if (plugin.azurEntryForm?.open) {
+        bar.createEl("button", { cls: "azur-story-new", text: "New event", attr: { type: "button" } }).addEventListener("click", () => {
+          const source = this.file;
+          const seed = { type: "History", category: "Historical Event" };
+          if (source && azurLorePathInScope(plugin, source, source.path)) {
+            seed.historySource = source.path;
+            seed.onCreated = () => { if (this.contentEl.isConnected) this.renderSoon(); };
+          }
+          plugin.azurEntryForm.open(seed);
+        });
+      }
+      const content = root.createDiv({ cls: "azur-story-content" });
+      azurFoldViewHeader(this, plugin, root, bar);
+      if (!model || model.kind === "unsupported") {
+        content.createEl("p", { cls: "azur-story-empty", text: "Open a Lorebook note to see its story threads." });
+        return null;
+      }
+      if (model.kind === "entry") {
+        content.createEl("h3", { cls: "azur-story-heading", text: model.entry.name });
+        return this.addGroup(content, "Related events", model.relatedEvents, focused, "No historical events link to this entry yet.", "thread");
+      }
+
+      const diagram = content.createDiv({ cls: "azur-story-diagram" });
+      const causes = this.addGroup(diagram, "Caused by", this.causalCards(graph, model, "caused_by", model.causes), focused, "No causes recorded.", "card", "enemy");
+      const event = diagram.createEl("section", { cls: "azur-story-event" });
+      event.createEl("h3", { cls: "azur-story-group-title", text: "The event" });
+      const card = event.createDiv({ cls: "azur-story-event-card" });
+      card.createSpan({ cls: "azur-story-label", text: `${model.entry.category} · ${eventDate(model.entry)}` });
+      const eventTitle = card.createEl("button", { cls: "azur-story-event-title", text: model.entry.name, attr: { type: "button" } });
+      eventTitle.addEventListener("click", (click) => this.openNote(model.entry, click));
+      this.addSummary(card, model.entry);
+      const cast = this.addGroup(card, "Cast", model.cast, focused, "No cast recorded.", "cast");
+      const factions = model.factions.length && this.addGroup(card, "Factions", model.factions, focused, "", "cast");
+      const locations = model.locations.length && this.addGroup(card, "Locations", model.locations, focused, "", "cast");
+      const consequences = this.addGroup(diagram, "Led to", this.causalCards(graph, model, "led_to", model.consequences), focused, "No consequences recorded.", "card", "member");
+      const thread = this.relatedThread(content, model, graph, focused);
+      return causes || cast || factions || locations || consequences || thread;
     }
 
     render() {
@@ -27763,6 +30270,12 @@ function azurStoryThreads(plugin) {
       const active = root.ownerDocument.activeElement;
       const focused = root.contains(active) ? active.dataset : null;
       root.empty();
+      const graph = this.file ? azurLoreGraphFor(plugin, this.file, plugin.worldYear) : null;
+      const model = graph ? azurStoryModel(graph, this.file.path) : null;
+      if (root.ownerDocument.documentElement.classList.contains("lorebook-v2")) {
+        this.renderV2(root, model, graph, focused)?.focus({ preventScroll: true });
+        return;
+      }
       const header = root.createEl("header", { cls: "azur-story-head azur-view-bar azur-view-bar-stacked" });
       if (!this.file) {
         header.createEl("h2", { cls: "azur-story-title azur-view-title", text: "No note selected" });
@@ -27770,11 +30283,11 @@ function azurStoryThreads(plugin) {
         return;
       }
 
-      const model = azurStoryModel(azurLoreGraphFor(plugin, this.file, plugin.worldYear), this.file.path);
       const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
       header.createDiv({ cls: "azur-story-label", text: label });
       header.createEl("h2", { cls: "azur-story-title azur-view-title", text: model.entry?.name ?? this.file.basename });
       if (model.kind === "event") header.createDiv({ cls: "azur-story-date", text: eventDate(model.entry) });
+      azurFoldViewHeader(this, plugin, root, header);
 
       let focusTarget = null;
       if (model.kind === "unsupported") {
@@ -27914,7 +30427,7 @@ const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
 const { entryRelationshipHistory, membershipLinks } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -28152,6 +30665,7 @@ function defineView(plugin) {
       btn.setAttribute("aria-label", "Count the world again");
       btn.addEventListener("click", () => { this.renderSoon.cancel(); this.render(); });
       this.bodyEl = root.createDiv({ cls: "azur-wstats-body" });
+      azurFoldViewHeader(this, plugin, root, bar);
       this.follow();
       this.registerEvent(app.workspace.on("file-open", () => this.follow()));
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));

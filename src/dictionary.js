@@ -2,7 +2,7 @@
 
 const { azurFmVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
 
 // ---------- Dictionary: the words of invented languages ----------
 // An entry of the category Language describes a language (its family, script and alphabet); an entry of the
@@ -290,6 +290,7 @@ function defineView(plugin, api) {
         api.addWord(lang || null, none ? this.query.trim() : "");
       });
       this.bodyEl = root.createDiv({ cls: "azur-dict-body" });
+      azurFoldViewHeader(this, plugin, root, bar);
       this.follow();
       this.registerEvent(app.workspace.on("file-open", () => this.follow()));
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));
@@ -343,32 +344,44 @@ function defineView(plugin, api) {
         return;
       }
       const found = api.groups(dict, this.language, this.query);
-      if (!found.length) {
+      const v2 = this.contentEl.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (!found.length && !v2) {
         body.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
         return;
       }
       // Lorebook v2 draws the board's three columns: the languages, the words, a definition card. In the classic
       // look none of this exists and the words keep their single column.
-      const v2 = document.documentElement.classList.contains("lorebook-v2");
       let host = body, card = null;
       if (v2) {
-        const nav = body.createEl("nav", { cls: "azur-dict-nav", attr: { "aria-label": "Languages" } });
+        const nav = body.createEl("nav", { cls: "azur-dict-nav azur-view-control-panel", attr: { "aria-label": "Languages" } });
         nav.createDiv({ cls: "azur-dict-nav-head", text: "Languages" });
         const all = api.groups(dict, "", "");
         const item = (key, name, count) => {
-          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (this.language === key ? " is-active" : ""), attr: { type: "button" } });
+          const selected = this.language === key;
+          const b = nav.createEl("button", { cls: "azur-dict-nav-item" + (selected ? " is-active" : ""), attr: { type: "button", "aria-pressed": String(selected) } });
           b.createDiv({ cls: "azur-dict-nav-name", text: name });
           b.createDiv({ cls: "azur-dict-nav-count", text: count + (count === 1 ? " word" : " words") });
-          b.addEventListener("click", () => { this.language = key; this.selectEl.value = key; this.draw(); });
+          b.addEventListener("click", () => {
+            this.language = key;
+            this.selectEl.value = key;
+            this.draw();
+            body.querySelector('.azur-dict-nav-item[aria-pressed="true"]')?.focus();
+          });
         };
         item("", "All languages", all.reduce((n, g) => n + g.words.length, 0));
         for (const g of all) item(g.language.key, g.language.name, g.words.length);
         nav.createDiv({ cls: "azur-dict-tip", text: "The words of a language sort by its own alphabet when you set one." });
         host = body.createDiv({ cls: "azur-dict-main" });
-        const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition" } });
-        side.createDiv({ cls: "azur-dict-nav-head", text: "Definition" });
-        card = side.createDiv({ cls: "azur-dict-card" });
-        side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+        if (found.length) {
+          const side = body.createEl("aside", { cls: "azur-dict-side", attr: { "aria-label": "Definition preview" } });
+          side.createDiv({ cls: "azur-dict-nav-head", text: "In your writing" });
+          card = side.createDiv({ cls: "azur-dict-card" });
+          side.createDiv({ cls: "azur-dict-tip", text: "Words show their meaning on hover in Reading view. Select any word in a note and use Look up or add word." });
+        }
+      }
+      if (!found.length) {
+        host.createDiv({ cls: "azur-dict-note", text: this.query.trim() ? "No word matches." : "No words in this language yet." });
+        return;
       }
       const showCard = (lang, w) => {
         if (!card) return;
@@ -380,8 +393,41 @@ function defineView(plugin, api) {
         if (w.meaning) card.createDiv({ cls: "azur-dict-card-meaning", text: w.meaning });
       };
       let shown = false;
-      found.forEach((g, gi) => {
-        const lang = g.language, sec = host.createDiv({ cls: "azur-dict-lang" });
+      const indices = new Map([...dict.languages.keys()].map((key, index) => [key, index]));
+      const addRow = (section, lang, w) => {
+        const row = section.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
+        row.createSpan({ cls: "azur-dict-word", text: w.name });
+        if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (indices.get(lang.key) % 2 ? " is-alt" : ""), text: lang.name });
+        if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
+        if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
+        if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
+        row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
+        row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
+        if (card) {
+          row.addEventListener("mouseenter", () => showCard(lang, w));
+          row.addEventListener("focus", () => showCard(lang, w));
+          if (!shown) { shown = true; showCard(lang, w); }
+        }
+      };
+      const listWords = (section, words, alphabet) => {
+        let previous = null, block = section;
+        for (const word of words) {
+          const letter = initialOf(word.name, alphabet);
+          if (letter !== previous) {
+            block = v2 ? section.createDiv({ cls: "azur-dict-lettergroup" }) : section;
+            block.createDiv({ cls: "azur-dict-letter", text: letter });
+            previous = letter;
+          }
+          addRow(block, dict.languages.get(word.languageKey), word);
+        }
+      };
+      if (v2 && !this.language) {
+        const section = host.createDiv({ cls: "azur-dict-lang" });
+        listWords(section, sortWords(found.flatMap(({ words }) => words)), []);
+        return;
+      }
+      for (const { language: lang, words } of found) {
+        const sec = host.createDiv({ cls: "azur-dict-lang" });
         const head = sec.createDiv({ cls: "azur-dict-lang-head" });
         const title = head.createSpan({ cls: "azur-dict-lang-name", text: lang.name });
         if (lang.path) {
@@ -393,26 +439,9 @@ function defineView(plugin, api) {
         }
         const about = [lang.family, lang.script].filter(Boolean).join(" · ");
         if (about) head.createSpan({ cls: "azur-dict-lang-about", text: about });
-        head.createSpan({ cls: "azur-dict-count", text: g.words.length + (g.words.length === 1 ? " word" : " words") });
-        let letter = null;
-        for (const w of g.words) {
-          const l = initialOf(w.name, lang.alphabet);
-          if (l !== letter) { letter = l; sec.createDiv({ cls: "azur-dict-letter", text: l }); }
-          const row = sec.createDiv({ cls: "azur-dict-row", attr: { role: "link", tabindex: "0" } });
-          row.createSpan({ cls: "azur-dict-word", text: w.name });
-          if (v2) row.createSpan({ cls: "azur-dict-lang-tag" + (gi % 2 ? " is-alt" : ""), text: lang.name });
-          if (w.pronunciation) row.createSpan({ cls: "azur-dict-pron", text: slashed(w.pronunciation) });
-          if (w.partOfSpeech) row.createSpan({ cls: "azur-dict-pos", text: w.partOfSpeech });
-          if (w.meaning) row.createSpan({ cls: "azur-dict-meaning", text: w.meaning });
-          row.addEventListener("click", (ev) => this.openEntry(w.path, ev));
-          row.addEventListener("keydown", (ev) => { if (ev.key === "Enter") this.openEntry(w.path, ev); });
-          if (v2) {
-            row.addEventListener("mouseenter", () => showCard(lang, w));
-            row.addEventListener("focus", () => showCard(lang, w));
-            if (!shown) { shown = true; showCard(lang, w); }
-          }
-        }
-      });
+        head.createSpan({ cls: "azur-dict-count", text: words.length + (words.length === 1 ? " word" : " words") });
+        listWords(sec, words, lang.alphabet);
+      }
     }
   }
   return { DictionaryView };

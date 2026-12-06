@@ -603,3 +603,5 @@ body.azur-privacy-on .azur-bases-hidden { display: none !important; }
 .azur-lg-hint { text-transform: none; letter-spacing: 0; font-style: italic; color: var(--az-muted); font-size: 11px; }
 body.is-phone .azur-lg-card { display: none; }
 body.is-phone .azur-lg-hint { display: none; }
+.azur-wg-svg.has-linked-focus:not(.has-hot):not(.has-path) :is(.azur-wg-node, .azur-wg-edge):not(.is-linked-focus) { opacity: .4; }
+.azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-focus .azur-wg-frame { stroke-width: 3px; }

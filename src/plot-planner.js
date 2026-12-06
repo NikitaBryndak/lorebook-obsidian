@@ -13,10 +13,11 @@ const { PlotCanvas } = require("./plot-canvas");
 const { tidyLayout } = require("./graph-layout");
 const { makePlotStore } = require("./plot-store");
 const { filePicker, openPlotEditor, plotButton, statusLabel, TEXT_FIELDS } = require("./plot-editor");
-const { azurDateFilterValue } = require("./view-controls");
+const { azurDateFilterValue, azurFoldViewHeader } = require("./view-controls");
 
 const VIEW_TYPE = "azur-plot-planner";
 const MODES = [["graph", "Graph"], ["notes", "Notes"], ["chronology", "Chronology"]];
+const V2_MODES = { graph: "Board", notes: "Acts", chronology: "On the timeline" };
 const canEdit = (node) => !!node?.item && azurMayChange(node.fm);
 const plural = (n, noun, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`;
 const calendarDate = (date) => azurCalendar.formatDate(CFG.calendar, CFG.months, date, { weekday: false });
@@ -414,6 +415,7 @@ function makePlotView(plugin, store) {
       this.surface.empty();
       this.connectBar = null;
       this.search = null;
+      const v2 = this.surface.ownerDocument.documentElement.classList.contains("lorebook-v2");
       const header = this.surface.createEl("header", { cls: "azur-pg-header azur-view-bar" });
       const brand = header.createDiv({ cls: "azur-pg-brand" });
       icon(brand, "route");
@@ -429,19 +431,21 @@ function makePlotView(plugin, store) {
       }
       select.value = this.planPath;
       select.addEventListener("change", () => this.choosePlan(this.index.plans.get(select.value)));
-      const actions = header.createDiv({ cls: "azur-pg-header-actions" });
-      if (plugin.azurOpenTimeline) plotButton(actions, "Timeline", () => plugin.azurOpenTimeline(this.planPath, this.years));
-      const add = plotButton(actions, "New note", () => this.newMenu(add), "mod-cta");
-      if (this.pendingSource) plotButton(actions, "Plot around this note", () => this.captureSource());
-
-      const tools = this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
-      const modes = tools.createDiv({ cls: "azur-pg-modes" });
+      const tools = v2 ? null : this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
+      const modeHost = v2 ? header : tools;
+      const modes = modeHost.createEl("div", { cls: "azur-pg-modes", attr: { role: "group", "aria-label": "Planner view" } });
       for (const [mode, label] of MODES) {
-        const button = plotButton(modes, label, () => this.setMode(mode));
+        const button = plotButton(modes, v2 ? V2_MODES[mode] : label, () => this.setMode(mode));
         button.dataset.plotMode = mode;
         button.setAttribute("aria-pressed", String(this.mode === mode));
       }
-      const search = tools.createEl("label", { cls: "azur-pg-search" });
+      const actions = header.createDiv({ cls: "azur-pg-header-actions" });
+      if (plugin.azurOpenTimeline) plotButton(actions, "Timeline", () => plugin.azurOpenTimeline(this.planPath, this.years));
+      const add = plotButton(actions, v2 ? "Add a card" : "New note", () => this.newMenu(add), "mod-cta");
+      if (this.pendingSource) plotButton(actions, "Plot around this note", () => this.captureSource());
+
+      const toolBar = tools || this.surface.createEl("nav", { cls: "azur-pg-toolbar", attr: { "aria-label": "Chronicle tools" } });
+      const search = toolBar.createEl("label", { cls: "azur-pg-search" });
       icon(search, "search");
       this.search = search.createEl("input", { type: "search", placeholder: "Find a note…", attr: { "aria-label": "Find a note" } });
       this.search.value = this.query;
@@ -453,7 +457,7 @@ function makePlotView(plugin, store) {
         this.selectNode(node);
         this.canvas?.centre(this.layout.get(node.path));
       });
-      const viewTools = tools.createDiv({ cls: "azur-pg-tools" });
+      const viewTools = toolBar.createDiv({ cls: "azur-pg-tools" });
       this.renderYears(viewTools);
       if (this.mode === "graph") {
         this.focusButton = plotButton(viewTools, "Focus", () => {
@@ -484,6 +488,7 @@ function makePlotView(plugin, store) {
       this.body = this.surface.createDiv({ cls: `azur-pg-body${this.detailsClosed ? " hide-inspector" : ""}` });
       this.main = this.body.createEl("section", { cls: "azur-pg-main", attr: { "aria-label": this.mode === "graph" ? "Plot graph" : "Plot notes" } });
       this.details = this.body.createEl("aside", { cls: "azur-pg-inspector", attr: { "aria-label": "Selected note" } });
+      azurFoldViewHeader(this, plugin, this.surface, header, { panels: [toolBar, this.connectBar, this.details] });
       if (this.mode === "graph") {
         this.renderStage();
         this.canvasPlan = this.planPath;
@@ -565,13 +570,13 @@ function makePlotView(plugin, store) {
         select: (node) => this.selectNode(node), open: (node) => this.openFile(node.file), menu: (node, event) => this.nodeMenu(node, event),
         portrait: (node) => this.portrait(node), pin: (node) => { this.positions().set(node.path, { x: node.x, y: node.y }); this.saveState(); },
       });
-      const controls = stage.createDiv({ cls: "azur-pg-controls azur-pg-overlay" });
+      const controls = stage.createDiv({ cls: "azur-pg-controls azur-pg-overlay azur-view-control-panel" });
       plotButton(controls, "−", () => this.canvas.zoom(1 / 1.25)).setAttribute("aria-label", "Zoom out");
       plotButton(controls, "+", () => this.canvas.zoom(1.25)).setAttribute("aria-label", "Zoom in");
       plotButton(controls, "Fit", () => this.canvas.fit());
       plotButton(controls, "Tidy layout", () => this.tidyScene()).title = "Rearrange visible notes to reduce crossed lines and crowding";
-      this.legend = stage.createDiv({ cls: "azur-pg-legend azur-pg-overlay", attr: { "aria-label": "Graph legend" } });
-      this.relationKey = stage.createDiv({ cls: "azur-pg-relation-key azur-pg-overlay", attr: { "aria-label": "Relationship line types" } });
+      this.legend = stage.createDiv({ cls: "azur-pg-legend azur-pg-overlay azur-view-control-panel", attr: { "aria-label": "Graph legend" } });
+      this.relationKey = stage.createDiv({ cls: "azur-pg-relation-key azur-pg-overlay azur-view-control-panel", attr: { "aria-label": "Relationship line types" } });
       this.stageState = stage.createDiv({ cls: "azur-pg-stage-state azur-pg-overlay" });
     }
 
@@ -678,10 +683,17 @@ function makePlotView(plugin, store) {
 
     drawList() {
       this.main.empty();
+      const v2 = this.main.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      this.main.toggleClass("azur-pg-acts", v2 && this.mode === "notes");
       const items = [...this.project.order, ...this.project.unplaced];
       if (this.mode === "chronology") {
         this.listSection("World chronology", items.filter((item) => item.date).sort((a, b) => a.date.ordinal - b.date.ordinal), (item) => calendarDate(item.date));
         this.listSection("Undated", items.filter((item) => !item.date));
+      } else if (v2) {
+        this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item), null, true);
+        this.listSection("Arcs and threads", [...this.project.arcs, ...this.project.threads], null, true);
+        this.listSection("Story order", this.project.order, (item) => `Position ${this.project.positions.get(item) + 1}`, true);
+        this.listSection("Possibilities and unplaced points", [...this.project.possibilities, ...this.project.unplaced], null, true);
       } else {
         this.listSection("Story order", this.project.order, (item) => String(this.project.positions.get(item) + 1));
         this.listSection("Unplaced plot points", this.project.unplaced);
@@ -689,7 +701,7 @@ function makePlotView(plugin, store) {
         this.listSection("Linked notes", [...this.graph.nodes.values()].filter((node) => !node.item));
       }
       this.showChecks(this.main);
-      if (document.documentElement.classList.contains("lorebook-v2")) this.boardLegend();
+      if (v2) this.boardLegend();
     }
 
     // Lorebook v2 draws the lists as the columns of a board; its key says what the card edges mean.
@@ -702,16 +714,36 @@ function makePlotView(plugin, store) {
       }
     }
 
-    listSection(label, items, position) {
+    listSection(label, items, position, showEmpty = false) {
       const matches = items.map((item) => this.graph.nodes.get(item.path)).filter((node) => this.inYears(node) && this.matches(node));
-      if (!matches.length && label !== "Story order" && label !== "World chronology") return;
+      if (!matches.length && !showEmpty && label !== "Story order" && label !== "World chronology") return;
       const section = this.main.createEl("section", { cls: "azur-pg-list" });
       section.createEl("h2", { text: label });
-      if (!matches.length) { section.createEl("p", { cls: "azur-plot-muted", text: "No matching plot points." }); return; }
+      if (!matches.length) { section.createEl("p", { cls: "azur-plot-muted", text: showEmpty ? "No matching cards." : "No matching plot points." }); return; }
+      const v2 = section.ownerDocument.documentElement.classList.contains("lorebook-v2");
       for (const node of matches) {
         const row = this.noteButton(section, node, "azur-pg-list-row");
-        if (position) row.createSpan({ cls: "azur-plot-muted", text: position(node.item) });
-        else row.createSpan({ cls: "azur-plot-muted", text: node.status ? statusLabel(node.status) : NODE_TYPES[node.kind].label });
+        const status = position ? position(node.item) : node.status ? statusLabel(node.status) : NODE_TYPES[node.kind].label;
+        if (v2) {
+          const fromNotes = !node.item && !node.period && (node.kind === "character" || node.kind === "event" || node.kind === "lore");
+          const type = fromNotes ? "fact" : node.kind === "possibility" ? "possibility" : "draft";
+          row.dataset.plotCard = type;
+          row.createSpan({ cls: "azur-pg-card-badge", text: { fact: "Fact", possibility: "Possibility", draft: "Draft" }[type] });
+          row.createSpan({ cls: "azur-pg-card-status", text: status });
+          this.renderCardFaces(row, node);
+        } else row.createSpan({ cls: "azur-plot-muted", text: status });
+      }
+    }
+
+    renderCardFaces(card, node) {
+      const related = (this.graph.adj.get(node.path) || []).map(({ to }) => this.graph.nodes.get(to))
+        .filter((other) => other.kind === "character" || other.kind === "lore");
+      const faces = [node, ...related].map((other) => ({ src: this.portrait(other), name: other.title })).filter(({ src }) => src);
+      if (!faces.length) return;
+      const gallery = card.createSpan({ cls: "azur-pg-card-faces" });
+      for (const { src, name } of faces.slice(0, 6)) {
+        const image = gallery.createEl("img", { cls: "azur-pg-face", attr: { src, alt: name, title: name, loading: "lazy" } });
+        image.addEventListener("error", () => { image.remove(); if (!gallery.childElementCount) gallery.remove(); }, { once: true });
       }
     }
 
@@ -722,7 +754,7 @@ function makePlotView(plugin, store) {
       if (!node.item) button.dataset.plotSource = "note";
       button.setAttribute("aria-pressed", String(node.path === this.selectionPath));
       icon(button, NODE_TYPES[node.kind].icon);
-      if (document.documentElement.classList.contains("lorebook-v2")) {
+      if (cls !== "azur-pg-list-row" && parent.ownerDocument.documentElement.classList.contains("lorebook-v2")) {
         const face = this.portrait(node);
         if (face) {
           button.addClass("has-face");

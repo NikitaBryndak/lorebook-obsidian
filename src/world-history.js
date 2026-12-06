@@ -2,12 +2,14 @@
 
 const { azurLoreDate, azurLoreDateText, loreDateBefore } = require("./calendar");
 const { TFile } = require("obsidian");
+const { readSummary } = require("./note-text");
+const { azurHiddenLink, azurHideSecretsFor } = require("./privacy-model");
 const { asText } = require("./record");
 const { characterCategory, parseRelationshipPeriod, relationshipRows, validateRelationshipPeriods } = require("./relationship-history");
 const { allianceActor } = require("./alliances");
 const { DIPLOMACY_CATEGORIES, validateDiplomacyEntry } = require("./diplomacy-entry");
 const { azurIsEntryFm, azurIsHistoricalEvent, azurIsLoreLocation, azurLorePathInScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
 
 function azurLoreLinkTarget(value) {
   if (typeof value !== "string") return "";
@@ -233,7 +235,7 @@ function azurStoryThreads(plugin) {
   const eventDate = (record) => {
     const start = azurLoreDate(record.fm.start), end = azurLoreDate(record.fm.end);
     if (!start) return "Undated";
-  return end && end.ordinal !== start.ordinal && !loreDateBefore(end, start) ? `${azurLoreDateText(start)} - ${azurLoreDateText(end)}` : azurLoreDateText(start);
+    return end && end.ordinal !== start.ordinal && !loreDateBefore(end, start) ? `${azurLoreDateText(start)} - ${azurLoreDateText(end)}` : azurLoreDateText(start);
   };
 
   class StoryThreadsView extends ItemView {
@@ -255,6 +257,7 @@ function azurStoryThreads(plugin) {
 
     async onOpen() {
       this.contentEl.addClass("azur-story-view");
+      azurWatchV2(this, () => this.render());
       this.registerEvent(workspace.on("active-leaf-change", (leaf) => this.follow(leaf?.view)));
       this.registerEvent(workspace.on("file-open", () => this.follow(activeMarkdown())));
       this.registerEvent(metadataCache.on("changed", () => this.renderSoon()));
@@ -287,14 +290,14 @@ function azurStoryThreads(plugin) {
 
     openNote(record, event) {
       const file = vault.getAbstractFileByPath(record.path);
-      if (!isMarkdown(file)) return;
+      if (!isMarkdown(file) || !azurLorePathInScope(plugin, this.file, file.path)) return;
       const recent = workspace.getMostRecentLeaf();
       const leaf = !Keymap.isModEvent(event) && recent?.view instanceof MarkdownView ? recent : workspace.getLeaf("tab");
       return leaf.openFile(file, { active: true }).catch((error) => console.error("Lorebook Story threads: open note failed", error));
     }
 
-    addGroup(root, title, records, focused, empty) {
-      const section = root.createEl("section", { cls: "azur-story-group" });
+    addGroup(root, title, records, focused, empty, layout = "list", tone = "") {
+      const section = root.createEl("section", { cls: `azur-story-group azur-story-group-${layout}`, attr: { "data-tone": tone } });
       section.createEl("h3", { cls: "azur-story-group-title", text: title });
       if (!records.length) {
         section.createEl("p", { cls: "azur-story-empty", text: empty });
@@ -303,16 +306,132 @@ function azurStoryThreads(plugin) {
       const list = section.createEl("ul", { cls: "azur-story-list" });
       let focusTarget = null;
       for (const record of records) {
-        const row = list.createEl("li").createEl("button", {
+        const item = list.createEl("li");
+        if (!record.path) {
+          item.addClass("azur-story-missing");
+          item.createSpan({ cls: "azur-story-name", text: record.name });
+          item.createSpan({ cls: "azur-story-date", text: "No note yet" });
+          continue;
+        }
+        const row = item.createEl("button", {
           cls: "azur-story-link",
           attr: { type: "button", title: record.path, "data-azur-story-group": title, "data-azur-story-path": record.path },
         });
+        if (layout === "cast") this.addPortrait(row, record);
+        if (layout === "card") {
+          const label = azurLoreDate(record.fm.start) ? eventDate(record) : record.category;
+          if (label) row.createSpan({ cls: "azur-story-chip", text: label });
+        }
         row.createSpan({ cls: "azur-story-name", text: record.name });
-        if (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category)) row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        if ((layout === "list" || layout === "thread") && (azurIsHistoricalEvent(record) || DIPLOMACY_CATEGORIES.includes(record.category))) {
+          row.createSpan({ cls: "azur-story-date", text: eventDate(record) });
+        }
+        if (layout === "card") this.addSummary(row, record);
         row.addEventListener("click", (event) => this.openNote(record, event));
         if (focused?.azurStoryGroup === title && focused.azurStoryPath === record.path) focusTarget = row;
       }
       return focusTarget;
+    }
+
+    addPortrait(row, record) {
+      const raw = [].concat(record.fm.cover_image ?? [])[0];
+      const target = azurLoreLinkTarget(raw);
+      const file = target && metadataCache.getFirstLinkpathDest(target, record.path);
+      if (file && !isMarkdown(file)) {
+        row.createEl("img", { cls: "azur-story-portrait", attr: { src: vault.getResourcePath(file), alt: "", loading: "lazy" } });
+      } else {
+        row.createSpan({ cls: "azur-story-portrait azur-story-initial", text: Array.from(record.name)[0]?.toUpperCase() || "?", attr: { "aria-hidden": "true" } });
+      }
+    }
+
+    addSummary(parent, record) {
+      if (!isMarkdown(record.file)) return;
+      vault.cachedRead(record.file).then((md) => {
+        if (!this.contentEl.contains(parent) || !azurLorePathInScope(plugin, this.file, record.path)) return;
+        const summary = readSummary(azurHideSecretsFor(md, record.fm)).replace(/!?\[\[([^\]]+)\]\]/g, (link, target) =>
+          azurHiddenLink(link, record.path) ? "" : target.split("|").at(-1).split("#")[0].split("/").at(-1))
+          .replace(/\s+/g, " ").trim();
+        if (summary) parent.createSpan({ cls: "azur-story-summary", text: summary });
+      }).catch((error) => console.error("Lorebook Story threads: read summary failed", error));
+    }
+
+    causalCards(graph, model, key, existing) {
+      // The event editor allows links to people and organizations as well as to events. Keep them readable
+      // here, independently of the event-only causality checks. A filtered or private note is not a missing note.
+      const records = [...existing], seen = new Set(existing.map((entry) => entry.path));
+      for (const raw of [].concat(model.entry.fm[key] ?? [])) {
+        const target = azurLoreLinkTarget(raw);
+        if (!target) continue;
+        const resolved = metadataCache.getFirstLinkpathDest(target, model.entry.path);
+        const record = resolved && graph.byPath.get(resolved.path);
+        const identity = resolved?.path || target.toLowerCase();
+        if (identity === model.entry.path || seen.has(identity)) continue;
+        if (record && !/^history$/i.test(record.type)) records.push(record);
+        else if (!resolved && /^!?\[\[[^\]]+\]\]$/.test(raw)) records.push({ name: target.split("/").at(-1).replace(/\.md$/i, "") });
+        seen.add(identity);
+      }
+      return records;
+    }
+
+    relatedThread(root, model, graph, focused) {
+      const cast = model.cast.filter((entry) => characterCategory(entry.category));
+      if (!cast.length) return null;
+      const histories = cast.map((entry) => ({ entry, events: azurStoryModel(graph, entry.path).relatedEvents }));
+      const selected = histories.find(({ entry }) => entry.path === this.threadPath) || histories.find(({ events }) => events.length > 1) || histories[0];
+      const thread = root.createDiv({ cls: "azur-story-thread" });
+      if (histories.length > 1) {
+        const select = thread.createEl("select", { cls: "azur-story-thread-select azur-view-control-panel", attr: { "aria-label": "Choose a character thread" } });
+        for (const { entry } of histories) select.createEl("option", { value: entry.path, text: entry.name });
+        select.value = selected.entry.path;
+        select.addEventListener("change", () => {
+          this.threadPath = select.value;
+          this.render();
+          this.contentEl.querySelector(".azur-story-thread-select")?.focus({ preventScroll: true });
+        });
+      }
+      return this.addGroup(thread, `${selected.entry.name}’s thread`, selected.events, focused, "No historical events link to this character yet.", "thread");
+    }
+
+    renderV2(root, model, graph, focused) {
+      const bar = root.createEl("header", { cls: "azur-view-bar azur-story-toolbar" });
+      bar.createEl("h2", { cls: "azur-view-title", text: "Story Threads" });
+      if (plugin.azurEntryForm?.open) {
+        bar.createEl("button", { cls: "azur-story-new", text: "New event", attr: { type: "button" } }).addEventListener("click", () => {
+          const source = this.file;
+          const seed = { type: "History", category: "Historical Event" };
+          if (source && azurLorePathInScope(plugin, source, source.path)) {
+            seed.historySource = source.path;
+            seed.onCreated = () => { if (this.contentEl.isConnected) this.renderSoon(); };
+          }
+          plugin.azurEntryForm.open(seed);
+        });
+      }
+      const content = root.createDiv({ cls: "azur-story-content" });
+      azurFoldViewHeader(this, plugin, root, bar);
+      if (!model || model.kind === "unsupported") {
+        content.createEl("p", { cls: "azur-story-empty", text: "Open a Lorebook note to see its story threads." });
+        return null;
+      }
+      if (model.kind === "entry") {
+        content.createEl("h3", { cls: "azur-story-heading", text: model.entry.name });
+        return this.addGroup(content, "Related events", model.relatedEvents, focused, "No historical events link to this entry yet.", "thread");
+      }
+
+      const diagram = content.createDiv({ cls: "azur-story-diagram" });
+      const causes = this.addGroup(diagram, "Caused by", this.causalCards(graph, model, "caused_by", model.causes), focused, "No causes recorded.", "card", "enemy");
+      const event = diagram.createEl("section", { cls: "azur-story-event" });
+      event.createEl("h3", { cls: "azur-story-group-title", text: "The event" });
+      const card = event.createDiv({ cls: "azur-story-event-card" });
+      card.createSpan({ cls: "azur-story-label", text: `${model.entry.category} · ${eventDate(model.entry)}` });
+      const eventTitle = card.createEl("button", { cls: "azur-story-event-title", text: model.entry.name, attr: { type: "button" } });
+      eventTitle.addEventListener("click", (click) => this.openNote(model.entry, click));
+      this.addSummary(card, model.entry);
+      const cast = this.addGroup(card, "Cast", model.cast, focused, "No cast recorded.", "cast");
+      const factions = model.factions.length && this.addGroup(card, "Factions", model.factions, focused, "", "cast");
+      const locations = model.locations.length && this.addGroup(card, "Locations", model.locations, focused, "", "cast");
+      const consequences = this.addGroup(diagram, "Led to", this.causalCards(graph, model, "led_to", model.consequences), focused, "No consequences recorded.", "card", "member");
+      const thread = this.relatedThread(content, model, graph, focused);
+      return causes || cast || factions || locations || consequences || thread;
     }
 
     render() {
@@ -320,6 +439,12 @@ function azurStoryThreads(plugin) {
       const active = root.ownerDocument.activeElement;
       const focused = root.contains(active) ? active.dataset : null;
       root.empty();
+      const graph = this.file ? azurLoreGraphFor(plugin, this.file, plugin.worldYear) : null;
+      const model = graph ? azurStoryModel(graph, this.file.path) : null;
+      if (root.ownerDocument.documentElement.classList.contains("lorebook-v2")) {
+        this.renderV2(root, model, graph, focused)?.focus({ preventScroll: true });
+        return;
+      }
       const header = root.createEl("header", { cls: "azur-story-head azur-view-bar azur-view-bar-stacked" });
       if (!this.file) {
         header.createEl("h2", { cls: "azur-story-title azur-view-title", text: "No note selected" });
@@ -327,11 +452,11 @@ function azurStoryThreads(plugin) {
         return;
       }
 
-      const model = azurStoryModel(azurLoreGraphFor(plugin, this.file, plugin.worldYear), this.file.path);
       const label = model.kind === "event" ? "Historical event" : model.entry?.category || model.entry?.type || "Outside Lorebook";
       header.createDiv({ cls: "azur-story-label", text: label });
       header.createEl("h2", { cls: "azur-story-title azur-view-title", text: model.entry?.name ?? this.file.basename });
       if (model.kind === "event") header.createDiv({ cls: "azur-story-date", text: eventDate(model.entry) });
+      azurFoldViewHeader(this, plugin, root, header);
 
       let focusTarget = null;
       if (model.kind === "unsupported") {

@@ -264,27 +264,42 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-btn:hover:not(:disabled),
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-select:hover { border-color: var(--lb2-acc); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-toggle { font-family: var(--lb2-label); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .8rem; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-svg { filter: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root { container: lb2-wheel / inline-size; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-current { font-style: italic; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-toolbar .azur-relations-year { margin-inline-start: auto; inline-size: 8rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-board { padding: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-svg { filter: none; height: auto; min-height: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="friend"] { --wheel-tone: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="rival"] { --wheel-tone: var(--lb2-rival); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="enemy"] { --wheel-tone: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="heart"] { --wheel-tone: var(--lb2-heart); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="kin"] { --wheel-tone: var(--lb2-kin); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="teach"] { --wheel-tone: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="member"] { --wheel-tone: var(--lb2-member); }
 /* no frame, no wreath, no title inside the picture: the bar above names the view, the wheel stands on the paper */
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-bg, .azur-relations-rule, .azur-relations-leaf, .azur-relations-title, .azur-relations-plate) { display: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-ring { display: inline; fill: none; stroke: var(--lb2-rule); stroke-width: 1; stroke-dasharray: 2 6; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-line { stroke-width: 2.4; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root .azur-relations-line { stroke: var(--wheel-tone, var(--lb2-rule)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-line[data-relation="lovers"] { stroke-dasharray: 3 5; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-line:is([data-relation="subordinates"], [data-relation="respect"]) { stroke-dasharray: 1 4; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-frame-outer { fill: none; stroke: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-frame-inner { fill: none; stroke: var(--lb2-edge); stroke-width: 1; }
 :root.lorebook-v2 body.lb2-chronicle .azur-relations-frame-inner { stroke: var(--lb2-acc-2); }
 :root.lorebook-v2 body.lb2-atlas .azur-relations-frame-inner { stroke: var(--lb2-edge); stroke-width: 2; rx: 50%; ry: 50%; }
 :root.lorebook-v2 body.lb2-atlas .azur-relations-frame-outer { stroke: var(--lb2-acc-2); stroke-width: 1; stroke-dasharray: 3 3; rx: 50%; ry: 50%; }
-:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-node:hover, .azur-relations-node:focus-visible) .azur-relations-frame-inner,
-:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-bubble:hover, .azur-relations-bubble:focus-visible) .azur-relations-bubble-box { stroke: var(--lb2-acc); stroke-width: 2.5; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-node:hover, .azur-relations-node:focus-visible) .azur-relations-frame-inner { stroke: var(--lb2-acc); stroke-width: 2.5; }
 :root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-node:hover, .azur-relations-node:focus-visible) .azur-relations-frame-outer { stroke: none; }
-:root.lorebook-v2 body.lb2-atlas :is(.azur-relations-node, .azur-relations-mini) svg > image { clip-path: var(--lb2-clip, none); filter: sepia(.25); }
+:root.lorebook-v2 body.lb2-atlas .azur-relations-node svg > image { clip-path: var(--lb2-clip, none); filter: sepia(.25); }
 :root.lorebook-v2 body.lb2-atlas .azur-relations-plain { rx: 50%; ry: 50%; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-plain { fill: var(--lb2-card-2); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-initial { font-family: var(--lb2-display); fill: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-missing { cursor: default; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-missing .azur-relations-frame-inner { stroke: var(--wheel-tone); stroke-dasharray: 3 3; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-initial { font-family: var(--lb2-display); fill: var(--wheel-tone, var(--lb2-member)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-label { font-family: var(--lb2-body); font-size: 14px; fill: var(--lb2-ink); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-word {
   display: inline;
-  fill: var(--azr-c);
+  fill: var(--wheel-tone, var(--lb2-muted));
   font-family: var(--lb2-label);
   font-weight: var(--lb2-label-weight);
   font-size: 10px;
@@ -297,29 +312,59 @@
   letter-spacing: var(--lb2-display-tracking);
   font-size: 28px;
   fill: var(--lb2-acc);
-  transform: translateY(40px);
 }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-bubble-box { fill: var(--lb2-card); stroke: var(--azr-c); stroke-width: 1.5; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-bubble-name { font-family: var(--lb2-body); font-weight: 700; font-size: 14px; fill: var(--lb2-ink); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-bubble-kind {
-  font-family: var(--lb2-label);
-  font-weight: var(--lb2-label-weight);
-  font-size: 10px;
-  letter-spacing: var(--lb2-label-tracking);
-  text-transform: var(--lb2-label-case);
-  fill: var(--azr-c);
-}
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-quote { font-family: var(--lb2-body); font-style: italic; font-size: 13px; fill: var(--lb2-muted); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-legend-title {
-  font-family: var(--lb2-label);
-  font-weight: var(--lb2-label-weight);
-  font-size: 12px;
-  letter-spacing: var(--lb2-label-tracking);
-  text-transform: var(--lb2-label-case);
-  fill: var(--lb2-acc);
-}
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-legend-text { font-family: var(--lb2-body); font-size: 13px; fill: var(--lb2-ink); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-empty { font-family: var(--lb2-display); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history {
+  min-inline-size: 0; padding: clamp(14px, 2cqi, 26px); border-block-start: 1px solid var(--lb2-edge); background: var(--lb2-card);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-title {
+  margin: 0 0 18px; padding-block-end: 7px; border-block-end: 1px solid var(--lb2-rule);
+  color: var(--lb2-acc); font: var(--lb2-display-weight) 1.35rem var(--lb2-display); letter-spacing: var(--lb2-display-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-pair { margin-block-end: 16px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history .azur-relations-history-person {
+  display: flex; align-items: center; gap: 8px; justify-content: start; block-size: auto; padding: 0; border: 0;
+  color: var(--lb2-ink); background: transparent; box-shadow: none; white-space: normal; text-align: start;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history .azur-relations-history-person:hover { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-portrait {
+  inline-size: 36px; block-size: 36px; flex: none; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius);
+  object-fit: cover; object-position: 50% 25%;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-portrait.is-initial { display: grid; place-items: center; color: var(--lb2-member); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-track {
+  position: relative; block-size: 18px; margin-block-start: 8px; overflow: hidden;
+  background: var(--lb2-card-2); border: 1px solid var(--lb2-line);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-segment {
+  position: absolute; inset-block: 0; min-inline-size: 2px; padding-inline: 2px; overflow: hidden; white-space: nowrap;
+  background: color-mix(in srgb, var(--wheel-tone) 20%, var(--lb2-card)); color: var(--lb2-ink); border-block-end: 2px solid var(--wheel-tone);
+  font: var(--lb2-label-weight) .66rem var(--lb2-label); letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-segment.is-open-start { border-inline-start: 1px dashed var(--wheel-tone); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-segment.is-open-end { border-inline-end: 1px dashed var(--wheel-tone); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relations-history-note, .azur-relations-history-empty, .azur-relations-history-summary p) {
+  margin-block: 4px 8px; color: var(--lb2-muted); font: italic .88rem/1.4 var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-axis {
+  display: flex; justify-content: space-between; margin-block: 14px;
+  color: var(--lb2-muted); font: var(--lb2-label-weight) .72rem var(--lb2-label); letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history .azur-relations-history-add {
+  margin-block: 8px 14px; color: var(--lb2-on-acc); background: var(--lb2-acc); border: 1px solid var(--lb2-acc); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-summaries { border-block-start: 1px solid var(--lb2-line); padding-block: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-summaries > summary { cursor: pointer; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-summary { margin-block-start: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-legend { margin-block: 8px 0; padding-inline-start: 1.3rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-history-legend li::marker { color: var(--wheel-tone); }
+@container lb2-wheel (min-width: 49rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root:not(.azur-view-controls-folded) .azur-relations-board:has(.azur-relations-history) {
+    display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 1fr); align-items: start;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-relations-history { border-block-start: 0; border-inline-start: 1px solid var(--lb2-edge); min-block-size: 100%; }
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root.azur-view-controls-folded .azur-relations-svg { height: 100%; }
 
 /* ======================================================================================
    DIPLOMACY DOSSIER  (LbDiplomacy)

@@ -68,7 +68,7 @@
   width: 280px; padding: 16px; z-index: 6;
   background: var(--lb2-card); border: 1px solid var(--lb2-edge); outline: 0; border-radius: var(--lb2-radius); box-shadow: var(--lb2-float);
 }
-:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster)::before {
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-card:not(.is-roster, .azur-lg-card)::before {
   content: "In focus"; display: block; margin-bottom: 4px;
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
 }
@@ -107,6 +107,7 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-empty { margin: 30px; }
 /* the map folio, then the side: the place card first and the list of places under it */
 :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-body { margin-block-start: 0; padding: 30px; gap: 30px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-atlas-shell.azur-view-controls-folded .azur-atlas-body { grid-template-columns: minmax(0, 1fr); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-surface { padding: 0; background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); box-shadow: var(--lb2-shadow); overflow: hidden; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-surface .azur-atlas-map-status { padding: 12px 16px; font-style: italic; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-atlas-map-tools { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--lb2-line); background: var(--lb2-card); }
@@ -161,49 +162,106 @@
 }
 
 /* ---- 03  STORY THREADS (LbThreads) ------------------------------------------------------------- */
-/* narrow (a side pane): the event, then each group as a column of cards, one under the other */
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-view { container: lb2-story / inline-size; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 14px 60px; padding: 24px 18px 32px; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-view > * { flex: 0 0 100%; box-sizing: border-box; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-group + .azur-story-group { margin-block-start: 0; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-head { margin: 0; padding: 18px 20px 20px; background: var(--lb2-card); border: 2px solid var(--lb2-acc); box-shadow: var(--lb2-float); border-radius: var(--lb2-radius); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-label { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-head .azur-story-title { margin: 6px 0 8px; font-size: clamp(1.6rem, 6cqi, 2.25rem); line-height: 1.05; letter-spacing: var(--lb2-display-tracking); font-weight: var(--lb2-display-weight); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-head .azur-story-date { font-family: var(--lb2-label); font-size: 12px; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-acc); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-title { margin: 0 0 12px; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 11px; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-acc-2); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-list { border-block-start: 0; display: flex; flex-direction: column; gap: 12px; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-list > li { border: 1px solid var(--lb2-edge); background: var(--lb2-card); box-shadow: var(--lb2-shadow); border-radius: var(--lb2-radius); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-view button.azur-story-link { padding: 12px 16px; min-block-size: 0; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-view button.azur-story-link:hover { background: var(--lb2-card-2); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-name { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.3rem; line-height: 1.15; color: var(--lb2-acc); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-list .azur-story-date { font-family: var(--lb2-label); font-size: 11px; letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
-/* the entry itself, not an event: its related events become a thread, a rule with a mark and a year for each */
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-group-title { padding-bottom: 6px; border-bottom: 1px solid var(--lb2-rule); color: var(--lb2-acc); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-group-title::before { content: var(--lb2g-num1); }
-
-/* wide (a tab): Caused by, the event and Led to side by side with an arrow between; the rest of the cast beneath */
-@container lb2-story (min-width: 70rem) {
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > * { order: 3; flex: 1 1 14rem; max-inline-size: none; margin-inline: 0; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-head { order: 2; flex: 1 1 22rem; min-width: 0; align-self: flex-start; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"]) { order: 1; flex: 0 0 20.6rem; position: relative; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"]) { order: 3; flex: 0 0 20.6rem; position: relative; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Cast"], [data-azur-story-group="Factions"], [data-azur-story-group="Locations"]) { order: 5; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"])::after,
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"])::before {
-    content: var(--lb2g-arrow); position: absolute; top: 50%; width: 60px; text-align: center; font-size: 30px; line-height: 1; color: var(--lb2-acc); transform: translateY(-50%);
-  }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Causes"])::after { left: 100%; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Consequences"])::before { right: 100%; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view { container: lb2-story / inline-size; padding: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-view > * { max-inline-size: none; margin-inline: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-toolbar .azur-story-new {
+  margin-inline-start: auto; background: var(--lb2-acc); color: var(--lb2-on-acc); border: 1px solid var(--lb2-acc);
 }
-/* the thread of an entry's related events: a rule with a mark and a year for each, once there is room */
-@container lb2-story (min-width: 40rem) {
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-view > .azur-story-group:has([data-azur-story-group="Related events"]) { order: 4; flex: 1 1 100%; max-inline-size: none; margin-inline: 0; padding-top: 2.4rem; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list { flex-direction: row; flex-wrap: wrap; gap: 0; margin-top: 3rem; border-top: 2px solid var(--lb2-rule); }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list > li { position: relative; flex: 1 1 9rem; border: 0; background: none; box-shadow: none; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) button.azur-story-link { flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 18px 12px 0 0; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) button.azur-story-link:hover { background: none; }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-name { flex: 0 0 auto; font-family: var(--lb2-body); font-size: 15px; line-height: 1.3; color: var(--lb2-ink); }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-date { position: absolute; top: -2rem; left: 0; font-size: 12px; color: var(--lb2-acc); }
-  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group:has([data-azur-story-group="Related events"]) .azur-story-list > li::before { content: ""; position: absolute; top: -8px; left: 0; width: 12px; height: 12px; background: var(--lb2-acc); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-content { padding: 22px clamp(14px, 3cqi, 40px) 36px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-diagram { display: flex; flex-direction: column; gap: 18px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-event { order: -1; min-inline-size: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-heading {
+  margin: 0 0 20px; color: var(--lb2-acc); font: var(--lb2-display-weight) 1.75rem var(--lb2-display);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-event-card {
+  padding: clamp(14px, 2cqi, 24px); background: var(--lb2-card); border: 2px solid var(--lb2-acc);
+  box-shadow: var(--lb2-float); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-event-card .azur-story-event-title {
+  display: block; padding: 0; margin: 6px 0; border: 0; box-shadow: none; background: none; block-size: auto;
+  color: var(--lb2-acc); font: var(--lb2-display-weight) clamp(1.55rem, 4cqi, 2.25rem)/1.1 var(--lb2-display);
+  letter-spacing: var(--lb2-display-tracking); text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-event-card .azur-story-event-title:hover { text-decoration: underline; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-story-label, .azur-story-group-title, .azur-story-chip) {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-title { margin: 0 0 12px; color: var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-diagram > .azur-story-group { margin-block: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-summary {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+  font-size: .9rem; font-weight: normal; color: var(--lb2-muted); line-height: 1.4;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-event-card > .azur-story-summary { margin-block-end: 1rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-list { display: flex; flex-direction: column; gap: 12px; border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-list > li { border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card { --story-tone: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card[data-tone="enemy"] { --story-tone: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card li {
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+  background: var(--lb2-card); box-shadow: var(--lb2-shadow); min-width: 0;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card .azur-story-link,
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card .azur-story-missing { display: grid; justify-items: start; gap: 5px; padding: 12px 16px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card .azur-story-link:hover { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card .azur-story-name {
+  font: var(--lb2-display-weight) 1.3rem/1.15 var(--lb2-display);
+  letter-spacing: var(--lb2-display-tracking); color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-chip {
+  padding: 2px 5px; color: var(--story-tone); border: 1px solid currentColor; border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-missing .azur-story-date { border-block-end: 1px dashed var(--story-tone); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-cast { margin-block-start: 12px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-cast .azur-story-list { flex-direction: row; flex-wrap: wrap; gap: 5px 12px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-cast .azur-story-link { inline-size: auto; align-items: center; gap: 7px; padding: 3px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-cast .azur-story-name { flex: auto; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-portrait {
+  inline-size: 32px; block-size: 32px; object-fit: cover; object-position: center 20%;
+  border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); flex: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-initial {
+  display: grid; place-items: center; font-family: var(--lb2-display); color: var(--lb2-member); background: var(--lb2-card-2);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-thread { margin-block-start: 30px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-thread-select { max-inline-size: 100%; margin-block-end: 10px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread .azur-story-group-title {
+  padding-block-end: 6px; border-block-end: 1px solid var(--lb2-rule); color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread .azur-story-link { padding: 6px 3px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread .azur-story-date {
+  color: var(--lb2-acc); font: var(--lb2-label-weight) .75rem var(--lb2-label); letter-spacing: var(--lb2-label-tracking);
+}
+
+@container lb2-story (min-width: 63rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-diagram {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr); align-items: start;
+    --story-gap: clamp(26px, 4cqi, 60px); gap: var(--story-gap);
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-event { order: 0; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card { position: relative; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card[data-tone="enemy"]::after,
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card[data-tone="member"]::before {
+    content: var(--lb2g-arrow); position: absolute; top: 4rem; inline-size: var(--story-gap);
+    text-align: center; font-size: 1.7rem; line-height: 1; color: var(--lb2-acc);
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card[data-tone="enemy"]::after { inset-inline-start: 100%; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-card[data-tone="member"]::before { inset-inline-end: 100%; }
+}
+@container lb2-story (min-width: 39rem) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread:not(:has(.azur-story-empty)) .azur-story-list {
+    flex-direction: row; gap: 0; overflow: auto; padding-block-start: 2.3rem;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread li {
+    position: relative; flex: 1 0 9rem; border-block-start: 2px solid var(--lb2-rule); padding: 16px 12px 16px 0;
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread li::before {
+    content: ""; position: absolute; inset-block-start: -6px; inset-inline-start: 4px; inline-size: 10px; block-size: 10px;
+    background: var(--lb2-acc-2); border-radius: var(--lb2-portrait-radius); transform: rotate(45deg);
+  }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread .azur-story-link { display: block; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-story-group-thread .azur-story-date { position: absolute; inset-block-start: -1.85rem; inset-inline-start: 3px; }
 }
 
 /* World graph side panel: sections with a ruled heading, rows with a swatch and a count, switches with a tick box, actions last */

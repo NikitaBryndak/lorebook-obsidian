@@ -126,6 +126,8 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 ## Views
 
+Use **Hide controls** in a view header to give the content the full pane. **Show controls** brings back the header and its panels. Each view remembers its folded state and keeps your filter settings.
+
 The views read your notes. Living Atlas writes files only when you confirm map creation or save a pin.
 
 **Relations wheel.** A radial diagram of how an entry relates to the others, with the entry in the middle. Open it from the command palette or the file menu. Lines are drawn in eight relation colours: enemies, deep hatred, respect, family, friends, afraid of, romantic and complicated. Besides the usual relation properties, these optional properties hold links to other entries: `enemies`, `deep_hatred`, `respect`, `friends`, `afraid_of`, `romantic` and `complicated`. An optional `quote` property holds a line of speech, shown in the speech bubbles. See `docs/properties.md`.
@@ -176,6 +178,14 @@ To rename the words, or to define a kind such as a royal court, add `treeKinds` 
 **Local graph.** A second picture of the world beside the World graph, in the Lorebook menu under Explore (or **Show in the local graph** from a note's file menu). One entry sits in the middle with every entry tied to it around it, joined by soft curves in the relation colours and named on small labels. Entries one step further out stand back as pale ghosts, so you never see more than two steps. Choose a portrait and the camera glides to it: ties that are now further than two steps fade out and the ones that came within two steps fade in. Left alone, everything sways gently; **Drift** turns that off, and it is off whenever your system asks for reduced motion. **Circles** shows or hides the pale second ring, **Follow note** moves to the entry you open in a tab, **Back** returns to the previous centre, and **Find a name** jumps to any entry. Double-click a portrait, or use **Open the page**, to open its note.
 
 **Alliances.** In **Lorebook → Edit this entry → Relations**, choose an organization as a character’s ally. A faction can also ally with another faction or an outside character. If characters need a group of their own, choose **Create temporary faction**, name it and add the characters to its **Members** list. The named faction has one shared note and a dashed frame. Alliances use a dash-dot line. Previously written character-to-character `allies` links stay in the notes so you can replace them in the editor. The World graph uses the new organization-based rules.
+
+**Life of a character.** Open **Life of this character** in the Lorebook menu or **Show the life of** from the character's file menu. Pick a year on the scrubber or a dated event to see the character's portrait, relationships and faction memberships for that year. The view reads dates, relationship periods, faction records and dated portraits from the vault.
+
+**Shared focus.** Selecting a character in the Local graph, World graph, Family tree or Timeline brings the other open views to that character when their filters and dates include them. The **Linked** toolbar button and the **Link selection across views** setting control the same preference.
+
+**Relations Wheel drift.** **Drift** gently moves the surrounding portraits and their relationship lines. The centre stays in place. The wheel honours Lorebook's Motion setting and the system reduced-motion preference.
+
+**Relationship matrix.** Open it under People & factions to compare up to 30 visible characters. Use the house and faction filter to narrow the grid or the kind filters to highlight particular ties. Select a cell to inspect a pair, open their notes or add a relationship. Shared membership comes from the characters’ faction records.
 
 **Location tree.** An outline of places, nested by `part_of`. A place without a `part_of` is a top-level root. Each place shows its `population` (with the sum of the places below it), its `safety_rating` (`Low`, `Medium` or `High`) and the `governing_faction` links that rule it. The people and factions whose `associated_locations` name a place appear under it. Open it from the command palette or the file menu.
 
@@ -297,7 +307,9 @@ A full date such as `0853-09-19` displays the day, month and era from your calen
 
 Enter either format in the shared **Date** field at the top of a note or Lorebook view. In World Graph, **Date** opens the **From** and **To** fields for a local range. Type a full date to filter to the day, or move the slider to choose a year.
 
-**Date calculator.** Open **Date calculator** under Tools. It compares dates, adds or subtracts time, and calculates an entry's age from its `start`. With a year-only input, differences and ages are approximate. Adding days or months can return a range of possible dates.
+**Calendar view.** Open **Calendar** under Explore to browse a month. Day-specific character birth dates recur as birthdays, and events appear on their recorded date. The grid uses the configured month lengths, weekdays, leap years and eras.
+
+**Date calculator.** Open **Date calculator** under Tools or use it next to the Calendar grid. It compares dates, adds or subtracts time, and calculates an entry's age from its `start`. With a year-only input, differences and ages are approximate. Adding days or months can return a range of possible dates.
 
 ## Lorebook menu
 
@@ -404,6 +416,7 @@ Writes. Lorebook writes to existing entries only in these ways:
 - the Record block at the end of entry and Chronicle Planner notes, including the **Refresh record blocks in all notes** command;
 - cover sync, which adds or swaps the picture line under the title to follow `cover_image`, unless you turn it off;
 - the guided editor, when you press Create or Save. Save writes only the parts you changed;
+- the Relationship Matrix, when you add or remove a relationship. It updates the relevant character notes and rebuilds their Records;
 - Missing names, when you press Write, Quick stub or Write them all as stubs: a new note, never over an existing one;
 - Folio, which saves a new PNG picture and never touches a note;
 - Manuscript, which makes a new note (New manuscript) and writes compiled Markdown, HTML and EPUB files into the Manuscripts folder. It replaces only a file it compiled earlier, and never changes a chapter or the manuscript note;

@@ -124,8 +124,8 @@ function azurDateCalculator(plugin) {
   }
 
   // Every entry with a readable start date, by name.
-  const datedEntries = () => {
-    const graph = azurLoreGraphFor(plugin, plugin.app.workspace.getActiveFile());
+  const datedEntries = (file) => {
+    const graph = azurLoreGraphFor(plugin, file);
     return graph.records
       .filter((r) => azurIsEntryFm(r.fm) && azurLoreDate(r.fm.start))
       .map((r) => {
@@ -135,117 +135,123 @@ function azurDateCalculator(plugin) {
       .sort((a, b) => a.name.localeCompare(b.name));
   };
 
+  function renderDateTools(contentEl, scopeFile) {
+    contentEl.addClass("azur-datecalc");
+    const v2 = contentEl.ownerDocument?.documentElement.classList.contains("lorebook-v2") ?? document.documentElement.classList.contains("lorebook-v2");
+    const cal = () => CFG.calendar;
+    const months = () => CFG.months;
+
+    if (!cal() || !cal().monthDays) {
+      contentEl.createDiv({ cls: "azur-datecalc-note", text: "No month lengths are set in the Calendar settings, so every month counts as 30 days here." });
+    }
+
+    const tool = (title) => {
+      const box = contentEl.createDiv({ cls: "azur-datecalc-tool" });
+      box.createEl("h4", { cls: "azur-datecalc-title", text: title });
+      return box;
+    };
+    const input = (box, label, placeholder, extra) => {
+      const row = box.createDiv({ cls: "azur-datecalc-field" });
+      row.createEl("label", { text: label });
+      return row.createEl("input", { cls: "azur-datecalc-input", attr: Object.assign({
+        type: "text", placeholder: placeholder || LORE_DATE_FORMAT, "aria-label": label, autocomplete: "off", spellcheck: "false",
+      }, extra || {}) });
+    };
+    const resultBox = (box) => box.createDiv({ cls: "azur-datecalc-result", attr: { "aria-live": "polite" } });
+    const say = (el, lines, isError) => {
+      el.empty();
+      el.toggleClass("is-error", !!isError);
+      for (const line of lines) el.createDiv({ text: line });
+    };
+    // When one of the parsed dates is empty or wrong, say so (nothing while it is merely empty) and return true.
+    const settle = (el, parsed) => {
+      const bad = parsed.find((p) => p.error !== undefined);
+      if (!bad) return false;
+      say(el, bad.error ? [bad.error] : [], !!bad.error);
+      return true;
+    };
+
+    // (a) difference between two dates
+    const diff = tool("Difference between two dates");
+    const diffA = input(diff, "From");
+    const diffB = input(diff, "To");
+    const diffOut = resultBox(diff);
+    const updateDiff = () => {
+      const parsed = [parseDate(cal(), months(), diffA.value), parseDate(cal(), months(), diffB.value)];
+      if (settle(diffOut, parsed)) return;
+      say(diffOut, differenceLines(cal(), months(), parsed[0].date, parsed[1].date));
+    };
+    diffA.addEventListener("input", updateDiff);
+    diffB.addEventListener("input", updateDiff);
+
+    // (b) add to a date
+    const add = tool("Add to a date");
+    const addDate = input(add, "Date");
+    const addAmount = input(add, "Add", "for example 90, or -3", { inputmode: "numeric" });
+    const unitRow = add.createDiv({ cls: "azur-datecalc-field" });
+    unitRow.createEl("label", { text: "Unit" });
+    const unit = unitRow.createEl("select", { cls: "dropdown azur-datecalc-input", attr: { "aria-label": "Unit" } });
+    for (const u of Object.keys(UNITS)) unit.createEl("option", { value: u, text: u });
+    const addOut = resultBox(add);
+    const updateAdd = () => {
+      const parsed = parseDate(cal(), months(), addDate.value);
+      if (settle(addOut, [parsed])) return;
+      const raw = addAmount.value.trim();
+      if (!raw) { say(addOut, []); return; }
+      const amount = parseAmount(raw);
+      if (amount === null) { say(addOut, ["Write the amount as a whole number."], true); return; }
+      say(addOut, addLines(cal(), months(), parsed.date, amount, unit.value));
+    };
+    addDate.addEventListener("input", updateAdd);
+    addAmount.addEventListener("input", updateAdd);
+    unit.addEventListener("change", updateAdd);
+
+    // (c) age of an entry on a date
+    const ageBox = tool("Age on a date");
+    let chosen = null;
+    const pickRow = ageBox.createDiv({ cls: "azur-datecalc-field" });
+    pickRow.createEl("label", { text: "Entry" });
+    const pick = pickRow.createEl("button", { cls: "azur-datecalc-pick", text: "Choose an entry…", attr: { type: "button" } });
+    const ageOn = input(ageBox, "On");
+    const ageOut = resultBox(ageBox);
+    const updateAge = () => {
+      if (!chosen) { say(ageOut, ["Choose an entry that has a start date."]); return; }
+      const parsed = parseDate(cal(), months(), ageOn.value);
+      if (settle(ageOut, [parsed])) return;
+      say(ageOut, ageLines(cal(), months(), chosen.name, chosen.date, parsed.date));
+    };
+    pick.addEventListener("click", () => {
+      const items = datedEntries(scopeFile());
+      if (!items.length) { new obsidian.Notice("No entry has a valid start date yet."); return; }
+      new EntryPicker(plugin.app, items, (item) => {
+        chosen = item;
+        pick.setText(`${item.name} (${item.startText})`);
+        updateAge();
+      }).open();
+    });
+    ageOn.addEventListener("input", updateAge);
+    updateAge();
+    if (v2) contentEl.insertBefore(ageBox, add);
+    // Lorebook v2 lists the months of the calendar under the tools, as the board does.
+    const names = (months() || []).filter(Boolean);
+    if (CFG.monthsEnabled !== false && names.length && v2) {
+      const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
+      box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
+      box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
+    }
+  }
+
   class DateCalculatorModal extends obsidian.Modal {
     onOpen() {
-      const { contentEl, modalEl } = this;
       this.setTitle("Date calculator");
-      modalEl.addClass("azur-datecalc-modal");
-      contentEl.addClass("azur-datecalc");
-      const cal = () => CFG.calendar;
-      const months = () => CFG.months;
-
-      if (!cal() || !cal().monthDays) {
-        contentEl.createDiv({ cls: "azur-datecalc-note", text: "No month lengths are set in the Calendar settings, so every month counts as 30 days here." });
-      }
-
-      const tool = (title) => {
-        const box = contentEl.createDiv({ cls: "azur-datecalc-tool" });
-        box.createEl("h4", { cls: "azur-datecalc-title", text: title });
-        return box;
-      };
-      const input = (box, label, placeholder, extra) => {
-        const row = box.createDiv({ cls: "azur-datecalc-field" });
-        row.createEl("label", { text: label });
-        return row.createEl("input", { cls: "azur-datecalc-input", attr: Object.assign({
-          type: "text", placeholder: placeholder || LORE_DATE_FORMAT, "aria-label": label, autocomplete: "off", spellcheck: "false",
-        }, extra || {}) });
-      };
-      const resultBox = (box) => box.createDiv({ cls: "azur-datecalc-result", attr: { "aria-live": "polite" } });
-      const say = (el, lines, isError) => {
-        el.empty();
-        el.toggleClass("is-error", !!isError);
-        for (const line of lines) el.createDiv({ text: line });
-      };
-      // When one of the parsed dates is empty or wrong, say so (nothing while it is merely empty) and return true.
-      const settle = (el, parsed) => {
-        const bad = parsed.find((p) => p.error !== undefined);
-        if (!bad) return false;
-        say(el, bad.error ? [bad.error] : [], !!bad.error);
-        return true;
-      };
-
-      // (a) difference between two dates
-      const diff = tool("Difference between two dates");
-      const diffA = input(diff, "From");
-      const diffB = input(diff, "To");
-      const diffOut = resultBox(diff);
-      const updateDiff = () => {
-        const parsed = [parseDate(cal(), months(), diffA.value), parseDate(cal(), months(), diffB.value)];
-        if (settle(diffOut, parsed)) return;
-        say(diffOut, differenceLines(cal(), months(), parsed[0].date, parsed[1].date));
-      };
-      diffA.addEventListener("input", updateDiff);
-      diffB.addEventListener("input", updateDiff);
-
-      // (b) add to a date
-      const add = tool("Add to a date");
-      const addDate = input(add, "Date");
-      const addAmount = input(add, "Add", "for example 90, or -3", { inputmode: "numeric" });
-      const unitRow = add.createDiv({ cls: "azur-datecalc-field" });
-      unitRow.createEl("label", { text: "Unit" });
-      const unit = unitRow.createEl("select", { cls: "dropdown azur-datecalc-input", attr: { "aria-label": "Unit" } });
-      for (const u of Object.keys(UNITS)) unit.createEl("option", { value: u, text: u });
-      const addOut = resultBox(add);
-      const updateAdd = () => {
-        const parsed = parseDate(cal(), months(), addDate.value);
-        if (settle(addOut, [parsed])) return;
-        const raw = addAmount.value.trim();
-        if (!raw) { say(addOut, []); return; }
-        const amount = parseAmount(raw);
-        if (amount === null) { say(addOut, ["Write the amount as a whole number."], true); return; }
-        say(addOut, addLines(cal(), months(), parsed.date, amount, unit.value));
-      };
-      addDate.addEventListener("input", updateAdd);
-      addAmount.addEventListener("input", updateAdd);
-      unit.addEventListener("change", updateAdd);
-
-      // (c) age of an entry on a date
-      const ageBox = tool("Age on a date");
-      let chosen = null;
-      const pickRow = ageBox.createDiv({ cls: "azur-datecalc-field" });
-      pickRow.createEl("label", { text: "Entry" });
-      const pick = pickRow.createEl("button", { cls: "azur-datecalc-pick", text: "Choose an entry…", attr: { type: "button" } });
-      const ageOn = input(ageBox, "On");
-      const ageOut = resultBox(ageBox);
-      const updateAge = () => {
-        if (!chosen) { say(ageOut, ["Choose an entry that has a start date."]); return; }
-        const parsed = parseDate(cal(), months(), ageOn.value);
-        if (settle(ageOut, [parsed])) return;
-        say(ageOut, ageLines(cal(), months(), chosen.name, chosen.date, parsed.date));
-      };
-      pick.addEventListener("click", () => {
-        const items = datedEntries();
-        if (!items.length) { new obsidian.Notice("No entry has a valid start date yet."); return; }
-        new EntryPicker(this.app, items, (item) => {
-          chosen = item;
-          pick.setText(`${item.name} (${item.startText})`);
-          updateAge();
-        }).open();
-      });
-      ageOn.addEventListener("input", updateAge);
-      updateAge();
-      // Lorebook v2 lists the months of the calendar under the tools, as the board does.
-      const names = (months() || []).filter(Boolean);
-      if (CFG.monthsEnabled !== false && names.length && document.documentElement.classList.contains("lorebook-v2")) {
-        const box = contentEl.createDiv({ cls: "azur-datecalc-months" });
-        box.createDiv({ cls: "azur-datecalc-months-label", text: "Your months" });
-        box.createDiv({ cls: "azur-datecalc-months-list", text: names.join(" · ") });
-      }
+      this.modalEl.addClass("azur-datecalc-modal");
+      renderDateTools(this.contentEl, () => plugin.app.workspace.getActiveFile());
     }
     onClose() { this.contentEl.empty(); }
   }
 
   plugin.addCommand({ id: "date-calculator", name: "Date calculator", callback: () => new DateCalculatorModal(plugin.app).open() });
+  require("./calendar-view").registerCalendar(plugin, renderDateTools);
 }
 azurDateCalculator.helpers = { parseDate, parseAmount, differenceLines, addLines, ageLines, isoText };
 return azurDateCalculator;
