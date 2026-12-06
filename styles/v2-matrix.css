@@ -9,7 +9,7 @@
   --azm-teach: var(--lb2-teach);
   --azm-friend: var(--lb2-friend);
   --azm-rival: var(--lb2-rival);
-  --azm-enemy: var(--lb2-enemy);
+  --azm-enemy: var(--lb2-alert, var(--lb2-enemy));
   --azm-member: var(--lb2-member);
   --azm-other: var(--lb2-muted);
   --azm-radius: var(--lb2-radius);
