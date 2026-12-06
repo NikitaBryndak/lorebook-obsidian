@@ -11794,7 +11794,7 @@ body {
   width: 42px; height: 42px; flex: none; object-fit: cover; object-position: 50% 24%;
   border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); background: var(--lb2-card-2);
 }
-:root.lorebook-v2 body.lb2-atlas img:is(.azur-radio-queue-picture, .azur-export-roster-picture, .azur-privacy-note-picture) { filter: sepia(.25); }
+:root.lorebook-v2 body.lb2-atlas img:is(.azur-radio-queue-picture, .azur-export-roster-picture, .azur-privacy-note-picture) { filter: var(--lb2-picture-filter, sepia(.25)); }
 :root.lorebook-v2 body[class*="lb2-"] span.azur-radio-queue-picture {
   display: grid; place-items: center; color: var(--lb2-member); font-family: var(--lb2-display); font-size: 1.15rem;
 }
@@ -11852,7 +11852,7 @@ body {
   flex: none; padding: 2px 6px; border: 1px solid currentColor; font-family: var(--lb2-label); font-size: .72rem;
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge.is-included { color: var(--lb2-friend); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge.is-excluded { color: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-export-roster-badge.is-excluded { color: var(--lb2-alert, var(--lb2-enemy)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-privacy-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-privacy-export-link { margin-inline-start: auto; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-privacy-note-summary {
@@ -11863,11 +11863,11 @@ body {
 @media (max-width: 760px) {
   :root.lorebook-v2 body[class*="lb2-"] .azur-export-layout { grid-template-columns: minmax(0, 1fr); }
 }
-:root.lorebook-v2 body.lb2-still :is(.azur-radio .azur-radio-btn, .azur-radio-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
+:root.lorebook-v2 body.lb2-still :is(.azur-radio .azur-radio-btn, .azur-radio .azur-radio-select, .azur-radio .azur-radio-disclose, .azur-radio-disclose-chevron, .azur-radio-fill, .azur-radio-mini-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
   animation: none; transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio .azur-radio-btn, .azur-radio-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
+  :root.lorebook-v2 body[class*="lb2-"] :is(.azur-radio .azur-radio-btn, .azur-radio .azur-radio-select, .azur-radio .azur-radio-disclose, .azur-radio-disclose-chevron, .azur-radio-fill, .azur-radio-mini-fill, .azur-radio-item, .azur-song, .azur-export-panel) {
     animation: none; transition: none;
   }
 }
