@@ -3850,6 +3850,154 @@ function makeApp(files) {
     });
   }
 
+  // ---------- Continuity desk ----------
+  {
+    const C = require("../src/continuity-desk");
+    const acheck = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.message)); process.exitCode = 1; }
+    };
+    const fmText = (lines, body) => "---\n" + lines.join("\n") + "\n---\n" + (body || "# Note\n");
+    const world = (patch = {}) => {
+      const defs = {
+        "Shah.md": { fm: { type: "Encyclopedia", category: "Character", start: "0002", faction_roles: ["0670..0675 [[The Chancellery]]: Ghost"], relationship_periods: ["children 0680.. [[Cassandra Kiaf]]"] },
+          lines: ["type: Encyclopedia", "category: Character", "start: 0002", "faction_roles:", '  - "0670..0675 [[The Chancellery]]: Ghost"', "relationship_periods:", '  - "children 0680.. [[Cassandra Kiaf]]"'] },
+        "Cassandra Kiaf.md": { fm: { type: "Encyclopedia", category: "Character", start: "0660", relationship_periods: ["parents 0679.. [[Shah]]"] },
+          lines: ["type: Encyclopedia", "category: Character", "start: 0660", "relationship_periods:", '  - "parents 0679.. [[Shah]]"'] },
+        "Frea Elro.md": { fm: { type: "Encyclopedia", category: "Character", start: "0660" }, lines: ["type: Encyclopedia", "category: Character", "start: 0660"] },
+        "Feonor Elro.md": { fm: { type: "Encyclopedia", category: "Character", start: "0646", relationship_periods: ["siblings 0646.. [[Frea Elro]]"] },
+          lines: ["type: Encyclopedia", "category: Character", "start: 0646", "relationship_periods:", '  - "siblings 0646.. [[Frea Elro]]"'] },
+        "Nissa.md": { fm: { type: "Encyclopedia", category: "Character", friends: ["[[Staisy]]"], respect: ["[[Shah]]"] },
+          lines: ["type: Encyclopedia", "category: Character", "friends:", '  - "[[Staisy]]"', "respect:", '  - "[[Shah]]"'] },
+        "Staisy.md": { fm: { type: "Encyclopedia", category: "Character", start: "0640" }, lines: ["type: Encyclopedia", "category: Character", "start: 0640"] },
+        "The Chancellery.md": { fm: { type: "Encyclopedia", category: "Faction", members: ["[[Shah]]"] }, lines: ["type: Encyclopedia", "category: Faction", "members:", '  - "[[Shah]]"'] },
+        "Session 12.md": { fm: { type: "Encyclopedia", category: "Concept" }, lines: ["type: Encyclopedia", "category: Concept"], body: "# Session\n\n[[Cassandra Kiaff]] found the mask.\n\n```\n[[Cassandra Kiaff]]\n```\n> [!secret]\n> [[Cassandra Kiaff]] hides\n" },
+        "The Midnight Walk.md": { fm: { type: "Encyclopedia", category: "Faction" }, lines: ["type: Encyclopedia", "category: Faction"], body: "co-founded by [[Cassandra Kiaff]]\n" },
+        "Glasshouse.md": { fm: { type: "Location", category: "City" }, lines: ["type: Location", "category: City"] },
+        "Chancellery Hall.md": { fm: { type: "Location", category: "City" }, lines: ["type: Location", "category: City"] },
+        "Journey.md": { fm: { type: "History", category: "Historical Event", start: "0676-03-04", end: "0676-03-20", participants: ["[[Staisy]]"], associated_locations: ["[[Glasshouse]]"] },
+          lines: ["type: History", "category: Historical Event", "start: 0676-03-04", "end: 0676-03-20", "participants:", '  - "[[Staisy]]"', "associated_locations:", '  - "[[Glasshouse]]"'] },
+        "Session 9.md": { fm: { type: "History", category: "Historical Event", start: "0676-03-10", participants: ["[[Staisy]]"], associated_locations: ["[[Chancellery Hall]]"] },
+          lines: ["type: History", "category: Historical Event", "start: 0676-03-10", "participants:", '  - "[[Staisy]]"', "associated_locations:", '  - "[[Chancellery Hall]]"'] },
+      };
+      Object.assign(defs, patch);
+      const files = {}, entries = [];
+      for (const [path, d] of Object.entries(defs)) {
+        if (!d) continue;
+        files[path] = fmText(d.lines, d.body);
+        entries.push({ path, name: path.replace(/\.md$/, ""), category: d.fm.category, type: d.fm.type, fm: d.fm, text: files[path] });
+      }
+      const names = new Map(Object.keys(files).map((p) => [p.replace(/\.md$/, ""), p]));
+      const resolve = (t) => names.get(String(t).split("/").pop().replace(/\.md$/, ""));
+      return { files, entries, resolve };
+    };
+    const find = (w, opts) => C.findContinuityIssues(w.entries, w.resolve, opts);
+    const codes = (issues) => issues.map((i) => i.code).sort();
+    const io = (files) => ({ read: async (p) => files[p], process: async (p, fn) => { files[p] = fn(files[p]); }, mayWrite: () => true });
+
+    check("continuity desk: finds each kind the notes carry data for", () => {
+      const issues = find(world());
+      const got = codes(issues);
+      for (const code of ["tie-dates", "age", "tie-before-birth", "one-sided-tie", "two-places", "misspelled-name", "stale-membership"]) assert.ok(got.includes(code), code + " missing in " + got);
+      assert.deepStrictEqual([...new Set(issues.map((i) => i.kind))].sort(), ["Ages", "Dates", "Factions", "Names", "Places", "Ties"]);
+      const dates = issues.find((i) => i.code === "tie-dates");
+      assert.deepStrictEqual(dates.evidence.map((e) => e.hot), ["0680", "0679"]);
+      assert.ok(dates.fixes.map((f) => f.label).includes("Use 0680 in both"));
+      assert.equal(issues.find((i) => i.code === "age").title, "Shah would be 678 years old");
+      assert.equal(issues.find((i) => i.code === "tie-before-birth").title, "Feonor Elro and Frea Elro are tied 14 years before Frea Elro is born");
+      const names = issues.find((i) => i.code === "misspelled-name");
+      assert.equal(names.title, "Cassandra Kiaf is spelled Cassandra Kiaff in 2 notes");
+      assert.ok(!issues.some((i) => i.code === "one-sided-tie" && i.title.includes("respect")), "personal attitudes are one-way by design");
+      assert.ok(issues.find((i) => i.code === "one-sided-tie").title.startsWith("Nissa lists Staisy under friends"));
+    });
+    check("continuity desk: ages, places and names do not fire on what the notes do not prove", () => {
+      const w = world({ "Shah.md": { fm: { type: "Encyclopedia", category: "Character", start: "0002", ageless: true, relationship_periods: ["children 0680.. [[Cassandra Kiaf]]"] },
+        lines: ["type: Encyclopedia", "category: Character", "start: 0002", "ageless: true", "relationship_periods:", '  - "children 0680.. [[Cassandra Kiaf]]"'] },
+        "Session 9.md": { fm: { type: "History", category: "Historical Event", start: "0676", participants: ["[[Staisy]]"], associated_locations: ["[[Chancellery Hall]]"] },
+          lines: ["type: History", "category: Historical Event", "start: 0676", "participants:", '  - "[[Staisy]]"', "associated_locations:", '  - "[[Chancellery Hall]]"'] },
+        "Session 12.md": null, "The Midnight Walk.md": null });
+      const got = codes(find(w));
+      assert.ok(!got.includes("age") && !got.includes("two-places") && !got.includes("misspelled-name"), got.join());
+      // a hidden entry is never offered as the right spelling: it is simply not in the list the desk is given
+      const hidden = world();
+      hidden.entries = hidden.entries.filter((e) => e.path !== "Cassandra Kiaf.md");
+      assert.ok(!codes(find(hidden)).includes("misspelled-name"));
+      // acknowledged issues stay away
+      const first = find(world()).find((i) => i.code === "one-sided-tie");
+      assert.ok(!find(world(), { acked: new Set([first.id]) }).some((i) => i.id === first.id));
+    });
+    check("continuity desk: places inside each other, and the secret and generated lines, are not flagged or shown", () => {
+      const w = world();
+      w.entries.find((e) => e.path === "Glasshouse.md").fm.part_of = ["[[Chancellery Hall]]"];
+      assert.ok(!codes(find(w)).includes("two-places"));
+      const names = find(world()).find((i) => i.code === "misspelled-name");
+      assert.ok(names.evidence.every((e) => !/hides|```/.test(e.raw)), "a secret callout line is never listed");
+      assert.equal(names.fixes[0].edits.length, 2, "only the two plain lines are rewritten, not the code block or the secret");
+    });
+    await acheck("continuity desk: a fix rewrites only its line, and refuses when the note has changed since the scan", async () => {
+      const w = world();
+      const issue = find(w).find((i) => i.code === "tie-dates");
+      const fix = issue.fixes.find((f) => f.label === "Use 0680 in both");
+      const files = { ...w.files };
+      const receipts = await C.applyFix(io(files), fix.edits);
+      assert.equal(files["Cassandra Kiaf.md"], w.files["Cassandra Kiaf.md"].replace("parents 0679..", "parents 0680.."));
+      assert.equal(files["Shah.md"], w.files["Shah.md"]);
+      assert.equal(receipts.length, 1);
+      // an edit above the line elsewhere in the note shifts nothing we trust: refuse rather than guess
+      const edited = { ...w.files, "Cassandra Kiaf.md": w.files["Cassandra Kiaf.md"].replace("parents 0679..", "parents 0678..") };
+      await assert.rejects(() => C.applyFix(io(edited), fix.edits), /changed since the check/);
+      assert.equal(edited["Cassandra Kiaf.md"], w.files["Cassandra Kiaf.md"].replace("parents 0679..", "parents 0678.."), "nothing was written");
+      const shifted = { ...w.files, "Cassandra Kiaf.md": "\n" + w.files["Cassandra Kiaf.md"] };
+      await assert.rejects(() => C.applyFix(io(shifted), fix.edits), /changed since the check/);
+      // a fix that cannot be applied to every note leaves every note alone
+      const rename = find(w).find((i) => i.code === "misspelled-name").fixes[0];
+      const half = { ...w.files, "The Midnight Walk.md": w.files["The Midnight Walk.md"].replace("Kiaff", "Kiaf") };
+      await assert.rejects(() => C.applyFix(io(half), rename.edits), /changed since the check/);
+      assert.equal(half["Session 12.md"], w.files["Session 12.md"]);
+      const notAllowed = { ...io(files), mayWrite: (p) => p !== "Cassandra Kiaf.md" };
+      await assert.rejects(() => C.applyFix(notAllowed, fix.edits), /may not change/);
+    });
+    await acheck("continuity desk: undo restores exactly the previous text, only while the note is still what the fix wrote", async () => {
+      const w = world();
+      const rename = find(w).find((i) => i.code === "misspelled-name").fixes[0];
+      const files = { ...w.files };
+      const receipts = await C.applyFix(io(files), rename.edits);
+      assert.ok(files["Session 12.md"].includes("[[Cassandra Kiaf]] found the mask"));
+      assert.ok(files["Session 12.md"].includes("```\n[[Cassandra Kiaff]]\n```"), "the code block is untouched");
+      assert.ok(files["Session 12.md"].includes("> [[Cassandra Kiaff]] hides"), "the secret is untouched");
+      await C.undoFix(io(files), receipts);
+      assert.deepStrictEqual(files, w.files);
+      const again = await C.applyFix(io(files), rename.edits);
+      files["Session 12.md"] += "\nNew words.\n";
+      await assert.rejects(() => C.undoFix(io(files), again), /has changed since the fix/);
+      assert.ok(files["The Midnight Walk.md"].includes("Kiaf]]"), "nothing was undone");
+    });
+    check("continuity desk: list items are added in place; one-line lists and duplicates are refused", () => {
+      const text = fmText(["type: Encyclopedia", "friends:", '  - "[[A]]"', "cover_image: x"]);
+      const added = C.addListItem(text, "friends", "[[B]]");
+      assert.equal(added.text, fmText(["type: Encyclopedia", "friends:", '  - "[[A]]"', '  - "[[B]]"', "cover_image: x"]));
+      assert.ok(!C.addListItem(text, "friends", "[[a]]").ok);
+      assert.ok(!C.addListItem(fmText(["friends: [a, b]"]), "friends", "[[B]]").ok);
+      assert.equal(C.addListItem(fmText(["type: X", "cover_image: x"]), "membership_log", "left 0675 [[Shah]]").text,
+        fmText(["type: X", "membership_log:", '  - "left 0675 [[Shah]]"', "cover_image: x"]));
+      assert.equal(C.addListItem(fmText(["aliases: []"]), "aliases", "Kiaff").text, fmText(["aliases:", '  - "Kiaff"']));
+      const crlf = C.addListItem("---\r\nfriends:\r\n  - \"[[A]]\"\r\n---\r\nBody\r\n", "friends", "[[B]]").text;
+      assert.equal(crlf, "---\r\nfriends:\r\n  - \"[[A]]\"\r\n  - \"[[B]]\"\r\n---\r\nBody\r\n");
+      assert.ok(!C.addListItem("No properties", "friends", "[[B]]").ok);
+    });
+    await acheck("continuity desk: the other fixes write what the board promises", async () => {
+      const w = world();
+      const issues = find(w);
+      const run = async (code, label) => {
+        const files = { ...w.files };
+        await C.applyFix(io(files), issues.find((i) => i.code === code).fixes.find((f) => f.label.startsWith(label)).edits);
+        return files;
+      };
+      assert.ok((await run("tie-before-birth", "Start the tie at 0660"))["Feonor Elro.md"].includes('"siblings 0660.. [[Frea Elro]]"'));
+      assert.ok((await run("one-sided-tie", "Add the tie"))["Staisy.md"].includes('friends:\n  - "[[Nissa]]"'));
+      assert.ok((await run("stale-membership", "End Shah"))["The Chancellery.md"].endsWith("membership_log:\n  - \"left 0675 [[Shah]]\"\n---\n# Note\n"));
+    });
+  }
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
