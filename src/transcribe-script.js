@@ -193,7 +193,51 @@ def decode_audio(a):
     return fw_decode(a.audio, sampling_rate=SAMPLE_RATE), "pyav"
 
 
+def pid_alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def cmd_transcribe(a):
+    # One writer per output file: a process left over from an earlier session must not run beside this one.
+    lock = a.out + ".lock"
+    try:
+        with open(lock, encoding="utf-8") as f:
+            other = int(f.read().strip() or "0")
+        if other and other != os.getpid() and pid_alive(other):
+            emit(ev="error", kind="locked", message="This recording is already being transcribed by process " + str(other) + " from an earlier session. Wait for it to finish, or end that python process, then continue. If nothing is running, delete " + lock + ".")
+            return 6
+    except (OSError, ValueError):
+        pass
+    with open(lock, "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+    try:
+        return run_transcribe(a)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
+def run_transcribe(a):
     offline()
     import numpy as np
     t0 = time.time()

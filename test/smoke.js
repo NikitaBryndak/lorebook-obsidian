@@ -5731,10 +5731,10 @@ function makeApp(files) {
           const r = handler(cmd, args, opts) || { code: 1 };
           call.result = r;
           if (r.throws) throw new Error(r.throws);
-          if (r.hang) return child;
           setImmediate(() => {
             if (r.out) child.stdout.emit("data", r.out.join("\n") + "\n");
             if (r.err) child.stderr.emit("data", r.err.join("\n") + "\n");
+            if (r.hang) return;
             if (r.missing) child.emit("error", new Error("spawn " + cmd + " ENOENT"));
             else { live.delete(child.pid); child.emit("close", r.code === undefined ? 0 : r.code); }
           });
@@ -6135,6 +6135,365 @@ function makeApp(files) {
         const off = TN.correctSegments(segs, names, { disabled: new Set(["Хелиан>Хелион"]) });
         assert.strictEqual(off.segments[0].text, "Касандра и Хелиан");
         assert.strictEqual(off.count, 2);
+      });
+    }
+
+    // ---------- Local transcription: running a job and writing the note ----------
+    {
+      const TR = Lorebook.transcribeHelpers;
+      const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "transcript-fixture.json"), "utf8"));
+      const seg = (start, end, text) => ({ start, end, text });
+
+      check("run: progress lines from the engine are parsed", () => {
+        assert.deepStrictEqual(TR.parseProgressLine('{"ev": "seg", "t": 12.9, "total": 8926, "text": "Привет", "wall": 40.5}'), { kind: "segment", t: 12.9, total: 8926, text: "Привет", wall: 40.5 });
+        assert.deepStrictEqual(TR.parseProgressLine('{"ev": "decoded", "total": 8926.0, "decoder": "ffmpeg"}'), { kind: "decoded", total: 8926, decoder: "ffmpeg" });
+        assert.strictEqual(TR.parseProgressLine('{"ev": "model", "device": "cuda", "compute": "float16", "threads": 12}').device, "cuda");
+        assert.strictEqual(TR.parseProgressLine('{"ev": "error", "message": "boom", "kind": "locked"}').errorKind, "locked");
+        assert.strictEqual(TR.parseProgressLine("Some library warning").kind, "log");
+        assert.strictEqual(TR.parseProgressLine("{not json").kind, "log");
+        assert.strictEqual(TR.parseProgressLine('{"ev": "done", "segments": 3, "total": 10, "wall": 5}').kind, "done");
+      });
+
+      check("run: the resume point comes from the last finished segment, even after a truncated write", () => {
+        const good = [seg(0, 4.5, "Раз"), seg(4.5, 9, "Два"), seg(9, 13.2, "Три")].map((s) => JSON.stringify(s)).join("\n") + "\n";
+        const cut = good + '{"start": 13.2, "end": 18, "te';
+        const r = TR.resumePoint(cut);
+        assert.strictEqual(r.resumeFrom, 13.2);
+        assert.strictEqual(r.count, 3);
+        assert.strictEqual(r.dropped, 1);
+        assert.strictEqual(r.repaired, good);
+        // a complete last line that lost only its newline is kept
+        assert.strictEqual(TR.resumePoint(good.trimEnd()).count, 3);
+        assert.strictEqual(TR.resumePoint("").resumeFrom, 0);
+        // garbage in the middle ends the usable part there: nothing after it is trusted
+        assert.strictEqual(TR.resumePoint(good + "garbage\n" + JSON.stringify(seg(20, 22, "x")) + "\n").count, 3);
+        // the engine's own formatting (Python's json.dumps) reads the same
+        const py = '{"start": 0.0, "end": 12.9, "text": "\\u042d\\u0442\\u043e"}\n{"start": 12.9, "end": 30.1, "text": "Алис пошла"}\n';
+        assert.deepStrictEqual(TR.parseSegmentsJsonl(py).segments.map((s) => s.text), ["Это", "Алис пошла"]);
+      });
+
+      check("run: paragraphs break on a pause of six seconds or a paragraph past 75 seconds", () => {
+        const g = (s) => TR.groupParagraphs(s).map((p) => [p.start, p.text]);
+        assert.deepStrictEqual(g([seg(0, 5, "a"), seg(5, 10, "b"), seg(16, 20, "c")]), [[0, "a b"], [16, "c"]], "a gap of six seconds");
+        assert.deepStrictEqual(g([seg(0, 5, "a"), seg(5, 10, "b"), seg(15.9, 20, "c")]), [[0, "a b c"]], "five and nine tenths is not a pause");
+        assert.deepStrictEqual(g([seg(0, 40, "a"), seg(40, 75, "b"), seg(75, 80, "c")]), [[0, "a b c"]], "exactly 75 seconds still belongs");
+        assert.deepStrictEqual(g([seg(0, 40, "a"), seg(40, 75, "b"), seg(75.1, 80, "c")]), [[0, "a b"], [75.1, "c"]]);
+        assert.deepStrictEqual(g([seg(0, 5, " "), seg(5, 6, "  a   b ")]), [[5, "a b"]], "empty segments vanish, spaces collapse");
+      });
+
+      check("run: the transcript note matches the format of the existing note (fixture from a real session)", () => {
+        const note = TR.buildTranscriptNote({
+          segments: fixture.segments, recordingName: fixture.recording, recordedDate: fixture.recorded, durationSec: 8926, model: fixture.model, language: fixture.language,
+        });
+        assert.ok(note.startsWith(fixture.frontmatter + "\n\n" + fixture.title + "\n\n"), "frontmatter and title are identical");
+        assert.ok(note.includes("\n\n" + fixture.intro.split(" (for example")[0] + ". Nothing in your notes has been changed from this text yet.\n\n"), "introduction");
+        const paras = note.split("\n").filter((l) => l.startsWith("**["));
+        assert.strictEqual(paras[0], fixture.firstParagraph, "the first paragraph is word for word the real one");
+        assert.ok(paras[1].startsWith("**[00:01:11]** "));
+        assert.ok(fixture.secondParagraphStart.startsWith(paras[1].slice(0, 100)), "the second starts like the real one");
+        assert.ok(note.endsWith("\n") && !note.endsWith("\n\n"));
+        // Session review reads it: stamps, bodies, and the source link names the note
+        const SH = Lorebook.sessionHelpers;
+        const read = SH.parseTranscript(note, 8926);
+        assert.deepStrictEqual(read.map((p) => p.ts), ["00:00:00", "00:01:11"]);
+        assert.strictEqual(read[0].text, fixture.firstParagraph.replace(/^\*\*\[00:00:00\]\*\* /, ""));
+        assert.strictEqual(read[0].end, 71);
+        assert.strictEqual(SH.sourceLink({ transcript: "2026-12-05 session transcript.md" }, { evidence: [{ start: 754 }] }), "([[2026-12-05 session transcript]] 00:12:34)");
+      });
+
+      check("run: the note header covers an in-world date, a detected language, odd file names and the corrections", () => {
+        const base = { segments: [seg(0, 3, "Привет")], recordingName: "Voice 261205_224621.m4a", recordedDate: "2026-12-05", durationSec: 8926.4, model: "small", language: "ru" };
+        const withDate = TR.buildTranscriptNote(Object.assign({ inWorldDate: "0680-05-22" }, base));
+        assert.ok(withDate.includes("recorded: 2026-12-05\nin_world_date: 0680-05-22\nduration: 02:28:46\ntranscribed_with: faster-whisper small, Russian, local\nstatus: raw, not reviewed\n---"));
+        assert.ok(!TR.buildTranscriptNote(base).includes("in_world_date"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { language: "auto", detectedLanguage: "ru" })).includes("faster-whisper small, Russian (detected), local"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { recordingName: "Сессия: часть #1.m4a" })).includes('recording: "Сессия: часть #1.m4a"'), "quoted when YAML needs it");
+        assert.strictEqual(TR.yamlScalar("Voice 261205_224621.m4a"), "Voice 261205_224621.m4a");
+        assert.strictEqual(TR.yamlScalar("true"), '"true"');
+        const fixed = TR.buildTranscriptNote(Object.assign({}, base, { corrections: [{ from: "Кассандра", to: "Касандра", count: 4 }, { from: "Хелиан", to: "Хелион", count: 1 }] }));
+        assert.ok(fixed.includes("(for example Касандра may appear as Кассандра, Хелион may appear as Хелиан)") && fixed.includes("5 names were already corrected"));
+        assert.ok(TR.buildTranscriptNote(Object.assign({}, base, { recordedDate: "2026-12-05" })).includes("# Session recording, 5 December 2026: raw transcript"));
+      });
+
+      check("run: the recording date comes from the file name, else from the file's date minus its length", () => {
+        assert.strictEqual(TR.guessRecordingDate("Voice 261205_224621.m4a", 0, 0), "2026-12-05");
+        assert.strictEqual(TR.guessRecordingDate("Запись 2026-12-05 22.46.m4a", 0, 0), "2026-12-05");
+        assert.strictEqual(TR.guessRecordingDate("session_20261205.mp3", 0, 0), "2026-12-05");
+        const ended = new Date(2026, 11, 6, 1, 15).getTime();
+        assert.strictEqual(TR.guessRecordingDate("recording.m4a", ended, 8926), "2026-12-05", "it ended after midnight but started the day before");
+        assert.strictEqual(TR.guessRecordingDate("recording.m4a", ended, 0), "2026-12-06");
+        assert.strictEqual(TR.safeNoteName("2026-12-05: session [transcript]?.md"), "2026-12-05 session transcript");
+        assert.strictEqual(TR.safeNoteName("  ... "), "session transcript");
+        assert.strictEqual(TR.defaultNoteName("2026-12-05"), "2026-12-05 session transcript");
+        assert.strictEqual(TR.uniquePath((p) => p === "F/a.md" || p === "F/a 2.md", "F/", "a"), "F/a 3.md");
+      });
+
+      check("run: the engine's arguments are an array that survives spaces and Cyrillic, never a shell string", () => {
+        const audio = "C:\\Users\\Ann Lee\\Downloads\\Запись сессии (1) \"финал\".m4a";
+        const args = TR.buildTranscribeArgs({ scriptPath: "C:\\E x\\transcribe.py", audioPath: audio, outPath: "C:\\E x\\jobs\\1\\segments.jsonl", model: "medium", modelDir: "C:\\E x\\models\\medium", language: "ru", device: "auto", threads: 12, ffmpegPath: "D:\\Программы\\ffmpeg.exe", promptFile: "C:\\E x\\jobs\\1\\prompt.txt", resumeFrom: 13.2 });
+        assert.ok(args.every((a) => typeof a === "string"));
+        assert.strictEqual(args[args.indexOf("--audio") + 1], audio);
+        assert.strictEqual(args[args.indexOf("--ffmpeg") + 1], "D:\\Программы\\ffmpeg.exe");
+        assert.strictEqual(args[args.indexOf("--threads") + 1], "12");
+        assert.strictEqual(args[args.indexOf("--resume-from") + 1], "13.2");
+        assert.strictEqual(args[args.indexOf("--language") + 1], "ru");
+        assert.ok(!args.some((a) => /^python|^py /.test(a)) && !args.some((a) => a !== "--audio" && a.includes("--audio")), "no argument holds a joined command");
+        const bare = TR.buildTranscribeArgs({ scriptPath: "s.py", audioPath: "a.m4a", outPath: "o", model: "small", modelDir: "m", language: "auto", threads: 0, resumeFrom: 0 });
+        assert.ok(!bare.includes("--ffmpeg") && !bare.includes("--prompt-file"));
+        assert.strictEqual(bare[bare.indexOf("--threads") + 1], "4", "unknown thread count: four");
+      });
+
+      check("run: elapsed, speed and the time left", () => {
+        const s = TR.progressStats({ totalSec: 8926, doneSec: 1000, resumeFrom: 0, wallSec: 4000, xrtHint: 1, elapsedBeforeSec: 600, runSec: 4100 });
+        assert.strictEqual(s.xrt, 0.25);
+        assert.strictEqual(s.measured, true);
+        assert.strictEqual(Math.round(s.etaSec), (8926 - 1000) / 0.25);
+        assert.strictEqual(s.elapsedSec, 4700);
+        assert.strictEqual(Math.round(s.fraction * 100), 11);
+        const early = TR.progressStats({ totalSec: 3600, doneSec: 30, resumeFrom: 0, wallSec: 2, xrtHint: 0.5 });
+        assert.strictEqual(early.xrt, 0.5, "too early to trust: the last measurement is used");
+        assert.strictEqual(early.measured, false);
+        assert.strictEqual(TR.progressStats({ totalSec: 3600, doneSec: 0, wallSec: 0 }).etaSec, null);
+        const resumed = TR.progressStats({ totalSec: 1000, doneSec: 600, resumeFrom: 500, wallSec: 100 });
+        assert.strictEqual(resumed.xrt, 1, "speed counts only the audio of this run");
+        assert.strictEqual(TR.formatDuration(3725), "1:02:05");
+        assert.strictEqual(TR.formatDuration(125), "2:05");
+        assert.strictEqual(TR.formatSpeed(0.26), "0.26\u00d7 real time");
+        assert.strictEqual(TR.formatSpeed(0), "measuring");
+      });
+    }
+
+    // ---------- Local transcription: a whole run with a fake engine ----------
+    {
+      const TR = Lorebook.transcribeHelpers;
+      const ROOT = "C:\\Users\\Ann Lee\\AppData\\Local\\Lorebook\\transcribe";
+      const seg = (start, end, text) => ({ start, end, text });
+      const AUDIO = "C:\\Users\\Ann Lee\\Downloads\\Voice 261205_224621 запись.m4a";
+      const norm = (p) => String(p).replace(/\\/g, "/");
+      const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
+
+      // An installed engine in a memory file system, a fake engine process, and a fake vault.
+      const setupRun = (script) => {
+        const fsx = memFs();
+        fsx.files.set(norm(ROOT) + "/engine.json", JSON.stringify({ installedAt: "2026-12-06T10:00:00Z", model: "medium", device: { device: "cpu", compute: "int8" } }));
+        fsx.files.set(norm(ROOT) + "/venv/Scripts/python.exe", "x");
+        fsx.files.set(norm(ROOT) + "/models/medium/model.bin", 200 * 1024 * 1024);
+        fsx.files.set(norm(ROOT) + "/models/medium/config.json", "{}");
+        fsx.files.set(norm(AUDIO), "audio bytes");
+        const cp = fakeCp((cmd, args) => script(cmd, args, fsx));
+        const deps = winDeps(cp, fsx);
+        const created = [], folders = new Set(), notes = new Map();
+        const vault = {
+          adapter: { getBasePath: () => "C:\\Vault" },
+          getMarkdownFiles: () => [],
+          getAbstractFileByPath: (p) => (notes.has(p) || folders.has(p) ? { path: p } : null),
+          createFolder: async (p) => { folders.add(p); },
+          create: async (p, text) => { created.push(p); notes.set(p, text); return Object.assign(new TFile(p), { path: p }); },
+          modify: async (f, text) => { notes.set(f.path, text); },
+        };
+        const plugin = { settings: { transcribe: { model: "medium", language: "ru", device: "auto", engineFolder: ROOT }, excludedFolders: ["01 - Campaigns/Session recordings"] }, app: { vault, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} } };
+        return { fsx, cp, deps, plugin, created, notes, vault, folders };
+      };
+      // The engine, as far as the plugin can tell: it appends finished segments to --out and prints JSON lines.
+      const engine = (segments, { total = 100, hang = false, code = 0, skipDone = false } = {}) => (cmd, args, fsx) => {
+        if (!args.includes("--audio")) return { code: 1 };
+        const out = norm(argAfter(args, "--out"));
+        const from = Number(argAfter(args, "--resume-from"));
+        const todo = segments.filter((s) => s.start >= from);
+        fsx.files.set(out, (fsx.files.get(out) || "") + todo.map((s) => JSON.stringify(s) + "\n").join(""));
+        const lines = ['{"ev": "decoded", "total": ' + total + ', "decoder": "ffmpeg"}', '{"ev": "model", "device": "cpu", "compute": "int8", "threads": 12}', '{"ev": "language", "language": "ru", "probability": 1.0}'];
+        let wall = 0;
+        for (const s of todo) { wall += 10; lines.push(JSON.stringify({ ev: "seg", t: s.end, total, text: s.text, wall })); }
+        if (!skipDone) lines.push('{"ev": "done", "segments": ' + todo.length + ', "total": ' + total + ', "wall": ' + wall + "}");
+        return { out: lines, code, hang };
+      };
+      const SEGS = [seg(0, 20, "Кассандра пришла"), seg(20, 41, "Хелиан сказал Шаха нет"), seg(41, 60, "Всё"), seg(70, 100, "Конец")];
+
+      await checkAsync("run: a full run spawns the venv python once, offline, with the script and the arguments as an array", async () => {
+        const r = setupRun(engine(SEGS));
+        const requests = [];
+        const realFetch = globalThis.fetch, realReq = stub.requestUrl;
+        globalThis.fetch = (...a) => { requests.push(a); throw new Error("no network"); };
+        stub.requestUrl = async (...a) => { requests.push(a); throw new Error("no network"); };
+        let out, events = [];
+        try {
+          out = await TR.transcribeRecording(r.plugin, { audioPath: AUDIO, language: "ru", model: "medium", glossaryTerms: ["Касандра Киаф", "Хелион"], nameList: [{ title: "Касандра Киаф" }], deps: r.deps, onProgress: (e) => events.push(e), meta: { noteName: "2026-12-05 session transcript", recordedDate: "2026-12-05" } });
+        } finally { globalThis.fetch = realFetch; stub.requestUrl = realReq; }
+        assert.strictEqual(out.status, "done", out.message);
+        assert.deepStrictEqual(requests, [], "no network request of any kind while transcribing");
+        assert.strictEqual(r.cp.calls.length, 1);
+        const call = r.cp.calls[0];
+        assert.strictEqual(call.cmd, ROOT + "\\venv\\Scripts\\python.exe");
+        assert.strictEqual(call.args[0], ROOT + "\\transcribe.py");
+        assert.ok(!call.opts.shell && call.opts.windowsHide === true);
+        assert.strictEqual(argAfter(call.args, "--audio"), AUDIO, "the recording is read where it is");
+        assert.strictEqual(argAfter(call.args, "--model-dir"), ROOT + "\\models\\medium");
+        assert.strictEqual(argAfter(call.args, "--resume-from"), "0");
+        assert.strictEqual(argAfter(call.args, "--threads"), "12");
+        assert.strictEqual(call.opts.env.HF_HUB_OFFLINE, "1");
+        assert.strictEqual(call.opts.env.TRANSFORMERS_OFFLINE, "1");
+        assert.strictEqual(call.opts.env.PYTHONUTF8, "1");
+        assert.strictEqual(call.opts.env.PYTHONIOENCODING, "utf-8");
+        const prompt = r.fsx.files.get(norm(argAfter(call.args, "--prompt-file")));
+        assert.ok(prompt.startsWith("Сессия настольной ролевой игры.") && prompt.includes("Касандра Киаф"));
+        assert.ok(r.fsx.files.get(norm(ROOT) + "/transcribe.py").includes("local_files_only=True"), "the bundled script was written");
+        assert.ok(events.some((e) => e.stage === "transcribing" && e.segments === 1 && e.text === "Кассандра пришла"));
+        const last = events.filter((e) => e.stage === "transcribing").pop();
+        assert.strictEqual(last.doneSec, 100);
+        assert.ok(last.xrt > 0 && last.etaSec === 0);
+        const state = JSON.parse(r.fsx.files.get(norm(ROOT) + "/engine.json"));
+        assert.ok(state.lastSpeed && state.lastSpeed.xrt > 0 && state.lastSpeed.model === "medium", "the measured speed is kept for the next estimate");
+        const job = TR.readJob(r.deps, TR.enginePaths(ROOT, "win32"), out.jobId);
+        assert.deepStrictEqual([job.status, job.audioName, job.totalSec, job.audioInVault], ["done", "Voice 261205_224621 запись.m4a", 100, false]);
+      });
+
+      await checkAsync("run: the audio is never copied into the vault, and the note names the file only", async () => {
+        const r = setupRun(engine(SEGS));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05 session transcript", recordedDate: "2026-12-05" });
+        assert.strictEqual(done.phase, "done", done.message);
+        assert.deepStrictEqual(r.created, ["01 - Campaigns/Session recordings/2026-12-05 session transcript.md"], "only the note is created in the vault");
+        assert.ok([...r.folders].includes("01 - Campaigns/Session recordings"));
+        const note = r.notes.get(r.created[0]);
+        assert.ok(note.includes("recording: Voice 261205_224621 запись.m4a") && !note.includes("Downloads") && !note.includes("C:\\"), "no path of the recording in the note");
+        assert.ok(!Object.keys(r.vault).some((k) => /binary|copy|trash|rename/i.test(k)), "the fake vault offers no way to copy a file in, and the code asked for none");
+        const sources = ["transcribe-run.js", "transcribe-setup.js", "transcribe-names.js", "transcribe-ui.js"].map((f) => { try { return read("src/" + f); } catch (e) { return ""; } }).join("\n");
+        assert.ok(!/createBinary|modifyBinary|copyFile|writeBinary|vault\.copy|adapter\.copy|readBinary/.test(sources), "no audio copying in the code");
+        // a recording that already sits in the vault is also read in place, by its vault path
+        const inVault = TR.resolveAudioInput(r.plugin, "Audio/Voice.m4a", Object.assign({}, r.deps, { fs: Object.assign({}, r.deps.fs, { statSync: () => ({ size: 3 }) }) }));
+        assert.strictEqual(inVault.ok, true);
+        assert.deepStrictEqual([inVault.path, inVault.inVault, inVault.name], ["C:\\Vault\\Audio\\Voice.m4a", true, "Voice.m4a"]);
+        assert.strictEqual(TR.resolveAudioInput(r.plugin, '"' + AUDIO + '"', r.deps).path, AUDIO, "quotes from Copy as path are dropped");
+        assert.match(TR.resolveAudioInput(r.plugin, "D:\\nope.m4a", r.deps).message, /No file was found/);
+        assert.match(TR.resolveAudioInput(r.plugin, "   ", r.deps).message, /Choose a recording/);
+      });
+
+      await checkAsync("run: the note is written into the sessions folder with the names corrected, and the original text is kept", async () => {
+        const r = setupRun(engine(SEGS));
+        r.plugin.app.vault.getMarkdownFiles = () => [Object.assign(new TFile("04 - Encyclopedia/Касандра Киаф.md"), { stat: { mtime: 1 } }), Object.assign(new TFile("04 - Encyclopedia/Хелион.md"), { stat: { mtime: 1 } }), Object.assign(new TFile("04 - Encyclopedia/Шах.md"), { stat: { mtime: 1 } })];
+        r.plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { type: "Encyclopedia", category: "Character" } });
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const seen = [];
+        sess.subscribe((s) => seen.push(s.phase));
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05: session transcript", recordedDate: "2026-12-05", inWorldDate: "0680-05-22" });
+        assert.strictEqual(done.phase, "done", done.message);
+        assert.deepStrictEqual(seen.filter((p, i) => p !== seen[i - 1]), ["running", "done"]);
+        const p = "01 - Campaigns/Session recordings/2026-12-05 session transcript.md";
+        const note = r.notes.get(p);
+        assert.ok(note.includes("**[00:00:00]** Касандра пришла Хелион сказал Шаха нет Всё"), note);
+        assert.ok(note.includes("in_world_date: 0680-05-22") && note.includes("tags:\n  - session-transcript") && note.includes("status: raw, not reviewed"));
+        assert.ok(note.includes("**[00:01:10]** Конец"), "a pause of ten seconds starts a paragraph");
+        assert.strictEqual(done.result.count, 2);
+        assert.deepStrictEqual(done.result.summary.map((x) => [x.from, x.to, x.count]), [["Кассандра", "Касандра", 1], ["Хелиан", "Хелион", 1]]);
+        assert.strictEqual(sess.readSegments(done.jobId)[0].text, "Кассандра пришла", "the recognised text is kept in the job file");
+        // switching one correction off rewrites the note from the recognised text
+        await sess.rewriteNote(done.jobId, ["Хелиан>Хелион"]);
+        const again = r.notes.get(p);
+        assert.ok(again.includes("Касандра пришла Хелиан сказал") && !again.includes("Хелион"));
+        assert.deepStrictEqual(sess.corrections(done.jobId).disabled, ["Хелиан>Хелион"]);
+        // turned off in the dialog: nothing is corrected at all
+        const r2 = setupRun(engine(SEGS));
+        r2.plugin.app.vault.getMarkdownFiles = r.plugin.app.vault.getMarkdownFiles;
+        r2.plugin.app.metadataCache.getFileCache = r.plugin.app.metadataCache.getFileCache;
+        const s2 = TR.createSessionTranscription(r2.plugin, { deps: r2.deps });
+        const d2 = await s2.start({ audioPath: AUDIO, language: "ru", model: "medium", correctNames: false, useVaultNames: false, recordedDate: "2026-12-05" });
+        assert.ok(r2.notes.get(d2.result.path).includes("Кассандра пришла Хелиан"));
+        assert.ok(!r2.fsx.files.has(norm(ROOT) + "/jobs/" + d2.jobId + "/prompt.txt"), "no glossary prompt when vault names are off");
+        // a second note for the same day never overwrites the first
+        const d3 = await TR.createSessionTranscription(r.plugin, { deps: r.deps }).start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "2026-12-05: session transcript", recordedDate: "2026-12-05" });
+        assert.strictEqual(d3.result.path, "01 - Campaigns/Session recordings/2026-12-05 session transcript 2.md");
+      });
+
+      await checkAsync("run: Pause keeps the finished segments; continuing starts from the last one, in the same job", async () => {
+        let round = 0;
+        const first = engine(SEGS.slice(0, 2), { hang: true, skipDone: true });
+        const r = setupRun((cmd, args, fsx) => (++round === 1 ? first(cmd, args, fsx) : engine(SEGS)(cmd, args, fsx)));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const running = sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 30));
+        assert.strictEqual(sess.state.phase, "running");
+        assert.strictEqual(sess.state.progress.doneSec, 41);
+        sess.pause();
+        const paused = await running;
+        assert.strictEqual(paused.phase, "paused");
+        assert.ok(r.cp.calls.some((c) => c.cmd === "taskkill"), "the process tree was killed");
+        const jobId = paused.jobId;
+        assert.strictEqual(TR.readJob(r.deps, TR.enginePaths(ROOT, "win32"), jobId).status, "paused");
+        assert.strictEqual(sess.readSegments(jobId).length, 2);
+        assert.deepStrictEqual(sess.listJobs().map((j) => [j.id, j.status]), [[jobId, "paused"]]);
+        const resumed = await sess.resume(jobId);
+        assert.strictEqual(resumed.phase, "done", resumed.message);
+        assert.strictEqual(resumed.jobId, jobId, "same job");
+        const second = r.cp.calls.filter((c) => c.cmd !== "taskkill")[1];
+        assert.strictEqual(argAfter(second.args, "--resume-from"), "41", "carries on from the end of the last finished segment");
+        assert.strictEqual(sess.readSegments(jobId).length, 4);
+        assert.ok(r.notes.get(resumed.result.path).includes("**[00:00:00]** Кассандра пришла"));
+      });
+
+      await checkAsync("run: after a crash the half-written last line is cut off and the same recording continues its job", async () => {
+        const r = setupRun(engine(SEGS));
+        const paths = TR.enginePaths(ROOT, "win32");
+        const fp = TR.fingerprint({ path: AUDIO, size: 11, mtimeMs: 0, model: "medium", language: "ru" });
+        TR.writeJob(r.deps, paths, "20261206-100000-abcd", { fingerprint: fp, status: "running", createdAt: "2026-12-06T10:00:00Z", totalSec: 100, elapsedSec: 500 });
+        const seg1 = JSON.stringify(seg(0, 20, "Кассандра пришла")) + "\n" + JSON.stringify(seg(20, 41, "Хелиан сказал Шаха нет")) + "\n";
+        r.fsx.files.set(norm(ROOT) + "/jobs/20261206-100000-abcd/segments.jsonl", seg1 + '{"start": 41, "end": 6');
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        assert.strictEqual(sess.listJobs()[0].status, "interrupted", "a job that says running, with no run in this session, was interrupted");
+        const done = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        assert.strictEqual(done.jobId, "20261206-100000-abcd", "found by the recording's identity");
+        assert.strictEqual(argAfter(r.cp.calls[0].args, "--resume-from"), "41");
+        assert.strictEqual(sess.readSegments(done.jobId).length, 4);
+        assert.ok(TR.readJob(r.deps, paths, done.jobId).elapsedSec >= 500, "the time of the earlier run is kept");
+        assert.strictEqual(r.fsx.files.get(norm(ROOT) + "/jobs/20261206-100000-abcd/segments.jsonl").includes('"end": 6'), false, "the cut line is gone");
+      });
+
+      await checkAsync("run: Cancel stops the engine, keeps the segments and reports it", async () => {
+        const r = setupRun(engine(SEGS.slice(0, 1), { hang: true, skipDone: true }));
+        const sess = TR.createSessionTranscription(r.plugin, { deps: r.deps });
+        const running = sess.start({ audioPath: AUDIO, language: "ru", model: "medium", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 30));
+        sess.cancel();
+        const end = await running;
+        assert.strictEqual(end.phase, "cancelled");
+        assert.match(end.message, /kept/);
+        assert.strictEqual(sess.readSegments(end.jobId).length, 1);
+        assert.strictEqual(r.created.length, 0, "no note from a cancelled run");
+        assert.strictEqual(sess.discard(end.jobId), true);
+        assert.deepStrictEqual(sess.listJobs(), []);
+      });
+
+      await checkAsync("run: problems before and during a run are readable", async () => {
+        const none = setupRun(engine(SEGS));
+        none.fsx.files.delete(norm(ROOT) + "/models/medium/model.bin");
+        await assert.rejects(() => TR.transcribeRecording(none.plugin, { audioPath: AUDIO, deps: none.deps }), /medium speech model is not downloaded/);
+        const gone = setupRun(engine(SEGS));
+        gone.fsx.files.delete(norm(ROOT) + "/engine.json");
+        await assert.rejects(() => TR.transcribeRecording(gone.plugin, { audioPath: AUDIO, deps: gone.deps }), /engine is not installed/);
+        const missing = setupRun(engine(SEGS));
+        await assert.rejects(() => TR.transcribeRecording(missing.plugin, { audioPath: "C:\\nope\\x.m4a", deps: missing.deps }), /No file was found/);
+        const bad = setupRun(() => ({ code: 2, out: ['{"ev": "error", "message": "The recording was not found", "kind": "missing"}'], err: ["Traceback (most recent call last):", '  File "transcribe.py", line 9', "MemoryError"] }));
+        const out = await TR.transcribeRecording(bad.plugin, { audioPath: AUDIO, deps: bad.deps });
+        assert.strictEqual(out.status, "failed");
+        assert.ok(!/Traceback/.test(out.message), out.message);
+        assert.ok(/Traceback/.test(out.details), "Copy details keeps the output");
+        assert.match(TR.friendlyRunError(["MemoryError"], null), /ran out of memory/);
+        assert.match(TR.friendlyRunError(["Error opening input: Invalid data found when processing input"], null), /ffmpeg could not read/);
+        assert.match(TR.friendlyRunError([], { errorKind: "locked", message: "already being transcribed by process 4" }), /already being transcribed/);
+        const sess = TR.createSessionTranscription(bad.plugin, { deps: bad.deps });
+        const failed = await sess.start({ audioPath: AUDIO, language: "ru", model: "medium", recordedDate: "2026-12-05" });
+        assert.strictEqual(failed.phase, "failed");
+        assert.ok(failed.message && failed.details);
+      });
+
+      check("run: transcription code has no network call of its own, and the engine script is offline unless downloading", () => {
+        const code = ["transcribe-run.js", "transcribe-names.js"].map((f) => read("src/" + f)).join("\n");
+        assert.ok(!/requestUrl|fetch\(|XMLHttpRequest|WebSocket|https?:\/\//.test(code), "no network in the run and names code");
+        const { TRANSCRIBE_PY } = require(path.join(__dirname, "..", "src", "transcribe-script.js"));
+        const download = TRANSCRIBE_PY.slice(TRANSCRIBE_PY.indexOf("def cmd_download"), TRANSCRIBE_PY.indexOf("def pick_device"));
+        const rest = TRANSCRIBE_PY.replace(download, "");
+        assert.ok(download.includes("snapshot_download") && !rest.includes("snapshot_download"), "only the download mode can reach the hub");
+        assert.ok(/def cmd_transcribe[\s\S]*?run_transcribe/.test(rest) && /def run_transcribe\(a\):\n    offline\(\)/.test(rest), "a run switches the hub offline before anything else");
+        assert.ok(/def cmd_selftest\(a\):\n    offline\(\)/.test(rest) && /def cmd_probe\(a\):\n    offline\(\)/.test(rest));
       });
     }
 
