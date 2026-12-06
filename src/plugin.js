@@ -76,6 +76,7 @@ const { azurMood } = require("./mood-board");
 const { azurContinuity } = require("./continuity-desk");
 const { azurRelationshipMatrix } = require("./relationship-matrix");
 const { azurSharedFocus } = require("./focus-link");
+const { azurSessionPrivacy, helpers: sessionPrivacyHelpers } = require("./session-privacy");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -125,6 +126,7 @@ module.exports = class LorebookPlugin extends Plugin {
     };
     list("entryTypes", (l) => l.length > 0);
     list("excludedFolders", () => true);
+    sessionPrivacyHelpers.seedSessionsFolder(this.settings);
     list("months", (l) => l.length === 12);
     list("dateKeys", () => true);
     this.settings.calendar = azurCalendar.clean(this.settings.calendar);
@@ -168,6 +170,7 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
+    try { azurSessionPrivacy(this); } catch (e) { console.error("Lorebook: session privacy failed to start", e); }
     try { azurSharedFocus(this); } catch (e) { console.error("Lorebook: shared focus failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
@@ -390,6 +393,7 @@ module.exports.worldGraphHelpers = azurWorldGraph.helpers;
 module.exports.matrixHelpers = azurRelationshipMatrix.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
+module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 module.exports.manuscriptHelpers = azurManuscript.helpers;

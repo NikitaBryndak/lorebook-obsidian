@@ -6,6 +6,8 @@ const LOREBOOK_ATLAS_FOLDER = "03 - Atlas";
 const LOREBOOK_HISTORY_FOLDER = "05 - Chronicle";
 const LOREBOOK_FILES_FOLDER = "06 - FILES";
 const LOREBOOK_DEMO_FOLDER = "00 - Theme demo";
+// Session recordings and everything made from them: never part of the world, never sent anywhere (see session-privacy.js).
+const LOREBOOK_SESSIONS_FOLDER = "01 - Campaigns/Session recordings";
 
 const RELATION_PHRASES = {
   allies: "is allied with",
@@ -55,7 +57,7 @@ const LOREBOOK_DEFAULT_MONTHS = [
 
 const CFG = {
   entryTypes: new Set(["Encyclopedia", "Location", "History"]),
-  excludedFolders: [LOREBOOK_DEMO_FOLDER + "/"],
+  excludedFolders: [LOREBOOK_DEMO_FOLDER + "/", LOREBOOK_SESSIONS_FOLDER + "/"],
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
   dateKeys: ["start", "end"],
@@ -99,7 +101,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // Which `type` values count as entries (Record block, Ties panel, audit).
   entryTypes: ["Encyclopedia", "Location", "History"],
   // Folders whose notes are left out of the Ties index and the audit.
-  excludedFolders: [LOREBOOK_DEMO_FOLDER],
+  excludedFolders: [LOREBOOK_DEMO_FOLDER, LOREBOOK_SESSIONS_FOLDER],
+  keepSessionsOutOfHindsight: true,
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
@@ -126,6 +129,7 @@ module.exports = {
   LOREBOOK_DEFAULT_MONTHS,
   LOREBOOK_DEFAULT_SETTINGS,
   LOREBOOK_DEMO_FOLDER,
+  LOREBOOK_SESSIONS_FOLDER,
   LOREBOOK_FILES_FOLDER,
   LOREBOOK_HISTORY_FOLDER,
   RELATION_PHRASES,

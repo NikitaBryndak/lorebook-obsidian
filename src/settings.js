@@ -484,6 +484,16 @@ function azurMakeSettingTab(plugin) {
       });
 
       new obsidian.Setting(worldFields)
+        .setName("Keep session recordings out of Hindsight")
+        .setDesc("Session recordings and their transcripts are never sent. Lorebook keeps its session recordings folder out of the world, the player export and the audit through Excluded folders, and, while this is on, adds it to Hindsight's own list of excluded folders.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.keepSessionsOutOfHindsight !== false).onChange(async (value) => {
+            plugin.settings.keepSessionsOutOfHindsight = value;
+            await plugin.saveSettings();
+          })
+        );
+
+      new obsidian.Setting(worldFields)
         .setName("World name")
         .setDesc("Optional. Added to the Record sentence for locations, as in \"X is a city location in <name>\". Run the refresh command to rewrite existing Record blocks.")
         .addText((text) =>

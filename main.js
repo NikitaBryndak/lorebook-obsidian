@@ -1548,6 +1548,8 @@ const LOREBOOK_ATLAS_FOLDER = "03 - Atlas";
 const LOREBOOK_HISTORY_FOLDER = "05 - Chronicle";
 const LOREBOOK_FILES_FOLDER = "06 - FILES";
 const LOREBOOK_DEMO_FOLDER = "00 - Theme demo";
+// Session recordings and everything made from them: never part of the world, never sent anywhere (see session-privacy.js).
+const LOREBOOK_SESSIONS_FOLDER = "01 - Campaigns/Session recordings";
 
 const RELATION_PHRASES = {
   allies: "is allied with",
@@ -1597,7 +1599,7 @@ const LOREBOOK_DEFAULT_MONTHS = [
 
 const CFG = {
   entryTypes: new Set(["Encyclopedia", "Location", "History"]),
-  excludedFolders: [LOREBOOK_DEMO_FOLDER + "/"],
+  excludedFolders: [LOREBOOK_DEMO_FOLDER + "/", LOREBOOK_SESSIONS_FOLDER + "/"],
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
   dateKeys: ["start", "end"],
@@ -1641,7 +1643,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // Which `type` values count as entries (Record block, Ties panel, audit).
   entryTypes: ["Encyclopedia", "Location", "History"],
   // Folders whose notes are left out of the Ties index and the audit.
-  excludedFolders: [LOREBOOK_DEMO_FOLDER],
+  excludedFolders: [LOREBOOK_DEMO_FOLDER, LOREBOOK_SESSIONS_FOLDER],
+  keepSessionsOutOfHindsight: true,
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
@@ -1668,6 +1671,7 @@ module.exports = {
   LOREBOOK_DEFAULT_MONTHS,
   LOREBOOK_DEFAULT_SETTINGS,
   LOREBOOK_DEMO_FOLDER,
+  LOREBOOK_SESSIONS_FOLDER,
   LOREBOOK_FILES_FOLDER,
   LOREBOOK_HISTORY_FOLDER,
   RELATION_PHRASES,
@@ -20146,6 +20150,7 @@ const { azurMood } = require("./mood-board");
 const { azurContinuity } = require("./continuity-desk");
 const { azurRelationshipMatrix } = require("./relationship-matrix");
 const { azurSharedFocus } = require("./focus-link");
+const { azurSessionPrivacy, helpers: sessionPrivacyHelpers } = require("./session-privacy");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -20195,6 +20200,7 @@ module.exports = class LorebookPlugin extends Plugin {
     };
     list("entryTypes", (l) => l.length > 0);
     list("excludedFolders", () => true);
+    sessionPrivacyHelpers.seedSessionsFolder(this.settings);
     list("months", (l) => l.length === 12);
     list("dateKeys", () => true);
     this.settings.calendar = azurCalendar.clean(this.settings.calendar);
@@ -20238,6 +20244,7 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
+    try { azurSessionPrivacy(this); } catch (e) { console.error("Lorebook: session privacy failed to start", e); }
     try { azurSharedFocus(this); } catch (e) { console.error("Lorebook: shared focus failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
@@ -20460,6 +20467,7 @@ module.exports.worldGraphHelpers = azurWorldGraph.helpers;
 module.exports.matrixHelpers = azurRelationshipMatrix.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
+module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
 module.exports.manuscriptHelpers = azurManuscript.helpers;
@@ -27358,6 +27366,78 @@ azurRelationshipMatrix.helpers = {
 };
 module.exports = Object.assign({ azurRelationshipMatrix }, azurRelationshipMatrix.helpers);
 },
+"session-privacy": function (require, module, exports) {
+"use strict";
+
+// ---------- Session recordings stay private ----------
+// A session recording, its transcript and the proposals made from them are the table's talk, not the world's notes.
+// By default Lorebook therefore keeps them out of everything that sends notes anywhere:
+//  - the player export, the Ties panel, the audit and every world view, through the excluded folders setting;
+//  - the Hindsight memory bank, by adding the folder to Hindsight's own "Exclude folders" list while that plugin is installed.
+// Nothing in this module reads or sends a recording. A later pipeline that does must call sessionsStayLocal() first.
+
+const { LOREBOOK_SESSIONS_FOLDER } = require("./config");
+
+const trim = (folder) => String(folder ?? "").split("\\").join("/").replace(/^\/+|\/+$/g, "");
+
+/** The list with the folder added once, written without a trailing slash like the user's own entries. */
+function withFolder(list, folder) {
+  const out = Array.isArray(list) ? list.filter((f) => typeof f === "string") : [];
+  const want = trim(folder);
+  return out.some((f) => trim(f) === want) ? out : out.concat(want);
+}
+
+/** True when a path lies inside the folder. */
+function inFolder(path, folder) {
+  const f = trim(folder);
+  return !!f && (String(path) === f || String(path).startsWith(f + "/"));
+}
+
+/** Whether the recordings folder is still excluded from the world (the user may remove it on purpose). */
+function sessionsStayLocal(settings) {
+  const ex = settings && Array.isArray(settings.excludedFolders) ? settings.excludedFolders : [];
+  return ex.some((f) => trim(f) === trim(LOREBOOK_SESSIONS_FOLDER));
+}
+
+/** Seed once: an existing vault gets the folder added to its excluded folders, and a later removal is respected. */
+function seedSessionsFolder(settings) {
+  if (!settings || settings.sessionsFolderSeeded === true) return false;
+  settings.sessionsFolderSeeded = true;
+  settings.excludedFolders = withFolder(settings.excludedFolders, LOREBOOK_SESSIONS_FOLDER);
+  return true;
+}
+
+/**
+ * Hindsight (a separate plugin) keeps its own "Exclude folders" list. Add the recordings folder to it unless the
+ * user turned this off. Returns "added", "already", "off" or "absent".
+ */
+async function keepOutOfHindsight(plugin) {
+  if (plugin.settings.keepSessionsOutOfHindsight === false) return "off";
+  const hind = plugin.app.plugins && plugin.app.plugins.plugins && plugin.app.plugins.plugins.hindsight;
+  if (!hind || !hind.settings || !Array.isArray(hind.settings.excludeFolders)) return "absent";
+  const next = withFolder(hind.settings.excludeFolders, LOREBOOK_SESSIONS_FOLDER);
+  if (next.length === hind.settings.excludeFolders.length) return "already";
+  hind.settings.excludeFolders = next;
+  if (typeof hind.saveSettings === "function") await hind.saveSettings();
+  return "added";
+}
+
+function azurSessionPrivacy(plugin) {
+  plugin.app.workspace.onLayoutReady(async () => {
+    try {
+      const result = await keepOutOfHindsight(plugin);
+      if (result === "added") {
+        const { Notice } = require("obsidian");
+        new Notice(`Lorebook: "${LOREBOOK_SESSIONS_FOLDER}" is now excluded from Hindsight, so session recordings are not sent.`, 8000);
+      }
+    } catch (e) {
+      console.error("Lorebook: could not update Hindsight's excluded folders", e);
+    }
+  });
+}
+
+module.exports = { azurSessionPrivacy, helpers: { withFolder, inFolder, sessionsStayLocal, seedSessionsFolder, keepOutOfHindsight, trim } };
+},
 "settings-storage": function (require, module, exports) {
 "use strict";
 
@@ -27938,6 +28018,16 @@ function azurMakeSettingTab(plugin) {
         desc: "Notes in these folders are left out of the Ties panel and the audit, for example a folder of theme demos or templates. Separate with commas.",
         placeholder: "Templates, Drafts",
       });
+
+      new obsidian.Setting(worldFields)
+        .setName("Keep session recordings out of Hindsight")
+        .setDesc("Session recordings and their transcripts are never sent. Lorebook keeps its session recordings folder out of the world, the player export and the audit through Excluded folders, and, while this is on, adds it to Hindsight's own list of excluded folders.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.keepSessionsOutOfHindsight !== false).onChange(async (value) => {
+            plugin.settings.keepSessionsOutOfHindsight = value;
+            await plugin.saveSettings();
+          })
+        );
 
       new obsidian.Setting(worldFields)
         .setName("World name")

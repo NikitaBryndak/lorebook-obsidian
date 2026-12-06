@@ -193,7 +193,7 @@ function makeApp(files) {
 
   check("default settings are loaded", () => {
     assert.deepStrictEqual(p1.settings.entryTypes, ["Encyclopedia", "Location", "History"]);
-    assert.deepStrictEqual(p1.settings.excludedFolders, ["00 - Theme demo"]);
+    assert.deepStrictEqual(p1.settings.excludedFolders, ["00 - Theme demo", "01 - Campaigns/Session recordings"]);
     assert.strictEqual(p1.settings.months.length, 12);
     assert.strictEqual(p1.settings.monthsEnabled, true);
     assert.deepStrictEqual(p1.settings.dateKeys, ["start", "end"]);
@@ -314,7 +314,7 @@ function makeApp(files) {
   };
   await p2.loadSettings();
   check("malformed months fall back to the default 12", () => assert.strictEqual(p2.settings.months.length, 12));
-  check("excluded folders are kept", () => assert.deepStrictEqual(p2.settings.excludedFolders, ["Drafts/"]));
+  check("excluded folders are kept, and an existing vault gets the session recordings folder once", () => assert.deepStrictEqual(p2.settings.excludedFolders, ["Drafts/", "01 - Campaigns/Session recordings"]));
   await p2.refresh(app2.tfiles["Town.md"], false);
   check("world name and extra relations reach the Record block", () => {
     const text = app2.files["Town.md"];
@@ -4646,6 +4646,28 @@ function makeApp(files) {
       for (const sel of [".azur-linkbtn-mark", ".azur-wg-svg.has-linked-focus", ".azur-wg-node.is-linked-focus", ".azur-wg-node.is-linked-near", ".azur-family-card.is-focus", ".azur-timeline-body.has-linked-focus", ".azur-timeline-item.is-linked-tie"]) assert.ok(css.includes(sel), "styles lack " + sel);
     });
   }
+
+  check("session recordings: kept out of the world, the export and Hindsight by default, and a later choice is respected", async () => {
+    const S = Lorebook.sessionPrivacyHelpers, FOLDER = "01 - Campaigns/Session recordings";
+    assert.deepStrictEqual(S.withFolder(["A"], FOLDER + "/"), ["A", FOLDER]);
+    assert.deepStrictEqual(S.withFolder([FOLDER], FOLDER), [FOLDER]);
+    assert.ok(S.inFolder(FOLDER + "/2026 transcript.md", FOLDER) && !S.inFolder(FOLDER + " notes/x.md", FOLDER));
+    const old = { excludedFolders: ["00 - Theme demo"] };
+    assert.ok(S.seedSessionsFolder(old) && S.sessionsStayLocal(old) && old.sessionsFolderSeeded === true);
+    old.excludedFolders = ["00 - Theme demo"];
+    assert.ok(!S.seedSessionsFolder(old) && !S.sessionsStayLocal(old), "a folder the user removed stays removed");
+    const make = (hind, flag) => ({ settings: { keepSessionsOutOfHindsight: flag }, app: { plugins: { plugins: hind ? { hindsight: hind } : {} } } });
+    let saved = 0;
+    const hind = { settings: { excludeFolders: ["00 - Theme demo"] }, saveSettings: async () => { saved++; } };
+    assert.strictEqual(await S.keepOutOfHindsight(make(null)), "absent");
+    assert.strictEqual(await S.keepOutOfHindsight(make(hind, false)), "off");
+    assert.deepStrictEqual(hind.settings.excludeFolders, ["00 - Theme demo"]);
+    assert.strictEqual(await S.keepOutOfHindsight(make(hind)), "added");
+    assert.deepStrictEqual(hind.settings.excludeFolders, ["00 - Theme demo", FOLDER]);
+    assert.strictEqual(saved, 1);
+    assert.strictEqual(await S.keepOutOfHindsight(make(hind)), "already");
+    assert.strictEqual(saved, 1, "nothing is saved when the folder is already excluded");
+  });
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {

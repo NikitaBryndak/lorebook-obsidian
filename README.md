@@ -124,6 +124,8 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 **Vault setup.** A button that creates the standard folders and default bases. See the next section.
 
+Session recordings stay private. The folder `01 - Campaigns/Session recordings` (a recording, its transcript and anything made from them) is excluded by default, in new and existing vaults: it is left out of the world views, the Ties panel, the audit and the player export. While the Hindsight plugin is installed, Lorebook also adds it to Hindsight's own excluded folders, so the recordings are not sent to a memory bank. Remove the folder from Excluded folders, or turn off "Keep session recordings out of Hindsight", if you want otherwise.
+
 ## Views
 
 Use **Hide controls** in a view header to give the content the full pane. **Show controls** brings back the header and its panels. Each view remembers its folded state and keeps your filter settings.
