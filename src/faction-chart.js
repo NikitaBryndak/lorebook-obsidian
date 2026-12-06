@@ -550,7 +550,8 @@ function defineView(plugin, moveChart) {
             const top = bar.createDiv({ cls: "azur-faction-bar-head" });
             top.createSpan({ cls: "azur-faction-rank", text: r.rank });
             top.createSpan({ cls: "azur-faction-count", text: fmtCount(r.count) });
-            if (r.extra) bar.createDiv({ cls: "azur-faction-extra", text: r.extra });
+            // With the rank panel beside the chart the descriptions live there; without it they stay on the card.
+            if (r.extra && !withRail) bar.createDiv({ cls: "azur-faction-extra", text: r.extra });
             if (r.shown.length) {
               const chips = bar.createDiv({ cls: "azur-faction-chips" });
               (v2 ? r.shown.slice(0, 1) : r.shown).forEach((m) => this.chip(chips, m));
