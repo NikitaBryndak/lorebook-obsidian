@@ -27,6 +27,7 @@ const stylesheets = [
   "life-of.css",
   "provenance.css",
   "mood-board.css",
+  "continuity-desk.css",
   "relationship-matrix.css",
   // Lorebook v2: applies only while the plugin has put lorebook-v2 on <html>.
   "v2-fonts.css",
@@ -39,6 +40,7 @@ const stylesheets = [
   "v2-life.css",
   "v2-provenance.css",
   "v2-mood.css",
+  "v2-continuity.css",
   "v2-matrix.css",
   "v2-planner-book.css",
   "v2-radio-privacy.css",
