@@ -658,6 +658,8 @@ body.azur-privacy-on .azur-bases-hidden { display: none !important; }
 .azur-lg .azur-lg-edge.is-ghost .azur-wg-thread { stroke-width: 1; stroke-dasharray: none; }
 .azur-lg .azur-wg-svg.has-hot .azur-lg-edge:not(.is-hot) { opacity: .16; }
 .azur-lg .azur-wg-elabel { transition: opacity .2s; }
+/* a hub with many ties: no soft shadow behind every portrait, which is repainted all the time while the picture sways */
+.azur-lg .azur-wg-svg.is-dense .azur-wg-frame { filter: none; }
 .azur-lg-card {
   display: block; top: 12px; right: 12px; left: auto; width: min(18rem, 40%);
   pointer-events: auto;
