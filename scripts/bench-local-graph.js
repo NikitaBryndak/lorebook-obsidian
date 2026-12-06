@@ -94,12 +94,23 @@ for (const n of [300, 1500]) {
       return c;
     }, 25);
   }
+  if (H.fmSignature) {
+    row["rebuild extra: signature of every entry (new)"] = time(() => { for (const e of w.entries) H.fmSignature(e.fm); }, 15);
+    const one = w.entries[7].fm;
+    row["a note changed: decide whether to rebuild (new)"] = time(() => H.changeMatters(H.fmSignature(one), H.fmSignature(one)), 2000);
+  }
+  // what a frame writes to the page when the picture is at rest or swaying, for the hub of 300
+  const centreThreads = lay.edges.filter((e) => e.tier === "centre").length;
+  row["page writes per frame, hub of 300, old (every frame, always)"] = lay.nodes.length * 4 + lay.edges.length * 2 + centreThreads + 1;
+  row["page writes per frame, hub of 300, new, drift on"] = lay.nodes.length + lay.edges.length + centreThreads;
+  row["page writes per frame, hub of 300, new, at rest"] = 0;
   // the geometry the frame loop works out for every thread of the hub (pure part of tick)
   if (H.threadGeometry) {
     const centreEdges = lay.edges.filter((e) => e.tier === "centre");
     const at = new Map(lay.nodes.map((p) => [p.id, { x: p.x, y: p.y, dx: 1, dy: 2, s: 1 }]));
+    const out = {};
     row["frame: thread geometry for " + centreEdges.length + " threads"] = time(() => {
-      for (const { edge } of centreEdges) H.threadGeometry(at.get(edge.a), at.get(edge.b), 0.1, 0.4, 3.1, 1, 0.5, edge.a === hub300);
+      for (const { edge } of centreEdges) H.threadGeometry(at.get(edge.a), at.get(edge.b), 0.1, 0.4, 3.1, 1, 0.5, out);
     }, 200);
   }
 }
@@ -107,5 +118,5 @@ for (const n of [300, 1500]) {
 if (process.argv.includes("--json")) console.log(JSON.stringify(results, null, 1));
 else for (const n of Object.keys(results)) {
   console.log("\n" + n + " entries");
-  for (const [k, v] of Object.entries(results[n])) console.log("  " + k.padEnd(52) + (typeof v === "number" && !Number.isInteger(v) ? v.toFixed(3) + " ms" : v));
+  for (const [k, v] of Object.entries(results[n])) console.log("  " + k.padEnd(64) + (typeof v === "number" && !Number.isInteger(v) ? v.toFixed(3) + " ms" : v));
 }
