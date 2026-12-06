@@ -19,7 +19,7 @@
   --life-teach: var(--lb2-teach);
   --life-friend: var(--lb2-friend);
   --life-rival: var(--lb2-rival);
-  --life-enemy: var(--lb2-enemy);
+  --life-enemy: var(--lb2-alert, var(--lb2-enemy));
 }
 :root.lorebook-v2 body.lb2-still .azur-life { --life-motion: 0s; }
 @media (prefers-reduced-motion: reduce) {

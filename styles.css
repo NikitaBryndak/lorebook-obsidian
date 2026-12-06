@@ -11524,7 +11524,7 @@ body {
   --life-teach: var(--lb2-teach);
   --life-friend: var(--lb2-friend);
   --life-rival: var(--lb2-rival);
-  --life-enemy: var(--lb2-enemy);
+  --life-enemy: var(--lb2-alert, var(--lb2-enemy));
 }
 :root.lorebook-v2 body.lb2-still .azur-life { --life-motion: 0s; }
 @media (prefers-reduced-motion: reduce) {
@@ -11563,6 +11563,13 @@ body {
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-panel { border-color: var(--lb2-edge); }
 :root.lorebook-v2 body.lb2-still .azur-matrix { --azm-cell-duration: 0s; }
+/* A cell's letter is its tone on a 22% tint of the same tone, which is 3.7 to 4.2 at worst; a quarter of the ink brings every tone to 4.5 or more. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-table .azur-matrix-cell:not(.is-ghost) {
+  color: color-mix(in srgb, var(--lb2-ink) 25%, var(--azm-tone, var(--lb2-ink)));
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-tie strong {
+  color: color-mix(in srgb, var(--lb2-ink) 25%, var(--azm-tone, var(--lb2-ink)));
+}
 
 /* The planner's Acts board uses the same controls and selection as the other views. */
 :root.lorebook-v2 body[class*="lb2-"] .azur-pg-header .azur-pg-project {
