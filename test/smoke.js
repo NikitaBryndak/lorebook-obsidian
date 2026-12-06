@@ -4816,8 +4816,8 @@ function makeApp(files) {
         categoryFor: (c) => ({ type: "Encyclopedia", category: c === "Creature" ? "Character" : c }),
         stubPlan: (seed) => {
           const path = "04 - Encyclopedia/" + seed.category + "s/" + seed.name + ".md";
-          if (notes[path] !== undefined || resolve(seed.name)) return { existing: notes[path] !== undefined ? path : resolve(seed.name) };
-          return { path, text: "---\ntype: " + seed.type + "\ncategory: " + seed.category + "\ncomplete: false\n---\n\n# " + seed.name + "\n" };
+          if (notes[path] !== undefined || resolve(seed.name)) return { existing: notes[path] !== undefined ? path : resolve(seed.name), path };
+          return { path, type: seed.type, category: seed.category, author: "" };
         },
       };
       const io = {
@@ -4888,8 +4888,8 @@ function makeApp(files) {
       const made = plan.notes.find((n) => n.created);
       assert.strictEqual(made.path, "04 - Encyclopedia/Factions/Inquisitors.md");
       assert.strictEqual(made.before, null);
-      assert.strictEqual(made.after, "---\ntype: Encyclopedia\ncategory: Faction\nassociated_locations:\n  - \"[[NIS]]\"\ncomplete: false\n---\n\n# Inquisitors\n\n## From session 2026-12-05\n\n- " +
-        p6.proposed.description + " " + src(p6) + "\n- " + p7.proposed.text + " " + src(p7) + "\n");
+      assert.strictEqual(made.after, "---\ntype: Encyclopedia\ncategory: Faction\nassociated_locations:\n  - \"[[NIS]]\"\n---\n\n# Inquisitors\n\n> [!summary]\n> " +
+        p6.proposed.description + " " + src(p6) + "\n\n## From session 2026-12-05\n\n- " + p7.proposed.text + " " + src(p7) + "\n");
       assert.deepStrictEqual(made.ids.sort(), ["p006", "p007", "p009"]);
       notes["04 - Encyclopedia/Factions/Inquisitors.md"] = "---\ntype: Encyclopedia\n---\nmine";
       const again = await plan1(stage("p006"), notes);
@@ -4900,11 +4900,11 @@ function makeApp(files) {
       assert.ok(p1.notes[0].after.includes("> [!secret]\n> - A male mechanic"));
     });
 
-    await checkAsync("session review: an uncertain target cannot be planned until Wrong person picks a note; a tie is written on both notes with its period", async () => {
+    await checkAsync("session review: an uncertain target cannot be planned until Change note picks a note; a tie is written on both notes with its period", async () => {
       const notes = fixtureNotes();
       let s = stage("p011");
       let plan = await plan1(s, notes);
-      assert.ok(!plan.items.p011.ok && /Wrong person/.test(plan.items.p011.message));
+      assert.ok(!plan.items.p011.ok && /Change note/.test(plan.items.p011.message));
       s = S.reviewReduce(s, { type: "retarget", id: "p011", path: "04 - Encyclopedia/Characters/Shah.md" });
       plan = await plan1(s, notes);
       assert.ok(plan.items.p011.ok, plan.items.p011.message);
@@ -4979,6 +4979,276 @@ function makeApp(files) {
       await S.revertSessionReceipts(io, [receipt]);
       assert.strictEqual(JSON.stringify(notes), before);
       assert.deepStrictEqual(trashed, ["04 - Encyclopedia/Factions/Inquisitors.md"]);
+    });
+
+    // ----- the reviewer's overrides: the note, the title, minimal new notes -----
+    const SHAH_P = "04 - Encyclopedia/Characters/Shah.md", ALICE_P = "04 - Encyclopedia/Characters/Alice.md", EDWARD_P = "04 - Encyclopedia/Characters/Edward.md";
+    const EMPIRE_P = "03 - Atlas/Empire.md";
+    const moreNotes = () => Object.assign(fixtureNotes(), {
+      [EDWARD_P]: "---\ntype: Encyclopedia\ncategory: Character\n---\n\n# Edward\n",
+      [EMPIRE_P]: "---\ntype: Location\ncategory: Kingdom\n---\n\n# Empire\n",
+    });
+    const act = (s, ...actions) => actions.reduce((st, a) => S.reviewReduce(st, a), s);
+    const newEntry = (id, name, extra) => Object.assign({ id, type: "new_entry", authority: "gm_narrated", queue: "needs_call", audience: "public", scene: 1,
+      target: { path: null, name, uncertain: false }, proposed: { name, category: "Faction", description: name + " is a faction." }, evidence: [{ start: 754, end: 760, quote: "q" }] }, extra);
+    const keyLines = (text) => text.split(/\r?\n/).slice(1, text.split(/\r?\n/).indexOf("---", 1));
+
+    check("session review: an override of the note is kept in the sidecar apart from the decision, survives undo and reload, resolves an uncertain target and migrates the old retargets", () => {
+      const f = real();
+      const p2 = f.proposals.find((p) => p.id === "p002");
+      let s = act(S.emptyReview(), { type: "retarget", id: "p002", path: SHAH_P });
+      assert.deepStrictEqual(s.overrides.p002, { targetPath: SHAH_P, targetName: "Shah" });
+      assert.ok(!S.needsChoice(p2, s) && S.queueOf(p2, s) === p2.queue, "a chosen note resolves the uncertain target");
+      assert.strictEqual(S.chosenTarget(s, "p002"), SHAH_P);
+      s = act(s, { type: "accept", id: "p002" }, { type: "undo", id: "p002" });
+      assert.strictEqual(s.overrides.p002.targetPath, SHAH_P, "undoing the decision keeps the chosen note");
+      s = act(s, { type: "retargetOther", id: "p011", path: ALICE_P, name: "Alice" }, { type: "retitle", id: "p006", title: "  Order   of Inquisitors " }, { type: "retype", id: "p006", entryType: "Encyclopedia/Concept" });
+      assert.deepStrictEqual(s.overrides.p011, { otherPath: ALICE_P, otherName: "Alice" });
+      assert.deepStrictEqual(s.overrides.p006, { title: "Order of Inquisitors", entryType: "Encyclopedia/Concept" });
+      assert.strictEqual(S.effectiveTitle(f.proposals.find((p) => p.id === "p006"), s), "Order of Inquisitors");
+      const back = S.loadReview(JSON.parse(JSON.stringify(s)), f);
+      assert.deepStrictEqual(back.overrides, s.overrides, "the sidecar round-trips every override");
+      assert.deepStrictEqual(S.loadReview({ overrides: { nope: { title: "x" }, p006: { title: 5, junk: "x" }, p002: { targetName: "orphan" } } }, f).overrides, {}, "unknown ids, wrong types and a name without a path are dropped");
+      const old = S.loadReview({ retargets: { p002: SHAH_P, p011: "new:p001", zzz: "x" } }, f);
+      assert.deepStrictEqual(old.overrides, { p002: { targetPath: SHAH_P, targetName: "Shah" }, p011: { targetPath: "new:p001" } }, "an older review file's retargets become overrides");
+      // reset to suggested, and an editing back to the suggestion drops the override
+      s = act(s, { type: "retarget", id: "p002", path: "" }, { type: "retitle", id: "p006", title: "Inquisitors", original: "Inquisitors" }, { type: "retype", id: "p006", entryType: "" });
+      assert.ok(!s.overrides.p002 && !s.overrides.p006, JSON.stringify(s.overrides));
+      assert.ok(S.needsChoice(p2, s), "back to the suggestion, the uncertain target needs a choice again");
+      // an applied proposal is not changed
+      s = act(s, { type: "accept", id: "p012" }, { type: "applied", receipt: { at: "t", proposals: ["p012"], notes: [{ path: ALICE_P, created: false, before: "a", after: "b" }] } });
+      assert.strictEqual(S.reviewReduce(s, { type: "retarget", id: "p012", path: SHAH_P }), s);
+      assert.strictEqual(S.reviewReduce(s, { type: "retitle", id: "p012", title: "x" }), s);
+    });
+
+    check("session review: a typed title is checked: not empty, none of the characters a file name or link cannot hold", () => {
+      assert.ok(S.validateTitle("Order of Inquisitors (north)").ok);
+      assert.ok(!S.validateTitle("   ").ok && /empty/.test(S.validateTitle("").message));
+      for (const bad of ["A/B", "A\\B", "Who?", "a:b", "x*", "q\"q", "a<b", "a|b", "Tag#1", "a^b", "[[x]]", ".hidden", "ends."]) assert.ok(!S.validateTitle(bad).ok, bad);
+      assert.ok(/cannot contain \//.test(S.validateTitle("A/B").message));
+    });
+
+    await checkAsync("session review: Change note sends a fact, a field and an event to another note; the stale check, the dry run and revert all follow that note", async () => {
+      const notes = moreNotes();
+      const f = synthetic([
+        fact("a", { target: { path: ALICE_P, name: "Alice", uncertain: false }, proposed: { text: "Alice is tall." } }),
+        { id: "b", type: "field", scene: 1, target: { path: ALICE_P, name: "Alice" }, proposed: { property: "mood", value: "calm" }, evidence: [{ start: 1, quote: "" }] },
+        { id: "c", type: "event", scene: 1, target: { path: null, name: "x", uncertain: true }, proposed: { name: "A meeting", date: "0680-05-22", participants: [] }, evidence: [{ start: 2, quote: "" }] },
+      ]);
+      const plain = await S.planSession(f, stage("a", "b"), makeEnv(notes).env);
+      assert.deepStrictEqual(plain.notes.map((n) => n.path), [ALICE_P], "as suggested, both go to Alice");
+      const s = act(stage("a", "b", "c"), { type: "retarget", id: "a", path: SHAH_P }, { type: "retarget", id: "b", path: EDWARD_P }, { type: "retarget", id: "c", path: SHAH_P });
+      const { env, io } = makeEnv(notes);
+      const plan = await S.planSession(f, s, env);
+      assert.ok(plan.items.a.ok && plan.items.b.ok && plan.items.c.ok, JSON.stringify(plan.items));
+      assert.deepStrictEqual(plan.notes.map((n) => n.path).sort(), [EDWARD_P, SHAH_P].sort(), "Alice is not touched");
+      assert.ok(plan.notes.find((n) => n.path === EDWARD_P).after.includes("mood: calm"));
+      const shah = plan.notes.find((n) => n.path === SHAH_P).after;
+      assert.ok(shah.includes("- Alice is tall. " + src(f.proposals[0])) && shah.includes("- 0680-05-22 :: A meeting"), shah);
+      const before = JSON.stringify(notes);
+      assert.strictEqual(JSON.stringify(notes), before, "the dry run wrote nothing");
+      // the suggested note changing does not matter: its text is not in the plan
+      notes[ALICE_P] += "typed in Alice\n";
+      const receipt = await S.applySessionPlan(io, plan);
+      assert.ok(notes[ALICE_P].endsWith("typed in Alice\n") && !notes[ALICE_P].includes("Alice is tall"), "Alice was never written");
+      assert.deepStrictEqual(receipt.notes.map((n) => n.path).sort(), [EDWARD_P, SHAH_P].sort());
+      // revert puts back exactly the notes the override wrote to
+      await S.revertSessionReceipts(io, [receipt]);
+      assert.strictEqual(notes[SHAH_P], SHAH);
+      assert.strictEqual(notes[EDWARD_P], "---\ntype: Encyclopedia\ncategory: Character\n---\n\n# Edward\n");
+      // stale: the note the change goes to changed after the plan was made
+      const stale = await S.planSession(f, s, env);
+      notes[SHAH_P] += "another line\n";
+      const frozen = JSON.stringify(notes);
+      await assert.rejects(S.applySessionPlan(io, stale), /Shah changed since the plan was made\. Nothing was written/);
+      assert.strictEqual(JSON.stringify(notes), frozen, "a stale chosen note leaves every note untouched");
+    });
+
+    await checkAsync("session review: a chosen note that is hidden, gone or not staged blocks that proposal with a sentence that says what to do", async () => {
+      const notes = moreNotes();
+      const f = synthetic([fact("a")]);
+      let plan = await S.planSession(f, act(stage("a"), { type: "retarget", id: "a", path: "Hidden/Secret.md" }), makeEnv(notes).env);
+      assert.ok(!plan.items.a.ok && /hidden from you/.test(plan.items.a.message));
+      plan = await S.planSession(f, act(stage("a"), { type: "retarget", id: "a", path: "04 - Encyclopedia/Characters/Gone.md", name: "Gone" }), makeEnv(notes).env);
+      assert.ok(!plan.items.a.ok && /The note you chose, Gone, is not at 04 - Encyclopedia\/Characters\/Gone\.md any more\. Choose it again with Change note/.test(plan.items.a.message), plan.items.a.message);
+      assert.strictEqual(plan.notes.length, 0);
+      plan = await S.planSession(f, act(stage("a"), { type: "retarget", id: "a", path: "new:nope" }), makeEnv(notes).env);
+      assert.ok(!plan.items.a.ok && /not staged/.test(plan.items.a.message));
+    });
+
+    await checkAsync("session review: a tie keeps its two-sided write when the other side is changed, and a place can be put inside another parent", async () => {
+      const notes = moreNotes();
+      const f = synthetic([
+        { id: "t", type: "tie", scene: 1, target: { path: ALICE_P, name: "Alice" }, proposed: { kind: "complicated", other: "[[Shah]]", period: "0680.." }, evidence: [{ start: 1, quote: "" }] },
+        { id: "u", type: "tie", scene: 1, target: { path: null, name: "?", uncertain: true }, proposed: { kind: "complicated", other: "[[Shah]]", period: "0680.." }, evidence: [{ start: 1, quote: "" }] },
+        { id: "v", type: "place_in_place", scene: 1, target: { path: "03 - Atlas/NIS.md", name: "NIS" }, proposed: { inner: "NIS", outer: "[[Nowhere]]" }, evidence: [{ start: 1, quote: "" }] },
+      ]);
+      let plan = await S.planSession(f, act(stage("t"), { type: "retargetOther", id: "t", path: EDWARD_P, name: "Edward" }), makeEnv(notes).env);
+      assert.ok(plan.items.t.ok, plan.items.t.message);
+      const by = Object.fromEntries(plan.notes.map((n) => [n.path, n.after]));
+      assert.deepStrictEqual(Object.keys(by).sort(), [ALICE_P, EDWARD_P].sort(), "Shah, the suggested other side, is not touched");
+      assert.ok(by[ALICE_P].includes("complicated 0680.. [[Edward]]") && by[EDWARD_P].includes("complicated 0680.. [[Alice]]"), "the tie is written on both notes");
+      // both ends changed: from Shah to Alice's other side Edward
+      plan = await S.planSession(f, act(stage("u"), { type: "retarget", id: "u", path: SHAH_P }, { type: "retargetOther", id: "u", path: EDWARD_P }), makeEnv(notes).env);
+      assert.ok(plan.items.u.ok, plan.items.u.message);
+      assert.deepStrictEqual(plan.notes.map((n) => n.path).sort(), [EDWARD_P, SHAH_P].sort());
+      plan = await S.planSession(f, stage("v"), makeEnv(notes).env);
+      assert.ok(!plan.items.v.ok && /Change parent/.test(plan.items.v.message));
+      plan = await S.planSession(f, act(stage("v"), { type: "retargetOther", id: "v", path: EMPIRE_P, name: "Empire" }), makeEnv(notes).env);
+      assert.ok(plan.items.v.ok, plan.items.v.message);
+      assert.strictEqual(plan.notes[0].path, "03 - Atlas/NIS.md");
+      assert.ok(/part_of:\n  - "\[\[Empire\]\]"/.test(plan.notes[0].after), plan.notes[0].after);
+    });
+
+    await checkAsync("session review: a new entry takes the title and type the reviewer chose, in the plan, the receipt and the revert", async () => {
+      const notes = fixtureNotes();
+      const trashed = [];
+      const { env, io } = makeEnv(notes, trashed);
+      const f = synthetic([newEntry("n", "Inquisitors")]);
+      let s = act(stage("n"), { type: "retitle", id: "n", title: "Order of Inquisitors" });
+      let plan = await S.planSession(f, s, env);
+      assert.ok(plan.items.n.ok, plan.items.n.message);
+      assert.strictEqual(plan.notes[0].path, "04 - Encyclopedia/Factions/Order of Inquisitors.md");
+      assert.ok(plan.notes[0].after.includes("\n# Order of Inquisitors\n") && !plan.notes[0].after.includes("# Inquisitors"));
+      s = act(s, { type: "retype", id: "n", entryType: "Encyclopedia/Concept" });
+      plan = await S.planSession(f, s, env);
+      assert.strictEqual(plan.notes[0].path, "04 - Encyclopedia/Concepts/Order of Inquisitors.md");
+      assert.ok(plan.notes[0].after.startsWith("---\ntype: Encyclopedia\ncategory: Concept\n---\n"));
+      assert.strictEqual(Object.keys(notes).length, 4, "the dry run wrote nothing");
+      const receipt = await S.applySessionPlan(io, plan);
+      assert.deepStrictEqual(receipt.notes.map((n) => [n.path, n.created]), [["04 - Encyclopedia/Concepts/Order of Inquisitors.md", true]]);
+      assert.ok(notes["04 - Encyclopedia/Concepts/Order of Inquisitors.md"]);
+      await S.revertSessionReceipts(io, [receipt]);
+      assert.deepStrictEqual(trashed, ["04 - Encyclopedia/Concepts/Order of Inquisitors.md"]);
+      assert.deepStrictEqual(Object.keys(notes).sort(), Object.keys(fixtureNotes()).sort());
+      // a typed title with a bad character is refused with the reason, and nothing is made
+      plan = await S.planSession(f, act(stage("n"), { type: "retitle", id: "n", title: "Order/Inquisitors" }), env);
+      assert.ok(!plan.items.n.ok && plan.items.n.kind === "title" && /cannot contain \//.test(plan.items.n.message) && !plan.notes.length);
+    });
+
+    await checkAsync("session review: a new entry whose title is taken says so, offers the existing note, and using it turns the proposal into a line on that note", async () => {
+      const notes = moreNotes();
+      const f = synthetic([newEntry("n", "Inquisitors", { proposed: { name: "Inquisitors", category: "Character", description: "A fine person." } })]);
+      const taken = act(stage("n"), { type: "retitle", id: "n", title: "Alice" });
+      let plan = await S.planSession(f, taken, makeEnv(notes).env);
+      assert.ok(!plan.items.n.ok && plan.items.n.kind === "collision" && plan.items.n.existing === ALICE_P && /already exists/.test(plan.items.n.message) && /use the existing note instead/.test(plan.items.n.message), JSON.stringify(plan.items.n));
+      assert.strictEqual(plan.notes.length, 0);
+      // the same name in another folder is a clash too: a link to it would be ambiguous
+      plan = await S.planSession(f, act(stage("n"), { type: "retitle", id: "n", title: "NIS" }), makeEnv(notes).env);
+      assert.ok(plan.items.n.kind === "collision" && plan.items.n.existing === "03 - Atlas/NIS.md", JSON.stringify(plan.items.n));
+      // use the existing note instead
+      plan = await S.planSession(f, act(taken, { type: "retarget", id: "n", path: ALICE_P, name: "Alice" }), makeEnv(notes).env);
+      assert.ok(plan.items.n.ok && plan.items.n.kind === "write", plan.items.n.message);
+      assert.deepStrictEqual(plan.notes.map((n) => [n.path, n.created]), [[ALICE_P, false]]);
+      assert.ok(plan.notes[0].after.includes("- A fine person. " + src(f.proposals[0])), "its description is written as a line, like a fact");
+      // two proposals with the same chosen title do not both get made
+      const two = synthetic([newEntry("n", "One"), newEntry("m", "Two")]);
+      plan = await S.planSession(two, act(stage("n", "m"), { type: "retitle", id: "m", title: "One" }), makeEnv(fixtureNotes()).env);
+      assert.ok(plan.items.n.ok && !plan.items.m.ok && /Two proposals would create|already exists/.test(plan.items.m.message), JSON.stringify(plan.items));
+    });
+
+    await checkAsync("session review: links to a renamed new entry are rewritten from one map when applying: a fact, a field, a tie, an event, a place, and a plain name", async () => {
+      const notes = moreNotes();
+      const O = "Old name", N = "New title";
+      const f = synthetic([
+        newEntry("n", O, { proposed: { name: O, category: "Faction", description: "About [[" + O + "|the order]] and [[" + O + "#Aims]]." } }),
+        fact("a", { target: { path: null, name: O, uncertain: false }, proposed: { text: "See [[" + O + "]], also [[Shah]] and [[Other " + O + "]]." } }),
+        fact("b", { proposed: { text: "Links " + O + " by plain name, and ![[" + O + "]] embedded." } }),
+        { id: "f", type: "field", scene: 1, target: { path: null, name: O, uncertain: false }, proposed: { property: "associated_locations", value: "[[" + O + "]]" }, evidence: [{ start: 1, quote: "" }] },
+        { id: "t", type: "tie", scene: 1, target: { path: SHAH_P, name: "Shah" }, proposed: { kind: "complicated", other: "[[" + O + "]]", period: "0680.." }, evidence: [{ start: 1, quote: "" }] },
+        { id: "e", type: "event", scene: 1, target: { path: null, name: "x", uncertain: true }, proposed: { name: "Meets [[" + O + "]]", date: "0680-05-22", participants: ["[[Alice]]", "[[" + O + "]]"] }, evidence: [{ start: 1, quote: "" }] },
+        { id: "q", type: "quote", scene: 1, target: { path: null, name: "x" }, proposed: { speaker_guess: O, text: "I serve [[" + O + "]]." }, evidence: [{ start: 1, quote: "" }] },
+      ]);
+      const NEW_P = "04 - Encyclopedia/Factions/" + N + ".md";
+      const s = act(stage("n", "a", "b", "f", "t", "e", "q"), { type: "retitle", id: "n", title: N });
+      const { env, io } = makeEnv(notes);
+      const plan = await S.planSession(f, s, env);
+      for (const id of ["n", "a", "b", "f", "t", "e", "q"]) assert.ok(plan.items[id] && plan.items[id].ok, id + ": " + (plan.items[id] && plan.items[id].message));
+      const by = Object.fromEntries(plan.notes.map((n) => [n.path, n.after]));
+      assert.ok(by[NEW_P], "the new note has the new title");
+      assert.ok(by[NEW_P].includes("> About [[" + N + "|the order]] and [[" + N + "#Aims]]. "), "aliases and headings keep their form: " + by[NEW_P]);
+      assert.ok(by[NEW_P].includes("- See [[" + N + "]], also [[Shah]] and [[Other " + O + "]]."), "a link to another note whose name only contains the old one is left alone");
+      assert.ok(by[NEW_P].includes("associated_locations:\n  - \"[[" + N + "]]\""), "a field value");
+      assert.ok(by[SHAH_P].includes("[[" + N + "]]") && !by[SHAH_P].includes("[[" + O), "the tie on Shah points at the new title: " + JSON.stringify(by[SHAH_P]));
+      assert.ok(by[NEW_P].includes("complicated 0680.. [[Shah]]"), "and the other side of the tie, on the new note, points back");
+      assert.ok(Object.values(by).every((t) => !t.includes("[[" + O)), "no link to the old name is left, except to a different note");
+      assert.ok(by[FOLDER + "/2026-12-05 session notes.md"].includes("I serve [[" + N + "]]."), "a quote in the session notes too");
+      assert.ok(by[ALICE_P].includes("Meets [[" + N + "]]") && by[ALICE_P].includes("(with [[" + N + "]])"), "an event's name and participants: " + by[ALICE_P]);
+      assert.ok(by[SHAH_P].includes("Links Old name by plain name, and ![[" + N + "]] embedded."), "an embed is rewritten; a plain name that is not a link is left as written");
+      const r = S.rewriteLinks("[[Old name]] [[old name|x]] [[Folder/Old name#h]] ![[Old name]] [[Old names]] [[Other]]", new Map([["old name", "New"]]));
+      assert.strictEqual(r, "[[New]] [[New|x]] [[New#h]] ![[New]] [[Old names]] [[Other]]");
+      // the map only holds entries that are renamed and staged (or applied), and only a changed name
+      assert.deepStrictEqual([...S.renameMap(f, s, undefined)], [["old name", N]]);
+      assert.strictEqual(S.renameMap(f, act(s, { type: "undo", id: "n" }), undefined).size, 0);
+      assert.deepStrictEqual([...S.renameMap(f, act(S.emptyReview(), { type: "retitle", id: "n", title: N }), ["n"])], [["old name", N]]);
+      assert.strictEqual(S.renameMap(f, act(s, { type: "retitle", id: "n", title: "old NAME" }), undefined).size, 0, "a change of case alone is not a rename");
+      // apply and revert with the rename
+      const receipt = await S.applySessionPlan(io, plan);
+      assert.ok(notes[NEW_P].includes("[[" + N + "|the order]]"));
+      await S.revertSessionReceipts(io, [receipt]);
+      assert.deepStrictEqual(Object.keys(notes).sort(), Object.keys(moreNotes()).sort());
+    });
+
+    await checkAsync("session review: a new entry written from a session is minimal: only type and category, no empty key, no empty heading, and it reads back as an entry", async () => {
+      const { azurIsEntryFm } = require("../src/world-scope");
+      const { readFrontmatter } = require("../src/frontmatter");
+      const f = real();
+      const notes = fixtureNotes();
+      const plan = await S.planSession(f, stage("p006", "p001", "p007", "p009"), makeEnv(notes).env);
+      const made = plan.notes.filter((n) => n.created);
+      assert.deepStrictEqual(made.map((n) => n.path).sort(), ["04 - Encyclopedia/Characters/Unnamed mechanic (basement guest).md", "04 - Encyclopedia/Factions/Inquisitors.md"]);
+      const p6 = f.proposals.find((p) => p.id === "p006");
+      const inq = made.find((n) => n.path.endsWith("Inquisitors.md")).after;
+      assert.strictEqual(inq, "---\ntype: Encyclopedia\ncategory: Faction\nassociated_locations:\n  - \"[[NIS]]\"\n---\n\n# Inquisitors\n\n> [!summary]\n> " + p6.proposed.description + " " + src(p6) + "\n\n## From session 2026-12-05\n\n- " +
+        f.proposals.find((p) => p.id === "p007").proposed.text + " " + src(f.proposals.find((p) => p.id === "p007")) + "\n");
+      const mech = made.find((n) => n.path.includes("Unnamed mechanic")).after;
+      assert.strictEqual(mech, "---\ntype: Encyclopedia\ncategory: Character\n---\n\n# Unnamed mechanic (basement guest)\n\n## From session 2026-12-05\n\n> [!secret]\n> - " + f.proposals.find((p) => p.id === "p001").proposed.description + " " + src(f.proposals.find((p) => p.id === "p001")) + "\n",
+        "a GM-only description is never put in the summary callout, where players would read it");
+      for (const text of made.map((n) => n.after)) {
+        const fm = readFrontmatter(text);
+        assert.ok(fm && azurIsEntryFm(fm) && fm.type && fm.category, "recognised as an entry");
+        for (const [k, v] of Object.entries(fm)) assert.ok(v !== null && v !== "" && !(Array.isArray(v) && !v.length), "empty key " + k);
+        for (const k of ["complete", "created", "updated", "cover_image", "author", "aliases", "status", "species"]) assert.ok(!(k in fm), k + " is not written");
+        const lines = text.split("\n");
+        lines.forEach((l, i) => {
+          if (!/^#{1,6}(\s|$)/.test(l)) return;
+          assert.ok(/^#{1,6}\s+\S/.test(l), "an empty heading: " + l);
+          if (/^# /.test(l)) return;   // the title is the note's own name; every section under it must hold something
+          const next = lines.slice(i + 1).find((x) => x.trim());
+          assert.ok(next && !/^#{1,6}\s/.test(next), "a section with nothing under it: " + l);
+        });
+        assert.ok(!/\n\n\n/.test(text) && text.endsWith("\n") && !text.endsWith("\n\n"));
+      }
+      // the Record builder and the audit's own tests accept it as it is
+      const { rebuildRecord } = require("../src/record");
+      assert.strictEqual(rebuildRecord(inq, "Inquisitors", {}).includes("[!azur-auto]"), true, "associated_locations feeds the Record");
+      const bare = made.find((n) => n.path.includes("Unnamed mechanic")).after;
+      assert.ok(rebuildRecord(bare, "Unnamed mechanic (basement guest)", {}).startsWith(bare), "a later change of properties rebuilds the Record under the note without touching it");
+      const inqFm = readFrontmatter(inq);
+      assert.ok(!("complete" in inqFm) && String(inqFm.category).trim() && /^>\s*\[!summary\]/m.test(inq), "no Unfinished, Category-is-empty or No-summary notice for a public entry");
+    });
+
+    check("session review: the minimal stub keeps an alias only when one is known, and the author only when set", () => {
+      const base = { name: "Order", type: "Encyclopedia", category: "Faction" };
+      assert.strictEqual(S.minimalStubText(base), "---\ntype: Encyclopedia\ncategory: Faction\n---\n\n# Order\n");
+      assert.strictEqual(S.minimalStubText(Object.assign({ summary: "A line.\nAnd another." }, base)), "---\ntype: Encyclopedia\ncategory: Faction\n---\n\n# Order\n\n> [!summary]\n> A line.\n> And another.\n");
+      assert.ok(S.minimalStubText(Object.assign({ aliases: ["The Order", "", "order"] }, base)).includes("aliases:\n  - \"The Order\"\n---"), "an alias equal to the title or empty is dropped");
+      assert.ok(!S.minimalStubText(Object.assign({ aliases: ["Order", " "] }, base)).includes("aliases"));
+      assert.ok(S.minimalStubText(Object.assign({ aliases: "The Order, Order of the Gate" }, base)).includes("  - \"Order of the Gate\""));
+      assert.ok(S.minimalStubText(Object.assign({ author: "Nikita" }, base)).includes("category: Faction\nauthor: Nikita\n---"));
+      assert.ok(!S.minimalStubText(Object.assign({ author: "  " }, base)).includes("author"));
+    });
+
+    await checkAsync("session review: a field written later is the first time its key appears in a minimal note", async () => {
+      const notes = fixtureNotes();
+      const f = real();
+      const plan = await S.planSession(f, stage("p006"), makeEnv(notes).env);
+      const text = plan.notes[0].after;
+      assert.ok(!/associated_locations|status|eyes/.test(text));
+      notes[plan.notes[0].path] = text;
+      const next = await S.planSession(f, stage("p009"), Object.assign(makeEnv(notes).env, {}));
+      assert.ok(next.items.p009.ok, next.items.p009.message);
+      assert.ok(next.notes[0].after.includes("associated_locations:\n  - \"[[NIS]]\"\n---"), next.notes[0].after);
     });
 
     await checkAsync("session review: the view renders the real session, stages, applies through the confirmation and reverts, with no audio in the vault", async () => {
@@ -5101,6 +5371,60 @@ function makeApp(files) {
         await settle();
         assert.strictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE, "revert restores the note");
         assert.deepStrictEqual(JSON.parse(files[RECS + "2026-12-05 proposals review.json"]).staged, ["p012"], "the change is staged again");
+        // ----- the reviewer's overrides in the view: Change note, Reset to suggested, the title form -----
+        const find = (card, cls, text) => card.querySelectorAll(cls).find((b) => b.text === text);
+        const cardOf = (id) => root.querySelector(".azur-sess-card[data-id=\"" + id + "\"]");
+        const sidecarNow = async () => { await settle(); return JSON.parse(files[RECS + "2026-12-05 proposals review.json"]); };
+        const p14 = real().proposals.find((p) => p.id === "p014");
+        view.scene = p14.scene; view.queue = "needs_call"; view.openId = ""; view.mode = {}; view.render();
+        let c14 = cardOf("p014");
+        assert.ok(c14.textContent.includes("Uncertain who this is: choose with Change note."), c14.textContent);
+        assert.ok(!root.textContent.includes("Wrong person"), "one control, not two");
+        assert.ok(find(c14, ".azur-sess-link", "Change note") && !find(c14, ".azur-sess-link", "Reset to suggested"));
+        view.act(p14, "retarget", { path: "04 - Encyclopedia/Characters/Alice.md" });
+        c14 = cardOf("p014");
+        assert.ok(c14.textContent.includes("Adding to") && c14.textContent.includes("Alice") && c14.textContent.includes("(changed from Unnamed mechanic (basement guest))"), c14.textContent);
+        assert.ok(!c14.textContent.includes("Uncertain who this is"), "choosing resolves the uncertainty");
+        assert.deepStrictEqual((await sidecarNow()).overrides.p014, { targetPath: "04 - Encyclopedia/Characters/Alice.md", targetName: "Alice" });
+        await view.loadSession();
+        assert.ok(cardOf("p014").textContent.includes("Adding to"), "the choice survives a reload");
+        find(cardOf("p014"), ".azur-sess-link", "Reset to suggested").click();
+        assert.ok(!cardOf("p014").textContent.includes("changed from") && !("p014" in (await sidecarNow()).overrides), "Reset to suggested goes back");
+        // the title form of a new entry, with the type chosen from the entry form's own choices
+        const p6 = real().proposals.find((p) => p.id === "p006");
+        plugin.azurEntryForm = {
+          choices: () => [{ type: "Encyclopedia", category: "Faction" }, { type: "Encyclopedia", category: "Character" }],
+          stubPlan: (seed) => {
+            const path = "04 - Encyclopedia/" + seed.category + "s/" + seed.name + ".md";
+            return files[path] !== undefined ? { existing: path, path } : { path, type: seed.type, category: seed.category, author: "" };
+          },
+        };
+        view.scene = p6.scene; view.queue = "needs_call"; view.openId = ""; view.mode = {}; view.render();
+        assert.ok(cardOf("p006").textContent.includes("Will be made at 04 - Encyclopedia/Factions/Inquisitors.md"));
+        find(cardOf("p006"), ".azur-sess-small", "Edit title").click();
+        let input = cardOf("p006").querySelector(".azur-sess-textinput");
+        const type = (v) => { input.value = v; (input.listeners.input || []).forEach((f) => f({})); };
+        type("Order/Inquisitors");
+        assert.ok(cardOf("p006").textContent.includes("cannot contain /") && find(cardOf("p006"), ".azur-sess-btn", "Done").disabled, "an illegal character is refused as it is typed");
+        type("Order of Inquisitors");
+        assert.ok(cardOf("p006").textContent.includes("Will be made at 04 - Encyclopedia/Factions/Order of Inquisitors.md") && !find(cardOf("p006"), ".azur-sess-btn", "Done").disabled);
+        find(cardOf("p006"), ".azur-sess-btn", "Done").click();
+        assert.strictEqual((await sidecarNow()).overrides.p006.title, "Order of Inquisitors");
+        assert.ok(cardOf("p006").textContent.includes("Will be made at 04 - Encyclopedia/Factions/Order of Inquisitors.md"));
+        // a title that is taken: the conflict, and "use the existing note instead"
+        find(cardOf("p006"), ".azur-sess-small", "Edit title").click();
+        input = cardOf("p006").querySelector(".azur-sess-textinput");
+        cardOf("p006").querySelector(".azur-sess-select").value = "Encyclopedia/Character";
+        type("Alice");
+        const sel = cardOf("p006").querySelector(".azur-sess-select");
+        (sel.listeners.change || []).forEach((f) => f({}));
+        assert.ok(cardOf("p006").textContent.includes("is already there") && find(cardOf("p006"), ".azur-sess-btn", "Done").disabled);
+        find(cardOf("p006"), ".azur-sess-small", "Use the existing note instead").click();
+        const after2 = await sidecarNow();
+        assert.strictEqual(after2.overrides.p006.targetPath, "04 - Encyclopedia/Characters/Alice.md");
+        assert.ok(cardOf("p006").textContent.includes("Adding to") && cardOf("p006").textContent.includes("(changed from a new entry, Inquisitors)"), cardOf("p006").textContent);
+        find(cardOf("p006"), ".azur-sess-link", "Reset to suggested").click();
+        delete plugin.azurEntryForm;
         // a file with a bad version shows a readable message instead of the review
         files[RECS + "2026-12-05 proposals.json"] = JSON.stringify({ version: 9, proposals: [] });
         await view.setFile(RECS + "2026-12-05 proposals.json");
