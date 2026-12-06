@@ -6888,7 +6888,7 @@ function makeApp(files) {
           addCommand: (c) => { commands.push(c); plugin.hubCommands.set(c.id, c); },
           addStatusBarItem: () => { const e = new El("div"); bar.push(e); return e; },
           register: (fn) => registered.push(fn),
-          app: { vault: { adapter: { getBasePath: () => "C:\\Vault" }, getMarkdownFiles: () => [], getAbstractFileByPath: () => null, createFolder: async () => {}, create: async () => ({}) }, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} },
+          app: { vault: { adapter: { getBasePath: () => path.join(path.parse(require("os").tmpdir()).root, "Vault") }, getMarkdownFiles: () => [], getAbstractFileByPath: () => null, createFolder: async () => {}, create: async () => ({}) }, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} },
         }, extra || {});
         return { plugin, commands, bar, registered, tmp };
       };
@@ -6933,11 +6933,13 @@ function makeApp(files) {
         assert.ok(folder.parts.buttons.some((b) => b.label === "Open folder"), "Open folder");
         assert.ok(folder.parts.desc.includes(plugin.settings.transcribe.engineFolder));
         // the folder may be changed, but not into the vault
-        await folder.parts.texts[0].change("C:\\Vault\\engine");
+        const fsRoot = path.parse(require("os").tmpdir()).root;
+        await folder.parts.texts[0].change(path.join(fsRoot, "Vault", "engine"));
         assert.strictEqual(plugin.settings.transcribe.engineFolder, uiPlugin().tmp, "a folder inside the vault is refused");
         assert.ok(Notice.log.some((m) => /outside the vault/.test(m)));
-        await folder.parts.texts[0].change("D:\\Engines\\Lorebook");
-        assert.strictEqual(plugin.settings.transcribe.engineFolder, "D:\\Engines\\Lorebook");
+        const elsewhere = path.join(fsRoot, "Engines", "Lorebook");
+        await folder.parts.texts[0].change(elsewhere);
+        assert.strictEqual(plugin.settings.transcribe.engineFolder, elsewhere);
         await model.change("large-v3");
         assert.strictEqual(plugin.settings.transcribe.model, "large-v3");
       }));
