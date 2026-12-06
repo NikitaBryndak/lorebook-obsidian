@@ -15273,9 +15273,12 @@ function azurHub(plugin) {
         if (item.entryOnly && !entry) continue;
         if (item.when && (item.when === "connected") !== spotifyOnline) continue;
         const cmd = plugin.hubCommands.get(item.id);
-        if (!cmd || !usable(cmd)) continue;
+        if (!cmd) continue;
+        // A command that needs a matching note stays listed while none is open, greyed, so it can be found and says what it needs.
+        const blocked = !usable(cmd);
+        if (blocked && !item.ctx) continue;
         const section = entry && item.ctx ? "This note" : item.sec;
-        actions.push({ ...item, cmd, section });
+        actions.push({ ...item, cmd, section, blocked });
         const alternate = plugin.hubCommands.get(item.alt);
         if (alternate && usable(alternate)) {
           actions.push({
@@ -15301,7 +15304,8 @@ function azurHub(plugin) {
         } else if (named) button.createSpan({ cls: "azur-hub-label", text: action.label });
         if (searchResult) button.createSpan({ cls: "azur-hub-meta", text: action.section });
         if (active !== undefined) button.setAttribute("aria-pressed", String(active));
-        const explain = () => hint.setText(action.desc ? action.label + " · " + action.desc : action.label);
+        const explain = () => hint.setText((action.desc ? action.label + " · " + action.desc : action.label) + (action.blocked ? " (open a matching note first)" : ""));
+        if (action.blocked) { button.addClass("is-blocked"); button.setAttribute("aria-disabled", "true"); }
         button.addEventListener("mouseenter", explain);
         button.addEventListener("focus", explain);
         button.addEventListener("mouseleave", () => {
@@ -15309,6 +15313,7 @@ function azurHub(plugin) {
         });
         button.addEventListener("blur", () => hint.setText(""));
         button.addEventListener("click", () => {
+          if (action.blocked) { explain(); new obsidian.Notice(action.label + ": open a note it applies to first (for example a character, an item or another entry)."); return; }
           this.close();
           setTimeout(() => run(action.cmd), 40);
         });

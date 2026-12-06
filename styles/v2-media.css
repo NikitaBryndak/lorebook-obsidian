@@ -432,6 +432,7 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-words .azur-hub-label { font-size: 1rem; font-weight: 700; color: var(--lb2-ink); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-words .azur-hub-desc { font-size: .82rem; line-height: 1.35; color: var(--lb2-muted); margin-top: 2px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row:hover .azur-hub-label { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-hub .azur-hub-item.is-blocked { opacity: .55; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-results .azur-hub-item { background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-meta { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .68rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-audience { border-top: 1px solid var(--lb2-rule); }
