@@ -351,3 +351,8 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-svg.has-hot .azur-lg-edge:not(.is-hot) { opacity: .16; }
 :root.lorebook-v2 body.is-phone .azur-lg-card, :root.lorebook-v2 body.is-phone .azur-lg-hint { display: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-lg-card::before { content: none; }
+/* Shared focus: the character in focus drawn in the accent, their ties in the second accent */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-focus .azur-wg-frame { stroke: var(--lb2-acc); stroke-width: 3; stroke-dasharray: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-near .azur-wg-frame { stroke: var(--lb2-acc-2); stroke-width: 1.5; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-edge.is-linked-focus .azur-wg-thread { stroke-width: 2.6; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wg-svg.has-linked-focus :is(.azur-wg-node, .azur-wg-edge) { transition: opacity 500ms var(--lb2-ease); }

@@ -695,6 +695,12 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-born { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: none; color: var(--lb2-faint); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-flip .azur-timeline-who { left: auto; right: 100%; margin-inline-end: 6px; padding-inline-start: 8px; padding-inline-end: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-name { font-family: var(--lb2-body); font-size: .88rem; letter-spacing: 0; text-transform: none; }
+/* Shared focus: the entry chosen in another view in the accent, its ties lightly marked, the rest quieter */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-mark { opacity: 1; outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-tie .azur-timeline-mark { opacity: 1; outline: 1px solid var(--lb2-acc-2); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-name { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-pic { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-timeline-body.has-linked-focus .azur-timeline-item { transition: opacity 500ms var(--lb2-ease); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-now {
   position: absolute; top: 0; bottom: 0; z-index: 2; width: 0; border-inline-start: 2px solid var(--lb2-acc); pointer-events: none;
 }

@@ -272,7 +272,9 @@ const yearFraction = (model, year) => axisFraction(model, yearStart(year));
 function laneBars(model, lane) {
   return lane.spans.map((sp) => {
     const a = axisFraction(model, sp.s), b = axisFraction(model, sp.e === Infinity ? Infinity : Math.min(sp.e, yearStart(model.maxYear) + 9999));
-    return { left: a * 100, width: Math.max(0.8, (b - a) * 100), from: yearOfOrdinal(sp.s), open: sp.e === Infinity, undated: !lane.dated, start: sp.s };
+    const width = Math.max(0.8, (b - a) * 100);
+    // a bar that starts on the last year keeps its minimum width inside the axis instead of running past it
+    return { left: Math.min(a * 100, 100 - width), width, from: yearOfOrdinal(sp.s), open: sp.e === Infinity, undated: !lane.dated, start: sp.s };
   });
 }
 const axisLabels = (model) => {
@@ -395,20 +397,26 @@ function defineView(plugin) {
       b.addEventListener("click", fn);
       return b;
     }
-    openNote() {
+    openNote(commandId) {
       const file = app.vault.getAbstractFileByPath(this.file);
       if (!(file instanceof obsidian.TFile) || !azurPathVisible(file.path)) return;
       const ws = app.workspace;
-      ws.getLeaf("tab").openFile(file).catch((e) => console.error("Lorebook Life of: open failed", e));
+      Promise.resolve(ws.getLeaf("tab").openFile(file)).then(() => {
+        const cmd = commandId && plugin.hubCommands && plugin.hubCommands.get(commandId);
+        if (!cmd) return;
+        if (typeof cmd.checkCallback === "function") cmd.checkCallback(false); else if (typeof cmd.callback === "function") cmd.callback();
+      }).catch((e) => console.error("Lorebook Life of: open failed", e));
     }
     addPortrait() {
       const file = app.vault.getAbstractFileByPath(this.file);
-      if (!plugin.azurEntryForm?.canEdit(file)) return;
+      // without the entry form (or an entry it cannot edit) the note opens with the same command the page used before
+      if (!plugin.azurEntryForm?.canEdit(file)) return this.openNote("edit-entry");
       plugin.azurEntryForm.edit(file, { datedPortraitYear: this.year }).catch((e) => console.error("Lorebook Life of: portrait editor failed", e));
     }
     addEvent() {
       if (!azurPathVisible(this.file)) return;
-      plugin.azurEntryForm?.open({
+      if (!plugin.azurEntryForm) return this.openNote("edit-relationship-history");
+      plugin.azurEntryForm.open({
         type: "History", category: "Historical Event", historySource: this.file,
         values: { start: loreDateValueText(this.year), participants: [`[[${this.file.replace(/\.md$/i, "")}]]`] },
         onCreated: () => this.refresh(),

@@ -1523,6 +1523,63 @@ function makeApp(files) {
     assert.deepEqual(factionsInYear(life, 7), []);
     assert.equal(lifeModel(graph, "Guild.md"), null);
   });
+  check("life of: events, ties, factions, role and portrait follow the year, and only from what the notes date", () => {
+    const L = require("../src/life-of");
+    const g = Lorebook.worldGraphHelpers.buildWorldGraph([
+      { path: "Shah.md", name: "Shah", category: "Character", fm: { category: "Character", start: 2, spouses: ["[[Alice]] m. 0660"], children: ["[[Cass]]"],
+        relationship_periods: ["friends 0611..0664 [[Staisy]]", "rivals 0665..0674 [[Staisy]]", "enemies 0675.. [[Staisy]]"],
+        faction_roles: ["0650..0674 [[Chancellery]]: Ghost", "0679.. [[Walk]]: Ghost"],
+        dated_images: ["0599..0649 [[young.png]] Pupil", "0650.. [[ghost.png]]"], cover_image: "[[cover.png]]" } },
+      { path: "Staisy.md", name: "Staisy", category: "Character", fm: { category: "Character", cover_image: "[[staisy.png]]", dated_images: ["0700.. [[old.png]]"] } },
+      { path: "Alice.md", name: "Alice", category: "Character", fm: { category: "Character" } },
+      { path: "Cass.md", name: "Cass", category: "Character", fm: { category: "Character", start: 700 } },
+      { path: "Chancellery.md", name: "Chancellery", category: "Faction", fm: { category: "Faction", type: "Encyclopedia" } },
+      { path: "Walk.md", name: "Walk", category: "Faction", fm: { category: "Faction", membership_log: ["joined 0679 [[Shah]]"] } },
+    ], wgResolve);
+    const m = L.lifeModel(g, "Shah.md", { resolve: wgResolve });
+    assert.ok(m && m.name === "Shah");
+    assert.deepStrictEqual(m.events.map((e) => e.year), m.events.map((e) => e.year).slice().sort((a, b) => a - b), "events are in order");
+    assert.strictEqual(m.events[0].kind, "Born");
+    assert.deepStrictEqual([m.minYear, m.maxYear], [2, 679]);
+    const kinds = (y) => m.events.filter((e) => e.year === y).map((e) => e.kind);
+    assert.ok(kinds(611).includes("Friend") && kinds(665).includes("Rival") && kinds(675).includes("Enemy") && kinds(660).includes("Married"));
+    assert.ok(kinds(650).includes("Joined") && kinds(674).includes("Left") && kinds(679).includes("Joined"));
+    assert.ok(kinds(599).includes("Portrait") && kinds(650).includes("Portrait"));
+    // the kind of a tie changes with the year
+    const chip = (y) => (L.tiesInYear(m, y).find((t) => t.name === "Staisy") || {}).chip;
+    assert.deepStrictEqual([chip(610), chip(611), chip(665), chip(675), chip(700)], [undefined, "friends", "rival", "enemy", "enemy"]);
+    assert.ok(L.tiesInYear(m, 659).every((t) => t.name !== "Alice") && L.tiesInYear(m, 660).some((t) => t.name === "Alice"));
+    // factions and the role
+    assert.deepStrictEqual(L.factionsInYear(m, 660).map((f) => f.name), ["Chancellery"]);
+    assert.deepStrictEqual(L.factionsInYear(m, 676).map((f) => f.name), []);
+    assert.deepStrictEqual(L.factionsInYear(m, 679).map((f) => f.name), ["Walk"]);
+    assert.strictEqual(L.roleInYear(m, 660), "Ghost of Chancellery");
+    assert.strictEqual(L.roleInYear(m, 676), "");
+    assert.match(L.roleInYear(m, 1), /^Before birth/);
+    // the portrait is the latest dated one not after the year; none before the first, and the cover only when nothing is dated
+    assert.deepStrictEqual([599, 640, 650, 679].map((y) => L.portraitForYear(m.fm, y).image), ["[[young.png]]", "[[young.png]]", "[[ghost.png]]", "[[ghost.png]]"]);
+    assert.strictEqual(L.portraitForYear(m.fm, 100).image, "");
+    assert.match(L.portraitForYear(m.fm, 100).caption, /^Nothing dated before 599/);
+    assert.strictEqual(L.portraitForYear({ cover_image: "[[c.png]]" }, 100).image, "[[c.png]]");
+    assert.strictEqual(L.portraitForYear({}, 100).image, "");
+    // the event in force and the steps between events
+    assert.strictEqual(L.activeEvent(m.events, 1), -1);
+    assert.strictEqual(m.events[L.activeEvent(m.events, 670)].year, 665);
+    assert.strictEqual(L.stepYear(m.events, 670, -1), 665);
+    assert.strictEqual(L.stepYear(m.events, 670, 1), 674);
+    assert.strictEqual(L.stepYear(m.events, 2, -1), 2);
+    assert.strictEqual(L.stepYear(m.events, 679, 1), 679);
+    // the gantt: bars lie inside the axis, the open one is marked
+    const lane = m.lanes.find((l) => l.name === "Walk");
+    const bars = L.laneBars(m, lane);
+    assert.ok(bars.every((b) => b.left >= 0 && b.left + b.width <= 100.0001) && bars[0].open);
+    assert.ok(L.yearFraction(m, 2) === 0 && L.yearFraction(m, 679) === 1);
+    // a character with nothing dated degrades to an empty life, not an invented one
+    const bare = L.lifeModel(Lorebook.worldGraphHelpers.buildWorldGraph([{ path: "X.md", name: "X", category: "Character", fm: { category: "Character" } }], wgResolve), "X.md");
+    assert.deepStrictEqual([bare.events.length, bare.minYear, bare.ties.length, bare.lanes.length], [0, null, 0, 0]);
+    assert.strictEqual(L.lifeModel(g, "Nobody.md"), null);
+    assert.deepStrictEqual(L.mergeSpans([{ s: 1, e: 5 }, { s: 6, e: 9 }, { s: 20, e: 30 }]), [{ s: 1, e: 9 }, { s: 20, e: 30 }]);
+  });
   check("item provenance: the chain of hands, its gaps, the holder in a year and what is hidden", () => {
     const P = require("../src/provenance");
     const PRIV = require("../src/privacy-model").AZUR_PRIVACY;
@@ -4271,6 +4328,149 @@ function makeApp(files) {
       assert.ok((await run("tie-before-birth", "Start the tie at 0660"))["Feonor Elro.md"].includes('"siblings 0660.. [[Frea Elro]]"'));
       assert.ok((await run("one-sided-tie", "Add the tie"))["Staisy.md"].includes('friends:\n  - "[[Nissa]]"'));
       assert.ok((await run("stale-membership", "End Shah"))["The Chancellery.md"].endsWith("membership_log:\n  - \"left 0675 [[Shah]]\"\n---\n# Note\n"));
+    });
+  }
+
+  // Shared focus: choosing a character in one view brings the other open views to them.
+  {
+    const { createSharedFocus, isCharacterCategory, panToPoint } = require("../src/shared-focus");
+    const { azurSharedFocus, azurBroadcastFocus, azurLinkedFocus, azurFocusLink } = require("../src/focus-link");
+    check("shared focus: set tells every subscriber the path and the source, and an unsubscribed view hears nothing", () => {
+      const bus = createSharedFocus();
+      const a = [], b = [];
+      const offA = bus.subscribe((f) => a.push(f)), offB = bus.subscribe((f) => b.push(f));
+      assert.strictEqual(bus.linked, true);
+      assert.deepStrictEqual(bus.get(), { path: "", source: "" });
+      assert.strictEqual(bus.set("Astra.md", "local"), true);
+      assert.deepStrictEqual(bus.get(), { path: "Astra.md", source: "local" });
+      offB();
+      bus.set("Feonor.md", "family");
+      assert.deepStrictEqual(a, [{ path: "Astra.md", source: "local" }, { path: "Feonor.md", source: "family" }]);
+      assert.strictEqual(b.length, 1);
+      offA(); offA();
+      bus.set("Shah.md", "world");
+      assert.strictEqual(a.length, 2);
+      assert.strictEqual(bus.set("", "world"), false, "an empty path is not a focus");
+      assert.strictEqual(bus.get().path, "Shah.md");
+    });
+    check("shared focus: while unlinked nobody is told, the choice is remembered, and linking again brings the views to it", () => {
+      const saved = [], heard = [];
+      const bus = createSharedFocus({ linked: false, onLinkedChange: (on) => saved.push(on) });
+      bus.subscribe((f) => heard.push(f));
+      const links = []; bus.subscribeLinked((on) => links.push(on));
+      assert.strictEqual(bus.linked, false);
+      assert.strictEqual(bus.set("A.md", "timeline"), false);
+      assert.deepStrictEqual(heard, []);
+      bus.setLinked(true);
+      assert.deepStrictEqual(saved, [true]);
+      assert.deepStrictEqual(links, [true]);
+      assert.deepStrictEqual(heard, [{ path: "A.md", source: "link" }]);
+      bus.setLinked(true);
+      assert.deepStrictEqual(saved, [true], "no change, nothing saved");
+      bus.setLinked(false);
+      assert.deepStrictEqual([saved, links], [[true, false], [true, false]]);
+    });
+    check("shared focus: a failing listener does not stop the others, and a listener that answers with a focus cannot loop", () => {
+      const bus = createSharedFocus(), log = console.error; console.error = () => {};
+      let ok = 0, calls = 0;
+      try {
+        bus.subscribe(() => { throw new Error("boom"); });
+        bus.subscribe(() => { ok++; });
+        bus.set("A.md", "x");
+        bus.subscribe((f) => { calls++; bus.set(f.path, "echo"); });
+        bus.set("B.md", "x");
+      } finally { console.error = log; }
+      assert.ok(ok >= 2, "the listener after the failing one still hears");
+      assert.ok(calls > 0 && calls <= 4, "echo calls: " + calls);
+      assert.strictEqual(bus.get().path, "B.md", "a listener's answer does not replace the choice being told");
+    });
+    check("shared focus: views follow characters only, and pan only when the character is off screen", () => {
+      assert.ok(isCharacterCategory("Character") && isCharacterCategory(" character ") && isCharacterCategory(["Character", "Other"]));
+      assert.ok(!isCharacterCategory("Faction") && !isCharacterCategory("") && !isCharacterCategory(undefined));
+      const stage = { w: 800, h: 600 };
+      assert.strictEqual(panToPoint({ x: 0, y: 0, k: 1 }, { x: 400, y: 300 }, stage), null, "in sight: nothing moves");
+      const far = panToPoint({ x: 0, y: 0, k: 0.3 }, { x: 2000, y: -500 }, stage);
+      assert.strictEqual(far.k, 0.6, "zooms in a little so the picture can be read");
+      assert.deepStrictEqual([far.x + 2000 * far.k, far.y - 500 * far.k], [400, 300], "the point lands in the middle");
+      assert.strictEqual(panToPoint({ x: 0, y: 0, k: 1.1 }, { x: 5000, y: 0 }, stage).k, 1.1, "the zoom never goes down");
+      assert.strictEqual(panToPoint({ x: 0, y: 0, k: 1 }, { x: 1, y: 1 }, { w: 0, h: 0 }), null);
+    });
+    check("shared focus: the timeline lights the ties of an entry, in either direction", () => {
+      const T = Lorebook.timelineHelpers;
+      const mk = (path, links) => ({ path, links: new Set(links) });
+      const items = [mk("A.md", ["B.md"]), mk("B.md", []), mk("C.md", ["A.md"]), mk("D.md", ["E.md"])];
+      assert.deepStrictEqual([...T.focusTies(items, "A.md")].sort(), ["B.md", "C.md"]);
+      assert.deepStrictEqual([...T.focusTies(items, "D.md")], []);
+      assert.deepStrictEqual([...T.focusTies(items, "Z.md")], ["...none"].slice(1));
+    });
+    const fakePlugin = (settings) => {
+      const handlers = {}, files = { "Astra.md": { type: "Encyclopedia", category: "Character" }, "Note.md": { type: "Other" } };
+      const plugin = { settings, saved: 0, saveSettings: async () => { plugin.saved++; }, registerEvent() {},
+        app: { workspace: { on: (name, fn) => { handlers[name] = fn; return {}; } }, metadataCache: { getFileCache: (f) => ({ frontmatter: files[f.path] }) } } };
+      return { plugin, handlers };
+    };
+    check("shared focus: the plugin owns the bus, linked by default, saved in the settings, and an opened entry note puts that entry in focus", () => {
+      const { plugin, handlers } = fakePlugin({ linkViews: true });
+      azurSharedFocus(plugin);
+      assert.strictEqual(plugin.sharedFocus.linked, true);
+      assert.strictEqual(azurLinkedFocus(plugin), "");
+      const heard = []; plugin.sharedFocus.subscribe((f) => heard.push(f));
+      handlers["file-open"](new TFile("Note.md"));
+      handlers["file-open"](null);
+      assert.deepStrictEqual(heard, [], "not an entry, not a focus");
+      handlers["file-open"](new TFile("Astra.md"));
+      assert.deepStrictEqual(heard, [{ path: "Astra.md", source: "note" }]);
+      assert.strictEqual(azurLinkedFocus(plugin), "Astra.md");
+      assert.strictEqual(azurBroadcastFocus(plugin, "Shah.md", "world"), true);
+      plugin.sharedFocus.setLinked(false);
+      assert.strictEqual(plugin.settings.linkViews, false);
+      assert.strictEqual(azurLinkedFocus(plugin), "", "unlinked: no shared focus to follow");
+      assert.strictEqual(azurBroadcastFocus(plugin, "Shah.md", "world"), false);
+      assert.strictEqual(azurSharedFocus(fakePlugin({ linkViews: false }).plugin).linked, false);
+      assert.strictEqual(azurSharedFocus(fakePlugin({}).plugin).linked, true, "linked is the default");
+      assert.strictEqual(azurBroadcastFocus({}, "A.md", "x"), false, "no bus yet: nothing happens");
+    });
+    check("shared focus: the setting is on by default and the settings tab offers it", () => {
+      assert.strictEqual(require("../src/config").LOREBOOK_DEFAULT_SETTINGS.linkViews, true);
+      assert.ok(fs.readFileSync(path.join(__dirname, "..", "src", "settings.js"), "utf8").includes("Link selection across views"));
+    });
+    check("shared focus: each view has a Linked toggle with a state, ignores its own choices and stops listening when closed", () => {
+      const { plugin } = fakePlugin({});
+      azurSharedFocus(plugin);
+      const mkEl = () => { const el = { attrs: {}, on: {}, cls: new Set(), kids: [], setAttribute(k, v) { el.attrs[k] = v; }, addEventListener(t, fn) { el.on[t] = fn; },
+        classList: { toggle: (c, on) => { on ? el.cls.add(c) : el.cls.delete(c); }, contains: (c) => el.cls.has(c) }, createSpan(o) { const s = mkEl(); s.opts = o; el.kids.push(s); return s; }, createEl(tag, o) { el.opts = o; return el; } }; return el; };
+      const bar = mkEl(), seen = [], registered = [];
+      const view = { register: (fn) => registered.push(fn) };
+      const stop = azurFocusLink(view, plugin, { id: "family", toolbar: bar, cls: "azur-family-btn", onFocus: (f) => seen.push(f.path) });
+      assert.ok(bar.opts.cls.includes("azur-linkbtn") && bar.opts.cls.includes("azur-family-btn"));
+      assert.strictEqual(bar.attrs["aria-pressed"], "true");
+      assert.ok(bar.kids.some((k) => k.opts.cls === "azur-linkbtn-mark") && bar.kids.some((k) => k.opts.text === "Linked"));
+      plugin.sharedFocus.set("A.md", "local");
+      plugin.sharedFocus.set("B.md", "family");
+      assert.deepStrictEqual(seen, ["A.md"], "a view does not answer its own choice");
+      bar.on.click();
+      assert.strictEqual(bar.attrs["aria-pressed"], "false");
+      assert.strictEqual(plugin.settings.linkViews, false);
+      plugin.sharedFocus.setLinked(true);
+      assert.strictEqual(bar.attrs["aria-pressed"], "true");
+      assert.deepStrictEqual(seen, ["A.md", "B.md"], "linking again brings the view to the last choice");
+      assert.strictEqual(registered.length, 1);
+      stop(); stop();
+      plugin.sharedFocus.set("C.md", "local");
+      plugin.sharedFocus.setLinked(false);
+      assert.deepStrictEqual(seen, ["A.md", "B.md"], "closed: nothing is heard");
+      assert.strictEqual(bar.attrs["aria-pressed"], "true", "closed: the button is no longer updated");
+    });
+    check("shared focus: every view subscribes, broadcasts, follows, stops listening on close, and the views' styles name the states", () => {
+      const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+      for (const [file, source] of [["local-graph", "local"], ["world-graph", "world"], ["family-tree", "family"], ["timeline", "timeline"]]) {
+        const text = read("src/" + file + ".js");
+        assert.ok(new RegExp("azurFocusLink\\(this, plugin, \\{\\s*id: \"" + source + "\"").test(text), file + " does not join the shared focus");
+        assert.ok(text.includes("azurBroadcastFocus(plugin") && /onSharedFocus|followCharacter/.test(text), file + " does not broadcast or follow");
+        assert.ok(/stopLink\??\.?\(\)/.test(text), file + " does not stop listening on close");
+      }
+      const css = read("styles.css");
+      for (const sel of [".azur-linkbtn-mark", ".azur-wg-svg.has-linked-focus", ".azur-wg-node.is-linked-focus", ".azur-wg-node.is-linked-near", ".azur-family-card.is-focus", ".azur-timeline-body.has-linked-focus", ".azur-timeline-item.is-linked-tie"]) assert.ok(css.includes(sel), "styles lack " + sel);
     });
   }
 

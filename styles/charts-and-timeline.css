@@ -628,3 +628,7 @@
 .azur-radio .azur-radio-tright button { min-width: 30px; }
 .azur-timeline-item.is-linked-tie .azur-timeline-mark { outline: 1px solid var(--lb2-acc-2, var(--interactive-accent)); }
 .azur-timeline-item.is-linked-focus .azur-timeline-mark { outline: 2px solid var(--lb2-acc, var(--interactive-accent)); outline-offset: 2px; }
+/* Shared focus: the entry chosen in another view and the entries tied to it are lit, the rest stands back */
+.azur-timeline-body.has-linked-focus .azur-timeline-item:not(.is-linked-focus):not(.is-linked-tie) { opacity: .38; }
+.azur-timeline-item.is-linked-focus .azur-timeline-name { font-weight: 700; color: var(--az-rubric, var(--interactive-accent)); }
+@media (prefers-reduced-motion: no-preference) { .azur-timeline-body.has-linked-focus .azur-timeline-item { transition: opacity .4s ease; } }

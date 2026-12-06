@@ -124,6 +124,16 @@ function assignLanes(entries, mode) {
   return out;
 }
 
+// The entries tied to the one in focus: those it links to and those that link to it (the same reading as the Linked to filter).
+function focusTies(items, path) {
+  const ties = new Set(), focus = (items || []).find((it) => it.path === path);
+  for (const it of items || []) {
+    if (it.path === path) continue;
+    if ((focus && focus.links && focus.links.has(it.path)) || (it.links && it.links.has(path))) ties.add(it.path);
+  }
+  return ties;
+}
+
 function timelineOverlapsYears(item, from, to) {
   const end = item.end ? loreDateEnd(item.end) : item.open ? Infinity : loreDateEnd(item.start);
   return end >= loreRangeStart(from) && item.start.ordinal <= loreRangeEnd(to);
@@ -798,9 +808,13 @@ function makeView(obsidian, plugin) {
         const body = this.body;
         const row = this.headH + LANE_PAD + entry.row * this.rowH;
         const top = lane.el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop + row;
+        // nothing moves along an axis where the entry is already in sight
+        const seenY = top >= body.scrollTop + AXIS_H && top + this.rowH <= body.scrollTop + body.clientHeight;
+        const seenX = entry.x >= body.scrollLeft + this.gutter && entry.x <= body.scrollLeft + body.clientWidth - 24;
+        if (seenX && seenY) return;
         body.scrollTo({
-          top: Math.max(0, top - body.clientHeight / 2),
-          left: Math.max(0, entry.x - (body.clientWidth - this.gutter) / 2),
+          top: seenY ? body.scrollTop : Math.max(0, top - body.clientHeight / 2),
+          left: seenX ? body.scrollLeft : Math.max(0, entry.x - (body.clientWidth - this.gutter) / 2),
           behavior: glide && azurMotionOn(body) ? "smooth" : "instant",
         });
         return;
@@ -811,6 +825,11 @@ function makeView(obsidian, plugin) {
       if (!this.lanes) return;
       const b = this.body;
       const focus = azurLinkedFocus(plugin), character = this.model?.byPath.get(focus);
+      // the entry the other views are on and the entries tied to it are lit; the rest stands back
+      if (!character) this.focusTied = null;
+      else if (!this.focusTied || this.focusTied.model !== this.model || this.focusTied.path !== focus) this.focusTied = { model: this.model, path: focus, ties: focusTies(this.model.items, focus) };
+      const tied = this.focusTied?.ties;
+      b.toggleClass("has-linked-focus", !!character);
       const lo = b.scrollLeft - (this.gutter || LABEL_W) - MARGIN, hi = b.scrollLeft + b.clientWidth + MARGIN;
       this.axisTrack.empty(); this.grid.empty();
       // The world year, drawn as a line across the lanes (only in the v2 look).
@@ -835,7 +854,7 @@ function makeView(obsidian, plugin) {
           if (!L.els.has(e)) L.els.set(e, this.makeItem(L, e));
           const el = L.els.get(e);
           el.toggleClass("is-linked-focus", e.it.path === focus);
-          el.toggleClass("is-linked-tie", !!character && (character.ties.has(e.it.path) || e.it.ties.has(focus)));
+          el.toggleClass("is-linked-tie", !!tied && (tied.has(e.it.path) || character.ties.has(e.it.path) || e.it.ties.has(focus)));
         }
         for (const [e, el] of L.els) if (!want.has(e)) { el.remove(); L.els.delete(e); }
       }
@@ -1022,7 +1041,7 @@ function azurTimeline(plugin) {
     console.error("Lorebook Timeline: setup failed", e);
   }
 }
-azurTimeline.helpers = { parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES, timelineOverlapsYears };
+azurTimeline.helpers = { focusTies, parseWorldDate, formatWorldDate, buildTimeline, linkSet, dateWords, assignLanes, linkLabels, LANE_MODES, timelineOverlapsYears };
 return azurTimeline;
 })();
 

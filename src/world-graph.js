@@ -809,6 +809,9 @@ function defineView(plugin) {
       const focused = this.mode === "world" && (this.sharedCharacter || azurLinkedFocus(plugin));
       this.svgEl.classList.toggle("has-match", !!q);
       this.svgEl.classList.toggle("has-linked-focus", !!focused && this.nodeEls.has(focused));
+      // the ties of the character in focus stay lit with them
+      const near = new Set();
+      if (focused && this.nodeEls.has(focused)) for (const x of this.graph.adj.get(focused) || []) near.add(x.to);
       for (const [id, rec] of this.nodeEls) {
         const members = this.clusterLayout?.get(id)?.members || [];
         rec.grp.classList.toggle("is-match", !!q && (rec.node.name.toLowerCase().includes(q) ||
@@ -816,6 +819,7 @@ function defineView(plugin) {
         rec.grp.classList.toggle("is-path", !!this.path && this.path.nodes.includes(id));
         rec.grp.classList.toggle("is-from", this.pathFrom === id);
         rec.grp.classList.toggle("is-linked-focus", id === focused);
+        rec.grp.classList.toggle("is-linked-near", near.has(id));
       }
       const onPath = this.path ? new Set(this.path.edges.map((e) => e.id)) : null;
       for (const [id, rec] of this.edgeEls) {
