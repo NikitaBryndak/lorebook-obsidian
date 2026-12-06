@@ -6015,7 +6015,7 @@ function makeApp(files) {
     check("transcription engine: nothing here runs on a phone", () => {
       assert.strictEqual(TS.isDesktop(), true, "the test stub is a desktop");
       const src = read("src/transcribe-setup.js");
-      assert.ok(!/^const .*require\("(fs|os|path|child_process)"\)/m.test(src), "Node modules are required lazily");
+      assert.ok(!/^(const|let|var) \w+ = require\("(fs|os|path|child_process)"\)/m.test(src), "Node modules are required lazily");
       assert.ok(/function nodeDeps\(\) \{\s*if \(!isDesktop\(\)\) return null;/.test(src));
       assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(src), "the engine code makes no network call itself; only the commands it spawns do");
     });
