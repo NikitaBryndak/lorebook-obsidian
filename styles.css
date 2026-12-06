@@ -5181,6 +5181,10 @@ settings:
 .azur-radio .azur-radio-tright button { min-width: 30px; }
 .azur-timeline-item.is-linked-tie .azur-timeline-mark { outline: 1px solid var(--lb2-acc-2, var(--interactive-accent)); }
 .azur-timeline-item.is-linked-focus .azur-timeline-mark { outline: 2px solid var(--lb2-acc, var(--interactive-accent)); outline-offset: 2px; }
+/* Shared focus: the entry chosen in another view and the entries tied to it are lit, the rest stands back */
+.azur-timeline-body.has-linked-focus .azur-timeline-item:not(.is-linked-focus):not(.is-linked-tie) { opacity: .38; }
+.azur-timeline-item.is-linked-focus .azur-timeline-name { font-weight: 700; color: var(--az-rubric, var(--interactive-accent)); }
+@media (prefers-reduced-motion: no-preference) { .azur-timeline-body.has-linked-focus .azur-timeline-item { transition: opacity .4s ease; } }
 
 /* ==========================================================================
    35  LOREBOOK MENU (Azur Record plugin)
@@ -7256,8 +7260,10 @@ body.azur-privacy-on .azur-bases-hidden { display: none !important; }
 .azur-lg-hint { text-transform: none; letter-spacing: 0; font-style: italic; color: var(--az-muted); font-size: 11px; }
 body.is-phone .azur-lg-card { display: none; }
 body.is-phone .azur-lg-hint { display: none; }
-.azur-wg-svg.has-linked-focus:not(.has-hot):not(.has-path) :is(.azur-wg-node, .azur-wg-edge):not(.is-linked-focus) { opacity: .4; }
-.azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-focus .azur-wg-frame { stroke-width: 3px; }
+.azur-wg-svg.has-linked-focus:not(.has-hot):not(.has-path) :is(.azur-wg-node, .azur-wg-edge):not(.is-linked-focus):not(.is-linked-near) { opacity: .4; }
+.azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-focus .azur-wg-frame { stroke: var(--az-rubric); stroke-width: 3px; }
+.azur-wg-svg.has-linked-focus .azur-wg-edge.is-linked-focus .azur-wg-thread { stroke-opacity: 1; stroke-width: 3; }
+@media (prefers-reduced-motion: no-preference) { .azur-wg-svg.has-linked-focus .azur-wg-node, .azur-wg-svg.has-linked-focus .azur-wg-edge { transition: opacity .5s ease; } }
 
 /* ==========================================================================
    55  CALENDAR AND DATE CALCULATOR
@@ -9427,8 +9433,11 @@ body {
 .azur-matrix [data-tone="other"] { --azm-tone: var(--azm-other); }
 
 .azur-matrix-bar, .azur-matrix-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.azur-matrix-bar select { margin-inline-start: auto; max-width: min(100%, 17rem); }
+.azur-matrix-bar select { max-width: min(100%, 17rem); }
+.azur-matrix-order { margin-inline-start: auto; color: var(--text-muted); font-size: .82rem; font-style: italic; }
 .azur-matrix .azur-matrix-chip { display: inline-flex; align-items: center; gap: 5px; }
+.azur-matrix .azur-matrix-chip[aria-pressed="true"] { border-color: var(--azm-tone, var(--azm-emphasis)); }
+.azur-matrix .azur-matrix-chip:disabled { opacity: .45; cursor: not-allowed; }
 .azur-matrix-swatch { width: 9px; height: 9px; border: 1px solid var(--azm-tone); background: var(--azm-tone); }
 .azur-matrix-chip[aria-pressed="false"] .azur-matrix-swatch { background: transparent; }
 .azur-matrix-chip[aria-pressed="false"] { color: var(--text-muted); }
@@ -9442,6 +9451,7 @@ body {
 }
 .azur-matrix-grid { min-width: 0; overflow: auto; max-height: min(70vh, 880px); }
 .azur-matrix-status { position: sticky; left: 0; margin: 0 0 6px; color: var(--text-muted); font-size: .82rem; }
+.azur-matrix-note { position: sticky; left: 0; margin: 0 0 6px; color: var(--text-muted); font-size: .82rem; font-style: italic; }
 .azur-matrix-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; width: max-content; }
 .azur-matrix-table td, .azur-matrix-table th { padding: 0; border: 0; }
 .azur-matrix-table td { width: var(--azm-cell); height: var(--azm-cell); background: var(--azm-panel); }
@@ -9461,6 +9471,7 @@ body {
   white-space: nowrap;
 }
 .azur-matrix-header > span:not(.azur-matrix-portrait) { font-size: .85rem; color: inherit; }
+.azur-matrix-table :is(.azur-matrix-col, .azur-matrix-row) { cursor: pointer; }
 .azur-matrix-table th.is-selected { color: var(--azm-emphasis); background: var(--azm-soft); }
 .azur-matrix-table th.is-selected.azur-matrix-col { box-shadow: inset 0 -2px var(--azm-emphasis); }
 .azur-matrix-table th.is-selected.azur-matrix-row { box-shadow: inset -2px 0 var(--azm-emphasis); }
@@ -9513,13 +9524,26 @@ body {
 .azur-matrix-actions button { text-align: start; height: auto; max-width: 100%; white-space: normal; }
 .azur-matrix-tie { background: var(--azm-soft); padding: 8px; border: 1px solid var(--azm-line); border-radius: var(--azm-radius); }
 .azur-matrix-tie strong { color: var(--azm-tone, var(--text-normal)); }
+.azur-matrix-tie.is-off { opacity: .5; }
+.azur-matrix-word { color: var(--azm-tone, var(--azm-emphasis)); font-size: 1.35rem; line-height: 1.1; }
+.azur-matrix-hint { color: var(--text-muted); font-size: .88rem; }
+.azur-matrix-picker { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; }
+.azur-matrix-picker .azur-matrix-kinds { gap: 5px; }
+.azur-matrix-undo { align-self: flex-start; }
+.azur-matrix-more > summary { cursor: pointer; color: var(--azm-emphasis); margin-block-end: 8px; }
+.azur-matrix-more[open] > summary { margin-block-end: 10px; }
 .azur-matrix-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-style: dashed; }
 .azur-matrix-empty > p { flex-basis: 100%; }
 .azur-matrix-empty select { max-width: 100%; }
 .azur-matrix-top { padding: 0; list-style: none; }
-.azur-matrix-top li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(2rem, 25%) 2ch; align-items: center; gap: 8px; padding-block: 3px; }
+.azur-matrix-topbtn {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(2rem, 25%) 2ch; align-items: center; gap: 8px;
+  width: 100%; height: auto; padding: 3px 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: inherit; text-align: start; cursor: pointer;
+}
+.azur-matrix-topbtn:hover, .azur-matrix-topbtn:focus-visible { color: var(--azm-emphasis); }
 .azur-matrix-count { height: 5px; background: linear-gradient(to right, var(--azm-emphasis) var(--azm-count), var(--azm-soft) var(--azm-count)); }
-.azur-matrix-top li strong { text-align: end; }
+.azur-matrix-topbtn strong { text-align: end; }
 
 @container azur-matrix (width < 720px) {
   .azur-matrix-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
@@ -10236,6 +10260,12 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-born { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: 10px; letter-spacing: var(--lb2-label-tracking); text-transform: none; color: var(--lb2-faint); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-flip .azur-timeline-who { left: auto; right: 100%; margin-inline-end: 6px; padding-inline-start: 8px; padding-inline-end: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-name { font-family: var(--lb2-body); font-size: .88rem; letter-spacing: 0; text-transform: none; }
+/* Shared focus: the entry chosen in another view in the accent, its ties lightly marked, the rest quieter */
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-mark { opacity: 1; outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-tie .azur-timeline-mark { opacity: 1; outline: 1px solid var(--lb2-acc-2); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-name { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-timeline-item.is-linked-focus .azur-timeline-pic { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-timeline-body.has-linked-focus .azur-timeline-item { transition: opacity 500ms var(--lb2-ease); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-timeline-now {
   position: absolute; top: 0; bottom: 0; z-index: 2; width: 0; border-inline-start: 2px solid var(--lb2-acc); pointer-events: none;
 }
@@ -10646,6 +10676,11 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-lg .azur-wg-svg.has-hot .azur-lg-edge:not(.is-hot) { opacity: .16; }
 :root.lorebook-v2 body.is-phone .azur-lg-card, :root.lorebook-v2 body.is-phone .azur-lg-hint { display: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-lg-card::before { content: none; }
+/* Shared focus: the character in focus drawn in the accent, their ties in the second accent */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-focus .azur-wg-frame { stroke: var(--lb2-acc); stroke-width: 3; stroke-dasharray: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-node.is-linked-near .azur-wg-frame { stroke: var(--lb2-acc-2); stroke-width: 1.5; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wg-svg.has-linked-focus .azur-wg-edge.is-linked-focus .azur-wg-thread { stroke-width: 2.6; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wg-svg.has-linked-focus :is(.azur-wg-node, .azur-wg-edge) { transition: opacity 500ms var(--lb2-ease); }
 
 /* Lorebook v2: people views. Every rule starts with :root.lorebook-v2 body[class*="lb2-"] (see v2.css for the palette variables, --lb2-*).
    Family tree, faction chart, relations wheel and the diplomacy dossier, drawn after the approved boards (LbFamily, LbRanks, LbWheel, LbDiplomacy).
@@ -12395,6 +12430,16 @@ body {
   font-family: var(--lb2-label);
   letter-spacing: var(--lb2-label-tracking);
 }
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-order, .azur-matrix-more > summary, .azur-matrix-undo) {
+  font-family: var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-word {
+  font-family: var(--lb2-display);
+  color: color-mix(in srgb, var(--lb2-ink) 25%, var(--azm-tone, var(--lb2-ink)));
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-more > summary { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-matrix .azur-matrix-table tbody tr { animation: lb2-rise 360ms var(--lb2-ease) both; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-pair, .azur-matrix-panel h4) {
   font-family: var(--lb2-display);
   color: var(--lb2-acc);
