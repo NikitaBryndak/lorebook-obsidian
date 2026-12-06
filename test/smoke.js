@@ -6019,6 +6019,125 @@ function makeApp(files) {
       assert.ok(/function nodeDeps\(\) \{\s*if \(!isDesktop\(\)\) return null;/.test(src));
       assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(src), "the engine code makes no network call itself; only the commands it spawns do");
     });
+    // ---------- Local transcription: names ----------
+    {
+      const TN = Lorebook.transcribeHelpers;
+      const noteApp = (notes, links) => {
+        const files = notes.map((n) => Object.assign(new TFile(n.path), { stat: { mtime: n.mtime || 0 } }));
+        const fm = new Map(notes.map((n) => [n.path, n.fm]));
+        return {
+          vault: { getMarkdownFiles: () => files },
+          metadataCache: { getFileCache: (f) => ({ frontmatter: fm.get(f.path) }), resolvedLinks: links || {} },
+        };
+      };
+      const entry = (path, extra, mtime) => ({ path, mtime, fm: Object.assign({ type: "Encyclopedia", category: "Character" }, extra) });
+      const settings = { excludedFolders: ["00 - Theme demo", "01 - Campaigns/Session recordings"] };
+
+      check("names: the glossary honours the excluded folders and the world's entry types", () => {
+        const app = noteApp([
+          entry("04 - Encyclopedia/Касандра Киаф.md"),
+          entry("04 - Encyclopedia/Шах.md", { aliases: ["Шах-старший", "Шахматист"] }),
+          entry("00 - Theme demo/Демо-герой.md"),
+          entry("01 - Campaigns/Session recordings/Запись сессии.md"),
+          { path: "04 - Encyclopedia/Просто заметка.md", fm: { tags: ["x"] } },
+          entry("04 - Encyclopedia/2026-12-05.md"),
+          entry("04 - Encyclopedia/Эдвард Сегода (персонаж).md"),
+        ]);
+        const g = TN.buildGlossary(app, settings, { language: "ru", sessionsFolder: "01 - Campaigns/Session recordings" });
+        assert.ok(g.terms.includes("Касандра Киаф") && g.terms.includes("Шах") && g.terms.includes("Шах-старший"));
+        assert.ok(g.terms.includes("Эдвард Сегода"), "a trailing (note) is dropped");
+        assert.ok(!g.terms.some((t) => /Демо|Запись|Просто|2026/.test(t)), "demo, recordings, non-entries and dates stay out: " + g.terms.join("|"));
+        assert.ok(g.prompt.startsWith("Сессия настольной ролевой игры. Персонажи и места: ") && g.prompt.endsWith("."));
+        assert.strictEqual(g.noteCount, 3);
+        assert.strictEqual(TN.buildNameList(app, settings).length, 3, "the post-pass sees every name");
+        // with the sessions folder not excluded, its entries would count: the setting is what decides
+        const open = TN.buildGlossary(app, { excludedFolders: [] }, { language: "en" });
+        assert.ok(open.terms.includes("Демо-герой") && open.prompt.startsWith("Tabletop role-playing session."));
+      });
+
+      check("names: the prompt is capped near 200 tokens and prefers the most linked and the campaign's own notes", () => {
+        const many = [];
+        for (let i = 0; i < 300; i++) many.push(entry("04 - Encyclopedia/Имя номер " + i + ".md", {}, i));
+        many.push(entry("01 - Campaigns/Касандра.md", {}, 1));
+        many.push(entry("04 - Encyclopedia/Популярный.md", {}, 1));
+        const links = { "a.md": { "04 - Encyclopedia/Популярный.md": 30 } };
+        const app = noteApp(many, links);
+        const g = TN.buildGlossary(app, { excludedFolders: [] }, { language: "ru", sessionsFolder: "01 - Campaigns/Session recordings" });
+        assert.ok(g.tokens <= 200, "tokens " + g.tokens);
+        assert.ok(g.prompt.length > 100);
+        const ranked = g.terms.slice(0, 3);
+        assert.ok(ranked.includes("Популярный") && ranked.includes("Касандра"), "linked and campaign notes first: " + ranked.join("|"));
+        assert.ok(g.prompt.includes("Популярный") && g.prompt.includes("Касандра"));
+        assert.ok(g.terms.length > 100 && !g.prompt.includes("Имя номер 5,"), "late terms are cut, not the early ones");
+        assert.strictEqual(TN.buildPrompt([], "ru"), "");
+        assert.ok(TN.estimateTokens("Касандра Киаф") >= 6);
+      });
+
+      check("names: correctNames fixes near misses and keeps case endings, but not far or common words", () => {
+        const names = [{ title: "Касандра Киаф" }, { title: "Шах" }, { title: "Эдвард Сегода", aliases: ["Эдди"] }, { title: "Мимик" }, { title: "Канцелярия" },
+          { title: "Нилор Крайз" }, { title: "Хелион" }, { title: "Азур" }, { title: "Мирра" }, { title: "Бранд" }, { title: "Брант" }];
+        const fix = (t) => TN.correctNames(t, names);
+        assert.strictEqual(fix("Касандра и Кассандра").text, "Касандра и Касандра");
+        assert.deepStrictEqual(fix("Кассандра").corrections.map((c) => [c.from, c.to, c.name]), [["Кассандра", "Касандра", "Касандра Киаф"]]);
+        assert.strictEqual(fix("Я видел Кассандру и Кассандре сказал").text, "Я видел Касандру и Касандре сказал", "the case ending stays");
+        // Шах and Шаха: the vault already explains both, so neither is touched
+        const shah = fix("Шах сказал Шаху, что Шаха нет, а Шахом он доволен");
+        assert.strictEqual(shah.text, "Шах сказал Шаху, что Шаха нет, а Шахом он доволен");
+        assert.strictEqual(shah.corrections.length, 0);
+        assert.strictEqual(TN.splitEnding("Шаха").stem, "Шах");
+        assert.strictEqual(TN.nameKey("Шаха".slice(0, 3)), TN.nameKey("Шах"));
+        // too far: not expected to match
+        assert.strictEqual(fix("Кантеляритетальная полиция").text, "Кантеляритетальная полиция");
+        assert.strictEqual(fix("Минука").text, "Минука", "two edits on a six-letter word is too many");
+        // a Latin spelling of a name of the world is the same name
+        assert.strictEqual(TN.correctNames("Cassandra пришла", [{ title: "Касандра" }]).text, "Касандра пришла");
+        assert.strictEqual(fix("Хелиан и Хелиона").text, "Хелион и Хелиона");
+        // only capitalised words change
+        assert.strictEqual(fix("кассандра сказала").text, "кассандра сказала");
+        // short words never change; ASCII too
+        assert.strictEqual(TN.correctNames("Эдда ушла", [{ title: "Эдди" }]).text, "Эдда ушла");
+        // ties are left alone
+        assert.strictEqual(fix("Бранг пришел").text, "Бранг пришел");
+        // the order of the text and the offsets are kept
+        const r = fix("Тут Кассандра, там Хелиан.");
+        assert.deepStrictEqual(r.corrections.map((c) => [c.at, c.from, c.to]), [[4, "Кассандра", "Касандра"], [19, "Хелиан", "Хелион"]]);
+        assert.strictEqual(r.text, "Тут Касандра, там Хелион.");
+        // an all-caps word stays all caps
+        assert.strictEqual(fix("КАССАНДРА!").text, "КАСАНДРА!");
+      });
+
+      check("names: the common-word guard and exact vault names are never rewritten", () => {
+        // "Мира" is a common word and one letter from the note "Мирра": left alone
+        assert.strictEqual(TN.correctNames("Мира нет", [{ title: "Мирра" }]).text, "Мира нет");
+        assert.ok(TN.COMMON_WORDS.has("александра") && TN.COMMON_WORDS.has("когда"));
+        // a word that is itself a note is never turned into another one
+        assert.strictEqual(TN.correctNames("Кассандра", [{ title: "Касандра" }, { title: "Кассандра" }]).text, "Кассандра");
+        // an alias counts as a name
+        assert.strictEqual(TN.correctNames("Эдвард пришел", [{ title: "Эдди", aliases: ["Эдварт"] }]).text, "Эдварт пришел");
+        // a word that is not a name stays
+        const names = [{ title: "Хелион" }, { title: "Касандра" }];
+        const plain = "Это было сегодня утром, правильно? Эдди завтракал только что. Первые сутки в день.";
+        assert.strictEqual(TN.correctNames(plain, names).text, plain);
+        assert.deepStrictEqual(TN.correctNames("x", []).corrections, []);
+      });
+
+      check("names: segment corrections keep the recognised text and can be switched off pair by pair", () => {
+        const names = [{ title: "Касандра" }, { title: "Хелион" }];
+        const segs = [{ start: 0, end: 5, text: "Кассандра и Хелиан" }, { start: 5, end: 9, text: "Ничего" }, { start: 9, end: 12, text: "Кассандру ждали" }];
+        const before = JSON.stringify(segs);
+        const r = TN.correctSegments(segs, names);
+        assert.strictEqual(JSON.stringify(segs), before, "the input is not changed");
+        assert.strictEqual(r.count, 3);
+        assert.strictEqual(r.segments[0].text, "Касандра и Хелион");
+        assert.strictEqual(r.segments[0].orig, "Кассандра и Хелиан");
+        assert.strictEqual(r.segments[1].orig, undefined);
+        assert.deepStrictEqual(r.summary.map((x) => [x.from, x.to, x.count]), [["Кассандра", "Касандра", 1], ["Хелиан", "Хелион", 1], ["Кассандру", "Касандру", 1]].sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0])));
+        const off = TN.correctSegments(segs, names, { disabled: new Set(["Хелиан>Хелион"]) });
+        assert.strictEqual(off.segments[0].text, "Касандра и Хелиан");
+        assert.strictEqual(off.count, 2);
+      });
+    }
+
   }
 
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
