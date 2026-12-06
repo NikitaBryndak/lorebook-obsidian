@@ -13,6 +13,36 @@ const azurBoards = (function () {
 
 // Canvas colour presets: 1 red, 2 orange, 3 yellow, 4 green, 5 cyan, 6 purple. The look maps them onto the pigments.
 const KIND_COLOUR = { enemies: "1", afraid_of: "2", respect: "3", friends: "4", complicated: "5", family: "6", deep_hatred: "#2a1e14", romantic: "#8f3247", ownership: "#21747a" };
+// The three kinds with a fixed hex take the look's colour when the board is written: the --azr-<kind> tokens on the body
+// (classic, or the v2 look in use), so a thread stays visible on a dark canvas. The hex above is the fallback.
+const TOKEN_KINDS = ["deep_hatred", "romantic", "ownership"];
+function hexOf(css) {
+  const t = String(css || "").trim().toLowerCase();
+  let m = /^#([0-9a-f]{3})$/.exec(t);
+  if (m) return "#" + m[1].split("").map((c) => c + c).join("");
+  m = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/.exec(t);
+  if (m) return "#" + m[1];
+  m = /^rgba?\(\s*(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)/.exec(t);
+  if (m) return "#" + [m[1], m[2], m[3]].map((n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, "0")).join("");
+  return null;
+}
+// read: (name) => the value of a custom property. Returns only the kinds it could resolve to a hex.
+function lookColours(read) {
+  const out = {};
+  if (typeof read !== "function") return out;
+  for (const k of TOKEN_KINDS) {
+    let hex = null;
+    try { hex = hexOf(read("--azr-" + k)); } catch (e) { hex = null; }
+    if (hex) out[k] = hex;
+  }
+  return out;
+}
+function documentColours() {
+  if (typeof document === "undefined" || !document.body || typeof getComputedStyle !== "function") return {};
+  const cs = getComputedStyle(document.body);
+  return lookColours((name) => cs.getPropertyValue(name));
+}
+function colourFor(kind, colours) { return (colours && colours[kind]) || KIND_COLOUR[kind]; }
 const KIND_LABEL = { enemies: "Enemies", deep_hatred: "Deep hatred", respect: "Respect", family: "Family", friends: "Friends", afraid_of: "Afraid of", romantic: "Romantic", complicated: "Complicated", ownership: "Ownership" };
 const CARD_W = 280, CARD_H = 200, GAP = 24, PAD = 36, HEAD = 28;
 
@@ -29,6 +59,7 @@ function overlaps(a, b, margin) {
 function relationBoard(wheel, opts) {
   opts = opts || {};
   const id = opts.id || makeIds();
+  const colours = opts.colours || documentColours();
   const nodes = [], edges = [];
   const centre = wheel && wheel.center;
   if (!centre) return { nodes, edges };
@@ -70,7 +101,7 @@ function relationBoard(wheel, opts) {
 
   groups.forEach((g, i) => {
     const b = boxes[i];
-    nodes.push({ id: id(), type: "group", label: KIND_LABEL[g.k] || g.k, color: KIND_COLOUR[g.k], x: Math.round(b.x), y: Math.round(b.y), width: g.w, height: g.h });
+    nodes.push({ id: id(), type: "group", label: KIND_LABEL[g.k] || g.k, color: colourFor(g.k, colours), x: Math.round(b.x), y: Math.round(b.y), width: g.w, height: g.h });
     g.list.forEach((n, j) => {
       const nx = Math.round(b.x + PAD + (j % g.cols) * (CARD_W + GAP)), ny = Math.round(b.y + PAD + HEAD + Math.floor(j / g.cols) * (CARD_H + GAP));
       const nId = id();
@@ -80,7 +111,7 @@ function relationBoard(wheel, opts) {
       const fromSide = horizontal ? (dx > 0 ? "right" : "left") : (dy > 0 ? "bottom" : "top");
       const toSide = { right: "left", left: "right", bottom: "top", top: "bottom" }[fromSide];
       const key = String(n.outKey || n.inKey || g.k).replace(/_/g, " ");
-      const edge = { id: id(), fromNode: cId, fromSide, toNode: nId, toSide, color: KIND_COLOUR[g.k], label: key };
+      const edge = { id: id(), fromNode: cId, fromSide, toNode: nId, toSide, color: colourFor(g.k, colours), label: key };
       if (!n.out && n.in) { edge.fromNode = nId; edge.fromSide = toSide; edge.toNode = cId; edge.toSide = fromSide; }
       else if (n.out && n.in) edge.fromEnd = "arrow";
       edges.push(edge);
@@ -101,6 +132,7 @@ function relationBoard(wheel, opts) {
 function familyBoard(tree, opts) {
   opts = opts || {};
   const id = opts.id || makeIds();
+  const colours = opts.colours || documentColours();
   const nodes = [], edges = [];
   if (!tree || tree.empty || !tree.layout) return { nodes, edges };
   const { graph, layers, layout } = tree;
@@ -144,7 +176,7 @@ function familyBoard(tree, opts) {
     const adjacent = sameRow && Math.abs(to.x - from.x) < 2 * (W + 80);
     const e = {
       id: id(), fromNode, fromSide: adjacent ? "right" : "bottom", toNode, toSide: adjacent ? "left" : "bottom",
-      color: u.kind === "partner" ? "5" : u.kind === "lover" ? "#8f3247" : "3", toEnd: "none",
+      color: u.kind === "partner" ? "5" : u.kind === "lover" ? colourFor("romantic", colours) : "3", toEnd: "none",
     };
     if (u.label) e.label = u.label;
     edges.push(e);
@@ -255,7 +287,7 @@ function azurBoardsSetup(plugin) {
     },
   });
 }
-azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, writeBoard, KIND_COLOUR, KIND_LABEL };
+azurBoardsSetup.helpers = { relationBoard, familyBoard, describeUnions, writeBoard, KIND_COLOUR, KIND_LABEL, hexOf, lookColours, documentColours };
 return azurBoardsSetup;
 })();
 

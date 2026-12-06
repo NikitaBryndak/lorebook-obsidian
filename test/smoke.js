@@ -1209,6 +1209,21 @@ function makeApp(files) {
     JSON.stringify(board);
   });
 
+  check("boards: hex thread colours follow the look's --azr tokens, with the old hex when there is none", () => {
+    const B = Lorebook.boardHelpers;
+    assert.deepStrictEqual([B.hexOf("#ABC"), B.hexOf(" #8b2e2e "), B.hexOf("rgb(224, 101, 74)"), B.hexOf("rgb(1 2 3 / 50%)"), B.hexOf("var(--x)"), B.hexOf("")], ["#aabbcc", "#8b2e2e", "#e0654a", "#010203", null, null]);
+    assert.deepStrictEqual(B.lookColours(), {});
+    assert.deepStrictEqual(B.lookColours((n) => ({ "--azr-deep_hatred": "#e8dcc0", "--azr-romantic": "rgb(224, 138, 154)", "--azr-ownership": "color-mix(in srgb, red, blue)" })[n]), { deep_hatred: "#e8dcc0", romantic: "#e08a9a" });
+    assert.deepStrictEqual(B.documentColours(), {}, "no document in node: nothing to read");
+    const wheel = { center: { path: "Hero.md", name: "Hero" }, nodes: ["deep_hatred", "romantic", "ownership", "enemies"].map((k) => ({ path: k + ".md", name: k, out: k, in: null, outKey: k, inKey: null })) };
+    const colourOf = (board, k) => board.nodes.find((n) => n.type === "group" && n.label === B.KIND_LABEL[k]).color;
+    const plain = B.relationBoard(wheel);
+    assert.deepStrictEqual(["deep_hatred", "romantic", "ownership", "enemies"].map((k) => colourOf(plain, k)), ["#2a1e14", "#8f3247", "#21747a", "1"]);
+    const dark = B.relationBoard(wheel, { colours: { deep_hatred: "#e8dcc0", romantic: "#e08a9a" } });
+    assert.deepStrictEqual(["deep_hatred", "romantic", "ownership", "enemies"].map((k) => colourOf(dark, k)), ["#e8dcc0", "#e08a9a", "#21747a", "1"]);
+    assert.ok(dark.edges.some((e) => e.color === "#e8dcc0") && dark.edges.some((e) => e.color === "#e08a9a"));
+  });
+
   // The shipped demo canvas must be valid: unique ids, edges that join real cards, and every card kind in use.
   check("examples: the casebook canvas is valid and shows every card kind", () => {
     const dir = path.join(__dirname, "..", "examples", "Lorebook showcase");
