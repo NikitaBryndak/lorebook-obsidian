@@ -410,6 +410,7 @@ function defineView(plugin, moveChart) {
       if (ranks.length) {
         const section = rail.createEl("section");
         section.createEl("h3", { cls: "azur-faction-rail-title", text: this.file.basename + " · ranks" });
+        if (!ranks.some((rank) => rank.extra)) section.createEl("p", { cls: "azur-faction-compare-detail", text: "No rank descriptions yet. Add text in the Description column of the Ranks table to show it here." });
         for (const rank of ranks) {
           const row = section.createDiv({ cls: "azur-faction-compare-row" });
           const title = row.createDiv({ cls: "azur-faction-compare-head" });
@@ -501,7 +502,7 @@ function defineView(plugin, moveChart) {
         const rows = chartRows(shownRanks, assigned, { maxNames: 8 });
         const chain = parentChain(file.path, ents.map((e) => ({ path: e.path, name: e.name, parents: e.parents })));
         const subs = ents.filter((e) => e.path !== file.path && e.parents.some((p) => linkName(p).toLowerCase() === file.basename.toLowerCase()));
-        const withRail = v2 && (ranks.some((rank) => rank.extra) || house);
+        const withRail = v2 && (ranks.length || house);
         const layout = withRail ? root.createDiv({ cls: "azur-faction-layout" }) : root;
         const main = withRail ? layout.createDiv({ cls: "azur-faction-main" }) : root;
 
