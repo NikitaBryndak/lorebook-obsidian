@@ -10738,9 +10738,9 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-ok, :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-note { font-family: var(--lb2-body); font-style: italic; font-size: .95rem; color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-wstats-warn {
   display: block; padding: 10px 0; border-block-end: 1px dotted var(--lb2-rule); font-family: var(--lb2-body); font-size: .95rem; line-height: 1.4; color: var(--lb2-ink);
-  border-inline-start: 3px solid var(--lb2-enemy); padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--lb2-alert, var(--lb2-enemy)); padding-inline-start: 10px;
 }
-:root.lorebook-v2 body[class*="lb2-"].lb2-museum .azur-wstats-warn { border-inline-start-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"].lb2-museum .azur-wstats-warn { border-inline-start-color: var(--lb2-alert, var(--lb2-acc)); }
 
 /* ---- Date calculator (LbCalendar, the right-hand panel) ------------------------------------- */
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-note { font-family: var(--lb2-body); font-style: italic; font-size: .9rem; color: var(--lb2-muted); }
@@ -10758,7 +10758,7 @@ body {
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result { margin-top: 10px; font-family: var(--lb2-body); font-size: 1rem; color: var(--lb2-acc); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result > div:first-child:not(:only-child) { color: var(--lb2-acc); font-size: 1em; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result.is-error { color: var(--lb2-enemy); font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-result.is-error { color: var(--lb2-alert, var(--lb2-enemy)); font-style: italic; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc-months { margin-top: 12px; padding: 14px; border: 1px dashed var(--lb2-rule); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc-months-label {
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem;
@@ -10867,7 +10867,7 @@ body {
   order: 2; width: 1.9rem; height: 1.9rem; flex: none; object-fit: cover; object-position: 50% 20%;
   border-radius: var(--lb2-portrait-radius); box-shadow: var(--lb2-frame); margin: var(--lb2-frame-gap);
 }
-:root.lorebook-v2 body[class*="lb2-"].lb2-atlas .azur-pg-list .azur-pg-face { filter: sepia(.25); }
+:root.lorebook-v2 body[class*="lb2-"].lb2-atlas .azur-pg-list .azur-pg-face { filter: var(--lb2-picture-filter, sepia(.25)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-pg-board-key {
   flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 10px 14px; box-sizing: border-box;
   background: var(--lb2-card); border: 1px solid var(--lb2-edge);
