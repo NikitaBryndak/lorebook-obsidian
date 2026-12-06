@@ -230,6 +230,7 @@ async function planSession(file, state, env, ids) {
           line = "- [ ] " + str(prop.question).trim();
         }
         if (about && p.type !== "knowledge") line += " " + about;
+        if (p.authority === "player_guess") line = line.replace(/^- (\[ \] )?/, (m) => m + "Idea (a player's guess): ");
         put(path, appendUnderHeading(text, NOTES_HEADINGS[p.type], bulletBlock(line + " " + src, gmOnly)));
       } else if (p.type === "fact" || (p.type === "new_entry" && state.retargets[p.id])) {
         const path = targetOf(p);

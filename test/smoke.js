@@ -4935,6 +4935,8 @@ function makeApp(files) {
       assert.ok(/## Who knows what\n\n- Unnamed mechanic \(basement guest\) is unaware of: the biological side/.test(n.after));
       assert.ok(/## Quotes\n\n- Unnamed mechanic \(basement guest\): “I like to work everything out in theory first; practice comes after.” \(«Я люблю/.test(n.after));
       assert.ok(/## Open threads\n\n- \[ \] Alice says the disc .* \[\[Alice\]\] \(\[\[2026-12-05 session transcript\]\] 00:14:44\)/.test(n.after), n.after);
+      const guess = await plan1(stage("p025"), fixtureNotes());
+      assert.ok(guess.notes[0].after.includes("> [!secret]\n> - Idea (a player's guess): Unnamed mechanic (basement guest) is unaware of: Staisy"), "a GM-only player guess is an idea in a secret callout");
     });
 
     await checkAsync("session review: apply writes the plan, refuses a note that changed since the plan without touching anything, and rolls back a failure part way", async () => {

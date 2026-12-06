@@ -271,7 +271,7 @@ function defineView(plugin) {
     verbOf(p) {
       if (M.NOTES_ONLY.has(p.type)) return "Into the session notes";
       if (p.type === "contradiction") return "Against the note";
-      if (p.type === "new_entry" && !this.review.retargets[p.id]) return "New note in " + categoryFor(p.proposed.category).category;
+      if (p.type === "new_entry" && !this.review.retargets[p.id]) return "New " + categoryFor(p.proposed.category).category + " entry";
       if (p.type === "field" || p.type === "place_in_place") return "Fill on";
       if (p.type === "tie") return "Tie from";
       return "Write to";
