@@ -10916,7 +10916,7 @@ body {
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-radio-cover-main .azur-radio-cover-ph svg { width: 56px; height: 56px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-radio-img { object-position: 50% 20%; }
-:root.lorebook-v2 body.lb2-atlas .azur-radio-img { filter: sepia(.25); }
+:root.lorebook-v2 body.lb2-atlas .azur-radio-img { filter: var(--lb2-picture-filter, sepia(.25)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-radio-info { align-items: center; width: 100%; gap: 6px; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-radio-title {
   font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking);
@@ -11007,7 +11007,7 @@ body {
   letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case);
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-song-cover img { filter: none; }
-:root.lorebook-v2 body.lb2-atlas .azur-song-cover img { filter: sepia(.25); }
+:root.lorebook-v2 body.lb2-atlas .azur-song-cover img { filter: var(--lb2-picture-filter, sepia(.25)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-song-label {
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .7rem;
   letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
@@ -11143,14 +11143,14 @@ body {
 
 /* secrets for you, rumours */
 :root.lorebook-v2 body[class*="lb2-"] .callout[data-callout="secret"][data-azur-secret="show"] {
-  --callout-color: var(--lb2-enemy);
+  --callout-color: var(--lb2-alert, var(--lb2-enemy));
   padding: 14px 16px; background: var(--lb2-card-2);
-  border: 1px dashed var(--lb2-enemy); border-radius: var(--lb2-radius);
+  border: 1px dashed var(--lb2-alert, var(--lb2-enemy)); border-radius: var(--lb2-radius);
 }
 :root.lorebook-v2 body[class*="lb2-"] .callout[data-callout="secret"][data-azur-secret="show"]::before {
   padding: 0 0 6px;
   font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .7rem;
-  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-enemy);
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-alert, var(--lb2-enemy));
 }
 :root.lorebook-v2 body.lb2-chronicle.lb2-ornaments .callout[data-callout="secret"][data-azur-secret="show"]::before { content: "\2720\00A0" attr(data-azur-secret-label); }
 :root.lorebook-v2 body.lb2-atlas.lb2-ornaments .callout[data-callout="secret"][data-azur-secret="show"]::before { content: "\2720\00A0" attr(data-azur-secret-label); }
@@ -11190,7 +11190,7 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-category { margin-block-end: 12px; color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-cover { display: block; inline-size: 100%; block-size: auto; max-block-size: min(17rem, 38vh); object-fit: contain; border-radius: var(--lb2-radius); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview ul { margin-block: 0 6px; padding-inline-start: 1.2rem; }
-:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-unresolved { color: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-preview-unresolved { color: var(--lb2-alert, var(--lb2-enemy)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-date-preview { flex: 0 1 auto; text-align: start; font-size: .85rem; color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-entry-date-preview:empty { display: none; }
 @media (max-width: 840px) {
@@ -11284,7 +11284,7 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row:hover { border-color: var(--lb2-acc); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row > .azur-hub-item:not(.azur-hub-icon-button) { align-items: flex-start; gap: 12px; padding: 12px; min-height: 0; border: 0; background: transparent; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row > .azur-hub-item:hover { background: transparent; color: var(--lb2-ink); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row > .azur-hub-icon-button { align-self: stretch; width: 40px; min-height: 0; border: 0; border-inline-start: 1px solid var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-hub-action-row > .azur-hub-icon-button { align-self: stretch; width: 40px; min-height: 0; border: 0; border-inline-start: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hub-item > .azur-hub-icon {
   width: 34px; height: 34px; align-items: center; justify-content: center; box-sizing: border-box;
   border: 1px solid var(--lb2-rule); color: var(--lb2-acc); border-radius: var(--lb2-portrait-radius);
@@ -11318,7 +11318,7 @@ body {
   margin: var(--lb2-frame-gap); box-shadow: var(--lb2-frame); border-radius: var(--lb2-portrait-radius);
 }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hc-frame svg { width: 100%; height: 100%; }
-:root.lorebook-v2 body.lb2-atlas .azur-hc-frame { filter: sepia(.25); }
+:root.lorebook-v2 body.lb2-atlas .azur-hc-frame { filter: var(--lb2-picture-filter, sepia(.25)); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hc-initial { font-family: var(--lb2-display); fill: var(--lb2-member); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hc-plain { fill: var(--lb2-card-2); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-hc-text { display: flex; flex-direction: column; }
@@ -11390,6 +11390,87 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-audit .azur-audit-button:hover:not(:disabled) { background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-wanted .azur-wanted-search { height: 36px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); font-family: var(--lb2-body); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-wanted .azur-wanted-kind { height: 32px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+
+/* ==========================================================================================================
+   ENTRY EDITOR, the rest: the picture gallery, songs, the focus picker, links and relationship cards
+   The classic rules read --az-* colours (already the look's), so these add what they do not: the label type, case, tracking and radius.
+   ========================================================================================================== */
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-gallery { border-top: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-gallery h3 { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.3rem; line-height: 1.1; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-entry-gallery-help, .azur-entry-gallery-empty) { color: var(--lb2-muted); font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-row { border-top: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-preview { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); overflow: hidden; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-name { font-family: var(--lb2-body); font-weight: 700; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-status { color: var(--lb2-alert, var(--lb2-enemy)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-controls label,
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-image-description { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .68rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-entry-image-controls input, .azur-entry-image-description textarea) { font-family: var(--lb2-body); text-transform: none; letter-spacing: normal; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-entry-image-actions button, .azur-entry-gallery-add, .azur-entry-song-add, .azur-entry-song-remove, .azur-relationship-add-period, .azur-relationship-editor button) {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-song-input { font-family: var(--lb2-body); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-song-row { gap: 8px; }
+
+/* the focus picker: where on the picture the face sits, and how close to crop */
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-img { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-dot { border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-crop { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-zlabel { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .68rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-zbtn { font-family: var(--lb2-label); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-zval { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-focus-zrange { accent-color: var(--lb2-acc); }
+
+/* relation lists in the form: groups, rows and the open editor */
+:root.lorebook-v2 body[class*="lb2-"] .azur-editor-link-body { gap: 6px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-editor-link-row .azur-editor-tie-detail { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-editor-template-field { border-inline-start: 2px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-editor-template-error:not(:empty), .azur-relationship-error) { color: var(--lb2-alert, var(--lb2-enemy)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-group { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-form .azur-relationship-group > h3 { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; padding-inline: 12px; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-card + .azur-relationship-card { border-top: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-form .azur-relationship-row { border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-entry-form .azur-relationship-row:hover,
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-card.is-open > .azur-relationship-row { background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-name { font-weight: 700; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relationship-kind, .azur-relationship-span) { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .7rem; letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-disclosure { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-editor { border-top: 1px solid var(--lb2-rule); background: var(--lb2-card-2); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-editor :is(input, select) { font-family: var(--lb2-body); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-control > span { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .68rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-relationship-empty, .azur-relationship-legacy-note) { color: var(--lb2-muted); font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relationship-card .azur-relationship-icon { color: var(--lb2-acc); border-radius: var(--lb2-radius); }
+
+/* ==========================================================================================================
+   CARDS: callouts inside an embedded note and a hover popover
+   The classic card rules (chronicle.css and note-ui.css) reshape summary, abstract and tldr and hide the Record there (v2 leaves that to them). The secret and
+   rumour callouts are not theirs, but :is(.markdown-embed, .popover) lifts the look above whatever a card rule adds later.
+   ========================================================================================================== */
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout[data-callout="secret"][data-azur-secret="show"] {
+  --callout-color: var(--lb2-alert, var(--lb2-enemy));
+  padding: 14px 16px; background: var(--lb2-card-2);
+  border: 1px dashed var(--lb2-alert, var(--lb2-enemy)); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout[data-callout="secret"][data-azur-secret="show"]::before {
+  padding: 0 0 6px; font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; color: var(--lb2-alert, var(--lb2-enemy));
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout[data-callout="secret"] .callout-content { padding: 0; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout:is([data-callout="rumour"], [data-callout="rumor"]) {
+  --callout-color: var(--lb2-rival);
+  padding: 14px 16px; background: var(--lb2-card);
+  border: 1px dotted var(--lb2-line-2); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout:is([data-callout="rumour"], [data-callout="rumor"]) .callout-title {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; color: var(--lb2-rival); padding: 0 0 6px;
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.markdown-embed, .popover) .callout:is([data-callout="rumour"], [data-callout="rumor"]) .callout-content { color: var(--lb2-ink); font-style: normal; padding: 0; }
+
+/* ==========================================================================================================
+   SETTINGS TAB
+   ========================================================================================================== */
+:root.lorebook-v2 body[class*="lb2-"] .azur-settings-section > summary { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .78rem; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-settings-section[open] > summary { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-preset-chip { border-color: var(--lb2-edge); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-preset-chip.is-on { outline-color: var(--lb2-acc); }
 
 :root.lorebook-v2 body[class*="lb2-"] .azur-life {
   --life-paper: var(--lb2-paper);
