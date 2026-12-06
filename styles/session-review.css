@@ -238,3 +238,7 @@
   .azur-sess, .azur-sess-modal { --sess-motion: 0s; }
   .azur-sess-card { animation: none; }
 }
+
+/* where session processing runs: a quiet line that opens the settings */
+.azur-sess-proc { padding: 0; background: none; border: 0; box-shadow: none; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.azur-sess-proc:hover, .azur-sess-proc:focus-visible { color: var(--sess-accent); }

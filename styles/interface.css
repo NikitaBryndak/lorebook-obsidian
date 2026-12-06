@@ -304,3 +304,15 @@ body {
   transform: rotate(45deg);
 }
 .azur-linkbtn.is-on .azur-linkbtn-mark { background: currentColor; }
+
+/* Session processing in the settings: status line, problems, test result */
+.azur-llm-status { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--background-modifier-border); font-size: var(--font-ui-smaller, .85em); color: var(--text-muted); }
+.azur-llm-status.is-ready { border-left-color: var(--text-success); }
+.azur-llm-status.is-remote { border-left-color: var(--text-warning); color: var(--text-normal); }
+.azur-llm-problem { margin: 0 0 4px 13px; font-size: var(--font-ui-smaller, .85em); color: var(--text-muted); }
+.azur-llm-result { margin-top: 4px; font-size: var(--font-ui-smaller, .85em); }
+.azur-llm-result.is-ok { color: var(--text-success); }
+.azur-llm-result.is-bad { color: var(--text-error); }
+.azur-llm-advanced { margin: 4px 0; }
+.azur-llm-advanced > summary { cursor: pointer; padding: 6px 0; color: var(--text-muted); }
+.azur-llm-advanced .setting-item-control input { width: 6.5rem; }

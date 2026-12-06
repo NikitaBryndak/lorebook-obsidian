@@ -103,6 +103,9 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // Folders whose notes are left out of the Ties index and the audit.
   excludedFolders: [LOREBOOK_DEMO_FOLDER, LOREBOOK_SESSIONS_FOLDER],
   keepSessionsOutOfHindsight: true,
+  // The language-model endpoint for session processing: off until the user turns it on (see llm-endpoint.js).
+  // The API key, sessionLlmApiKey, is device-local and is therefore not a default of the synced settings.
+  sessionLlm: { enabled: false, kind: "openai", baseUrl: "", model: "", maxContextTokens: 32000, temperature: 0.2, confirmedRemoteHost: "" },
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
