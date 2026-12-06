@@ -1481,6 +1481,179 @@ function makeApp(files) {
     assert.equal(buildRelationshipMatrix(graph, { year: 5, group: "Guild.md" }).rows.length, 2);
     assert.deepEqual([...buildRelationshipMatrix(graph, { year: 3 }).pairs.values()][0].map(({ tone }) => tone), ["friend"]);
   });
+  check("relationship matrix: ties between characters by kind, shared houses, order, counts and the gap counter", () => {
+    const M = require("../src/relationship-matrix");
+    const ch = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm });
+    const g = Lorebook.worldGraphHelpers.buildWorldGraph([
+      ch("A", { friends: ["[[B]]"], rivals: ["[[D]]"], mentors: ["[[C]]"] }),
+      ch("B", { family: ["[[C]]"] }),
+      ch("C", {}), ch("D", {}), ch("E", {}),
+      { path: "Kraiz.md", name: "Kraiz", category: "House", fm: { members: ["[[A]]", "[[B]]", "[[E]]"] } },
+      { path: "Guild.md", name: "Guild", category: "Faction", fm: { members: ["[[C]]", "[[D]]"] } },
+    ], wgResolve);
+    const ids = ["A.md", "B.md", "C.md", "D.md", "E.md"];
+    const direct = M.directTies(g, ids);
+    const kinds = (a, b, map = direct) => (map.get(M.pairKey(a, b)) || []).map((t) => t.kind).sort();
+    assert.deepStrictEqual(kinds("A.md", "B.md"), ["friend"]);
+    assert.deepStrictEqual(kinds("B.md", "A.md"), ["friend"], "a pair is the same either way round");
+    assert.deepStrictEqual(kinds("A.md", "D.md"), ["rival"]);
+    assert.deepStrictEqual(kinds("B.md", "C.md"), ["kin"]);
+    assert.deepStrictEqual(kinds("A.md", "C.md"), ["teach"]);
+    assert.strictEqual(M.tieWord(direct.get(M.pairKey("A.md", "C.md"))[0], "A.md"), "taught by");
+    assert.strictEqual(M.tieWord(direct.get(M.pairKey("A.md", "C.md"))[0], "C.md"), "taught");
+    assert.strictEqual(direct.has(M.pairKey("C.md", "E.md")), false, "no tie, no cell");
+    // members of one house or faction are tied as members, and the cell is named for the group
+    const groups = M.groupsOf(g);
+    assert.deepStrictEqual([...groups.get("Kraiz.md").people].sort(), ["A.md", "B.md", "E.md"]);
+    assert.strictEqual(groups.get("Kraiz.md").house, true);
+    assert.strictEqual(groups.get("Guild.md").house, false);
+    const shared = M.membershipTies(groups, ids);
+    assert.deepStrictEqual(kinds("A.md", "E.md", shared), ["member"]);
+    assert.strictEqual(shared.get(M.pairKey("A.md", "E.md"))[0].word, "Kraiz");
+    assert.deepStrictEqual(kinds("A.md", "C.md", shared), []);
+    // a cell takes the first kind that is switched on, and ghosts when every kind it has is off
+    const both = [{ kind: "member" }, { kind: "friend" }];
+    assert.deepStrictEqual(M.cellState(both, new Set()), { kind: "friend", ghost: false });
+    assert.deepStrictEqual(M.cellState(both, new Set(["friend"])), { kind: "member", ghost: false });
+    assert.deepStrictEqual(M.cellState(both, new Set(["friend", "member"])), { kind: "friend", ghost: true });
+    assert.strictEqual(M.cellState([], new Set()), null);
+    // the model: ordered by house, then faction, then name; people with neither come last
+    const all = M.buildMatrix(g, { scope: "all" });
+    assert.deepStrictEqual(all.people.map((p) => p.name), ["A", "B", "E", "C", "D"]);
+    assert.deepStrictEqual(M.pairCounts(all), { tied: 7, total: 10 });
+    assert.deepStrictEqual(M.topTied(all, 2).map((p) => [p.name, p.count]), [["A", 4], ["B", 3]]);
+    const house = M.buildMatrix(g, { scope: "Kraiz.md" });
+    assert.deepStrictEqual(house.people.map((p) => p.name), ["A", "B", "E"]);
+    assert.strictEqual(house.capped, false);
+    const top = M.buildMatrix(g, { scope: "top", top: 2 });
+    assert.strictEqual(top.people.length, 2);
+    assert.strictEqual(top.total, 5);
+    assert.strictEqual(M.buildMatrix(g, { scope: "all", max: 3 }).capped, true);
+    assert.deepStrictEqual(all.groups.map((x) => x.label), ["Kraiz (3)", "Guild (2)"]);
+    assert.strictEqual(M.buildMatrix(g, { scope: "nobody.md" }).scope, "top", "an unknown group falls back to the most tied");
+    // years come from dated periods, else from an old-style marriage
+    assert.strictEqual(M.tieYear({ periods: [{ from: "0201", to: null }, { from: "0190-02-03", to: null }] }), 190);
+    assert.strictEqual(M.tieYear({ legacySpans: [{ s: 176, e: null }] }), 176);
+    assert.strictEqual(M.tieYear({}), null);
+    // adding a tie writes friends on both notes, a teacher only on the student's
+    assert.deepStrictEqual(M.planTie("friend", "A.md", "B.md").map((s) => [s.source, s.target, s.key]), [["A.md", "B.md", "friends"], ["B.md", "A.md", "friends"]]);
+    assert.deepStrictEqual(M.planTie("teach", "A.md", "B.md", "ab").map((s) => [s.source, s.target, s.key]), [["B.md", "A.md", "mentors"]]);
+    assert.deepStrictEqual(M.planTie("teach", "A.md", "B.md", "ba").map((s) => [s.source, s.target, s.key]), [["A.md", "B.md", "mentors"]]);
+    assert.deepStrictEqual(M.planTie("member", "A.md", "B.md"), []);
+    assert.deepStrictEqual(M.planTie("heart", "A.md", "A.md"), []);
+  });
+  check("relationship matrix: a tie is added to the note text and taken back, leaving the rest as it was", () => {
+    const M = require("../src/relationship-matrix");
+    const resolve = (target) => target + ".md";
+    const text = ["---", "type: Encyclopedia", "category: Character", "friends:", '  - "[[B]]"', "updated: 2026-01-01T00:00", "---", "", "# A", ""].join("\n");
+    assert.strictEqual(M.linkTo("C.md", "A.md", resolve), "[[C]]");
+    assert.strictEqual(M.linkTo("Folk/C.md", "A.md", resolve), "[[Folk/C]]", "a name that does not find the note is written with its folder");
+    const opts = { key: "friends", link: "[[C]]", targetPath: "C.md", sourcePath: "A.md", resolve, now: "2026-02-02T10:00" };
+    const added = M.addTieToText(text, opts);
+    assert.ok(added.includes('  - "[[B]]"\n  - "[[C]]"'), added);
+    assert.ok(added.includes("updated: 2026-02-02T10:00") && added.endsWith("# A\n"));
+    assert.strictEqual(M.addTieToText(added, opts), null, "no second copy");
+    const fresh = M.addTieToText(text, { ...opts, key: "rivals", link: "[[D]]", targetPath: "D.md" });
+    assert.ok(fresh.includes('rivals:\n  - "[[D]]"') && fresh.includes('  - "[[B]]"'));
+    assert.strictEqual(M.removeTieFromText(added, { key: "friends", link: "[[C]]", now: "2026-01-01T00:00" }), text);
+    assert.strictEqual(M.removeTieFromText(text, { key: "friends", link: "[[C]]", now: "x" }), null);
+    assert.ok(M.removeTieFromText(text, { key: "friends", link: "[[B]]", now: "x" }).includes("friends: []"));
+  });
+  check("relationship matrix: the dated model and the undated one read the same ties, and both sets of helpers are public", () => {
+    const M = require("../src/relationship-matrix");
+    for (const name of ["azurRelationshipMatrix", "buildRelationshipMatrix", "writeMatrixRelationship", "directTies", "linkTo", "addTieToText", "removeTieFromText", "buildMatrix", "planTie", "cellState", "topTied", "pairCounts", "tieWord", "tieYear", "groupsOf", "membershipTies", "orderPeople", "sortedPairTies", "pairKey"]) {
+      assert.strictEqual(typeof M[name], "function", name + " is exported");
+    }
+    assert.deepStrictEqual(M.KINDS.map((k) => k.id), ["heart", "kin", "teach", "friend", "rival", "enemy", "member"]);
+    assert.deepStrictEqual(M.KINDS.filter((k) => k.add).map((k) => [k.id, k.add.key, k.add.mirror]), [["heart", "partners", true], ["kin", "family", true], ["teach", "mentors", false], ["friend", "friends", true], ["rival", "rivals", true], ["enemy", "enemies", true]]);
+    assert.ok(M.KIND_TONES.other && M.KIND_TONES.member, "the dated view's tones are kept");
+    const ch = (name, fm = {}) => ({ path: name + ".md", name, category: "Character", fm });
+    const g = Lorebook.worldGraphHelpers.buildWorldGraph([
+      ch("A", { friends: ["[[B]]"], rivals: ["[[D]]"], mentors: ["[[C]]"], respect: ["[[E]]"] }),
+      ch("B", { family: ["[[C]]"] }), ch("C"), ch("D"), ch("E"),
+      { path: "Kraiz.md", name: "Kraiz", category: "House", fm: { members: ["[[A]]", "[[B]]", "[[E]]"] } },
+    ], wgResolve);
+    const dated = M.buildRelationshipMatrix(g, { limit: 100 });
+    const plain = M.buildMatrix(g, { scope: "all" });
+    assert.strictEqual(dated.rows.length, plain.people.length);
+    // the undated helpers draw seven kinds; the dated view also draws what falls under Other (respect), and the same pairs are tied
+    assert.deepStrictEqual([...dated.pairs.keys()].map((k) => JSON.parse(k).join("|")).sort(), [...plain.pairs.keys()].map((k) => k.replace(" ", "|")).sort());
+    assert.deepStrictEqual(dated.pairs.get(JSON.stringify(["A.md", "E.md"])).map((t) => t.tone), ["member", "other"]);
+    assert.deepStrictEqual(plain.pairs.get(M.pairKey("A.md", "E.md")).map((t) => t.kind), ["member"]);
+    assert.deepStrictEqual(dated.top.map((n) => n.name).slice(0, 2), ["A", "B"]);
+  });
+  {
+    // a vault of three notes in memory, to see exactly what the matrix writes
+    const M = require("../src/relationship-matrix");
+    const acheck = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.message)); process.exitCode = 1; }
+    };
+    const note = (name, extra = [], author = null) => ["---", "type: Encyclopedia", "category: Character", ...(author ? ["author: " + author] : []), ...extra, "updated: 2026-01-01T00:00", "---", "", "# " + name, ""].join("\n");
+    const makeApp = (texts) => {
+      const files = new Map(Object.keys(texts).map((p) => [p, Object.assign(new TFile(p), { extension: "md" })]));
+      const frontmatter = (p) => require("../src/frontmatter").readFrontmatter(texts[p]);
+      return {
+        texts,
+        vault: {
+          getAbstractFileByPath: (p) => files.get(p) || null,
+          read: async (f) => texts[f.path],
+          process: async (f, fn) => { texts[f.path] = fn(texts[f.path]); },
+        },
+        metadataCache: {
+          getFirstLinkpathDest: (target) => files.get(target + ".md") || [...files.values()].find((f) => f.basename === target.split("/").pop()) || null,
+          getFileCache: (f) => ({ frontmatter: frontmatter(f.path) }),
+        },
+      };
+    };
+    // the Record under the properties is rebuilt by the write; the properties are what has to come back
+    const bare = (text) => text.split("\n> [!azur-auto]")[0].replace(/updated: .*\n/, "").trimEnd();
+    await acheck("relationship matrix: a tie is written with the plain name, a teacher only on the student's note, and the undo restores the notes", async () => {
+      const app = makeApp({ "Folk/A.md": note("A"), "Folk/B.md": note("B", ["friends:", '  - "[[A]]"']), "Folk/C.md": note("C") });
+      const before = { ...app.texts };
+      await M.writeMatrixRelationship(app, "Folk/A.md", "Folk/C.md", "rivals");
+      for (const [p, other] of [["Folk/A.md", "C"], ["Folk/C.md", "A"]]) {
+        assert.ok(app.texts[p].includes('rivals:\n  - "[[' + other + ']]"'), app.texts[p]);
+        assert.ok(!/updated: 2026-01-01/.test(app.texts[p]) && /updated: \d{4}-\d\d-\d\dT\d\d:\d\d\n/.test(app.texts[p]), "updated is stamped like the entry editor writes it");
+      }
+      assert.strictEqual(app.texts["Folk/B.md"], before["Folk/B.md"], "other notes are left alone");
+      await assert.rejects(() => M.writeMatrixRelationship(app, "Folk/A.md", "Folk/C.md", "rivals"), /already exists/);
+      await M.writeMatrixRelationship(app, "Folk/A.md", "Folk/C.md", "rivals", { remove: true });
+      assert.strictEqual(bare(app.texts["Folk/A.md"]), bare(before["Folk/A.md"]), "the tie is taken back and the note is as it was");
+      assert.strictEqual(bare(app.texts["Folk/C.md"]), bare(before["Folk/C.md"]));
+      // a teacher is written on the student's note only: A is taught by C
+      await M.writeMatrixRelationship(app, "Folk/A.md", "Folk/C.md", "mentors");
+      assert.ok(app.texts["Folk/A.md"].includes('mentors:\n  - "[[C]]"'));
+      assert.strictEqual(bare(app.texts["Folk/C.md"]), bare(before["Folk/C.md"]), "the teacher's note is not touched");
+      await M.writeMatrixRelationship(app, "Folk/A.md", "Folk/C.md", "mentors", { remove: true });
+      assert.ok(!app.texts["Folk/A.md"].includes("mentors"));
+      // a tie that was written by hand with a date is not the matrix's to remove
+      app.texts["Folk/A.md"] = note("A", ["friends:", '  - "[[B]]"', "relationship_periods:", '  - "friends 0001..0002 [[B]]"']);
+      app.texts["Folk/B.md"] = note("B", ["friends:", '  - "[[A]]"']);
+      await assert.rejects(() => M.writeMatrixRelationship(app, "Folk/A.md", "Folk/B.md", "friends", { remove: true }), /has changed/);
+    });
+    await acheck("relationship matrix: a tie is refused between notes the viewer may not change, in different audiences, or out of scope, and a failed second write is rolled back", async () => {
+      const PRIV = require("../src/privacy-model").AZUR_PRIVACY;
+      const was = PRIV.viewer;
+      try {
+        const app = makeApp({ "A.md": note("A"), "B.md": note("B", ["visible_to:", "  - Cleo"], "Zed"), "C.md": note("C") });
+        await assert.rejects(() => M.writeMatrixRelationship(app, "A.md", "B.md", "friends"), /different audiences/);
+        await assert.rejects(() => M.writeMatrixRelationship(app, "A.md", "C.md", "friends", { inScope: (p) => p !== "C.md" }), /visible characters in the same world/);
+        await assert.rejects(() => M.writeMatrixRelationship(app, "A.md", "C.md", "respect"), /visible characters in the same world/, "only the kinds the matrix offers are written");
+        PRIV.viewer = "Cleo";
+        app.texts["D.md"] = note("D", [], "Zed"); app.texts["A.md"] = note("A", [], "Cleo");
+        const again = makeApp({ "A.md": app.texts["A.md"], "D.md": app.texts["D.md"] });
+        await assert.rejects(() => M.writeMatrixRelationship(again, "A.md", "D.md", "friends"), /editable and visible/);
+        // the second note changes under the first write: the first is put back
+        PRIV.viewer = "";
+        const racy = makeApp({ "A.md": note("A"), "C.md": note("C") });
+        const was2 = racy.vault.process;
+        racy.vault.process = async (f, fn) => { if (f.path === "C.md" && racy.texts["C.md"].includes("friends")) return was2(f, fn); if (f.path === "C.md") { racy.texts["C.md"] += "typed meanwhile\n"; } return was2(f, fn); };
+        const original = racy.texts["A.md"];
+        await assert.rejects(() => M.writeMatrixRelationship(racy, "A.md", "C.md", "friends"), /changed while saving/);
+        assert.strictEqual(racy.texts["A.md"], original, "the first note is put back");
+      } finally { PRIV.viewer = was; }
+    });
+  }
   check("shared focus publishes, pauses, catches up and unsubscribes", () => {
     const { createSharedFocus } = require("../src/shared-focus");
     const states = [], selections = [];

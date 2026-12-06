@@ -387,6 +387,7 @@ module.exports.timelineHelpers = azurTimeline.helpers;
 module.exports.statsHelpers = azurWorldStats.helpers;
 module.exports.boardHelpers = azurBoards.helpers;
 module.exports.worldGraphHelpers = azurWorldGraph.helpers;
+module.exports.matrixHelpers = azurRelationshipMatrix.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.folioHelpers = azurFolio.helpers;

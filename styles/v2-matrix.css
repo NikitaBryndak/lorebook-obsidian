@@ -24,6 +24,16 @@
   font-family: var(--lb2-label);
   letter-spacing: var(--lb2-label-tracking);
 }
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-order, .azur-matrix-more > summary, .azur-matrix-undo) {
+  font-family: var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-word {
+  font-family: var(--lb2-display);
+  color: color-mix(in srgb, var(--lb2-ink) 25%, var(--azm-tone, var(--lb2-ink)));
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-more > summary { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-matrix .azur-matrix-table tbody tr { animation: lb2-rise 360ms var(--lb2-ease) both; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-pair, .azur-matrix-panel h4) {
   font-family: var(--lb2-display);
   color: var(--lb2-acc);
