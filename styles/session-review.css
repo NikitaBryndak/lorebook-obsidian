@@ -166,7 +166,10 @@
 .azur-sess-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .azur-sess-targetname { font-size: .95rem; color: var(--sess-ink); border-block-end: 1px solid var(--sess-line); }
 .azur-sess-targetname.is-missing { color: var(--sess-rival); border-block-end-style: dashed; }
-.azur-sess-was { text-decoration: line-through; color: var(--sess-rival); }
+.azur-sess-was { color: var(--sess-muted); }
+.azur-sess-pathpreview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
+.azur-sess-textinput, .azur-sess-select { width: 100%; min-height: 36px; font: inherit; color: var(--sess-ink); background: var(--sess-paper); border: 1px solid var(--sess-line); border-radius: var(--sess-radius); }
+.azur-sess-textinput:focus-visible, .azur-sess-select:focus-visible { outline: 2px solid var(--sess-accent); outline-offset: 2px; }
 .azur-sess-how { flex-basis: 100%; font-size: .88rem; font-style: italic; color: var(--sess-muted); }
 .azur-sess-quote { padding: 4px 0 4px 12px; border-inline-start: 2px solid var(--sess-line); }
 .azur-sess .azur-sess-quotebtn, .azur-sess .azur-sess-evquote {

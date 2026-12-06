@@ -2289,8 +2289,19 @@ function azurNewEntry(plugin) {
     await plan.modal.ensureFolder();
     return plugin.app.vault.create(plan.path, plan.text);
   };
-  // Session review plans a stub first and writes it later, only if nothing is at the path by then.
+  // Session review plans a stub first and writes it later, only if nothing is at the path by then. With
+  // seed.minimal it only says where the note goes and which type, category and author it takes ({ path, type,
+  // category, author }, or { existing, path }); Session review writes just those, with no empty properties.
   const stubPlan = (seed) => {
+    if (seed && seed.minimal) {
+      const modal = new NewEntryModal(plugin.app, null, seed);
+      const name = cleanName(seed.name);
+      if (!name) throw new Error("A stub needs a name");
+      const path = modal.targetPath(name);
+      const existing = modal.existingEntry(name, path);
+      if (existing) return { existing: existing.path, path };
+      return { path, type: modal.type, category: modal.category, author: AZUR_PRIVACY.viewer || "" };
+    }
     const plan = planStub(seed);
     return plan.existing ? { existing: plan.existing.path } : { path: plan.path, text: plan.text };
   };
