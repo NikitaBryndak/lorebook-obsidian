@@ -8902,6 +8902,124 @@ body {
   .azur-life { --life-motion: 0s; }
 }
 
+.azur-cont {
+  --cont-paper: var(--az-paper, var(--background-primary));
+  --cont-card: var(--az-card, var(--background-secondary));
+  --cont-raised: var(--az-card-2, var(--background-secondary-alt));
+  --cont-line: var(--az-line, var(--background-modifier-border));
+  --cont-ink: var(--az-ink, var(--text-normal));
+  --cont-muted: var(--text-muted);
+  --cont-accent: var(--az-rubric, var(--text-accent));
+  --cont-on-accent: var(--text-on-accent, #fff);
+  --cont-display: var(--az-display, var(--font-text));
+  --cont-label: var(--az-label, var(--font-interface));
+  --cont-radius: var(--radius-s, 4px);
+  --cont-portrait-radius: var(--cont-radius);
+  --cont-motion: 420ms ease;
+  --cont-alert: var(--text-error);
+  --cont-teach: var(--text-muted);
+  --cont-kin: var(--text-normal);
+  --cont-heart: var(--text-accent);
+  --cont-friend: var(--text-success);
+  --cont-member: var(--text-accent);
+  --cont-rival: var(--text-warning);
+  --cont-tone: var(--cont-accent);
+  container: azur-cont / inline-size;
+  background: var(--cont-paper);
+  color: var(--cont-ink);
+}
+.azur-cont-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.azur-cont [data-kind="Dates"] { --cont-tone: var(--cont-teach); }
+.azur-cont [data-kind="Ages"] { --cont-tone: var(--cont-kin); }
+.azur-cont [data-kind="Ties"] { --cont-tone: var(--cont-heart); }
+.azur-cont [data-kind="Places"] { --cont-tone: var(--cont-friend); }
+.azur-cont [data-kind="Names"] { --cont-tone: var(--cont-member); }
+.azur-cont [data-kind="Factions"] { --cont-tone: var(--cont-rival); }
+.azur-cont-lab {
+  font: 600 .72rem var(--cont-label);
+  letter-spacing: var(--cont-tracking, .06em);
+  text-transform: var(--cont-case, uppercase);
+  color: var(--cont-muted);
+}
+.azur-cont-barpart { display: flex; align-items: center; flex-wrap: wrap; flex: 1 1 auto; gap: 8px 12px; min-width: 0; }
+.azur-cont-title { margin: 0; }
+.azur-cont-grow { flex: 1 1 0; }
+.azur-cont-count { color: var(--cont-accent); font-size: .8rem; }
+.azur-cont-count.is-clear { color: var(--cont-friend); }
+.azur-cont .azur-cont-btn {
+  min-height: 44px; padding: 0 14px; height: auto; white-space: normal; text-align: center;
+  color: var(--cont-ink); background: var(--cont-card); border: 1px solid var(--cont-line); border-radius: var(--cont-radius); box-shadow: none;
+  transition: background var(--cont-motion), color var(--cont-motion), border-color var(--cont-motion);
+}
+.azur-cont .azur-cont-btn:hover:not(:disabled) { border-color: var(--cont-accent); }
+.azur-cont .azur-cont-btn:disabled { opacity: .55; cursor: default; }
+.azur-cont .azur-cont-btn.is-on, .azur-cont .azur-cont-fix.is-primary { color: var(--cont-on-accent); background: var(--cont-accent); border-color: var(--cont-accent); }
+.azur-cont .azur-cont-fix.is-primary { min-height: 52px; padding: 0 20px; }
+.azur-cont :is(.azur-cont-btn, .azur-cont-link, .azur-cont-row):focus-visible { outline: 2px solid var(--cont-accent); outline-offset: 2px; }
+.azur-cont-body { display: flex; flex: 1 1 auto; min-height: 0; }
+.azur-cont-left {
+  display: flex; flex-direction: column; flex: 0 0 min(35rem, 42%); min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--cont-card); border-inline-end: 1px solid var(--cont-line);
+}
+.azur-cont-right { flex: 1 1 0; min-width: 0; min-height: 0; padding: 24px 28px; overflow: auto; }
+.azur-cont-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px; border-block-end: 1px solid var(--cont-line); }
+.azur-cont .azur-cont-filter.is-empty:not(.is-on) { opacity: .55; }
+.azur-cont-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding-block: 6px; }
+.azur-cont .azur-cont-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; height: auto; padding: 8px 14px; margin: 0;
+  white-space: normal; text-align: start; color: var(--cont-ink); background: transparent; border: 0; border-radius: 0;
+  border-block-end: 1px solid var(--cont-line); box-shadow: inset 4px 0 0 transparent;
+  transition: background var(--cont-motion), box-shadow var(--cont-motion);
+}
+.azur-cont .azur-cont-row.is-on { background: var(--cont-raised); box-shadow: inset 4px 0 0 var(--cont-accent); }
+.azur-cont-chip {
+  flex: none; width: 5.2rem; padding: 3px 6px; text-align: center; color: var(--cont-tone); border: 1px solid currentColor; border-radius: var(--cont-radius);
+  font: 600 .72rem var(--cont-label); letter-spacing: var(--cont-tracking, .06em); text-transform: var(--cont-case, uppercase);
+}
+.azur-cont-rowtitle { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.azur-cont-who { display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
+.azur-cont-pic { width: 28px; height: 28px; flex: none; object-fit: cover; border-radius: var(--cont-portrait-radius); border: 1px solid var(--cont-line); }
+.azur-cont-pic.is-initial { display: inline-flex; align-items: center; justify-content: center; background: var(--cont-raised); color: var(--cont-muted); font-size: .8rem; }
+.azur-cont-clear, .azur-cont-empty { padding: 30px 18px; font-style: italic; color: var(--cont-muted); }
+.azur-cont-donehead { padding: 10px 14px 4px; border-block-start: 1px solid var(--cont-line); }
+.azur-cont-done { padding-block-end: 6px; }
+.azur-cont-donerow { display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--cont-muted); font-size: .9rem; }
+.azur-cont-donetitle { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; text-decoration: line-through; }
+.azur-cont-how { max-width: 11rem; text-align: end; color: var(--cont-friend); }
+.azur-cont .azur-cont-link {
+  min-height: 44px; height: auto; padding: 0 6px; align-self: flex-start; color: var(--cont-accent); background: transparent;
+  border: 0; border-block-end: 1px solid var(--cont-accent); border-radius: 0; box-shadow: none;
+  font: 600 .72rem var(--cont-label); letter-spacing: var(--cont-tracking, .06em); text-transform: var(--cont-case, uppercase);
+}
+.azur-cont .azur-cont-link:disabled { opacity: .55; }
+.azur-cont-kind { color: var(--cont-tone); }
+.azur-cont .azur-cont-h1 { margin: 6px 0 10px; font: 400 clamp(1.5rem, 3.4cqi, 2.2rem)/1.15 var(--cont-display); color: var(--cont-ink); }
+.azur-cont-why { max-width: 46rem; margin: 0 0 20px; line-height: 1.55; color: var(--cont-muted); }
+.azur-cont-ev { display: flex; flex-wrap: wrap; gap: 16px; }
+.azur-cont-card {
+  display: flex; flex-direction: column; flex: 1 1 14rem; gap: 10px; min-width: 0; padding: 16px; background: var(--cont-raised);
+  border: 1px solid var(--cont-line); border-radius: var(--cont-radius); animation: azur-cont-rise var(--cont-motion) both;
+}
+.azur-cont-src { color: var(--cont-accent); overflow-wrap: anywhere; }
+.azur-cont-line { font-size: 1.05rem; line-height: 1.5; overflow-wrap: anywhere; }
+.azur-cont-hot { padding: 0 4px; font-weight: 700; background: var(--cont-paper); outline: 2px solid var(--cont-tone); }
+.azur-cont .azur-cont-h { margin: 26px 0 10px; font: 600 .72rem var(--cont-label); letter-spacing: var(--cont-tracking, .06em); text-transform: var(--cont-case, uppercase); color: var(--cont-muted); }
+.azur-cont-fixes { display: flex; flex-wrap: wrap; gap: 10px; margin-block-end: 6px; }
+.azur-cont-seen { display: flex; flex-wrap: wrap; gap: 10px; margin-block-end: 22px; }
+.azur-cont-seenitem { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--cont-raised); border: 1px solid var(--cont-line); border-radius: var(--cont-radius); }
+.azur-cont-seencount { min-width: 1.4rem; font: 400 1.35rem/1 var(--cont-display); color: var(--cont-accent); }
+.azur-cont-muted { margin: 8px 0 0; font-size: .9rem; color: var(--cont-muted); }
+.azur-cont-error { margin-block-end: 16px; padding: 12px 14px; color: var(--cont-alert); background: var(--cont-raised); border: 1px solid var(--cont-alert); border-radius: var(--cont-radius); }
+@keyframes azur-cont-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@container azur-cont (width < 760px) {
+  .azur-cont-body { flex-direction: column; overflow: auto; }
+  .azur-cont-left { flex: none; max-height: 24rem; border-inline-end: 0; border-block-end: 1px solid var(--cont-line); }
+  .azur-cont-right { flex: none; overflow: visible; padding: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .azur-cont { --cont-motion: 0s; }
+}
+
 .azur-matrix {
   --azm-bg: var(--az-paper, var(--background-primary));
   --azm-panel: var(--az-card, var(--background-secondary));
@@ -11664,6 +11782,47 @@ body {
 :root.lorebook-v2 body.lb2-still .azur-life { --life-motion: 0s; }
 @media (prefers-reduced-motion: reduce) {
   :root.lorebook-v2 body[class*="lb2-"] .azur-life { --life-motion: 0s; }
+}
+
+/* Continuity desk in Lorebook v2. Chronicle, Atlas and Museum, light and dark, differ only through the --lb2-* tokens. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont {
+  --cont-paper: var(--lb2-paper);
+  --cont-card: var(--lb2-card);
+  --cont-raised: var(--lb2-card-2);
+  --cont-line: var(--lb2-line);
+  --cont-ink: var(--lb2-ink);
+  --cont-muted: var(--lb2-muted);
+  --cont-accent: var(--lb2-acc);
+  --cont-on-accent: var(--lb2-on-acc, var(--lb2-paper));
+  --cont-display: var(--lb2-display);
+  --cont-label: var(--lb2-label);
+  --cont-tracking: var(--lb2-label-tracking);
+  --cont-case: var(--lb2-label-case);
+  --cont-radius: var(--lb2-radius);
+  --cont-portrait-radius: var(--lb2-portrait-radius);
+  --cont-motion: 420ms var(--lb2-ease);
+  --cont-alert: var(--lb2-alert, var(--lb2-enemy));
+  --cont-teach: var(--lb2-teach);
+  --cont-kin: var(--lb2-kin);
+  --cont-heart: var(--lb2-heart);
+  --cont-friend: var(--lb2-friend);
+  --cont-member: var(--lb2-member);
+  --cont-rival: var(--lb2-rival);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-left { border-inline-end-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-h1 { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+/* the tone of a kind is a small label colour on the card, so it is darkened toward the ink to keep 4.5:1 on both papers */
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont :is(.azur-cont-chip, .azur-cont-kind) { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--cont-tone)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-hot { outline-color: var(--cont-tone); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-how { color: color-mix(in srgb, var(--lb2-ink) 35%, var(--lb2-friend)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-error { border-color: var(--cont-alert); color: color-mix(in srgb, var(--lb2-ink) 30%, var(--cont-alert)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-card { box-shadow: var(--lb2-shadow, none); }
+:root.lorebook-v2 body.lb2-still .azur-cont { --cont-motion: 0s; }
+:root.lorebook-v2 body.lb2-still .azur-cont .azur-cont-card { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-cont { --cont-motion: 0s; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-card { animation: none; }
 }
 
 :root.lorebook-v2 body[class*="lb2-"] .azur-matrix {

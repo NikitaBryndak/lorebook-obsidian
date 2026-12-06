@@ -1,0 +1,40 @@
+/* Continuity desk in Lorebook v2. Chronicle, Atlas and Museum, light and dark, differ only through the --lb2-* tokens. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont {
+  --cont-paper: var(--lb2-paper);
+  --cont-card: var(--lb2-card);
+  --cont-raised: var(--lb2-card-2);
+  --cont-line: var(--lb2-line);
+  --cont-ink: var(--lb2-ink);
+  --cont-muted: var(--lb2-muted);
+  --cont-accent: var(--lb2-acc);
+  --cont-on-accent: var(--lb2-on-acc, var(--lb2-paper));
+  --cont-display: var(--lb2-display);
+  --cont-label: var(--lb2-label);
+  --cont-tracking: var(--lb2-label-tracking);
+  --cont-case: var(--lb2-label-case);
+  --cont-radius: var(--lb2-radius);
+  --cont-portrait-radius: var(--lb2-portrait-radius);
+  --cont-motion: 420ms var(--lb2-ease);
+  --cont-alert: var(--lb2-alert, var(--lb2-enemy));
+  --cont-teach: var(--lb2-teach);
+  --cont-kin: var(--lb2-kin);
+  --cont-heart: var(--lb2-heart);
+  --cont-friend: var(--lb2-friend);
+  --cont-member: var(--lb2-member);
+  --cont-rival: var(--lb2-rival);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-left { border-inline-end-color: var(--lb2-edge); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-h1 { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+/* the tone of a kind is a small label colour on the card, so it is darkened toward the ink to keep 4.5:1 on both papers */
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont :is(.azur-cont-chip, .azur-cont-kind) { color: color-mix(in srgb, var(--lb2-ink) 30%, var(--cont-tone)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-hot { outline-color: var(--cont-tone); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-how { color: color-mix(in srgb, var(--lb2-ink) 35%, var(--lb2-friend)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-error { border-color: var(--cont-alert); color: color-mix(in srgb, var(--lb2-ink) 30%, var(--cont-alert)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-card { box-shadow: var(--lb2-shadow, none); }
+:root.lorebook-v2 body.lb2-still .azur-cont { --cont-motion: 0s; }
+:root.lorebook-v2 body.lb2-still .azur-cont .azur-cont-card { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-cont { --cont-motion: 0s; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-cont .azur-cont-card { animation: none; }
+}
