@@ -3850,6 +3850,94 @@ function makeApp(files) {
     });
   }
 
+  check("mood board: palette parsing reads names and hex, and rejects anything that is not a plain colour", () => {
+    const { parsePalette, parsePaletteEntry, parseHex, moodColourOf, paletteLine } = require("../src/mood-board");
+    assert.deepStrictEqual(parsePaletteEntry("Ghost grey #5B5F66"), { name: "Ghost grey", hex: "#5b5f66" });
+    assert.deepStrictEqual(parsePaletteEntry("#fa0 Candle"), { name: "Candle", hex: "#ffaa00" });
+    assert.strictEqual(parsePaletteEntry("Night"), null);
+    assert.strictEqual(parsePaletteEntry("Odd #12345"), null);
+    assert.strictEqual(parseHex("red; background:url(x)"), null);
+    assert.strictEqual(parseHex("rgb(1,2,3)"), null);
+    assert.deepStrictEqual(parsePalette(["Blue #2f5d8a", "Again #2F5D8A", "#7a1f1f"]).map(paletteLine), ["Blue #2f5d8a", "#7a1f1f"]);
+    assert.strictEqual(moodColourOf({ mood_colour: "#2F5D8A" }), "#2f5d8a");
+    assert.strictEqual(moodColourOf({ mood_colour: "expression(alert(1))" }), null);
+    assert.strictEqual(moodColourOf(null), null);
+  });
+  check("mood board: the layout is the same for the same seed, moves with the seed, and stays on the board", () => {
+    const { boardLayout, BOARD } = require("../src/mood-board");
+    const counts = { pictures: 9, lines: 3, words: ["patient", "unseen", "two loyalties", "ash and ink", "never hurried", "x", "y"], song: true, palette: 5 };
+    assert.deepStrictEqual(boardLayout("Shah.md", 2, counts), boardLayout("Shah.md", 2, counts));
+    assert.notDeepStrictEqual(boardLayout("Shah.md", 2, counts).pictures, boardLayout("Shah.md", 3, counts).pictures);
+    assert.notDeepStrictEqual(boardLayout("Shah.md", 2, counts).pictures, boardLayout("Sartak.md", 2, counts).pictures);
+    for (const seed of [0, 1, 2, 7, 40]) {
+      const L = boardLayout("Shah.md", seed, counts);
+      assert.strictEqual(L.pictures.length, 6);
+      assert.strictEqual(new Set(L.pictures.map((b) => b.i)).size, 6);
+      assert.strictEqual(L.lines.length, 2);
+      for (const b of [...L.pictures, ...L.lines, ...L.words, L.song]) {
+        assert.ok(b.x >= 0 && b.y >= 0 && b.x + (b.w || 0) <= BOARD.w + 1 && b.y + (b.h || 0) <= BOARD.h, "off the board: " + JSON.stringify(b));
+      }
+    }
+    const few = boardLayout("A.md", 0, { pictures: 2, lines: 0, words: [], song: false, palette: 0 });
+    assert.strictEqual(few.pictures.length, 2);
+    assert.strictEqual(few.song, null);
+    assert.strictEqual(few.palette, null);
+  });
+  check("mood board: writing the board changes only its own properties and reads back the same", () => {
+    const { applyMood, moodOf, moodEdits, paletteLine, quoteLine, pictureLine, picturePatch, mergePatch } = require("../src/mood-board");
+    const note = ["---", "type: Encyclopedia", "category: Character", "# kept comment", "status: Alive", "friends:", '  - "[[Cass]]"', "cover_image: \"[[Shah.png]]\"", "updated: 2026-01-01", "---", "# Shah", "", "Body text.", ""].join("\n");
+    const patch = {
+      mood_words: ["patient", "unseen"], mood_palette: [paletteLine({ name: "Blue", hex: "#2f5d8a" })], mood_colour: "#2f5d8a",
+      mood_lines: [quoteLine({ text: "I was a Ghost.", source: "Shah, chapter 2" })], mood_pinned: true, mood_seed: 3,
+      ...picturePatch([{ image: "[[Shah.png]]", caption: "Shah, as Ghost" }]), mood_portrait: "[[Shah.png]]",
+    };
+    const out = applyMood(note, patch);
+    const lost = (text) => text.split("\n").filter((l) => !/^mood_|^  - ("\[\[Shah.png\]\] Shah, as Ghost"|"patient"|"unseen"|"Blue #2f5d8a"|"I was a Ghost. \| Shah, chapter 2")$/.test(l));
+    assert.deepStrictEqual(lost(out), note.split("\n"), "only mood lines were added");
+    const back = moodOf(require("obsidian").parseYaml(out.split("---")[1]));
+    assert.deepStrictEqual(back.words, ["patient", "unseen"]);
+    assert.deepStrictEqual(back.palette, [{ name: "Blue", hex: "#2f5d8a" }]);
+    assert.strictEqual(back.colour, "#2f5d8a");
+    assert.deepStrictEqual(back.lines, [{ text: "I was a Ghost.", source: "Shah, chapter 2" }]);
+    assert.strictEqual(back.pinned, true);
+    assert.strictEqual(back.seed, 3);
+    assert.deepStrictEqual(back.pictures, [{ image: "[[Shah.png]]", caption: "Shah, as Ghost" }]);
+    assert.strictEqual(back.portrait, "[[Shah.png]]");
+    // a second write changes one property and leaves the other board properties and every other line alone
+    const again = applyMood(out, { mood_seed: 4 });
+    assert.deepStrictEqual(again.split("\n").filter((l) => l !== "mood_seed: 4" && l !== "mood_seed: 3"), out.split("\n").filter((l) => l !== "mood_seed: 3"));
+    // taking a property away removes just it; the layout seed 0 is not stored
+    const less = applyMood(again, { mood_colour: null, mood_pinned: false, mood_seed: 0 });
+    assert.ok(!/mood_colour|mood_pinned|mood_seed/.test(less));
+    assert.ok(/mood_words:/.test(less) && /status: Alive/.test(less));
+    // the editor of entries keeps unknown keys, and a patch can never name a key that is not the board's own
+    assert.deepStrictEqual(moodEdits({ status: "Dead", mood_seed: 1 }), { mood_seed: ["mood_seed: 1"] });
+    assert.strictEqual(applyMood(note, { status: "Dead", cover_image: "x" }), note);
+    assert.strictEqual(mergePatch({ a: 1, mood_pinned: true }, { mood_pinned: null, mood_seed: 2 }).mood_pinned, undefined);
+    assert.strictEqual(pictureLine({ image: "Shah.png", caption: "" }), "[[Shah.png]]");
+  });
+  check("mood board: pictures come from the entry's own images until some are pinned; the portrait defaults to the first", () => {
+    const { boardPictures, portraitOf, parseLine, oneLine, parseWords } = require("../src/mood-board");
+    const fm = { cover_image: "[[Shah.png|200]]", dated_images: ["0001..0003 [[Young.png]] Young Shah"], inspiration_images: ["..0009 [[Shah.png]]", "..0009 [[Mood.jpg]]"] };
+    const own = boardPictures(fm);
+    assert.deepStrictEqual(own.map((p) => p.image), ["[[Shah.png]]", "[[Young.png]]", "[[Mood.jpg]]"]);
+    assert.strictEqual(own[1].caption, "Young Shah");
+    assert.ok(own.every((p) => !p.pinned));
+    assert.strictEqual(portraitOf(fm), "[[Shah.png]]");
+    const pinned = boardPictures({ ...fm, mood_pictures: ["[[Mood.jpg]] The mood", "[[Elsewhere.png]]"], mood_portrait: "[[Elsewhere.png]]" });
+    assert.deepStrictEqual(pinned.map((p) => [p.image, p.caption, p.pinned]), [["[[Mood.jpg]]", "The mood", true], ["[[Elsewhere.png]]", "Elsewhere.png", true]]);
+    assert.strictEqual(portraitOf({ ...fm, mood_pictures: pinned.map((p) => p.image), mood_portrait: "[[Elsewhere.png]]" }), "[[Elsewhere.png]]");
+    assert.deepStrictEqual(parseLine("A | b | Chapter 2"), { text: "A | b", source: "Chapter 2" });
+    assert.deepStrictEqual(parseWords("a, B, b ,, c"), ["a", "B", "c"]);
+    assert.strictEqual(oneLine("See [[Shah|her]] and **more**."), "See her and more.");
+  });
+  check("mood board: the colour an entry chose rings its node in both graphs, and the board is registered", () => {
+    const src = (f) => fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8");
+    assert.ok(/moodColourOf\(n\.fm\)/.test(src("world-graph.js")) && /moodColourOf\(node\.fm\)/.test(src("local-graph.js")));
+    const hub = require("../src/menu").LOREBOOK_HUB_ITEMS || [];
+    if (hub.length) assert.ok(hub.some((i) => i.id === "open-mood-board" && i.sec === "Explore" && i.ctx === true));
+    assert.ok(/open-mood-board/.test(src("mood-board.js")) && /Open the mood board of this entry/.test(src("mood-board.js")));
+  });
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
