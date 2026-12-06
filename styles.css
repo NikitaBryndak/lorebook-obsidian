@@ -11181,6 +11181,8 @@ body {
 :root.lorebook-v2 body[class*="lb2-"] .azur-family-toolbar .azur-family-title { max-width: 9rem; }
 
 :root.lorebook-v2 body[class*="lb2-"] .azur-faction { container: azur-faction / inline-size; }
+/* The chart uses the whole width of the view; the classic 60rem column cap does not apply. */
+:root.lorebook-v2 body[class*="lb2-"] .azur-faction > * { max-width: none; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-faction-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(16rem, 1fr);
