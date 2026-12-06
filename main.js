@@ -18370,11 +18370,32 @@ module.exports = class LorebookPlugin extends Plugin {
       id: "refresh-all-records",
       name: "Refresh record blocks in all notes",
       callback: async () => {
-        let changed = 0;
-        for (const file of this.app.vault.getMarkdownFiles()) {
-          if (await this.refresh(file, false)) changed++;
-        }
-        new Notice(`Lorebook: updated ${changed} note${changed === 1 ? "" : "s"}.`);
+        // A dry pass first: nothing is written until the writer has seen how many notes would change.
+        const files = this.app.vault.getMarkdownFiles();
+        const wanting = [];
+        for (const file of files) if (await this.refresh(file, false, { dryRun: true })) wanting.push(file);
+        if (!wanting.length) { new Notice(`Lorebook: all ${files.length} notes are already up to date.`); return; }
+        const plural = (n) => `${n} note${n === 1 ? "" : "s"}`;
+        const { Modal } = require("obsidian");
+        const modal = new Modal(this.app);
+        modal.titleEl.setText("Refresh every Record?");
+        modal.contentEl.createEl("p", { text: `${plural(wanting.length)} of ${files.length} would be rewritten. The other ${files.length - wanting.length} are already up to date and stay untouched.` });
+        modal.contentEl.createEl("p", { cls: "setting-item-description", text: "Only the Record block of each note changes. Synced vaults will sync every one of these notes." });
+        const row = modal.contentEl.createDiv({ cls: "modal-button-container" });
+        const go = row.createEl("button", { cls: "mod-cta", text: `Refresh ${plural(wanting.length)}` });
+        row.createEl("button", { text: "Cancel" }).addEventListener("click", () => modal.close());
+        go.addEventListener("click", async () => {
+          modal.close();
+          const progress = new Notice(`Lorebook: refreshing 0 of ${wanting.length}…`, 0);
+          let changed = 0;
+          for (let i = 0; i < wanting.length; i++) {
+            if (await this.refresh(wanting[i], false)) changed++;
+            if (i % 10 === 9) progress.setMessage(`Lorebook: refreshing ${i + 1} of ${wanting.length}…`);
+          }
+          progress.hide();
+          new Notice(`Lorebook: updated ${plural(changed)}.`);
+        });
+        modal.open();
       },
     });
     try { azurExportSetup(this); } catch (e) { console.error("Lorebook: export failed to start", e); }
@@ -18440,7 +18461,7 @@ module.exports = class LorebookPlugin extends Plugin {
   }
 
   /** Rewrites the file only if the block would actually change. Returns true if it did. */
-  async refresh(file, announce) {
+  async refresh(file, announce, { dryRun = false } = {}) {
     try {
       const current = await this.app.vault.read(file);
       const options = diplomacyRecordOptions(this.app, file.path);
@@ -18455,6 +18476,7 @@ module.exports = class LorebookPlugin extends Plugin {
         console.warn("Lorebook: block is not stable for", file.path, "- skipped");
         return false;
       }
+      if (dryRun) return true;
       await this.app.vault.process(file, (text) => rebuild(text, file.basename, options));
       if (announce) new Notice("Lorebook: block updated.");
       return true;
