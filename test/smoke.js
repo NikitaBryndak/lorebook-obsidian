@@ -610,6 +610,123 @@ function makeApp(files) {
     assert.deepStrictEqual([s.total, s.words, s.ties, s.complete.pct, s.span, s.busiest.length], [0, 0, 0, 0, null, 0]);
   });
 
+  // world statistics: how finished is the world
+  const finishFixture = () => {
+    const S = "> [!summary]\n> A summary.\n";
+    const e = (path, type, category, fm, body) => ({ path, name: path.split("/").pop().replace(/\.md$/, ""), type, category, fm, body: body === undefined ? S : body });
+    return {
+      schema: Lorebook.dictionaryHelpers.entrySchema({}),
+      relKeys: ["friends", "members", "parents"],
+      entries: [
+        e("E/Shah.md", "Encyclopedia", "Character", { cover_image: "shah.png", start: "0100-01-01", members: ["[[Guild]]"], friends: ["[[Mira]]"], associated_locations: ["[[Keep]]"], items: ["[[Blade]]"] }),
+        e("E/Mira.md", "Encyclopedia", "Character", { start: "0101-01-01", friends: ["[[Shah]]"] }, "No summary callout"),
+        e("E/Guild.md", "Encyclopedia", "Faction", { cover_image: "guild.png", members: ["[[Shah]]"] }),
+        e("L/Keep.md", "Location", "Region", { }),
+        e("L/Realm.md", "Location", "Kingdom", { cover_image: "realm.png" }),
+        e("E/Blade.md", "Encyclopedia", "Item", { }),
+        e("H/Siege.md", "History", "Historical Event", { start: "0120-05-05", participants: ["[[Shah]]"], associated_locations: ["[[Keep]]"] }, ""),
+        e("H/Pact.md", "History", "Treaty", { start: "0130-01-01", treaty_parties: ["[[Shah]]", "[[Guild]]"] }),
+        e("E/Word.md", "Encyclopedia", "Word", { }),
+        e("E/Secret.md", "Encyclopedia", "Character", { friends: ["[[Mira]]", "[[Shah]]"], start: "0150-01-01", associated_locations: ["[[Realm]]"] }),
+      ],
+    };
+  };
+  const finishLabels = (r) => r.missing.map((x) => x.label);
+  check("completeness: a character with everything on the checklist is complete", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers;
+    const rows = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys }).entries, by = (n) => rows.find((r) => r.name === n);
+    assert.strictEqual(by("Shah").pct, 100);
+    assert.strictEqual(by("Shah").complete, true);
+    assert.deepStrictEqual(by("Shah").items.map((i) => i.label), ["Portrait", "Summary", "Born", "Faction", "Two ties or more", "Home", "Dated events"]);
+  });
+  check("completeness: missing items, derived items, percentages", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers;
+    const rows = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys }).entries, by = (n) => rows.find((r) => r.name === n);
+    // Mira is tied to Shah and to the Secret entry (not hidden here): two ties; she has a start date and nothing else
+    assert.deepStrictEqual(finishLabels(by("Mira")), ["Portrait", "Summary", "Faction", "Home", "Dated events"]);
+    assert.deepStrictEqual([by("Mira").done, by("Mira").total, by("Mira").pct], [2, 7, 29]);
+    // the Keep: a resident (Shah names it) and an event (the Siege names it) come from other entries
+    assert.deepStrictEqual(finishLabels(by("Keep")), ["Picture", "Inside which place"]);
+    assert.deepStrictEqual(by("Keep").items.filter((i) => i.derived).map((i) => i.id), ["residents", "events"]);
+    assert.strictEqual(by("Keep").pct, 60);
+    // an item is owned when a character lists it under items; the Blade has no picture or summary text yet
+    assert.deepStrictEqual(finishLabels(by("Blade")), ["Picture"]);
+    assert.strictEqual(by("Guild").pct, 100);
+  });
+  check("completeness: what the entry schema does not have is not asked for", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers;
+    const rows = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys }).entries, by = (n) => rows.find((r) => r.name === n);
+    // a kingdom is not asked where it lies; an event needs no picture
+    assert.ok(!by("Realm").items.some((i) => i.id === "inside"));
+    assert.ok(by("Keep").items.some((i) => i.id === "inside"));
+    assert.deepStrictEqual(by("Siege").items.map((i) => i.id), ["summary", "when", "took-part"]);
+    // a custom schema without start and associated_locations: no Born, no Home
+    const slim = { types: { Encyclopedia: { common: [], categories: { Character: { fields: [{ key: "members", kind: "links" }, { key: "friends", kind: "links" }] } } } } };
+    const r = H.completeness(f.entries[0], slim);
+    assert.deepStrictEqual(r.items.map((i) => i.id), ["picture", "summary", "faction", "ties", "events"]);
+    // an unknown type has only the picture and the summary
+    assert.deepStrictEqual(H.completeness({ path: "x.md", name: "x", type: "Mystery", category: "Thing", fm: {}, body: "" }, slim).items.map((i) => i.id), ["picture", "summary"]);
+    // records and dictionary words are not counted
+    assert.strictEqual(H.completeness(f.entries[7], f.schema), null);
+    assert.strictEqual(H.completeness(f.entries[8], f.schema), null);
+  });
+  check("completeness: rollups per kind and for the world", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers, s = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys });
+    const kind = (id) => s.kinds.find((k) => k.id === id);
+    assert.deepStrictEqual(s.kinds.map((k) => k.id), ["person", "place", "faction", "item", "other"]);
+    assert.deepStrictEqual([kind("faction").entries, kind("faction").complete, kind("faction").pct], [1, 1, 100]);
+    assert.strictEqual(kind("person").entries, 3);
+    assert.strictEqual(kind("place").entries, 2);
+    assert.strictEqual(kind("item").entries, 1);
+    // the treaty and the word are left out: 3 characters, 2 places, 1 faction, 1 item, 1 event
+    assert.strictEqual(s.world.entries, 8);
+    assert.strictEqual(s.world.pct, Math.round(s.entries.reduce((n, r) => n + r.pct, 0) / s.entries.length));
+    assert.strictEqual(s.world.complete, s.entries.filter((r) => r.complete).length);
+    // the Other tile appears only when there are such entries
+    assert.ok(!H.buildFinish(f.entries.slice(0, 6), f.schema, { relKeys: f.relKeys }).kinds.some((k) => k.id === "other"));
+    assert.deepStrictEqual(H.buildFinish([], f.schema, {}).world, { entries: 0, complete: 0, pct: 0 });
+  });
+  check("completeness: ordering most missing, A to Z and as written", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers, s = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys });
+    const names = (list) => list.map((r) => r.name);
+    const missing = H.orderEntries(s.entries.slice(), "missing", "all");
+    assert.ok(missing.every((r, i) => !i || missing[i - 1].pct <= r.pct));
+    assert.strictEqual(missing[0].name, "Mira");
+    assert.deepStrictEqual(names(H.orderEntries(s.entries.slice(), "az", "all")), ["Blade", "Guild", "Keep", "Mira", "Realm", "Secret", "Shah", "Siege"]);
+    // as written: kind by kind, each in the order the entries came
+    assert.deepStrictEqual(names(H.orderEntries(s.entries.slice(), "written", "all")), ["Shah", "Mira", "Secret", "Keep", "Realm", "Guild", "Blade", "Siege"]);
+    assert.deepStrictEqual(names(H.orderEntries(s.entries.slice(), "written", "place")), ["Keep", "Realm"]);
+    assert.deepStrictEqual(names(H.orderEntries(s.entries.slice(), "az", "item")), ["Blade"]);
+  });
+  check("completeness: hidden entries are never counted, listed or used as ties", () => {
+    const f = finishFixture(), H = Lorebook.statsHelpers;
+    const all = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys });
+    const some = H.buildFinish(f.entries, f.schema, { relKeys: f.relKeys, isVisible: (e) => e.name !== "Secret" });
+    assert.ok(all.entries.some((r) => r.name === "Secret"));
+    assert.ok(!some.entries.some((r) => r.name === "Secret"));
+    assert.strictEqual(some.world.entries, all.world.entries - 1);
+    assert.strictEqual(some.kinds.find((k) => k.id === "person").entries, all.kinds.find((k) => k.id === "person").entries - 1);
+    // the hidden entry is not a tie of Mira's, and the Realm has no resident from it
+    assert.strictEqual(all.entries.find((r) => r.name === "Mira").items.find((i) => i.id === "ties").present, true);
+    assert.strictEqual(some.entries.find((r) => r.name === "Mira").items.find((i) => i.id === "ties").present, false);
+    assert.strictEqual(all.entries.find((r) => r.name === "Realm").items.find((i) => i.id === "residents").present, true);
+    assert.strictEqual(some.entries.find((r) => r.name === "Realm").items.find((i) => i.id === "residents").present, false);
+  });
+  check("completeness: names without a page come only from visible entries", () => {
+    const H = Lorebook.statsHelpers, W = Lorebook.wantedHelpers;
+    const entries = [
+      { path: "a.md", name: "a", type: "Encyclopedia", category: "Character", fm: { friends: ["[[Kraiz Crossing]]", "[[Ninth Bridge]]"] }, links: ["Kraiz Crossing"] },
+      { path: "b.md", name: "b", type: "Encyclopedia", category: "Character", fm: { friends: ["[[Kraiz Crossing]]"] }, links: [] },
+      { path: "s.md", name: "s", type: "Encyclopedia", category: "Character", fm: { friends: ["[[Glasshouse]]", "[[Kraiz Crossing]]"] }, links: ["Glasshouse"] },
+    ];
+    const resolve = () => null;
+    const all = H.wantedNames(entries, resolve, W.wantedFromEntries, null, 10);
+    assert.deepStrictEqual(all.map((w) => [w.name, w.count]), [["Kraiz Crossing", 3], ["Glasshouse", 1], ["Ninth Bridge", 1]]);
+    const seen = H.wantedNames(entries, resolve, W.wantedFromEntries, (e) => e.name !== "s", 10);
+    assert.deepStrictEqual(seen.map((w) => [w.name, w.count]), [["Kraiz Crossing", 2], ["Ninth Bridge", 1]]);
+    assert.strictEqual(H.wantedNames(entries, resolve, W.wantedFromEntries, null, 2).length, 2);
+  });
+
   const W = Lorebook.worldHelpers;
   const demoDir = path.join(__dirname, "..", "examples", "Lorebook showcase");
   const demoFolder = "00 - Theme demo/Lorebook showcase";

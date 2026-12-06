@@ -8,6 +8,7 @@ const { entryRelationshipHistory, membershipLinks } = require("./relationship-hi
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
+const finish = require("./world-completeness");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -405,7 +406,7 @@ function azurWorldStats(plugin) {
     plugin.addCommand({ id: "open-world-stats", name: "Open world statistics", callback: () => open() });
   } catch (e) { console.error("Lorebook World statistics: init failed", e); }
 }
-azurWorldStats.helpers = { computeWorldStats, countWords, stripFrontmatter, stripRecord, linkKeys, startYear };
+azurWorldStats.helpers = { computeWorldStats, countWords, stripFrontmatter, stripRecord, linkKeys, startYear, completeness: finish.completeness, buildFinish: finish.buildFinish, orderEntries: finish.orderEntries, wantedNames: finish.wantedNames, finishKinds: finish.KINDS };
 return azurWorldStats;
 })();
 
