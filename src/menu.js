@@ -97,6 +97,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Set up", id: "toggle-look", icon: "paintbrush", label: "Switch the look on or off", desc: "Use the Lorebook look or your Obsidian theme" },
   { sec: "Set up", id: "cycle-styling", icon: "layers", label: "Switch styling", desc: "Obsidian, Lorebook classic or Lorebook v2" },
   { sec: "Set up", id: "cycle-v2-look", icon: "palette", label: "Switch the v2 look", desc: "Chronicle, Atlas or Museum" },
+  { sec: "Set up", id: "session-llm-test", icon: "plug-zap", label: "Check the session LLM endpoint", desc: "Sends a one-word test to the model that processes sessions" },
   { sec: "Set up", id: "open-lorebook-settings", icon: "settings", label: "Lorebook settings", desc: "Themes, colours, features and the radio" },
   { sec: "Set up", id: "setup-vault", icon: "folder-plus", label: "Create folders and default bases", desc: "Sets up a new vault; never overwrites" },
 ];

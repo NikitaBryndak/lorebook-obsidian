@@ -10,6 +10,8 @@ const localKeys = {
     "radioOpen", "radioStation", "radioShuffle", "radioMini", "radioPos",
   ],
   "cache.json": ["songCache", "focusCache"],
+  // The key of the session-processing endpoint is a secret: it stays on this device and never joins the vault-synced data.json.
+  "session-llm.json": ["sessionLlmApiKey"],
 };
 
 const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));

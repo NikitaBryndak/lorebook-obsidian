@@ -78,6 +78,7 @@ const { azurRelationshipMatrix } = require("./relationship-matrix");
 const { azurSharedFocus } = require("./focus-link");
 const { azurSessionPrivacy, helpers: sessionPrivacyHelpers } = require("./session-privacy");
 const sessionModel = require("./session-model");
+const llmEndpoint = require("./llm-endpoint");
 const sessionApply = require("./session-apply");
 const { azurSessionReview } = require("./session-review");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
@@ -139,6 +140,8 @@ module.exports = class LorebookPlugin extends Plugin {
     this.settings.groups = azurParseGroups(JSON.stringify(this.settings.groups && typeof this.settings.groups === "object" ? this.settings.groups : {})) || {};
     this.settings.privateProperties = lbStrings(this.settings.privateProperties);
     if (typeof this.settings.exportFolder !== "string") this.settings.exportFolder = "";
+    this.settings.sessionLlm = llmEndpoint.helpers.cleanSettings(this.settings.sessionLlm);
+    if (typeof this.settings.sessionLlmApiKey !== "string") this.settings.sessionLlmApiKey = "";
     lorebookApplyConfig(this.settings);
   }
 
@@ -173,6 +176,7 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
+    try { llmEndpoint.azurSessionLlm(this); } catch (e) { console.error("Lorebook: session endpoint failed to start", e); }
     try { azurSessionPrivacy(this); } catch (e) { console.error("Lorebook: session privacy failed to start", e); }
     try { azurSharedFocus(this); } catch (e) { console.error("Lorebook: shared focus failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
@@ -398,6 +402,7 @@ module.exports.matrixHelpers = azurRelationshipMatrix.helpers;
 module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, crop: azurCropBox };
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
+module.exports.llmHelpers = Object.assign({}, llmEndpoint.helpers, { azurSessionLlm: llmEndpoint.azurSessionLlm, chat: llmEndpoint.chat, testConnection: llmEndpoint.testConnection, sessionTextMayBeSent: llmEndpoint.sessionTextMayBeSent });
 module.exports.sessionHelpers = Object.assign({}, sessionModel, sessionApply);
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
