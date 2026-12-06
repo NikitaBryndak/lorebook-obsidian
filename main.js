@@ -8827,14 +8827,24 @@ function drawFolio(ctx, m, pal, fonts, portrait, size) {
   const left = { clipped: [] };
 
   // the page and its two frames, with a square at each corner
+  // pal.look is "atlas" or "museum" in those looks of v2 and anything else (or nothing) elsewhere: Atlas rounds the corner marks and the seal,
+  // Museum keeps one hairline frame, no corner marks and an open seal; every other look keeps the double frame and the squares.
+  const look = pal.look === "atlas" || pal.look === "museum" ? pal.look : "";
   ctx.fillStyle = pal.paper; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = pal.gold; ctx.lineWidth = 4; ctx.strokeRect(34, 34, W - 68, H - 68);
-  ctx.strokeStyle = pal.rubric; ctx.lineWidth = 1.5; ctx.strokeRect(50, 50, W - 100, H - 100);
-  ctx.fillStyle = pal.rubric;
-  for (const [x, y] of [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]]) ctx.fillRect(x - 9, y - 9, 18, 18);
+  if (look === "museum") {
+    ctx.strokeStyle = pal.gold; ctx.lineWidth = 2; ctx.strokeRect(40, 40, W - 80, H - 80);
+  } else {
+    ctx.strokeStyle = pal.gold; ctx.lineWidth = 4; ctx.strokeRect(34, 34, W - 68, H - 68);
+    ctx.strokeStyle = pal.rubric; ctx.lineWidth = 1.5; ctx.strokeRect(50, 50, W - 100, H - 100);
+    ctx.fillStyle = pal.rubric;
+    for (const [x, y] of [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]]) {
+      if (look === "atlas") { ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill(); } else ctx.fillRect(x - 9, y - 9, 18, 18);
+    }
+  }
 
   // the heading
-  text(String(m.category || "Entry").toUpperCase(), W / 2, 150, font(26, fonts.label), pal.muted, "center", 7);
+  const kicker = String(m.category || "Entry");
+  text(pal.labelCase === "none" ? kicker : kicker.toUpperCase(), W / 2, 150, font(26, fonts.label), pal.muted, "center", pal.labelCase === "none" ? 3 : 7);
   let px = 96;
   ctx.font = font(px, fonts.display);
   while (px > 44 && measure(m.name) > W - 2 * M - 40) { px -= 4; ctx.font = font(px, fonts.display); }
@@ -8842,8 +8852,10 @@ function drawFolio(ctx, m, pal, fonts, portrait, size) {
   if (m.dates) text(m.dates, W / 2, 316, font(32, fonts.label), pal.muted, "center", 2);
   const ry = 360;
   ctx.strokeStyle = pal.gold; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(M + 90, ry); ctx.lineTo(W / 2 - 24, ry); ctx.moveTo(W / 2 + 24, ry); ctx.lineTo(W - M - 90, ry); ctx.stroke();
-  ctx.save(); ctx.translate(W / 2, ry); ctx.rotate(Math.PI / 4); ctx.fillStyle = pal.rubric; ctx.fillRect(-9, -9, 18, 18); ctx.restore();
+  if (look === "museum") { ctx.beginPath(); ctx.moveTo(M + 90, ry); ctx.lineTo(W - M - 90, ry); ctx.stroke(); } else {
+    ctx.beginPath(); ctx.moveTo(M + 90, ry); ctx.lineTo(W / 2 - 24, ry); ctx.moveTo(W / 2 + 24, ry); ctx.lineTo(W - M - 90, ry); ctx.stroke();
+    ctx.save(); ctx.translate(W / 2, ry); ctx.rotate(Math.PI / 4); ctx.fillStyle = pal.rubric; ctx.fillRect(-9, -9, 18, 18); ctx.restore();
+  }
 
   // the portrait in a gilt frame
   const bx = M, by = 410, bs = PAGE.portrait;
@@ -8918,9 +8930,19 @@ function drawFolio(ctx, m, pal, fonts, portrait, size) {
   // the foot: a square seal, the plugin's name, the world
   const sy = H - 214, ss = 110;
   ctx.strokeStyle = pal.hair; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(M, sy - 22); ctx.lineTo(W - M, sy - 22); ctx.stroke();
-  ctx.fillStyle = pal.rubric; ctx.fillRect(W / 2 - ss / 2, sy, ss, ss);
-  ctx.strokeStyle = pal.paper; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - ss / 2 + 9, sy + 9, ss - 18, ss - 18);
-  text((m.name.trim()[0] || "?").toUpperCase(), W / 2, sy + ss * 0.7, font(66, fonts.title), pal.paper, "center");
+  const initial = (m.name.trim()[0] || "?").toUpperCase();
+  if (look === "museum") {
+    ctx.strokeStyle = pal.rubric; ctx.lineWidth = 3; ctx.strokeRect(W / 2 - ss / 2, sy, ss, ss);
+    text(initial, W / 2, sy + ss * 0.7, font(66, fonts.title), pal.rubric, "center");
+  } else if (look === "atlas") {
+    ctx.fillStyle = pal.rubric; ctx.beginPath(); ctx.arc(W / 2, sy + ss / 2, ss / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = pal.paper; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, sy + ss / 2, ss / 2 - 9, 0, Math.PI * 2); ctx.stroke();
+    text(initial, W / 2, sy + ss * 0.7, font(66, fonts.title), pal.paper, "center");
+  } else {
+    ctx.fillStyle = pal.rubric; ctx.fillRect(W / 2 - ss / 2, sy, ss, ss);
+    ctx.strokeStyle = pal.paper; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - ss / 2 + 9, sy + 9, ss - 18, ss - 18);
+    text(initial, W / 2, sy + ss * 0.7, font(66, fonts.title), pal.paper, "center");
+  }
   text("Lorebook folio", M, sy + ss / 2 + 10, font(26, fonts.label), pal.muted, "left", 3);
   if (m.world) text(m.world, W - M, sy + ss / 2 + 10, font(26, fonts.label), pal.muted, "right", 3);
   return left;
@@ -8949,7 +8971,11 @@ function azurFolioSetup(plugin) {
     const v = (name, fallback) => colourOf("var(" + name + ", " + fallback + ")");
     const kinds = {};
     for (const k of azurRelations.helpers.radioKinds) kinds[k.id] = colourOf("var(--azr-c)", "azur-relations-k-" + k.id);
-    return { paper: v("--az-paper", "#eedfb4"), card: v("--az-card", "#f6ecd0"), ink: v("--az-ink", "#2a1e14"), muted: v("--az-muted", "#6b5a45"), rubric: v("--az-rubric", "#a02616"), gold: v("--az-gold", "#b8913a"), hair: v("--az-hair", "#cdb88a"), kinds };
+    const root = document.documentElement && document.documentElement.classList, body = document.body.classList;
+    const v2 = !!(root && root.contains("lorebook-v2"));
+    const look = v2 ? (body.contains("lb2-atlas") ? "atlas" : body.contains("lb2-museum") ? "museum" : "chronicle") : "";
+    const labelCase = v2 ? (getComputedStyle(document.body).getPropertyValue("--lb2-label-case") || "").trim() : "";
+    return { look, labelCase, paper: v("--az-paper", "#eedfb4"), card: v("--az-card", "#f6ecd0"), ink: v("--az-ink", "#2a1e14"), muted: v("--az-muted", "#6b5a45"), rubric: v("--az-rubric", "#a02616"), gold: v("--az-gold", "#b8913a"), hair: v("--az-hair", "#cdb88a"), kinds };
   }
   function fontStacks() {
     const cs = getComputedStyle(document.body);

@@ -2233,6 +2233,13 @@ function makeApp(files) {
     assert.ok(drawn.includes("CHARACTER"));
     assert.ok(Array.isArray(left.clipped));
     // a very long name still fits the page, and an entry with nothing written still draws
+    // the v2 looks draw the same words with their own frame, corner marks, rule and seal
+    for (const look of ["atlas", "museum", "chronicle"]) {
+      drawn.length = 0;
+      F.drawFolio(ctx, model, Object.assign({}, pal, { look, labelCase: look === "atlas" ? "none" : "uppercase" }), fonts, null, F.PAGE);
+      assert.ok(drawn.includes("Shah") && drawn.includes("Argumentum") && drawn.includes("Ties") && drawn.includes("Azur"), look);
+      assert.ok(look === "atlas" ? drawn.includes("Character") && !drawn.includes("CHARACTER") : drawn.includes("CHARACTER"), look);
+    }
     const bare = F.drawFolio(ctx, Object.assign({}, model, { name: "The Honourable and Most Ancient Order of the Nine Lanterns of the Brinescript", summary: "", ties: [], facts: [] }), pal, fonts, null, F.PAGE);
     assert.ok(Array.isArray(bare.clipped));
     assert.ok(drawn.includes("Nothing has been written here yet."));
