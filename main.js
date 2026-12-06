@@ -14081,7 +14081,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Create", id: "new-plot-point", icon: "milestone", label: "New Chronicle point", desc: "Capture an event or an idea" },
   { sec: "Create", id: "manage-entry-templates", icon: "layout-template", label: "Entry templates", desc: "Custom categories, fields and starter Markdown" },
   { sec: "People & factions", id: "open-relations", ctx: true, icon: "network", label: "Relations wheel", desc: "How an entry relates to the others" },
-  { sec: "People & factions", id: "open-relationship-matrix", icon: "grid-3x3", label: "Relationship matrix", desc: "Compare character pairs and add ties" },
+  { sec: "People & factions", id: "open-relationship-matrix", icon: "layout-grid", label: "Relationship matrix", desc: "Compare character pairs and add ties" },
   { sec: "People & factions", id: "open-family-tree", alt: "open-family-tree-side", ctx: true, icon: "git-branch", label: "Family tree", desc: "Parents, partners and children" },
   { sec: "People & factions", id: "open-command-tree", ctx: true, icon: "git-fork", label: "Chain of command", desc: "Who answers to whom" },
   { sec: "People & factions", id: "edit-relationship-history", ctx: true, icon: "history", label: "Edit relationships", desc: "Edit character ties or item ownership and their dates" },
@@ -24104,7 +24104,7 @@ function azurRelationshipMatrix(plugin) {
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Relationship matrix"; }
-    getIcon() { return "grid-3x3"; }
+    getIcon() { return "layout-grid"; }
     getState() { return { ...super.getState?.(), group: this.group, path: this.scopePath }; }
     async setState(state, result) {
       this.scopePath = typeof state?.path === "string" ? state.path : "";

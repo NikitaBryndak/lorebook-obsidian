@@ -191,7 +191,7 @@ function azurRelationshipMatrix(plugin) {
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Relationship matrix"; }
-    getIcon() { return "grid-3x3"; }
+    getIcon() { return "layout-grid"; }
     getState() { return { ...super.getState?.(), group: this.group, path: this.scopePath }; }
     async setState(state, result) {
       this.scopePath = typeof state?.path === "string" ? state.path : "";
