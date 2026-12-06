@@ -1648,6 +1648,8 @@ const LOREBOOK_DEFAULT_SETTINGS = {
   // The language-model endpoint for session processing: off until the user turns it on (see llm-endpoint.js).
   // The API key, sessionLlmApiKey, is device-local and is therefore not a default of the synced settings.
   sessionLlm: { enabled: false, kind: "openai", baseUrl: "", model: "", maxContextTokens: 32000, temperature: 0.2, confirmedRemoteHost: "" },
+  // Local transcription (see transcribe-setup.js). Device-local: it is kept in transcribe.json, not in the synced data.json.
+  transcribe: { engineFolder: "", pythonPath: "", ffmpegPath: "", model: "medium", language: "ru", device: "auto", useVaultNames: true, correctNames: true },
   // In-world calendar: twelve month names, a switch, and the properties that get the date text.
   months: LOREBOOK_DEFAULT_MONTHS.slice(),
   monthsEnabled: true,
@@ -15581,6 +15583,7 @@ const LOREBOOK_HUB_ITEMS = [
   { sec: "Radio", id: "radio-connect", icon: "link", label: "Connect Spotify", desc: "Let the radio control your Spotify app", when: "disconnected" },
   { sec: "Radio", id: "radio-disconnect", icon: "unlink", label: "Disconnect Spotify", desc: "Stop the radio controlling your Spotify app", when: "connected" },
   { sec: "Tools", id: "open-session-review", icon: "mic", label: "Session review", desc: "Read what a session recording proposes, and write the accepted changes" },
+  { sec: "Tools", id: "transcribe-recording", icon: "file-audio", label: "Transcribe a recording…", desc: "Turn a recording into the session transcript note, on this computer" },
   { sec: "Tools", id: "wanted-entries", icon: "file-plus", label: "Write the missing names", desc: "Names that are linked but have no note yet, ready to write" },
   { sec: "Tools", id: "review-alliance-migration", icon: "git-merge", label: "Review alliance migration", desc: "Preview temporary factions for older character alliances" },
   { sec: "Tools", id: "tidy-ties-all", icon: "link-2", label: "Tidy family links", desc: "Move dates and adopted/step/foster words out of the links, so Obsidian can open them" },
@@ -20570,6 +20573,10 @@ const sessionModel = require("./session-model");
 const llmEndpoint = require("./llm-endpoint");
 const sessionApply = require("./session-apply");
 const { azurSessionReview } = require("./session-review");
+const transcribeSetup = require("./transcribe-setup");
+const transcribeNames = require("./transcribe-names");
+const transcribeRun = require("./transcribe-run");
+const transcribeUi = require("./transcribe-ui");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -20630,6 +20637,7 @@ module.exports = class LorebookPlugin extends Plugin {
     this.settings.privateProperties = lbStrings(this.settings.privateProperties);
     if (typeof this.settings.exportFolder !== "string") this.settings.exportFolder = "";
     this.settings.sessionLlm = llmEndpoint.helpers.cleanSettings(this.settings.sessionLlm);
+    this.settings.transcribe = transcribeSetup.cleanSettings(this.settings.transcribe);
     if (typeof this.settings.sessionLlmApiKey !== "string") this.settings.sessionLlmApiKey = "";
     lorebookApplyConfig(this.settings);
   }
@@ -20729,6 +20737,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurContinuity(this); } catch (e) { console.error("Lorebook: Continuity desk failed to start", e); }
     try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
     try { azurSessionReview(this); } catch (e) { console.error("Lorebook: Session review failed to start", e); }
+    try { transcribeUi.azurTranscribe(this); } catch (e) { console.error("Lorebook: local transcription failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
@@ -20892,6 +20901,8 @@ module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, 
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
 module.exports.llmHelpers = Object.assign({}, llmEndpoint.helpers, { azurSessionLlm: llmEndpoint.azurSessionLlm, chat: llmEndpoint.chat, testConnection: llmEndpoint.testConnection, sessionTextMayBeSent: llmEndpoint.sessionTextMayBeSent });
+module.exports.transcribeHelpers = Object.assign({}, transcribeSetup, transcribeNames, transcribeRun, { azurTranscribe: transcribeUi.azurTranscribe });
+module.exports.transcribeUiHelpers = { settings: transcribeUi.azurTranscribeSettings, planModal: transcribeUi.planModal, transcribeModal: transcribeUi.transcribeModal, reviewModal: transcribeUi.reviewModal, uninstallModal: transcribeUi.uninstallModal };
 module.exports.sessionHelpers = Object.assign({}, sessionModel, sessionApply);
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;
@@ -29984,6 +29995,8 @@ const localKeys = {
   "cache.json": ["songCache", "focusCache"],
   // The key of the session-processing endpoint is a secret: it stays on this device and never joins the vault-synced data.json.
   "session-llm.json": ["sessionLlmApiKey"],
+  // The speech engine is on this computer only: its folder, Python and ffmpeg paths and chosen model never join the vault-synced data.json.
+  "transcribe.json": ["transcribe"],
 };
 
 const fileForKey = new Map(Object.entries(localKeys).flatMap(([file, keys]) => keys.map((key) => [key, file])));
@@ -30078,6 +30091,7 @@ const { azurGroupsText, azurParseGroups, azurViewer } = require("./privacy-model
 const { azurSetupVault } = require("./vault-setup");
 const llmEndpoint = require("./llm-endpoint").helpers;
 const { testConnection: llmTestConnection } = require("./llm-endpoint");
+const transcribeUi = require("./transcribe-ui");
 
 const AZUR_THEME_COLOURS = {
   paperLight: "#f2ece0",
@@ -30938,6 +30952,9 @@ function azurMakeSettingTab(plugin) {
         if (llmResult) test.descEl.createDiv({ cls: "azur-llm-result " + (llmResult.ok ? "is-ok" : "is-bad"), attr: { role: "status" }, text: llmResult.message });
       }
       llmDraw();
+
+      // Local transcription: the speech engine on this computer, and the recording-to-transcript command.
+      transcribeUi.azurTranscribeSettings(plugin, section(transcribeUi.SECTION), () => this.display());
 
       // Radio
       const radioFields = section("Radio");
@@ -32872,6 +32889,2396 @@ return azurTimeline;
 module.exports = {
   azurTimeline,
 };
+},
+"transcribe-names": function (require, module, exports) {
+"use strict";
+
+// ---------- Local transcription: the vault's names, used before and after recognition ----------
+// Before: a short "glossary" prompt for Whisper built from the world's note titles and aliases, so it hears Касандра and not
+// Александра. After: a conservative post-pass that nudges words the recogniser spelled almost like a name of the world
+// back to that name. Corrections are applied to the transcript text only; the recognised text stays in the job's jsonl, and
+// every correction is listed so the user can review and undo it. Nothing here reads a recording or uses the network.
+
+const { azurIsEntryFm, azurScope } = require("./world-scope");
+
+// ---------- the prompt for the recogniser ----------
+
+const LEAD = {
+  ru: "Сессия настольной ролевой игры. Персонажи и места: ",
+  en: "Tabletop role-playing session. Characters and places: ",
+};
+/** Whisper keeps at most 223 tokens of a prompt; this leaves room. Counted by a deliberately pessimistic estimate. */
+const PROMPT_TOKEN_CAP = 200;
+
+/** A pessimistic token estimate for the multilingual Whisper vocabulary: Cyrillic costs about two letters a token. */
+function estimateTokens(text) {
+  let t = 0;
+  for (const ch of String(text)) {
+    if (/[\u0400-\u04FF]/.test(ch)) t += 0.55;
+    else if (/[A-Za-z\u00C0-\u024F]/.test(ch)) t += 0.35;
+    else if (/\s/.test(ch)) t += 0.1;
+    else t += 0.8;
+  }
+  return Math.ceil(t);
+}
+
+/** A title worth saying aloud: not a date, a path-like label or a sentence. Trailing "(character)" is dropped. */
+function cleanTerm(raw) {
+  const s = String(raw == null ? "" : raw).replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, " ").trim();
+  if (s.length < 2 || s.length > 40) return "";
+  if (s.split(" ").length > 4) return "";
+  if (/^[\d\s.\-/:]+$/.test(s) || /[\\/[\]{}<>|#^]/.test(s)) return "";
+  return s;
+}
+
+const listOf = (v) => (Array.isArray(v) ? v : v == null || v === "" ? [] : String(v).split(","))
+  .map((x) => (typeof x === "string" ? x : x == null ? "" : String(x))).map((x) => x.replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean);
+
+/**
+ * The world's named notes, ready for ranking. Honours the excluded folders and the privacy viewer through azurScope, and
+ * keeps entries only (a note with a configured `type`). Pure over the app object it is given.
+ * Returns [{ path, title, aliases, mtime, inbound, category }].
+ */
+function collectNotes(app, settings) {
+  const inScope = azurScope(settings);
+  const resolved = (app.metadataCache && app.metadataCache.resolvedLinks) || {};
+  const inbound = new Map();
+  for (const [source, targets] of Object.entries(resolved)) {
+    if (!inScope(source)) continue;
+    for (const [target, n] of Object.entries(targets || {})) inbound.set(target, (inbound.get(target) || 0) + (Number(n) || 1));
+  }
+  const notes = [];
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!inScope(file.path)) continue;
+    const cache = app.metadataCache.getFileCache(file);
+    const fm = cache && cache.frontmatter;
+    if (!azurIsEntryFm(fm)) continue;
+    const title = cleanTerm(file.basename);
+    if (!title) continue;
+    const aliases = [...listOf(fm.aliases), ...listOf(fm.alias)].map(cleanTerm).filter(Boolean);
+    notes.push({
+      path: file.path, title, aliases: [...new Set(aliases)].filter((a) => a.toLowerCase() !== title.toLowerCase()),
+      mtime: file.stat && Number(file.stat.mtime) || 0, inbound: inbound.get(file.path) || 0,
+      category: [].concat(fm.category || []).map(String).join(" ").toLowerCase(),
+    });
+  }
+  return notes;
+}
+
+/**
+ * Rank the notes: most linked first, then the notes in the campaign folder (the parent of the sessions folder), then the
+ * most recently changed. Returns the notes best first.
+ */
+function rankNotes(notes, { sessionsFolder = "" } = {}) {
+  const campaign = String(sessionsFolder).split("\\").join("/").replace(/\/+$/, "").split("/").slice(0, -1).join("/");
+  const mtimes = notes.map((n) => n.mtime).filter(Boolean).sort((a, b) => a - b);
+  const recency = (m) => (m && mtimes.length > 1 ? mtimes.indexOf(m) / (mtimes.length - 1) : 0);
+  const score = (n) => Math.min(n.inbound, 40) + (campaign && n.path.startsWith(campaign + "/") ? 8 : 0)
+    + recency(n.mtime) * 6 + (/character|person|faction|location|place|organi/.test(n.category) ? 2 : 0);
+  return notes.map((n) => ({ n, s: score(n) })).sort((a, b) => b.s - a.s || a.n.title.localeCompare(b.n.title)).map((x) => x.n);
+}
+
+/** The terms in prompt order: each note's title, then (after all titles) aliases. Unique, case-insensitive. */
+function glossaryTerms(ranked) {
+  const out = [], seen = new Set();
+  const add = (t) => { const k = t.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  for (const n of ranked) add(n.title);
+  for (const n of ranked) for (const a of n.aliases) add(a);
+  return out;
+}
+
+/** The prompt text: the lead for the language, then as many terms as fit in about 200 tokens. "" without terms. */
+function buildPrompt(terms, language, { maxTokens = PROMPT_TOKEN_CAP } = {}) {
+  if (!terms || !terms.length) return "";
+  const lead = LEAD[language] || (language === "auto" ? LEAD.en : "Names: ");
+  let text = lead;
+  let used = estimateTokens(lead);
+  const kept = [];
+  for (const t of terms) {
+    const cost = estimateTokens(t) + 1;
+    if (used + cost > maxTokens) continue;
+    used += cost;
+    kept.push(t);
+    text += (kept.length > 1 ? ", " : "") + t;
+  }
+  return kept.length ? text + "." : "";
+}
+
+/** All of it at once for a vault: { terms, prompt, tokens }. */
+function buildGlossary(app, settings, { language = "ru", sessionsFolder = "", maxTokens } = {}) {
+  const ranked = rankNotes(collectNotes(app, settings), { sessionsFolder });
+  const terms = glossaryTerms(ranked);
+  const prompt = buildPrompt(terms, language, { maxTokens });
+  return { terms, prompt, tokens: estimateTokens(prompt), noteCount: ranked.length };
+}
+
+/** Every title and alias of the world, for the post-pass: [{ title, aliases }]. Not capped. */
+function buildNameList(app, settings) {
+  return collectNotes(app, settings).map((n) => ({ title: n.title, aliases: n.aliases }));
+}
+
+// ---------- the post-pass: names that are almost right ----------
+
+const TRANSLIT = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o",
+  п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sh", ъ: "", ь: "", ы: "y", э: "e", ю: "yu",
+  я: "ya", і: "i", ї: "yi", є: "ye", ґ: "g",
+};
+const VOWELS = new Set(["a", "e", "i", "o", "u", "y"]);
+// Case endings of Russian nouns and adjectives, longest first. Used to compare Шаха with Шах and Кассандру with Касандра.
+const ENDINGS = ["ами", "ями", "ого", "его", "ему", "ому", "ыми", "ими", "ией", "ой", "ою", "ей", "ею", "ом", "ем", "ов", "ев", "ах", "ях", "ам", "ям",
+  "ую", "юю", "ие", "ые", "ых", "их", "ый", "ий", "ая", "яя", "ое", "ее", "а", "я", "у", "ю", "е", "ы", "и", "о", "ь", "й"];
+const WORD_RE = /[A-Za-z\u00C0-\u024F\u0400-\u04FF]+/g;
+const isCyr = (w) => /[\u0400-\u04FF]/.test(w);
+
+/** Common Russian and English words that are never touched, whatever they resemble. Lower case, ё as е. */
+const COMMON_WORDS = new Set((
+  "это этот эта эти того тот так как что кто где когда куда почему потому чтобы если или нет да уже еще ещё только очень можно нужно надо будет была были было " +
+  "быть есть всё все всех всем вся там тут здесь сюда туда себя тебя меня тебе мне нас вас нам вам они она оно его ему ней них ним ними мой моя мое моё твой " +
+  "наш ваш свой сам сама сами один одна одно два три четыре пять шесть семь восемь девять десять сто тысяча раз день ночь утро вечер время год года лет " +
+  "человек люди дом дома домой мир мира жизнь рука руки руку глаза глаз голова лицо слово слова дело вещь вещи место места город города страна дверь двери " +
+  "стол стул окно комната комнаты кухня кухни подвал подвала дорога путь вода воды огонь земля небо ветер свет тень тьма смерть жить жил жила умер умерла " +
+  "сказал сказала говорит говорю говоришь говорят знаю знаешь знает знать хочу хочешь хочет хотел хотела могу можешь может мог могла надеюсь думаю думаешь " +
+  "смотрит смотрю смотри видит вижу видишь идет иду идешь пошел пошла пошли ходит ходи сидит садись стоит лежит берет бери дай дает даёт делает делаю " +
+  "сделал сделала нашел нашла искать ищет ждет жду понимаю понимаешь понял поняла помнишь помню спросил отвечает ответил хорошо плохо ладно давай ну вот " +
+  "тоже также еще потом сейчас всегда никогда иногда тогда теперь снова опять просто может быть возможно конечно наверное кстати правда нормально " +
+  "большой большая маленький маленькая старый старая новый новая первый первая второй последний другой другая такой такая какой какая каждый любой " +
+  "магия магии маг мага магический металл металла кожа камень камня дерево дерева карта карту карты кровь кровью огромный сильный слабый красивый " +
+  "александр александра алексей анна мария михаил николай дмитрий андрей сергей елена ольга наталья " +
+  "the and that this with have from they will would there their what about which when your said each she how out then them these some her would make like him into time has look two more write see number way could people than first water been call who oil its now find long down day did get come made may part"
+).split(/\s+/).filter(Boolean).map((w) => w.replace(/ё/g, "е")));
+
+/** A comparison key: lower case, one script (Cyrillic written in Latin letters), doubled letters collapsed, y as i, c as k. */
+function nameKey(word) {
+  let s = "";
+  for (const ch of String(word).toLowerCase()) s += Object.prototype.hasOwnProperty.call(TRANSLIT, ch) ? TRANSLIT[ch] : ch;
+  return s.replace(/c(?!h)/g, "k").replace(/y/g, "i").replace(/(.)\1+/g, "$1");
+}
+
+/** The word split into stem and case ending (Cyrillic only, and the stem keeps at least three letters). */
+function splitEnding(word) {
+  const w = String(word);
+  if (isCyr(w)) {
+    const lower = w.toLowerCase();
+    for (const e of ENDINGS) if (lower.endsWith(e) && lower.length - e.length >= 3) return { stem: w.slice(0, w.length - e.length), ending: w.slice(w.length - e.length) };
+  }
+  return { stem: w, ending: "" };
+}
+
+/** Edit distance with swaps of neighbours (optimal string alignment), stopping early past `cap`. */
+function editDistance(a, b, cap = 3) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  const m = a.length, n = b.length;
+  let prev2 = null, prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= n; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] && prev2) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > cap) return cap + 1;
+    prev2 = prev;
+    prev = cur;
+  }
+  return prev[n];
+}
+
+/** How many edits a word of this length may be off: none for short words, one up to eight letters, two beyond. */
+function maxEdits(len) {
+  return len <= 4 ? 0 : len <= 8 ? 1 : 2;
+}
+
+/**
+ * The words of the world's names, ready to match against: one entry per distinct word of every title and alias.
+ * [{ word, lower, stem, ending, stemKey, fullKey, via }]. Words of fewer than three letters, and common words, are left out.
+ */
+function buildLexicon(nameList) {
+  const byWord = new Map();
+  for (const name of nameList || []) {
+    const forms = [name.title, ...(name.aliases || [])];
+    for (const form of forms) {
+      for (const word of String(form || "").match(WORD_RE) || []) {
+        const lower = word.toLowerCase().replace(/ё/g, "е");
+        if (word.length < 3 || COMMON_WORDS.has(lower) || byWord.has(lower)) continue;
+        const { stem, ending } = splitEnding(word);
+        byWord.set(lower, { word, lower, stem, ending, stemKey: nameKey(stem), fullKey: nameKey(word), via: name.title });
+      }
+    }
+  }
+  const entries = [...byWord.values()];
+  return { entries, exact: new Set(entries.map((e) => e.lower)) };
+}
+
+/** What to do with one word: { to } when it should become a name of the world, else null. Memoised by the caller. */
+function matchWord(token, lex) {
+  const lower = token.toLowerCase().replace(/ё/g, "е");
+  if (token.length < 4) return null;
+  if (COMMON_WORDS.has(lower) || lex.exact.has(lower)) return null;
+  // a proper-looking word only: a name is written with a capital, and so is the start of a sentence
+  if (token[0] !== token[0].toUpperCase() || token[0] === token[0].toLowerCase()) return null;
+  const { stem, ending } = splitEnding(token);
+  const tkey = nameKey(stem);
+  if (tkey.length < 3) return null;
+  const cap = maxEdits(tkey.length);
+  let best = null, bestDist = 99, tied = false, full = false;
+  for (const e of lex.entries) {
+    if (e.stemKey.length < 3) continue;
+    const a = e.stemKey[0], b = tkey[0];
+    if (a !== b && !(VOWELS.has(a) && VOWELS.has(b))) continue;
+    if (Math.abs(e.stemKey.length - tkey.length) > cap + 1) continue;
+    let d = editDistance(e.stemKey, tkey, cap), useFull = false;
+    // a word without an ending (a Latin spelling, or a bare stem) may also be a whole name that has one
+    if (!ending && e.fullKey !== e.stemKey) { const d2 = editDistance(e.fullKey, tkey, cap); if (d2 < d) { d = d2; useFull = true; } }
+    if (d > Math.min(cap, maxEdits(useFull ? e.fullKey.length : e.stemKey.length))) continue;
+    if (d < bestDist) { best = e; bestDist = d; tied = false; full = useFull; }
+    else if (d === bestDist && best && e.stem.toLowerCase() !== best.stem.toLowerCase()) tied = true;
+  }
+  if (!best || tied) return null;
+  let to = full ? best.word : best.stem + ending;
+  if (token === token.toUpperCase() && token.length > 1) to = to.toUpperCase();
+  if (to.toLowerCase().replace(/ё/g, "е") === lower) return null;
+  return { to, name: best.via, distance: bestDist };
+}
+
+/**
+ * Nudge near-miss spellings of the world's names to the names. Returns { text, corrections: [{ at, from, to, name }] };
+ * `at` is the offset in the original text. A word is changed only if it is capitalised, is not a common word, is not itself
+ * a name of the world, has a single best match within a small edit distance (none for words of up to four letters), and the
+ * match keeps the word's own case ending (Кассандру becomes Касандру). Words that a vault name already explains (Шаха for
+ * Шах) are left as they are. `lexicon` may be passed to reuse it across segments; `disabled` is a Set of "from>to" to skip.
+ */
+function correctNames(text, nameList, { lexicon, disabled, memo } = {}) {
+  const src = String(text == null ? "" : text);
+  const lex = lexicon || buildLexicon(nameList);
+  const cache = memo || new Map();
+  const corrections = [];
+  let out = "", last = 0;
+  if (!lex.entries.length) return { text: src, corrections };
+  for (const m of src.matchAll(WORD_RE)) {
+    const token = m[0];
+    let r = cache.get(token);
+    if (r === undefined) { r = matchWord(token, lex); cache.set(token, r); }
+    if (!r) continue;
+    if (disabled && disabled.has(token + ">" + r.to)) continue;
+    out += src.slice(last, m.index) + r.to;
+    last = m.index + token.length;
+    corrections.push({ at: m.index, from: token, to: r.to, name: r.name });
+  }
+  return { text: out + src.slice(last), corrections };
+}
+
+/**
+ * The same over the recognised segments [{ start, end, text }]. The input is not changed: each returned segment is a copy
+ * with the corrected `text` and, where something changed, the recognised text in `orig`.
+ * Returns { segments, corrections: [{ index, start, from, to, name }], summary: [{ from, to, name, count }], count }.
+ */
+function correctSegments(segments, nameList, { disabled } = {}) {
+  const lexicon = buildLexicon(nameList), memo = new Map();
+  const corrections = [];
+  const out = (segments || []).map((s, index) => {
+    const r = correctNames(s.text, nameList, { lexicon, disabled, memo });
+    if (!r.corrections.length) return Object.assign({}, s);
+    for (const c of r.corrections) corrections.push({ index, start: s.start, from: c.from, to: c.to, name: c.name });
+    return Object.assign({}, s, { text: r.text, orig: s.text });
+  });
+  const groups = new Map();
+  for (const c of corrections) {
+    const k = c.from + ">" + c.to;
+    if (!groups.has(k)) groups.set(k, { from: c.from, to: c.to, name: c.name, count: 0 });
+    groups.get(k).count++;
+  }
+  const summary = [...groups.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from));
+  return { segments: out, corrections, summary, count: corrections.length };
+}
+
+module.exports = {
+  LEAD, PROMPT_TOKEN_CAP, COMMON_WORDS,
+  estimateTokens, cleanTerm, collectNotes, rankNotes, glossaryTerms, buildPrompt, buildGlossary, buildNameList,
+  nameKey, splitEnding, editDistance, maxEdits, buildLexicon, matchWord, correctNames, correctSegments,
+};
+},
+"transcribe-run": function (require, module, exports) {
+"use strict";
+
+// ---------- Local transcription: turning a recording into the session transcript note ----------
+// A recording (often outside the vault, in Downloads) is read from where it is and NEVER copied into the vault. A job lives
+// in <engine folder>/jobs/<id>/ with its settings (job.json), the recognised segments as they arrive (segments.jsonl, one
+// finished segment per line, so a crash, a PC sleep, Pause or Cancel loses nothing) and a log. Continuing a job starts the
+// engine again from the end of the last finished segment. Running needs no network: the engine is started offline.
+// The note it writes is the one Session review already reads: **[hh:mm:ss]** paragraphs under a short header.
+
+const { LOREBOOK_SESSIONS_FOLDER } = require("./config");
+const { hms } = require("./session-model");
+const { helpers: sessionPrivacy } = require("./session-privacy");
+const setup = require("./transcribe-setup");
+const names = require("./transcribe-names");
+
+/** A new paragraph starts after this much silence between segments, or once a paragraph runs longer than this (as the pilot's note was made). */
+const PARA_GAP_SECONDS = 6;
+const PARA_MAX_SECONDS = 75;
+const AUDIO_EXTENSIONS = ["m4a", "mp3", "wav", "aac", "ogg", "oga", "opus", "flac", "wma", "mp4", "m4b", "mov", "mkv", "webm", "amr", "3gp", "aiff", "aif", "caf"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const LANGUAGES = {
+  ru: "Russian", en: "English", uk: "Ukrainian", be: "Belarusian", pl: "Polish", cs: "Czech", de: "German", fr: "French", es: "Spanish", it: "Italian",
+  pt: "Portuguese", nl: "Dutch", sv: "Swedish", fi: "Finnish", tr: "Turkish", ja: "Japanese", zh: "Chinese", ko: "Korean", ar: "Arabic", he: "Hebrew",
+};
+
+const pathFor = (platform) => require("path")[platform === "win32" ? "win32" : "posix"];
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+
+// ---------- the engine's progress lines ----------
+
+/** One line of the engine's output as { kind, ... }. Anything that is not JSON is kept as a log line. */
+function parseProgressLine(line) {
+  let j = null;
+  try { j = JSON.parse(line); } catch (e) { /* plain text */ }
+  if (!j || typeof j !== "object" || typeof j.ev !== "string") return { kind: "log", message: String(line) };
+  switch (j.ev) {
+    case "seg": return { kind: "segment", t: Number(j.t) || 0, total: Number(j.total) || 0, text: String(j.text || ""), wall: Number(j.wall) || 0 };
+    case "decoded": return { kind: "decoded", total: Number(j.total) || 0, decoder: String(j.decoder || "") };
+    case "model": return { kind: "model", device: String(j.device || "cpu"), compute: String(j.compute || ""), threads: Number(j.threads) || 0 };
+    case "language": return { kind: "language", language: String(j.language || ""), probability: Number(j.probability) || 0 };
+    case "done": return { kind: "done", segments: Number(j.segments) || 0, total: Number(j.total) || 0, wall: Number(j.wall) || 0 };
+    case "error": return { kind: "error", message: String(j.message || "The engine stopped."), errorKind: String(j.kind || "") };
+    case "download": return { kind: "download", bytes: Number(j.bytes) || 0, expected: Number(j.expected) || 0 };
+    default: return { kind: "log", message: String(j.message || line) };
+  }
+}
+
+// ---------- the segments file: resume after a crash ----------
+
+/**
+ * Read segments.jsonl as the engine left it. A last line cut short by a crash or a kill is dropped, and so is anything after
+ * the first line that is not a finished segment. Returns { segments, lastEnd, repaired, dropped }, `repaired` being the file's
+ * text as it should be (every kept line, each ending in a newline).
+ */
+function parseSegmentsJsonl(text) {
+  const segments = [];
+  const lines = String(text || "").split(/\r?\n/);
+  let dropped = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    let j = null;
+    try { j = JSON.parse(line); } catch (e) { /* cut short */ }
+    if (j && Number.isFinite(j.start) && Number.isFinite(j.end) && typeof j.text === "string") segments.push({ start: j.start, end: j.end, text: j.text });
+    else { dropped = lines.slice(i).filter((l) => l.trim()).length; break; }
+  }
+  const lastEnd = segments.reduce((m, s) => Math.max(m, s.end), 0);
+  return { segments, lastEnd, repaired: segments.map((s) => JSON.stringify(s)).join("\n") + (segments.length ? "\n" : ""), dropped };
+}
+
+/** Where to carry on from: the end of the last finished segment. */
+function resumePoint(text) {
+  const r = parseSegmentsJsonl(text);
+  return { resumeFrom: r.lastEnd, count: r.segments.length, repaired: r.repaired, dropped: r.dropped, segments: r.segments };
+}
+
+// ---------- time, speed, estimates ----------
+
+function formatDuration(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "unknown";
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? h + ":" + pad(m) + ":" + pad(r) : m + ":" + pad(r);
+}
+
+function formatSpeed(xrt) {
+  if (!(xrt > 0)) return "measuring";
+  return (xrt >= 10 ? Math.round(xrt) : Math.round(xrt * 100) / 100) + "\u00d7 real time";
+}
+
+/**
+ * Elapsed, audio processed, speed and the time left, from what the engine has reported.
+ * wallSec is the engine's own clock since it began recognising (after loading and decoding); xrtHint is the last measured speed.
+ */
+function progressStats({ totalSec = 0, doneSec = 0, resumeFrom = 0, wallSec = 0, xrtHint = 0, elapsedBeforeSec = 0, runSec = 0 }) {
+  const measured = wallSec >= 5 && doneSec > resumeFrom ? (doneSec - resumeFrom) / wallSec : 0;
+  const xrt = measured || (xrtHint > 0 ? xrtHint : 0);
+  const left = Math.max(0, totalSec - doneSec);
+  return {
+    elapsedSec: elapsedBeforeSec + runSec, doneSec, totalSec, fraction: totalSec > 0 ? Math.min(1, doneSec / totalSec) : 0,
+    xrt, measured: measured > 0, etaSec: xrt > 0 && totalSec > 0 ? left / xrt : null,
+  };
+}
+
+// ---------- the audio ----------
+
+/** Where the recording is, as a path on disk: a full path (outside the vault, usually), or a vault path. Never copies it. */
+function resolveAudioInput(plugin, input, deps) {
+  const raw = String(input == null ? "" : input).trim().replace(/^["'\u201c]+|["'\u201d]+$/g, "");
+  if (!raw) return { ok: false, message: "Choose a recording." };
+  const p = pathFor(deps.platform);
+  const adapter = plugin && plugin.app && plugin.app.vault && plugin.app.vault.adapter;
+  const base = adapter && typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+  let full = raw, source = "disk";
+  if (!p.isAbsolute(raw)) {
+    if (!base) return { ok: false, message: "Use the full path of the recording, for example " + (deps.platform === "win32" ? "C:\\Users\\you\\Downloads\\session.m4a." : "/home/you/Downloads/session.m4a.") };
+    full = p.join(base, ...raw.replace(/\\/g, "/").split("/").filter(Boolean));
+    source = "vault";
+  }
+  let stat = null;
+  try { stat = deps.fs.statSync(full); } catch (e) { /* missing */ }
+  if (!stat || (typeof stat.isFile === "function" && !stat.isFile())) return { ok: false, message: "No file was found at " + full + "." };
+  const name = p.basename(full);
+  const ext = (/\.([A-Za-z0-9]+)$/.exec(name) || [])[1] || "";
+  const norm = (x) => p.resolve(x).replace(/[\\/]+$/, "").toLowerCase();
+  const inVault = source === "vault" || (!!base && (norm(full) + p.sep).startsWith(norm(base) + p.sep));
+  return {
+    ok: true, path: full, name, source, inVault, size: stat.size, mtimeMs: stat.mtimeMs || (stat.mtime && stat.mtime.getTime && stat.mtime.getTime()) || 0,
+    warning: AUDIO_EXTENSIONS.includes(ext.toLowerCase()) ? "" : "The file type \u201c." + (ext || "?") + "\u201d is unusual; ffmpeg may still read it.",
+  };
+}
+
+const isoDate = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const validDate = (y, m, d) => y >= 2000 && y <= 2099 && m >= 1 && m <= 12 && d >= 1 && d <= 31;
+
+/** The day the session was recorded: from the file name (Voice 261205_224621, 2026-12-05, 20261205), else from the file's date. */
+function guessRecordingDate(fileName, mtimeMs, durationSec) {
+  const name = String(fileName || "");
+  let m = /(?<!\d)(\d{2})(\d{2})(\d{2})[_-]\d{6}(?!\d)/.exec(name);
+  if (m && validDate(2000 + +m[1], +m[2], +m[3])) return (2000 + +m[1]) + "-" + m[2] + "-" + m[3];
+  m = /(?<!\d)(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\d)/.exec(name);
+  if (m && validDate(+m[1], +m[2], +m[3])) return m[1] + "-" + m[2] + "-" + m[3];
+  const at = Number(mtimeMs) > 0 ? Number(mtimeMs) - (Number(durationSec) > 0 ? durationSec * 1000 : 0) : Date.now();
+  return isoDate(new Date(at));
+}
+
+/** A note name that is safe in every file system and in links. */
+function safeNoteName(name, fallback = "session transcript") {
+  const s = String(name == null ? "" : name).replace(/\.md$/i, "").replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "");
+  return s || fallback;
+}
+
+const defaultNoteName = (date) => date + " session transcript";
+
+function uniquePath(exists, folder, name) {
+  const base = String(folder).replace(/\/+$/, "") + "/";
+  for (let i = 1; i < 1000; i++) {
+    const p = base + name + (i === 1 ? "" : " " + i) + ".md";
+    if (!exists(p)) return p;
+  }
+  return base + name + " " + Date.now() + ".md";
+}
+
+// ---------- the note ----------
+
+const languageLabel = (code, detected) => (code === "auto" || !code ? (LANGUAGES[detected] || detected || "language detected automatically") + " (detected)" : LANGUAGES[code] || code);
+
+/** A YAML scalar: plain when that is safe (as in the existing notes), else double-quoted. */
+function yamlScalar(v) {
+  const s = String(v);
+  if (/^[\s\-?:,[\]{}#&*!|>'"%@`]/.test(s) || /:\s|\s#|\s$/.test(s) || /^(true|false|null|yes|no|on|off|~|[-+]?\d+(\.\d+)?)$/i.test(s) || /[\u0000-\u001f]/.test(s) || !s) return JSON.stringify(s);
+  return s;
+}
+
+/** Consecutive segments joined into paragraphs: [{ start, text }]. */
+function groupParagraphs(segments) {
+  const paras = [];
+  let cur = null;
+  for (const s of segments || []) {
+    const text = String(s.text == null ? "" : s.text).replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    if (cur && (s.start - cur.last.end >= PARA_GAP_SECONDS || s.start - cur.start > PARA_MAX_SECONDS)) cur = null;
+    if (!cur) { cur = { start: s.start, last: s, texts: [] }; paras.push(cur); }
+    cur.texts.push(text);
+    cur.last = s;
+  }
+  return paras.map((p) => ({ start: p.start, text: p.texts.join(" ") }));
+}
+
+const longDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? +m[3] + " " + MONTHS[+m[2] - 1] + " " + m[1] : String(iso || ""); };
+
+/**
+ * The text of the transcript note, in the format the existing one has and Session review reads:
+ * frontmatter (tags: session-transcript, recording, recorded, duration, transcribed_with, status), a title, one introduction
+ * paragraph, then **[hh:mm:ss]** paragraphs. o: { segments, recordingName, recordedDate, durationSec, model, language,
+ * detectedLanguage, inWorldDate, corrections: [{ from, to, count }] }.
+ */
+function buildTranscriptNote(o) {
+  const fm = [
+    "---", "tags:", "  - session-transcript",
+    "recording: " + yamlScalar(o.recordingName || "recording"),
+    "recorded: " + o.recordedDate,
+  ];
+  if (o.inWorldDate) fm.push("in_world_date: " + yamlScalar(o.inWorldDate));
+  fm.push(
+    "duration: " + hms(Math.round(o.durationSec || 0)),
+    "transcribed_with: faster-whisper " + (o.model || "medium") + ", " + languageLabel(o.language, o.detectedLanguage) + ", local",
+    "status: raw, not reviewed", "---",
+  );
+  const fixes = (o.corrections || []).slice(0, 3);
+  const example = fixes.length ? " (for example " + fixes.map((c) => c.to + " may appear as " + c.from).join(", ") + ")" : "";
+  const total = (o.corrections || []).reduce((a, c) => a + (c.count || 1), 0);
+  const intro = "Automatic transcript of the session recording. Names are often misheard" + example + ". Nothing in your notes has been changed from this text yet."
+    + (total ? " " + total + " name" + (total === 1 ? " was" : "s were") + " already corrected to the spelling in your notes; the recognised text is kept." : "");
+  const body = groupParagraphs(o.segments).map((p) => "**[" + hms(p.start) + "]** " + p.text);
+  return [fm.join("\n"), "", "# Session recording, " + longDate(o.recordedDate) + ": raw transcript", "", intro, "", body.join("\n\n")].join("\n").replace(/\s+$/, "") + "\n";
+}
+
+// ---------- the engine's command line ----------
+
+/** The arguments for transcribe.py, as an array: nothing is ever joined into a shell string. */
+function buildTranscribeArgs(a) {
+  const args = [
+    a.scriptPath, "--audio", a.audioPath, "--out", a.outPath, "--model", a.model, "--model-dir", a.modelDir,
+    "--language", a.language || "ru", "--device", a.device || "auto", "--threads", String(Math.max(1, Math.round(a.threads || 4))),
+  ];
+  if (a.ffmpegPath) args.push("--ffmpeg", a.ffmpegPath);
+  if (a.promptFile) args.push("--prompt-file", a.promptFile);
+  args.push("--resume-from", String(a.resumeFrom > 0 ? a.resumeFrom : 0));
+  return args.map(String);
+}
+
+/** The environment of a run: UTF-8, and OFFLINE. The speech model is already on disk; nothing may be fetched. */
+function runEnv(deps) {
+  return setup.engineEnv(deps, { online: false, extra: { HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" } });
+}
+
+function friendlyRunError(lines, errorEvent) {
+  if (errorEvent && errorEvent.errorKind === "locked") return errorEvent.message;
+  if (errorEvent && errorEvent.errorKind === "missing") return errorEvent.message;
+  const text = (lines || []).join("\n");
+  if (/MemoryError|bad_alloc|out of memory|Cannot allocate memory|CUDA out of memory/i.test(text)) return "The computer ran out of memory. Close other programs, or use a smaller model (small or medium).";
+  if (/Invalid data found|could not read|moov atom not found|Error opening input/i.test(text)) return "ffmpeg could not read this recording. The file may be damaged or unfinished.";
+  if (/The speech model is not installed/i.test(text)) return "The speech model is not installed. Open Lorebook settings, Transcription, and repair the install.";
+  if (errorEvent && errorEvent.message) return errorEvent.message;
+  const meaningful = (lines || []).filter((l) => !/^\s/.test(l) && !/^Traceback|^File "/.test(l) && l.trim().length > 3).slice(-2);
+  return meaningful.length ? "The engine stopped: " + meaningful.join(" ").slice(0, 300) : "The engine stopped unexpectedly. Use Copy details to see its output.";
+}
+
+// ---------- jobs on disk ----------
+
+function newJobId(now, rand) {
+  const d = now || new Date();
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + (rand || Math.random().toString(36).slice(2, 6)).padEnd(4, "0").slice(0, 4);
+}
+
+/** Which recording and settings a job is for. Same recording, model and language: the same job, so it can be continued. */
+function fingerprint({ path, size, mtimeMs, model, language }) {
+  const s = [path, size, Math.round(mtimeMs || 0), model, language].join("|");
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+const jobPaths = (deps, paths, id) => {
+  const p = pathFor(deps.platform);
+  const dir = p.join(paths.jobs, id);
+  return { dir, job: p.join(dir, "job.json"), segments: p.join(dir, "segments.jsonl"), prompt: p.join(dir, "prompt.txt"), names: p.join(dir, "names.json"), corrections: p.join(dir, "corrections.json"), log: p.join(dir, "log.txt") };
+};
+
+function readJob(deps, paths, id) {
+  try { const j = JSON.parse(deps.fs.readFileSync(jobPaths(deps, paths, id).job, "utf8")); return j && typeof j === "object" ? j : null; } catch (e) { return null; }
+}
+
+function writeJob(deps, paths, id, patch) {
+  const jp = jobPaths(deps, paths, id);
+  deps.fs.mkdirSync(jp.dir, { recursive: true });
+  let cur = {};
+  try { cur = JSON.parse(deps.fs.readFileSync(jp.job, "utf8")) || {}; } catch (e) { /* new */ }
+  const next = Object.assign({ schema: 1, id }, cur, patch, { updatedAt: new Date().toISOString() });
+  deps.fs.writeFileSync(jp.job, JSON.stringify(next, null, 2) + "\n", "utf8");
+  return next;
+}
+
+/** Every job, newest first. A job the file says is running, with no run in this session, was interrupted (Obsidian closed, a crash). */
+function listJobs(deps, paths, activeId) {
+  let ids = [];
+  try { ids = deps.fs.readdirSync(paths.jobs, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch (e) { return []; }
+  return ids.map((id) => readJob(deps, paths, id)).filter(Boolean)
+    .map((j) => (j.status === "running" && j.id !== activeId ? Object.assign({}, j, { status: "interrupted" }) : j))
+    .sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
+}
+
+/** A job for this recording that is not finished, to carry on with. */
+function findContinuable(deps, paths, fp, activeId) {
+  return listJobs(deps, paths, activeId).find((j) => j.fingerprint === fp && j.status !== "done" && j.status !== "discarded") || null;
+}
+
+// ---------- running a job ----------
+
+/**
+ * Transcribe a recording, or carry on with an unfinished job for it. Resolves { status: "done"|"paused"|"cancelled"|"failed", jobId,
+ * doneSec, totalSec, elapsedSec, xrt, message, details }. `signal` is an AbortSignal: abort("pause") stops and keeps the job to be
+ * continued; any other abort is Cancel (the finished segments are kept too). Throws only for things to fix before starting.
+ * opts: { audioPath, language, model, glossaryTerms, nameList, meta, onProgress, signal, deps }
+ */
+async function transcribeRecording(plugin, opts) {
+  const o = opts || {};
+  const deps = o.deps || setup.nodeDeps();
+  if (!deps) throw new Error("Transcription runs in the desktop app only.");
+  const settings = plugin.settings.transcribe || {};
+  const folder = setup.engineFolderOf(deps, settings);
+  const paths = setup.enginePaths(folder, deps.platform);
+  const model = setup.MODELS[o.model] ? o.model : setup.MODELS[settings.model] ? settings.model : "medium";
+  const language = o.language || settings.language || "ru";
+  const state = setup.readState(deps, paths);
+  if (!deps.fs.existsSync(paths.python) || !state.installedAt) throw new Error("The speech engine is not installed. Open Lorebook settings, Transcription (local), and install it.");
+  if (!setup.modelReady(deps, paths, model)) throw new Error("The " + model + " speech model is not downloaded. Open Lorebook settings, Transcription (local), and install it.");
+  const audio = resolveAudioInput(plugin, o.audioPath, deps);
+  if (!audio.ok) throw new Error(audio.message);
+  setup.ensureScript(deps, paths);
+
+  const fp = fingerprint({ path: audio.path, size: audio.size, mtimeMs: audio.mtimeMs, model, language });
+  let job = o.jobId ? readJob(deps, paths, o.jobId) : findContinuable(deps, paths, fp, "");
+  if (!job) job = writeJob(deps, paths, newJobId(), { fingerprint: fp, createdAt: new Date().toISOString(), status: "created", elapsedSec: 0, doneSec: 0, totalSec: 0 });
+  const id = job.id;
+  const jp = jobPaths(deps, paths, id);
+  const meta = Object.assign({}, o.meta || {});
+  job = writeJob(deps, paths, id, Object.assign({
+    audioPath: audio.path, audioName: audio.name, audioInVault: audio.inVault, model, language, device: settings.device || "auto", status: "running",
+  }, meta));
+  if (o.nameList) deps.fs.writeFileSync(jp.names, JSON.stringify(o.nameList), "utf8");
+  let promptFile = "";
+  if (Array.isArray(o.glossaryTerms) && o.glossaryTerms.length) {
+    if (!deps.fs.existsSync(jp.prompt)) deps.fs.writeFileSync(jp.prompt, names.buildPrompt(o.glossaryTerms, language), "utf8");
+    promptFile = jp.prompt;
+  } else if (deps.fs.existsSync(jp.prompt)) promptFile = jp.prompt;
+
+  let existing = "";
+  try { existing = deps.fs.readFileSync(jp.segments, "utf8"); } catch (e) { /* first run */ }
+  const point = resumePoint(existing);
+  if (point.dropped) deps.fs.writeFileSync(jp.segments, point.repaired, "utf8");
+  else if (!existing) deps.fs.writeFileSync(jp.segments, "", "utf8");
+  else if (!existing.endsWith("\n")) deps.fs.writeFileSync(jp.segments, existing + "\n", "utf8");
+
+  const emit = (p) => { try { if (o.onProgress) o.onProgress(p); } catch (e) { /* a faulty listener must not stop the run */ } };
+  const startedAt = Date.now();
+  const before = Number(job.elapsedSec) || 0;
+  const xrtHint = state.lastSpeed && state.lastSpeed.model === model ? Number(state.lastSpeed.xrt) || 0 : 0;
+  const run = { total: Number(job.totalSec) || 0, done: point.resumeFrom, wall: 0, device: "", language: job.detectedLanguage || "", error: null, finished: false, decoder: "", segments: point.count };
+  let lastSave = 0;
+  const stats = () => progressStats({ totalSec: run.total, doneSec: run.done, resumeFrom: point.resumeFrom, wallSec: run.wall, xrtHint, elapsedBeforeSec: before, runSec: (Date.now() - startedAt) / 1000 });
+  const save = (force) => {
+    if (!force && Date.now() - lastSave < 5000) return;
+    lastSave = Date.now();
+    const s = stats();
+    try { writeJob(deps, paths, id, { doneSec: run.done, totalSec: run.total, elapsedSec: s.elapsedSec, xrt: s.xrt || undefined, detectedLanguage: run.language, deviceUsed: run.device }); } catch (e) { /* the disk may be full; the segments file is what matters */ }
+  };
+  const logLines = [];
+  const onLine = (line, kind) => {
+    const ev = parseProgressLine(line);
+    if (ev.kind !== "segment") { logLines.push(line); if (logLines.length > 400) logLines.shift(); }
+    if (kind === "err" && ev.kind === "log") return;
+    switch (ev.kind) {
+      case "decoded": run.total = ev.total || run.total; run.decoder = ev.decoder; save(true); emit(Object.assign({ stage: "loading", text: "" }, stats())); break;
+      case "model": run.device = ev.device + (ev.compute ? " " + ev.compute : ""); emit(Object.assign({ stage: "transcribing", device: run.device, text: "" }, stats())); break;
+      case "language": run.language = ev.language; break;
+      case "segment":
+        run.done = Math.max(run.done, ev.t); run.total = ev.total || run.total; run.wall = ev.wall; run.segments++;
+        save(false);
+        emit(Object.assign({ stage: "transcribing", device: run.device, text: ev.text, segments: run.segments, language: run.language }, stats()));
+        break;
+      case "done": run.finished = true; break;
+      case "error": run.error = ev; break;
+      default: emit(Object.assign({ stage: "log", text: ev.message || "" }, stats()));
+    }
+  };
+  emit(Object.assign({ stage: "starting", text: "" }, stats()));
+  const args = buildTranscribeArgs({
+    scriptPath: paths.script, audioPath: audio.path, outPath: jp.segments, model, modelDir: paths.modelDir(model), language,
+    device: settings.device || "auto", threads: (deps.os.cpus() || []).length || 4, ffmpegPath: settings.ffmpegPath || "", promptFile, resumeFrom: point.resumeFrom,
+  });
+  const res = await setup.runCommand(deps, paths.python, args, { env: runEnv(deps), cwd: jp.dir, signal: o.signal, onLine });
+  try { deps.fs.writeFileSync(jp.log, logLines.join("\n") + "\n", "utf8"); } catch (e) { /* optional */ }
+
+  const s = stats();
+  const out = { jobId: id, doneSec: run.done, totalSec: run.total, elapsedSec: s.elapsedSec, xrt: s.xrt, message: "", details: logLines.slice(-40).join("\n"), device: run.device, language: run.language };
+  if (res.cancelled) {
+    const paused = !!(o.signal && o.signal.reason === "pause");
+    out.status = paused ? "paused" : "cancelled";
+    out.message = paused ? "Paused. Continue later: nothing finished is lost." : "Cancelled. What was recognised is kept; continue the same recording to carry on.";
+  } else if (res.code === 0 && run.finished) {
+    out.status = "done";
+    out.doneSec = run.total;
+    if (s.measured && s.xrt > 0) { try { setup.writeState(deps, paths, { lastSpeed: { model, device: run.device, xrt: Math.round(s.xrt * 1000) / 1000, at: new Date().toISOString() } }); } catch (e) { /* optional */ } }
+  } else {
+    out.status = "failed";
+    out.message = friendlyRunError(res.tail.concat(logLines), run.error);
+    if (res.error) out.details += "\n" + res.error;
+  }
+  writeJob(deps, paths, id, { status: out.status, doneSec: out.doneSec, totalSec: run.total, elapsedSec: s.elapsedSec, xrt: s.xrt || undefined, detectedLanguage: run.language, deviceUsed: run.device, error: out.status === "failed" ? out.message : "" });
+  emit(Object.assign({ stage: out.status, text: "" }, stats()));
+  return out;
+}
+
+// ---------- writing the note ----------
+
+async function ensureFolder(app, folder) {
+  const parts = String(folder).split("/").filter(Boolean);
+  let cur = "";
+  for (const part of parts) {
+    cur = cur ? cur + "/" + part : part;
+    if (!app.vault.getAbstractFileByPath(cur)) { try { await app.vault.createFolder(cur); } catch (e) { /* made meanwhile */ } }
+  }
+}
+
+/** The pieces a finished job's note is made of: the corrected segments and the note text. */
+function noteForJob(deps, paths, id, { disabled } = {}) {
+  const jp = jobPaths(deps, paths, id);
+  const job = readJob(deps, paths, id);
+  if (!job) throw new Error("That transcription job is gone.");
+  let raw = "";
+  try { raw = deps.fs.readFileSync(jp.segments, "utf8"); } catch (e) { /* none */ }
+  const parsed = parseSegmentsJsonl(raw);
+  let nameList = [];
+  try { nameList = JSON.parse(deps.fs.readFileSync(jp.names, "utf8")); } catch (e) { /* none saved */ }
+  const correct = job.correctNames !== false && nameList.length > 0;
+  const fixed = correct ? names.correctSegments(parsed.segments, nameList, { disabled: disabled && disabled.size ? disabled : undefined }) : { segments: parsed.segments, corrections: [], summary: [], count: 0 };
+  const text = buildTranscriptNote({
+    segments: fixed.segments, recordingName: job.audioName, recordedDate: job.recordedDate, durationSec: job.totalSec, model: job.model,
+    language: job.language, detectedLanguage: job.detectedLanguage, inWorldDate: job.inWorldDate, corrections: fixed.summary,
+  });
+  return { job, text, corrections: fixed.corrections, summary: fixed.summary, count: fixed.count, segmentCount: parsed.segments.length, paragraphCount: groupParagraphs(fixed.segments).length };
+}
+
+/**
+ * Write the note of a finished job into the sessions folder, never over another note. Resolves { path, file, summary, count,
+ * warning }. The corrections are saved beside the job (corrections.json) so they can be reviewed and switched off later.
+ */
+async function writeTranscriptNote(plugin, deps, paths, id) {
+  const app = plugin.app;
+  const made = noteForJob(deps, paths, id);
+  await ensureFolder(app, LOREBOOK_SESSIONS_FOLDER);
+  const name = safeNoteName(made.job.noteName || defaultNoteName(made.job.recordedDate || isoDate(new Date())));
+  const path = uniquePath((p) => !!app.vault.getAbstractFileByPath(p), LOREBOOK_SESSIONS_FOLDER, name);
+  const file = await app.vault.create(path, made.text);
+  const jp = jobPaths(deps, paths, id);
+  deps.fs.writeFileSync(jp.corrections, JSON.stringify({ summary: made.summary, count: made.count, disabled: [] }, null, 1) + "\n", "utf8");
+  writeJob(deps, paths, id, { status: "done", notePath: path });
+  return {
+    path, file, summary: made.summary, count: made.count, segmentCount: made.segmentCount, paragraphCount: made.paragraphCount,
+    warning: sessionPrivacy.sessionsStayLocal(plugin.settings) ? "" : "The recordings folder is no longer in the excluded folders, so this transcript counts as part of the world.",
+  };
+}
+
+/** Rewrite the job's note with some corrections switched off ("from>to" keys). Replaces the note's text. */
+async function rewriteTranscriptNote(plugin, deps, paths, id, disabledKeys) {
+  const job = readJob(deps, paths, id);
+  const file = job && job.notePath ? plugin.app.vault.getAbstractFileByPath(job.notePath) : null;
+  if (!file) throw new Error("The transcript note was moved or deleted, so it cannot be rewritten.");
+  const disabled = new Set(disabledKeys || []);
+  const made = noteForJob(deps, paths, id, { disabled });
+  await plugin.app.vault.modify(file, made.text);
+  deps.fs.writeFileSync(jobPaths(deps, paths, id).corrections, JSON.stringify({ summary: made.summary, count: made.count, disabled: [...disabled] }, null, 1) + "\n", "utf8");
+  return { path: job.notePath, summary: made.summary, count: made.count };
+}
+
+// ---------- the one running job, for the whole plugin ----------
+
+/**
+ * plugin.sessionTranscription: starts, pauses, continues and cancels a transcription, writes the note when it finishes, and tells
+ * listeners what is going on. One job at a time. The extraction step to come reads the result through readSegments/readTranscript.
+ */
+function createSessionTranscription(plugin, injected = {}) {
+  const listeners = new Set();
+  const st = { phase: "idle", jobId: "", progress: null, opts: null, controller: null, result: null, message: "", details: "" };
+  const depsOf = () => injected.deps || setup.nodeDeps();
+  const snapshot = () => ({ phase: st.phase, jobId: st.jobId, progress: st.progress, result: st.result, message: st.message, details: st.details, opts: st.opts });
+  const emit = () => { for (const fn of [...listeners]) { try { fn(snapshot()); } catch (e) { console.error("Lorebook: transcription listener failed", e); } } };
+  const settings = () => plugin.settings.transcribe || {};
+  const pathsOf = (deps) => setup.enginePaths(setup.engineFolderOf(deps, settings()), deps.platform);
+
+  async function execute(opts, jobId) {
+    const deps = depsOf();
+    if (!deps) throw new Error("Transcription runs in the desktop app only.");
+    if (st.phase === "running") throw new Error("A transcription is already running.");
+    const language = opts.language || settings().language || "ru";
+    const glossary = opts.useVaultNames === false ? { terms: [] } : names.buildGlossary(plugin.app, plugin.settings, { language, sessionsFolder: LOREBOOK_SESSIONS_FOLDER });
+    const nameList = opts.correctNames === false ? [] : names.buildNameList(plugin.app, plugin.settings);
+    const controller = new AbortController();
+    Object.assign(st, { phase: "running", controller, opts, result: null, message: "", details: "", jobId: jobId || "", progress: null });
+    emit();
+    let out;
+    try {
+      out = await transcribeRecording(plugin, {
+        audioPath: opts.audioPath, language, model: opts.model, glossaryTerms: glossary.terms, nameList, jobId,
+        meta: { noteName: opts.noteName, recordedDate: opts.recordedDate, inWorldDate: opts.inWorldDate || "", useVaultNames: opts.useVaultNames !== false, correctNames: opts.correctNames !== false },
+        signal: controller.signal, deps,
+        onProgress: (p) => { st.progress = p; emit(); },
+      });
+    } catch (e) {
+      Object.assign(st, { phase: "failed", message: e && e.message ? e.message : String(e), details: String(e && e.stack || "") });
+      emit();
+      return snapshot();
+    }
+    st.jobId = out.jobId;
+    st.message = out.message;
+    st.details = out.details;
+    if (out.status === "done") {
+      try {
+        st.result = await writeTranscriptNote(plugin, deps, pathsOf(deps), out.jobId);
+        st.phase = "done";
+      } catch (e) {
+        st.phase = "failed";
+        st.message = "The recording was transcribed, but the note could not be written: " + (e && e.message ? e.message : e);
+      }
+    } else st.phase = out.status;
+    emit();
+    return snapshot();
+  }
+
+  const api = {
+    get state() { return snapshot(); },
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    available() { return setup.isDesktop() && !!depsOf(); },
+    engineStatus() { const d = depsOf(); return d ? setup.engineStatus(d, setup.engineFolderOf(d, settings()), settings().model || "medium") : { state: "unavailable", message: "Desktop only" }; },
+    /** Start (or continue, for the same recording) a transcription. Resolves when it ends, pauses or fails. */
+    start(opts) { return execute(opts, ""); },
+    /** Continue a paused, cancelled, failed or interrupted job with the options it was started with. */
+    resume(jobId, opts) {
+      const deps = depsOf();
+      const job = deps && readJob(deps, pathsOf(deps), jobId);
+      if (!job) return Promise.reject(new Error("That transcription job is gone."));
+      return execute(Object.assign({
+        audioPath: job.audioPath, language: job.language, model: job.model, noteName: job.noteName, recordedDate: job.recordedDate, inWorldDate: job.inWorldDate,
+        useVaultNames: job.useVaultNames !== false, correctNames: job.correctNames !== false,
+      }, opts || {}), jobId);
+    },
+    pause() { if (st.phase === "running" && st.controller) st.controller.abort("pause"); },
+    cancel() { if (st.phase === "running" && st.controller) st.controller.abort("cancel"); },
+    listJobs() { const d = depsOf(); return d ? listJobs(d, pathsOf(d), st.phase === "running" ? st.jobId : "") : []; },
+    discard(jobId) {
+      const d = depsOf();
+      if (!d || (st.phase === "running" && st.jobId === jobId)) return false;
+      try { d.fs.rmSync(jobPaths(d, pathsOf(d), jobId).dir, { recursive: true, force: true }); return true; } catch (e) { return false; }
+    },
+    clearFinishedJobs() { const d = depsOf(); if (!d) return 0; let n = 0; for (const j of api.listJobs()) if (j.status === "done" && api.discard(j.id)) n++; return n; },
+    /** The recognised segments of a job (text as recognised, before any name correction). */
+    readSegments(jobId) { const d = depsOf(); if (!d) return []; try { return parseSegmentsJsonl(d.fs.readFileSync(jobPaths(d, pathsOf(d), jobId).segments, "utf8")).segments; } catch (e) { return []; } },
+    /** Switch some name corrections off and rewrite the note. */
+    async rewriteNote(jobId, disabledKeys) { const d = depsOf(); const r = await rewriteTranscriptNote(plugin, d, pathsOf(d), jobId, disabledKeys); if (st.result && st.jobId === jobId) { st.result = Object.assign({}, st.result, { summary: r.summary, count: r.count }); emit(); } return r; },
+    corrections(jobId) { const d = depsOf(); if (!d) return null; try { return JSON.parse(d.fs.readFileSync(jobPaths(d, pathsOf(d), jobId).corrections, "utf8")); } catch (e) { return null; } },
+    reset() { if (st.phase !== "running") { Object.assign(st, { phase: "idle", jobId: "", progress: null, result: null, message: "", details: "", opts: null }); emit(); } },
+    // for the extraction step that comes later
+    buildNote: buildTranscriptNote,
+    groupParagraphs,
+    parseNote: (text, coversEnd) => require("./session-model").parseTranscript(text, coversEnd),
+    glossary: (language) => names.buildGlossary(plugin.app, plugin.settings, { language: language || settings().language || "ru", sessionsFolder: LOREBOOK_SESSIONS_FOLDER }),
+  };
+  return api;
+}
+
+module.exports = {
+  PARA_GAP_SECONDS, PARA_MAX_SECONDS, AUDIO_EXTENSIONS, LANGUAGES,
+  parseProgressLine, parseSegmentsJsonl, resumePoint, formatDuration, formatSpeed, progressStats, resolveAudioInput, guessRecordingDate,
+  safeNoteName, defaultNoteName, uniquePath, languageLabel, yamlScalar, groupParagraphs, buildTranscriptNote, buildTranscribeArgs, runEnv,
+  friendlyRunError, newJobId, fingerprint, jobPaths, readJob, writeJob, listJobs, findContinuable, transcribeRecording, noteForJob,
+  writeTranscriptNote, rewriteTranscriptNote, createSessionTranscription,
+};
+},
+"transcribe-script": function (require, module, exports) {
+"use strict";
+
+// The engine script, written into the engine folder by the plugin so it always matches the plugin's version.
+// It runs inside the engine's own Python virtual environment (see transcribe-setup.js), never inside Obsidian.
+// Modes: --probe, --download (the only one that uses the network), --selftest, and the default: transcribe a file.
+// Progress goes to stdout as one JSON object per line. It uses faster-whisper (CTranslate2) and decodes the audio to
+// 16 kHz mono float32 with ffmpeg, as the author's manual pipeline does, falling back to PyAV (installed with faster-whisper).
+
+/** Bump when the script text changes; the plugin rewrites the script file when the text on disk differs. */
+const SCRIPT_VERSION = "1";
+
+const TRANSCRIBE_PY = String.raw`
+# Lorebook local transcription engine. Written by the Lorebook plugin: edits here are overwritten.
+# Modes: --probe, --download, --selftest, and the default, transcribe an audio file.
+# Progress goes to stdout as one JSON object per line ("ev" says what it is). Transcription itself never uses the network.
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+SCRIPT_VERSION = "${SCRIPT_VERSION}"
+REPOS = {
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v3": "Systran/faster-whisper-large-v3",
+}
+SAMPLE_RATE = 16000
+
+
+def emit(**kw):
+    print(json.dumps(kw, ensure_ascii=True), flush=True)
+
+
+def offline():
+    # Only the install step may reach the network. Everything else must work without it.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
+
+def preload_gpu_libs():
+    # The NVIDIA wheels (cublas, cudnn) put their libraries inside site-packages, where the loader does not look.
+    try:
+        import glob
+        import site
+        roots = list(site.getsitepackages())
+        for root in roots:
+            for sub in glob.glob(os.path.join(root, "nvidia", "*")):
+                if os.name == "nt":
+                    b = os.path.join(sub, "bin")
+                    if os.path.isdir(b):
+                        os.add_dll_directory(b)
+                        os.environ["PATH"] = b + os.pathsep + os.environ.get("PATH", "")
+                else:
+                    import ctypes
+                    for lib in sorted(glob.glob(os.path.join(sub, "lib", "*.so*"))):
+                        try:
+                            ctypes.CDLL(lib, mode=ctypes.RTLD_GLOBAL)
+                        except OSError:
+                            pass
+    except Exception:
+        pass
+
+
+def cuda_count():
+    try:
+        import ctranslate2
+        return int(ctranslate2.get_cuda_device_count())
+    except Exception:
+        return 0
+
+
+def model_ready(path):
+    try:
+        return os.path.getsize(os.path.join(path, "model.bin")) > 50 * 1024 * 1024 and os.path.exists(os.path.join(path, "config.json"))
+    except OSError:
+        return False
+
+
+def folder_bytes(path):
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
+def cmd_probe(a):
+    offline()
+    info = {"ev": "probe", "python": sys.version.split()[0], "script": SCRIPT_VERSION}
+    try:
+        import faster_whisper
+        info["faster_whisper"] = getattr(faster_whisper, "__version__", "?")
+    except Exception as e:
+        info["faster_whisper_error"] = str(e)
+    try:
+        import ctranslate2
+        info["ctranslate2"] = ctranslate2.__version__
+    except Exception as e:
+        info["ctranslate2_error"] = str(e)
+    preload_gpu_libs()
+    info["cuda_devices"] = cuda_count()
+    emit(**info)
+    return 0
+
+
+def cmd_download(a):
+    # The one step that talks to huggingface.co. Files land in --model-dir; an interrupted download resumes.
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    from huggingface_hub import snapshot_download
+    repo = REPOS[a.model]
+    os.makedirs(a.model_dir, exist_ok=True)
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(2.0):
+            emit(ev="download", bytes=folder_bytes(a.model_dir), expected=a.expected_bytes)
+
+    t = threading.Thread(target=watch, daemon=True)
+    t.start()
+    try:
+        snapshot_download(
+            repo,
+            local_dir=a.model_dir,
+            allow_patterns=["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"],
+        )
+    finally:
+        stop.set()
+    if not model_ready(a.model_dir):
+        emit(ev="error", message="The download finished but the model files are incomplete.", kind="incomplete")
+        return 3
+    emit(ev="download", bytes=folder_bytes(a.model_dir), expected=a.expected_bytes)
+    emit(ev="downloaded", model=a.model)
+    return 0
+
+
+def pick_device(a):
+    want = a.device
+    if want == "cpu":
+        return "cpu", "int8"
+    preload_gpu_libs()
+    if cuda_count() > 0:
+        return "cuda", "float16"
+    if want == "cuda":
+        emit(ev="device", message="No usable NVIDIA GPU was found, so the processor is used.")
+    return "cpu", "int8"
+
+
+def load_model(a):
+    from faster_whisper import WhisperModel
+    device, compute = pick_device(a)
+    threads = max(1, int(a.threads or os.cpu_count() or 4))
+    if not model_ready(a.model_dir):
+        raise RuntimeError("The speech model is not installed in " + a.model_dir)
+    try:
+        m = WhisperModel(a.model_dir, device=device, compute_type=compute, cpu_threads=threads, local_files_only=True)
+    except Exception as e:
+        if device != "cuda":
+            raise
+        emit(ev="device", message="The GPU could not be used (" + str(e)[:160] + "), so the processor is used.")
+        device, compute = "cpu", "int8"
+        m = WhisperModel(a.model_dir, device=device, compute_type=compute, cpu_threads=threads, local_files_only=True)
+    emit(ev="model", device=device, compute=compute, threads=threads)
+    return m
+
+
+def decode_audio(a):
+    import numpy as np
+    ffmpeg = a.ffmpeg or shutil.which("ffmpeg")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            ffmpeg = None
+    if ffmpeg:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        r = subprocess.run(
+            [ffmpeg, "-v", "error", "-nostdin", "-i", a.audio, "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
+            capture_output=True, creationflags=flags,
+        )
+        if r.returncode == 0 and len(r.stdout) >= 4:
+            return np.frombuffer(r.stdout, dtype=np.float32), "ffmpeg"
+        emit(ev="log", message="ffmpeg could not read the file (" + r.stderr.decode("utf-8", "replace").strip()[-200:] + "); trying the built-in decoder.")
+    from faster_whisper import decode_audio as fw_decode
+    return fw_decode(a.audio, sampling_rate=SAMPLE_RATE), "pyav"
+
+
+def pid_alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def cmd_transcribe(a):
+    # One writer per output file: a process left over from an earlier session must not run beside this one.
+    lock = a.out + ".lock"
+    try:
+        with open(lock, encoding="utf-8") as f:
+            other = int(f.read().strip() or "0")
+        if other and other != os.getpid() and pid_alive(other):
+            emit(ev="error", kind="locked", message="This recording is already being transcribed by process " + str(other) + " from an earlier session. Wait for it to finish, or end that python process, then continue. If nothing is running, delete " + lock + ".")
+            return 6
+    except (OSError, ValueError):
+        pass
+    with open(lock, "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+    try:
+        return run_transcribe(a)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
+def run_transcribe(a):
+    offline()
+    import numpy as np
+    t0 = time.time()
+    if not os.path.isfile(a.audio):
+        emit(ev="error", message="The recording was not found: " + a.audio, kind="missing")
+        return 4
+    audio, how = decode_audio(a)
+    total = float(len(audio)) / SAMPLE_RATE
+    emit(ev="decoded", total=round(total, 1), decoder=how)
+    prompt = None
+    if a.prompt_file and os.path.isfile(a.prompt_file):
+        with open(a.prompt_file, encoding="utf-8") as f:
+            prompt = f.read().strip() or None
+    model = load_model(a)
+    offset = float(a.resume_from or 0)
+    if offset > 0:
+        audio = audio[int(offset * SAMPLE_RATE):]
+    lang = None if a.language in (None, "", "auto") else a.language
+    segs, info = model.transcribe(
+        audio, language=lang, vad_filter=True, beam_size=5,
+        condition_on_previous_text=False, initial_prompt=prompt,
+    )
+    emit(ev="language", language=info.language, probability=round(float(info.language_probability), 2))
+    count = 0
+    started = time.time()
+    with open(a.out, "a", encoding="utf-8") as f:
+        for s in segs:
+            text = s.text.strip()
+            if not text:
+                continue
+            start, end = round(s.start + offset, 1), round(s.end + offset, 1)
+            f.write(json.dumps({"start": start, "end": end, "text": text}, ensure_ascii=False) + "\n")
+            f.flush()
+            count += 1
+            emit(ev="seg", t=end, total=round(total, 1), text=text, wall=round(time.time() - started, 1))
+    emit(ev="done", segments=count, total=round(total, 1), wall=round(time.time() - t0, 1))
+    return 0
+
+
+def cmd_selftest(a):
+    offline()
+    import numpy as np
+    model = load_model(a)
+    segs, _info = model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en", vad_filter=False, beam_size=1)
+    list(segs)
+    emit(ev="selftest", ok=True, script=SCRIPT_VERSION)
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--probe", action="store_true")
+    p.add_argument("--download", action="store_true")
+    p.add_argument("--selftest", action="store_true")
+    p.add_argument("--audio")
+    p.add_argument("--out")
+    p.add_argument("--model", default="medium", choices=sorted(REPOS))
+    p.add_argument("--model-dir")
+    p.add_argument("--language", default="ru")
+    p.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
+    p.add_argument("--threads", type=int, default=0)
+    p.add_argument("--ffmpeg")
+    p.add_argument("--prompt-file")
+    p.add_argument("--resume-from", type=float, default=0.0)
+    p.add_argument("--expected-bytes", type=int, default=0)
+    a = p.parse_args()
+    try:
+        if a.probe:
+            return cmd_probe(a)
+        if a.download:
+            return cmd_download(a)
+        if a.selftest:
+            return cmd_selftest(a)
+        return cmd_transcribe(a)
+    except SystemExit:
+        raise
+    except BaseException as e:
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        emit(ev="error", message=str(e)[:400], kind=type(e).__name__)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+`.replace(/^\n/, "");
+
+module.exports = { SCRIPT_VERSION, TRANSCRIBE_PY };
+},
+"transcribe-setup": function (require, module, exports) {
+"use strict";
+
+// ---------- Local transcription: the engine, how it is found, planned, installed and removed ----------
+// The engine is a Python virtual environment with faster-whisper (CTranslate2), a speech model and a small script. It lives in
+// a folder of its own OUTSIDE the vault, on this device only: the vault may be synced, and a venv with multi-GB models must
+// never be. Everything here that touches the computer goes through `deps` (fs, os, path, child_process), which is fetched
+// lazily and only on the desktop, so the mobile build never loads Node modules and tests can hand in fakes.
+// Nothing in this file is run at start-up. The only network use is runInstall(), started by the user from the plan modal.
+
+const { SCRIPT_VERSION, TRANSCRIBE_PY } = require("./transcribe-script");
+
+// ---------- pinned versions: ALL of them are here. Check them again whenever the plugin is updated. ----------
+// faster-whisper and ctranslate2 are the exact pair the author's working pipeline runs (Windows, Python 3.14). Everything
+// they depend on is left to pip, inside bounds that keep a future major version from silently breaking the engine; pip picks
+// the newest release that supports the Python in use. The two optional extras are not verified on a real machine yet.
+const PINNED = {
+  "faster-whisper": "==1.2.1",
+  "ctranslate2": "==4.8.5",
+  "numpy": "<3",
+  "huggingface_hub": ">=0.21,<3",
+  "tokenizers": "<1",
+  "onnxruntime": "<2",
+  "av": ">=11,<20",
+};
+// Only when no ffmpeg is on the computer and the user agrees: a pip package that carries one (about 30 MB).
+const FFMPEG_HELPER = { "imageio-ffmpeg": ">=0.5.1,<1" };
+// Only for an NVIDIA GPU, and only if the user asks for it: CUDA libraries for CTranslate2 (about 1.3 GB).
+const GPU_LIBS = { "nvidia-cublas-cu12": "", "nvidia-cudnn-cu12": ">=9,<10" };
+
+/** Python versions the engine is expected to work with: 3.9 up to and including 3.14 (3.14 is the one it was checked on). */
+const PY_MIN = 9;
+const PY_MAX = 14;
+const PY_PREFERRED = [12, 11, 13, 14, 10, 9];
+
+const GB = 1024 * 1024 * 1024;
+const MB = 1024 * 1024;
+const MODELS = {
+  small: { repo: "Systran/faster-whisper-small", bytes: 0.5 * GB, label: "small", note: "Fastest, least accurate. Names and rare words suffer most." },
+  medium: { repo: "Systran/faster-whisper-medium", bytes: 1.5 * GB, label: "medium", note: "A good balance, and the one the pilot used." },
+  "large-v3": { repo: "Systran/faster-whisper-large-v3", bytes: 3 * GB, label: "large-v3", note: "Most accurate, slowest, and needs several GB of memory." },
+};
+const MODEL_IDS = Object.keys(MODELS);
+const PACKAGES_DOWNLOAD_BYTES = 0.3 * GB;
+const FFMPEG_HELPER_BYTES = 0.03 * GB;
+const GPU_LIBS_BYTES = 1.3 * GB;
+const HOSTS = {
+  pypi: { host: "pypi.org", extra: "files.pythonhosted.org", why: "the Python libraries" },
+  hub: { host: "huggingface.co", extra: "its download servers", why: "the speech model" },
+};
+const MIN_FREE_FACTOR = 1.3;
+
+// ---------- the settings of this device ----------
+
+/** The user's choices, kept in this device's own file (transcribe.json), never in the synced data.json. */
+function cleanSettings(raw) {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  return {
+    engineFolder: str(r.engineFolder), pythonPath: str(r.pythonPath), ffmpegPath: str(r.ffmpegPath),
+    model: MODELS[r.model] ? r.model : "medium",
+    language: typeof r.language === "string" && /^(auto|[a-z]{2,3})$/.test(r.language) ? r.language : "ru",
+    device: ["auto", "cpu", "cuda"].includes(r.device) ? r.device : "auto",
+    useVaultNames: r.useVaultNames !== false, correctNames: r.correctNames !== false,
+  };
+}
+
+// ---------- where things are ----------
+
+const isDesktop = () => {
+  try { const o = require("obsidian"); return !!(o.Platform && o.Platform.isDesktopApp); } catch (e) { return false; }
+};
+
+/** The Node modules the engine needs, or null on a phone (or anywhere they cannot be loaded). Never called on mobile. */
+function nodeDeps() {
+  if (!isDesktop()) return null;
+  try {
+    const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
+    if (!fs || !cp || typeof cp.spawn !== "function") return null;
+    return { fs, os, path, cp, platform: process.platform, env: process.env };
+  } catch (e) { return null; }
+}
+
+const pathFor = (platform) => require("path")[platform === "win32" ? "win32" : "posix"];
+
+/** The device-local default engine folder, outside the vault. */
+function defaultEngineFolder({ platform, env = {}, home = "" }) {
+  const p = pathFor(platform);
+  if (platform === "win32") return p.join(env.LOCALAPPDATA || p.join(home, "AppData", "Local"), "Lorebook", "transcribe");
+  if (platform === "darwin") return p.join(home, "Library", "Application Support", "Lorebook", "transcribe");
+  return p.join(env.XDG_DATA_HOME || p.join(home, ".local", "share"), "Lorebook", "transcribe");
+}
+
+function enginePaths(root, platform) {
+  const p = pathFor(platform);
+  const venv = p.join(root, "venv");
+  return {
+    root, venv,
+    python: platform === "win32" ? p.join(venv, "Scripts", "python.exe") : p.join(venv, "bin", "python"),
+    models: p.join(root, "models"),
+    modelDir: (model) => p.join(root, "models", model),
+    engineJson: p.join(root, "engine.json"),
+    script: p.join(root, "transcribe.py"),
+    jobs: p.join(root, "jobs"),
+  };
+}
+
+/** The folder in use: the one chosen on this device, or the default. */
+function engineFolderOf(deps, settings) {
+  const chosen = settings && typeof settings.engineFolder === "string" ? settings.engineFolder.trim() : "";
+  return chosen || defaultEngineFolder({ platform: deps.platform, env: deps.env, home: deps.os.homedir() });
+}
+
+/** "" when the folder is fine, else a plain sentence. The folder must be outside the vault, because the vault is synced. */
+function validateEngineFolder(folder, { vaultBase = "", platform = "linux" } = {}) {
+  const p = pathFor(platform);
+  const f = String(folder || "").trim();
+  if (!f) return "Choose a folder.";
+  if (!p.isAbsolute(f)) return "Use a full path, for example " + (platform === "win32" ? "C:\\Users\\you\\AppData\\Local\\Lorebook\\transcribe." : "/home/you/.local/share/Lorebook/transcribe.");
+  const norm = (x) => { const r = p.resolve(x); return (platform === "win32" ? r.toLowerCase() : r).replace(/[\\/]+$/, ""); };
+  const inside = (a, b) => { const x = norm(a), y = norm(b); return x === y || x.startsWith(y + (platform === "win32" ? "\\" : "/")); };
+  if (vaultBase && (inside(f, vaultBase) || inside(vaultBase, f))) return "The engine folder must be outside the vault. The vault is synced, and the engine is several gigabytes that belong to this computer only.";
+  if (p.parse(p.resolve(f)).root === p.resolve(f)) return "Pick a folder, not a whole drive.";
+  return "";
+}
+
+/** The folders to add to PATH when launching tools: a desktop app on macOS does not see Homebrew's. */
+function extraPathDirs(platform) {
+  if (platform === "darwin") return ["/opt/homebrew/bin", "/usr/local/bin"];
+  if (platform === "linux") return ["/usr/local/bin", "/snap/bin"];
+  return [];
+}
+
+/** The environment for a process: UTF-8 everywhere. `online` is true only for the install steps that download. */
+function engineEnv(deps, { online = false, extra = {} } = {}) {
+  const env = Object.assign({}, deps.env);
+  const sep = deps.platform === "win32" ? ";" : ":";
+  const dirs = extraPathDirs(deps.platform).filter((d) => !(env.PATH || env.Path || "").split(sep).includes(d));
+  const key = deps.platform === "win32" && env.Path !== undefined && env.PATH === undefined ? "Path" : "PATH";
+  if (dirs.length) env[key] = [env[key] || "", ...dirs].filter(Boolean).join(sep);
+  Object.assign(env, {
+    PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
+    PIP_DISABLE_PIP_VERSION_CHECK: "1", PIP_NO_INPUT: "1", HF_HUB_DISABLE_TELEMETRY: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1",
+  });
+  if (online) { delete env.HF_HUB_OFFLINE; delete env.TRANSFORMERS_OFFLINE; }
+  else { env.HF_HUB_OFFLINE = "1"; env.TRANSFORMERS_OFFLINE = "1"; }
+  return Object.assign(env, extra);
+}
+
+// ---------- running a command: an argument array, never a shell string ----------
+
+/** Kill a process and everything it started: taskkill /T /F on Windows, the process group elsewhere. */
+function killTree(deps, child) {
+  if (!child || child.pid == null || child.exitCode !== null && child.exitCode !== undefined) return;
+  try {
+    if (deps.platform === "win32") {
+      const k = deps.cp.spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", shell: false });
+      if (k && typeof k.on === "function") k.on("error", () => { try { child.kill(); } catch (e) { /* gone */ } });
+    } else {
+      const kill = deps.kill || process.kill.bind(process);
+      try { kill(-child.pid, "SIGTERM"); } catch (e) { child.kill("SIGTERM"); }
+      const t = setTimeout(() => { try { kill(-child.pid, "SIGKILL"); } catch (e) { /* gone */ } }, 3000);
+      if (t && t.unref) t.unref();
+    }
+  } catch (e) {
+    try { child.kill(); } catch (e2) { /* gone */ }
+  }
+}
+
+/**
+ * Run cmd with an argument array. Lines of stdout and stderr (split on \n, \r\n and \r, which pip uses for progress) go to
+ * onLine(line, "out"|"err"). Resolves { code, cancelled, timedOut, error, out, tail } and never rejects.
+ */
+function runCommand(deps, cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const { onLine, signal, env, cwd, timeoutMs } = opts;
+    const out = [], tail = [];
+    let child = null, done = false, cancelled = false, timedOut = false, timer = null;
+    const finish = (res) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (signal && abort) signal.removeEventListener("abort", abort);
+      resolve(Object.assign({ code: null, cancelled, timedOut, error: "", out, tail }, res));
+    };
+    const keep = (line, kind) => {
+      if (!line.trim()) return;
+      if (kind === "out" && out.length < 5000) out.push(line);
+      tail.push(line);
+      if (tail.length > 80) tail.shift();
+      if (onLine) { try { onLine(line, kind); } catch (e) { /* a faulty listener must not stop the run */ } }
+    };
+    const abort = () => { cancelled = true; killTree(deps, child); };
+    if (signal && signal.aborted) { cancelled = true; return finish({}); }
+    try {
+      child = deps.cp.spawn(cmd, args.map(String), {
+        env, cwd, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"], detached: deps.platform !== "win32",
+      });
+    } catch (e) { return finish({ code: -1, error: e && e.message ? e.message : String(e) }); }
+    if (signal) signal.addEventListener("abort", abort, { once: true });
+    if (timeoutMs) timer = setTimeout(() => { timedOut = true; killTree(deps, child); }, timeoutMs);
+    for (const [stream, kind] of [[child.stdout, "out"], [child.stderr, "err"]]) {
+      if (!stream) continue;
+      let buf = "";
+      if (typeof stream.setEncoding === "function") stream.setEncoding("utf8");
+      stream.on("data", (chunk) => {
+        buf += chunk;
+        const parts = buf.split(/\r\n|\n|\r/);
+        buf = parts.pop();
+        for (const line of parts) keep(line, kind);
+      });
+      stream.on("end", () => { if (buf) keep(buf, kind); buf = ""; });
+    }
+    child.on("error", (e) => finish({ code: -1, error: e && e.message ? e.message : String(e) }));
+    child.on("close", (code) => finish({ code }));
+  });
+}
+
+// ---------- reading what the computer has ----------
+
+const PY_PROBE = "import sys; print('%d.%d.%d|%s' % (sys.version_info[0], sys.version_info[1], sys.version_info[2], sys.executable))";
+
+/** "3.12.4|C:\\...\\python.exe" to { version: [3,12,4], text: "3.12.4", exe }, or null. */
+function parsePythonProbe(lines) {
+  for (const line of lines || []) {
+    const m = /^(\d+)\.(\d+)\.(\d+)\|(.*)$/.exec(String(line).trim());
+    if (m) return { version: [+m[1], +m[2], +m[3]], text: m[1] + "." + m[2] + "." + m[3], exe: m[4] };
+  }
+  return null;
+}
+
+/** Whether this Python can run the engine, with a sentence that says why not. */
+function pythonVerdict(version) {
+  const [maj, min] = version;
+  const text = version.join(".");
+  if (maj !== 3) return { ok: false, reason: "Python " + text + " is not supported. Install Python 3.12 from python.org." };
+  if (min < PY_MIN) return { ok: false, reason: "Python " + text + " is too old: the speech libraries need Python 3." + PY_MIN + " or newer. Python 3.12 is a good choice." };
+  if (min > PY_MAX) return { ok: false, reason: "Python " + text + " is too new: the speech libraries have not been checked with it yet. Install Python 3.12 beside it; Lorebook will find it." };
+  return { ok: true, reason: "" };
+}
+
+/** The ways to start Python, most reliable first. "py" is the Windows launcher; a version after -3. picks that one. */
+function pythonCandidates(platform, userPath) {
+  const list = [];
+  if (userPath && String(userPath).trim()) list.push({ cmd: String(userPath).trim(), args: [], label: String(userPath).trim(), user: true });
+  if (platform === "win32") {
+    for (const minor of PY_PREFERRED) list.push({ cmd: "py", args: ["-3." + minor], label: "py -3." + minor });
+    list.push({ cmd: "python", args: [], label: "python" }, { cmd: "python3", args: [], label: "python3" });
+  } else {
+    for (const minor of PY_PREFERRED) list.push({ cmd: "python3." + minor, args: [], label: "python3." + minor });
+    list.push({ cmd: "python3", args: [], label: "python3" }, { cmd: "python", args: [], label: "python" });
+  }
+  return list;
+}
+
+/** "ffmpeg version 6.1.1-essentials_build-www.gyan.dev Copyright ..." to "6.1.1-essentials_build-www.gyan.dev". */
+function parseFfmpegVersion(lines) {
+  for (const line of lines || []) {
+    const m = /^ffmpeg version\s+(\S+)/i.exec(String(line).trim());
+    if (m) return m[1];
+  }
+  return "";
+}
+
+/** "NVIDIA GeForce RTX 3060, 551.23, 12288 MiB" to { name, driver, memoryMiB }, or null. */
+function parseNvidiaSmi(lines) {
+  for (const line of lines || []) {
+    const parts = String(line).split(",").map((s) => s.trim());
+    if (parts.length >= 2 && parts[0] && /\d/.test(parts[1])) {
+      const mem = /(\d+)\s*MiB/i.exec(parts[2] || "");
+      return { name: parts[0], driver: parts[1], memoryMiB: mem ? +mem[1] : 0 };
+    }
+  }
+  return null;
+}
+
+function freeBytes(deps, folder) {
+  const p = pathFor(deps.platform);
+  let dir = folder;
+  try {
+    for (let i = 0; i < 12 && dir && !deps.fs.existsSync(dir); i++) { const up = p.dirname(dir); if (up === dir) break; dir = up; }
+    if (typeof deps.fs.statfsSync !== "function") return null;
+    const s = deps.fs.statfsSync(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch (e) { return null; }
+}
+
+/**
+ * What this computer offers: Python (a supported one, with the reasons the others were turned down), ffmpeg, an NVIDIA GPU,
+ * free disk space in the engine folder's drive and the processor threads. Reads only; installs nothing.
+ */
+async function detectEnvironment(deps, { pythonPath = "", ffmpegPath = "", engineFolder = "" } = {}) {
+  const env = engineEnv(deps, { online: true });
+  const run = (cmd, args) => runCommand(deps, cmd, args, { env, timeoutMs: 15000 });
+  const [pyResults, ff, gpu] = await Promise.all([
+    Promise.all(pythonCandidates(deps.platform, pythonPath).map(async (c) => {
+      const r = await run(c.cmd, [...c.args, "-c", PY_PROBE]);
+      const info = r.code === 0 ? parsePythonProbe(r.out) : null;
+      if (!info) return null;
+      return Object.assign({ command: c.cmd, args: c.args, label: c.label, user: !!c.user }, info, pythonVerdict(info.version));
+    })),
+    (async () => {
+      const cmd = ffmpegPath && ffmpegPath.trim() ? ffmpegPath.trim() : "ffmpeg";
+      const r = await run(cmd, ["-version"]);
+      const version = r.code === 0 ? parseFfmpegVersion(r.out) : "";
+      return { ok: !!version, path: version ? (cmd === "ffmpeg" ? "" : cmd) : "", onPath: cmd === "ffmpeg", version, source: version ? (cmd === "ffmpeg" ? "path" : "user") : "none" };
+    })(),
+    (async () => {
+      const r = await run("nvidia-smi", ["--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]);
+      const info = r.code === 0 ? parseNvidiaSmi(r.out) : null;
+      return info ? Object.assign({ ok: true }, info) : { ok: false, name: "", driver: "", memoryMiB: 0 };
+    })(),
+  ]);
+  const found = [];
+  const seen = new Set();
+  for (const r of pyResults) {
+    if (!r) continue;
+    const key = r.exe.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(r);
+  }
+  const rank = (r) => (r.user ? -1 : PY_PREFERRED.indexOf(r.version[1]) < 0 ? 99 : PY_PREFERRED.indexOf(r.version[1]));
+  const usable = found.filter((r) => r.ok).sort((a, b) => rank(a) - rank(b));
+  const chosen = usable[0] || null;
+  let problem = "";
+  if (!found.length) problem = "No Python was found. Install Python 3.12 from python.org (tick \u201cAdd python.exe to PATH\u201d), then check again.";
+  else if (!chosen) problem = found.map((r) => r.reason).filter(Boolean)[0];
+  const threads = typeof deps.os.availableParallelism === "function" ? deps.os.availableParallelism() : (deps.os.cpus() || []).length || 4;
+  const folder = engineFolder || engineFolderOf(deps, {});
+  const free = freeBytes(deps, folder);
+  return {
+    platform: deps.platform,
+    python: { ok: !!chosen, chosen, found, problem },
+    ffmpeg: ff,
+    gpu,
+    disk: { folder, freeBytes: free },
+    cpu: { threads },
+  };
+}
+
+// ---------- the plan ----------
+
+function formatBytes(n) {
+  if (!(n > 0)) return "none";
+  if (n < 0.1 * GB) return Math.max(1, Math.round(n / MB)) + " MB";
+  return (Math.round(n / GB * 10) / 10) + " GB";
+}
+
+/** The requirement strings for pip, in one place. */
+function packageSpecs({ ffmpegHelper = false, gpuLibs = false } = {}) {
+  const join = (o) => Object.entries(o).map(([name, rule]) => name + rule);
+  return [...join(PINNED), ...(ffmpegHelper ? join(FFMPEG_HELPER) : []), ...(gpuLibs ? join(GPU_LIBS) : [])];
+}
+
+/**
+ * The explicit list of steps and sizes, BEFORE anything runs. Pure.
+ * options: { engineFolder, platform, model, python: {command,args,version}, ffmpegFound, ffmpegHelper, gpuLibs, done: { venv, packages, model } }
+ */
+function installPlan(options) {
+  const o = options || {};
+  const model = MODELS[o.model] ? o.model : "medium";
+  const platform = o.platform || "linux";
+  const paths = enginePaths(o.engineFolder, platform);
+  const done = o.done || {};
+  const ffmpegHelper = !!o.ffmpegHelper && !o.ffmpegFound;
+  const gpuLibs = !!o.gpuLibs;
+  const specs = packageSpecs({ ffmpegHelper, gpuLibs });
+  const py = o.python || { command: "python", args: [] };
+  const packBytes = PACKAGES_DOWNLOAD_BYTES + (ffmpegHelper ? FFMPEG_HELPER_BYTES : 0) + (gpuLibs ? GPU_LIBS_BYTES : 0);
+  const steps = [
+    {
+      id: "venv", title: "Create a private Python environment", network: false, host: "", bytes: 0, diskBytes: 20 * MB,
+      detail: "A folder named venv inside the engine folder, made with " + [py.command, ...(py.args || [])].join(" ") + (py.version ? " (Python " + py.version.join(".") + ")" : "") + ". Nothing is installed into your own Python.",
+      done: !!done.venv,
+    },
+    {
+      id: "packages", title: "Install the speech libraries", network: true, host: HOSTS.pypi.host, bytes: packBytes, diskBytes: packBytes * 2,
+      detail: specs.join(", ") + (ffmpegHelper ? ". The ffmpeg helper is there because ffmpeg was not found on this computer." : ""),
+      done: !!done.packages,
+    },
+    { id: "script", title: "Write the transcription script", network: false, host: "", bytes: 0, diskBytes: 0, detail: "transcribe.py, written by Lorebook so that it always matches this version of the plugin.", done: false, always: true },
+    {
+      id: "model", title: "Download the " + MODELS[model].label + " speech model", network: true, host: HOSTS.hub.host, bytes: MODELS[model].bytes, diskBytes: MODELS[model].bytes,
+      detail: MODELS[model].repo + " from huggingface.co, into the models folder. An interrupted download carries on where it stopped.",
+      done: !!done.model,
+    },
+    { id: "selftest", title: "Check that it works", network: false, host: "", bytes: 0, diskBytes: 0, detail: "Loads the model and transcribes one second of silence, without the network.", done: false, always: true },
+  ];
+  const todo = steps.filter((s) => s.network && !s.done);
+  const downloadBytes = todo.reduce((a, s) => a + s.bytes, 0);
+  const diskBytes = Math.round(steps.filter((s) => !s.done).reduce((a, s) => a + s.diskBytes, 0) * MIN_FREE_FACTOR);
+  const hosts = [];
+  if (todo.some((s) => s.host === HOSTS.pypi.host)) hosts.push({ host: HOSTS.pypi.host, also: HOSTS.pypi.extra, why: HOSTS.pypi.why });
+  if (todo.some((s) => s.host === HOSTS.hub.host)) hosts.push({ host: HOSTS.hub.host, also: HOSTS.hub.extra, why: HOSTS.hub.why });
+  // About 4 MB/s, plus a few minutes for pip and the self-test: a guide, not a promise.
+  const minutes = Math.max(2, Math.round(downloadBytes / (4 * MB) / 60) + 3);
+  return { model, folder: paths.root, paths, steps, specs, python: py, hosts, downloadBytes, diskBytes, minutes, ffmpegHelper, gpuLibs };
+}
+
+/** The plan as the plain text the user is shown. */
+function describePlan(plan) {
+  const lines = [];
+  lines.push("Install the local speech engine");
+  lines.push("Folder (this computer only, outside the vault): " + plan.folder);
+  lines.push("");
+  plan.steps.forEach((s, i) => {
+    const size = s.network ? (s.done ? "already done" : "download about " + formatBytes(s.bytes) + " from " + s.host) : s.done ? "already done" : "on this computer";
+    lines.push((i + 1) + ". " + s.title + " (" + size + ")");
+    lines.push("   " + s.detail);
+  });
+  lines.push("");
+  if (plan.hosts.length) lines.push("Network: " + plan.hosts.map((h) => h.host + " (" + h.also + ", for " + h.why + ")").join(" and ") + ". Nothing else is contacted, and transcribing a recording later uses no network at all.");
+  else lines.push("Network: nothing to download; everything is already here.");
+  lines.push("Total download: about " + formatBytes(plan.downloadBytes) + ". Disk needed: about " + formatBytes(plan.diskBytes) + ". Time: about " + plan.minutes + " minutes or more, depending on the connection.");
+  return lines.join("\n");
+}
+
+/** Problems that make installing pointless right now, as plain sentences. [] when nothing is in the way. */
+function planProblems(plan, env) {
+  const out = [];
+  if (!env || !env.python || !env.python.ok) out.push(env && env.python && env.python.problem ? env.python.problem : "No supported Python was found.");
+  if (env && env.disk && env.disk.freeBytes != null && env.disk.freeBytes < plan.diskBytes) out.push("Only " + formatBytes(env.disk.freeBytes) + " is free on that drive; about " + formatBytes(plan.diskBytes) + " is needed.");
+  return out;
+}
+
+// ---------- the engine's own record ----------
+
+function readState(deps, paths) {
+  try {
+    const raw = JSON.parse(deps.fs.readFileSync(paths.engineJson, "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (e) { return {}; }
+}
+
+function writeState(deps, paths, patch) {
+  const next = Object.assign({ schema: 1 }, readState(deps, paths), patch);
+  deps.fs.mkdirSync(paths.root, { recursive: true });
+  deps.fs.writeFileSync(paths.engineJson, JSON.stringify(next, null, 2) + "\n", "utf8");
+  return next;
+}
+
+/** Whether a model folder holds a usable model: the weights and the config. */
+function modelReady(deps, paths, model) {
+  try {
+    const dir = paths.modelDir(model);
+    return deps.fs.statSync(pathFor(deps.platform).join(dir, "model.bin")).size > 50 * MB && deps.fs.existsSync(pathFor(deps.platform).join(dir, "config.json"));
+  } catch (e) { return false; }
+}
+
+/** Which of the plan's steps are already finished, so a re-run skips them. */
+function completedSteps(deps, paths, model, specKey) {
+  const state = readState(deps, paths);
+  const venvOk = deps.fs.existsSync(paths.python);
+  return { venv: venvOk, packages: venvOk && state.packagesKey === specKey, model: modelReady(deps, paths, model) };
+}
+
+/** "not-installed", "ready" or "repair", with the line shown in the settings. */
+function engineStatus(deps, folder, model) {
+  const paths = enginePaths(folder, deps.platform);
+  const state = readState(deps, paths);
+  const hasAny = deps.fs.existsSync(paths.engineJson) || deps.fs.existsSync(paths.venv);
+  if (!hasAny) return { state: "not-installed", message: "Not installed", installedModels: [] };
+  const installedModels = MODEL_IDS.filter((m) => modelReady(deps, paths, m));
+  const problems = [];
+  if (!deps.fs.existsSync(paths.python)) problems.push("the Python environment is missing");
+  if (!state.installedAt) problems.push("the last install did not finish");
+  if (!installedModels.length) problems.push("no speech model is downloaded");
+  else if (!installedModels.includes(model)) problems.push("the " + model + " model is not downloaded");
+  if (problems.length) return { state: "repair", message: "Needs repair: " + problems.join(", "), installedModels, problems };
+  const dev = state.device && state.device.device === "cuda" ? "GPU " + state.device.compute : "CPU " + ((state.device && state.device.compute) || "int8");
+  return { state: "ready", message: "Ready: model " + model + ", " + dev, installedModels, engine: state };
+}
+
+/** The script on disk is rewritten whenever it differs from this plugin's copy. */
+function ensureScript(deps, paths) {
+  deps.fs.mkdirSync(paths.root, { recursive: true });
+  let current = "";
+  try { current = deps.fs.readFileSync(paths.script, "utf8"); } catch (e) { /* not there yet */ }
+  if (current !== TRANSCRIBE_PY) deps.fs.writeFileSync(paths.script, TRANSCRIBE_PY, "utf8");
+  return paths.script;
+}
+
+// ---------- installing ----------
+
+/** Turn the end of pip's or the script's output into something a person can act on. */
+function friendlyError(stepId, lines) {
+  const text = (lines || []).join("\n");
+  const has = (re) => re.test(text);
+  if (has(/No space left|Errno 28|not enough space|There is not enough space/i)) return "The disk is full. Free some space on the drive that holds the engine folder and install again; it carries on where it stopped.";
+  if (has(/Permission denied|Access is denied|PermissionError|Errno 13/i)) return "Lorebook could not write to the engine folder. Choose a folder you may write to, or close programs that may be using it.";
+  if (has(/getaddrinfo|Name or service not known|Temporary failure in name resolution|Network is unreachable|Max retries exceeded|ConnectionError|ConnectTimeout|ReadTimeout|Connection (?:reset|aborted|refused)|timed out/i)) return "The download could not reach the internet (" + (stepId === "model" ? "huggingface.co" : "pypi.org") + "). Check the connection, a VPN or a firewall, then install again; it carries on where it stopped.";
+  if (has(/SSL|CERTIFICATE_VERIFY_FAILED/i)) return "A secure connection could not be made, often because of a company proxy or an antivirus that inspects traffic. Try another network.";
+  if (has(/No matching distribution found|Could not find a version that satisfies|no versions? of/i)) return "pip found no installable build of a speech library for this Python. A different Python (3.12 is the safe choice) usually fixes it.";
+  if (has(/externally-managed-environment/i)) return "This Python refuses to create a private environment. Install Python 3.12 from python.org.";
+  if (has(/No module named venv|ensurepip is not available/i)) return "This Python has no venv module. On Debian or Ubuntu, install the python3-venv package, then try again.";
+  const meaningful = (lines || []).filter((l) => !/^\s/.test(l) && !/^Traceback|^File "|^\s*\^+$|^During handling/.test(l) && l.trim().length > 3).slice(-3);
+  if (meaningful.length) return "The " + stepId + " step failed: " + meaningful.join(" ").slice(0, 400);
+  return "The " + stepId + " step failed. Use Copy details to see the full output.";
+}
+
+function lastJson(lines, ev) {
+  for (let i = (lines || []).length - 1; i >= 0; i--) {
+    try { const j = JSON.parse(lines[i]); if (j && j.ev === ev) return j; } catch (e) { /* not json */ }
+  }
+  return null;
+}
+
+/**
+ * Run the plan. Steps already done are skipped (the plan marks them), so running again after a failure or Cancel resumes.
+ * onProgress({ stage: "step"|"line"|"percent"|"skip", stepId, index, count, title, line, fraction }); signal: an AbortSignal.
+ * Resolves { ok, cancelled, stepId, message, details } and never rejects.
+ */
+async function runInstall(deps, plan, onProgress, signal) {
+  const emit = (p) => { try { if (onProgress) onProgress(p); } catch (e) { /* a faulty listener must not stop the install */ } };
+  const paths = plan.paths;
+  const env = engineEnv(deps, { online: true });
+  const specKey = plan.specs.join(" ");
+  const count = plan.steps.length;
+  let index = -1;
+  try {
+    deps.fs.mkdirSync(paths.root, { recursive: true });
+    for (const step of plan.steps) {
+      index++;
+      if (signal && signal.aborted) return { ok: false, cancelled: true, stepId: step.id, message: "Cancelled. Run the install again to carry on.", details: "" };
+      if (step.done && !step.always) { emit({ stage: "skip", stepId: step.id, index, count, title: step.title }); continue; }
+      emit({ stage: "step", stepId: step.id, index, count, title: step.title });
+      const onLine = (line) => emit({ stage: "line", stepId: step.id, index, count, line });
+      let res;
+      if (step.id === "venv") {
+        res = await runCommand(deps, plan.python.command, [...(plan.python.args || []), "-m", "venv", paths.venv], { env, onLine, signal });
+        if (res.code === 0) writeState(deps, paths, { python: { version: plan.python.version ? plan.python.version.join(".") : "", exe: plan.python.exe || "" } });
+      } else if (step.id === "packages") {
+        const args = ["-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--only-binary=:all:", ...plan.specs];
+        res = await runCommand(deps, paths.python, args, { env, onLine, signal });
+        if (res.code === 0) writeState(deps, paths, { packagesKey: specKey, pins: plan.specs });
+      } else if (step.id === "script") {
+        ensureScript(deps, paths);
+        res = { code: 0, tail: [] };
+      } else if (step.id === "model") {
+        const args = [paths.script, "--download", "--model", plan.model, "--model-dir", paths.modelDir(plan.model), "--expected-bytes", String(Math.round(MODELS[plan.model].bytes))];
+        res = await runCommand(deps, paths.python, args, {
+          env, signal,
+          onLine: (line) => {
+            try {
+              const j = JSON.parse(line);
+              if (j && j.ev === "download" && j.expected > 0) { emit({ stage: "percent", stepId: step.id, index, count, fraction: Math.min(1, j.bytes / j.expected), line: formatBytes(j.bytes) + " of about " + formatBytes(j.expected) }); return; }
+              if (j && j.ev === "error") { onLine(j.message); return; }
+            } catch (e) { /* plain text */ }
+            onLine(line);
+          },
+        });
+        if (res.code === 0) writeState(deps, paths, { models: Object.assign({}, readState(deps, paths).models, { [plan.model]: { at: new Date().toISOString() } }) });
+      } else if (step.id === "selftest") {
+        const probe = await runCommand(deps, paths.python, [paths.script, "--probe"], { env: engineEnv(deps), signal, onLine });
+        if (probe.cancelled) return { ok: false, cancelled: true, stepId: step.id, message: "Cancelled.", details: "" };
+        const versions = lastJson(probe.out, "probe") || {};
+        res = await runCommand(deps, paths.python, [paths.script, "--selftest", "--model", plan.model, "--model-dir", paths.modelDir(plan.model), "--device", "auto", "--threads", String(deps.os.cpus().length || 4)], { env: engineEnv(deps), signal, onLine: (line) => { try { const j = JSON.parse(line); if (j.ev === "model") emit({ stage: "line", stepId: step.id, index, count, line: "Loaded on " + j.device + " (" + j.compute + ")" }); else if (j.ev === "error") onLine(j.message); else onLine(line); } catch (e) { onLine(line); } } });
+        const ok = res.code === 0 && lastJson(res.out, "selftest");
+        if (ok) {
+          const model = lastJson(res.out, "model") || {};
+          writeState(deps, paths, {
+            installedAt: new Date().toISOString(), model: plan.model, scriptVersion: SCRIPT_VERSION,
+            device: { device: model.device || "cpu", compute: model.compute || "int8" },
+            versions: { faster_whisper: versions.faster_whisper || "", ctranslate2: versions.ctranslate2 || "" },
+          });
+        } else if (res.code === 0) res = Object.assign({}, res, { code: 5 });
+      }
+      if (res.cancelled) return { ok: false, cancelled: true, stepId: step.id, message: "Cancelled. Run the install again to carry on where it stopped.", details: (res.tail || []).join("\n") };
+      if (res.code !== 0) {
+        const details = (res.tail || []).join("\n") + (res.error ? "\n" + res.error : "");
+        const lines = (res.tail || []).concat(res.error ? [res.error] : []);
+        return { ok: false, cancelled: false, stepId: step.id, message: friendlyError(step.id, lines), details };
+      }
+    }
+    return { ok: true, cancelled: false, stepId: "", message: "The speech engine is ready.", details: "" };
+  } catch (e) {
+    return { ok: false, cancelled: false, stepId: "", message: friendlyError("install", [String(e && e.message)]), details: String(e && e.stack || e) };
+  }
+}
+
+// ---------- removing ----------
+
+/** Size in bytes of everything in a folder (counting stops at a sane limit of files). */
+function folderSize(deps, folder) {
+  const p = pathFor(deps.platform);
+  let total = 0, seen = 0;
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = deps.fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const ent of entries) {
+      if (++seen > 200000) return;
+      const full = p.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else { try { total += deps.fs.statSync(full).size; } catch (e) { /* skip */ } }
+    }
+  };
+  walk(folder);
+  return total;
+}
+
+/** Whether a folder is, by its contents, an engine folder this plugin made. */
+function looksLikeEngine(deps, folder) {
+  const paths = enginePaths(folder, deps.platform);
+  return deps.fs.existsSync(paths.engineJson) || deps.fs.existsSync(paths.venv) || deps.fs.existsSync(paths.script);
+}
+
+/** Remove the engine folder. Refuses a folder that does not look like an engine. The caller has already asked the user. */
+function uninstall(deps, folder, { vaultBase = "" } = {}) {
+  const bad = validateEngineFolder(folder, { vaultBase, platform: deps.platform });
+  if (bad) return { ok: false, message: bad };
+  if (!deps.fs.existsSync(folder)) return { ok: true, message: "There was nothing to remove.", removedBytes: 0 };
+  if (!looksLikeEngine(deps, folder)) return { ok: false, message: "That folder does not look like a Lorebook engine folder, so nothing was removed." };
+  const bytes = folderSize(deps, folder);
+  try {
+    deps.fs.rmSync(folder, { recursive: true, force: true });
+    return { ok: true, message: "Removed " + formatBytes(bytes) + ".", removedBytes: bytes };
+  } catch (e) {
+    return { ok: false, message: "Could not remove the folder (" + (e && e.message ? e.message : e) + "). Close anything using it and try again." };
+  }
+}
+
+module.exports = {
+  PINNED, FFMPEG_HELPER, GPU_LIBS, PY_MIN, PY_MAX, MODELS, MODEL_IDS, HOSTS, GB, MB,
+  cleanSettings, isDesktop, nodeDeps, defaultEngineFolder, enginePaths, engineFolderOf, validateEngineFolder, engineEnv, extraPathDirs,
+  killTree, runCommand, parsePythonProbe, pythonVerdict, pythonCandidates, parseFfmpegVersion, parseNvidiaSmi, detectEnvironment,
+  formatBytes, packageSpecs, installPlan, describePlan, planProblems, readState, writeState, modelReady, completedSteps, engineStatus,
+  ensureScript, friendlyError, runInstall, folderSize, uninstall, looksLikeEngine, PY_PROBE,
+};
+},
+"transcribe-ui": function (require, module, exports) {
+"use strict";
+
+// ---------- Local transcription: the settings section, the plan and transcribe windows, the status bar ----------
+// Desktop only. On a phone the settings section says so and shows no controls, and no command is added.
+// Plain DOM and floats/flex only (no CSS grid), classes azur-tr-*.
+
+const { LOREBOOK_SESSIONS_FOLDER } = require("./config");
+const setup = require("./transcribe-setup");
+const run = require("./transcribe-run");
+
+const SECTION = "Transcription (local)";
+const LANGUAGE_CHOICES = [["ru", "Russian"], ["en", "English"], ["auto", "Detect the language"]];
+const DEVICE_CHOICES = [["auto", "Automatic (GPU if usable, else processor)"], ["cpu", "Processor only"], ["cuda", "NVIDIA GPU"]];
+
+// plugin.transcribeDeps is a seam for tests: fake fs and child_process in place of the real ones.
+const depsOf = (plugin) => plugin.transcribeDeps || setup.nodeDeps();
+const obsidianModule = () => require("obsidian");
+const isMobile = () => { const o = obsidianModule(); return !!(o.Platform && o.Platform.isMobile) || !setup.isDesktop(); };
+const settingsOf = (plugin) => plugin.settings.transcribe || (plugin.settings.transcribe = setup.cleanSettings({}));
+const save = (plugin) => plugin.saveSettings().catch((e) => console.error("Lorebook: could not save the transcription settings", e));
+const vaultBase = (plugin) => { const a = plugin.app.vault.adapter; return a && typeof a.getBasePath === "function" ? a.getBasePath() : ""; };
+const modelLabel = (id) => id + " (about " + setup.formatBytes(setup.MODELS[id].bytes) + ")";
+
+function copyText(text) {
+  const { Notice } = obsidianModule();
+  try { navigator.clipboard.writeText(String(text)); new Notice("Copied."); } catch (e) { new Notice("Could not copy to the clipboard."); }
+}
+
+function openFolder(folder, deps) {
+  try { deps.fs.mkdirSync(folder, { recursive: true }); } catch (e) { /* shown below if it cannot be opened */ }
+  try {
+    const electron = window.require && window.require("electron");
+    if (electron && electron.shell && electron.shell.openPath) { electron.shell.openPath(folder); return; }
+  } catch (e) { /* fall through */ }
+  new (obsidianModule().Notice)("Could not open the folder. It is at: " + folder, 8000);
+}
+
+/** The path of a file chosen with an <input type="file">. Newer Electron removed File.path; webUtils replaced it. */
+function pathOfFile(file) {
+  try {
+    const electron = window.require && window.require("electron");
+    if (electron && electron.webUtils && electron.webUtils.getPathForFile) { const p = electron.webUtils.getPathForFile(file); if (p) return p; }
+  } catch (e) { /* fall through */ }
+  return file && file.path ? String(file.path) : "";
+}
+
+const chooseFile = (onPath, onMissing) => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = setup.isDesktop() ? run.AUDIO_EXTENSIONS.map((e) => "." + e).join(",") + ",audio/*,video/*" : "";
+  input.addEventListener("change", () => {
+    const f = input.files && input.files[0];
+    const p = f ? pathOfFile(f) : "";
+    if (p) onPath(p); else if (f) onMissing(f.name);
+  });
+  input.click();
+};
+
+const div = (parent, cls, text) => parent.createDiv({ cls, text });
+function button(parent, label, onClick, opts = {}) {
+  const b = parent.createEl("button", { text: label, cls: opts.cta ? "mod-cta" : opts.warn ? "mod-warning" : "" });
+  if (opts.disabled) b.disabled = true;
+  b.addEventListener("click", onClick);
+  return b;
+}
+function bar(parent) {
+  const outer = div(parent, "azur-tr-bar");
+  outer.setAttribute("role", "progressbar");
+  const fill = div(outer, "azur-tr-bar-fill");
+  return { outer, set(fraction) { fill.style.width = Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100) + "%"; outer.setAttribute("aria-valuenow", String(Math.round((fraction || 0) * 100))); } };
+}
+
+// ---------- the install, one at a time for the whole plugin ----------
+
+function installerOf(plugin) {
+  if (!plugin.transcribeInstall) plugin.transcribeInstall = { phase: "idle", lines: [], step: "", index: 0, count: 0, fraction: null, note: "", result: null, abort: null, listeners: new Set() };
+  return plugin.transcribeInstall;
+}
+const notify = (ins) => { for (const fn of [...ins.listeners]) { try { fn(); } catch (e) { console.error("Lorebook: install listener failed", e); } } };
+
+async function startInstall(plugin, plan) {
+  const deps = depsOf(plugin);
+  const ins = installerOf(plugin);
+  if (!deps || ins.phase === "running") return;
+  Object.assign(ins, { phase: "running", lines: [], step: "", index: 0, count: plan.steps.length, fraction: null, note: "", result: null, abort: new AbortController() });
+  notify(ins);
+  const res = await setup.runInstall(deps, plan, (p) => {
+    if (p.stage === "step" || p.stage === "skip") { ins.step = p.title; ins.index = p.index; ins.fraction = null; ins.note = ""; if (p.stage === "skip") ins.lines.push(p.title + ": already done"); }
+    else if (p.stage === "percent") { ins.fraction = p.fraction; ins.note = p.line || ""; }
+    else if (p.stage === "line") { ins.lines.push(p.line); if (ins.lines.length > 300) ins.lines.shift(); ins.note = p.line; }
+    notify(ins);
+  }, ins.abort.signal);
+  ins.result = res;
+  ins.phase = res.ok ? "done" : res.cancelled ? "cancelled" : "failed";
+  ins.abort = null;
+  notify(ins);
+  new (obsidianModule().Notice)(res.ok ? "Lorebook: the local speech engine is ready." : "Lorebook: " + res.message, res.ok ? 6000 : 12000);
+}
+
+// ---------- the plan window ----------
+
+function planModal(plugin, env, opts) {
+  const obsidian = obsidianModule();
+  const deps = depsOf(plugin);
+  const s = settingsOf(plugin);
+  const folder = setup.engineFolderOf(deps, s);
+  const choice = { model: opts.model || s.model, ffmpegHelper: !env.ffmpeg.ok, gpuLibs: false };
+  class PlanModal extends obsidian.Modal {
+    onOpen() {
+      this.titleEl.setText("Install the local speech engine");
+      this.contentEl.addClass("azur-tr-modal");
+      this.draw();
+    }
+    plan() {
+      const effectiveHelper = choice.ffmpegHelper && !env.ffmpeg.ok;
+      const specs = setup.packageSpecs({ ffmpegHelper: effectiveHelper, gpuLibs: choice.gpuLibs });
+      const paths = setup.enginePaths(folder, deps.platform);
+      return setup.installPlan({
+        engineFolder: folder, platform: deps.platform, model: choice.model, python: env.python.chosen || undefined, ffmpegFound: env.ffmpeg.ok, ffmpegHelper: effectiveHelper, gpuLibs: choice.gpuLibs,
+        done: setup.completedSteps(deps, paths, choice.model, specs.join(" ")),
+      });
+    }
+    draw() {
+      const el = this.contentEl;
+      el.empty();
+      const plan = this.plan();
+      const problems = setup.planProblems(plan, env);
+      div(el, "azur-tr-lead", "Nothing is downloaded until you press Install. This is everything it will do.");
+      new obsidian.Setting(el).setName("Speech model").setDesc("Bigger models hear names and rare words better and run slower.").addDropdown((d) => {
+        for (const id of setup.MODEL_IDS) d.addOption(id, modelLabel(id));
+        d.setValue(choice.model).onChange((v) => { choice.model = v; this.draw(); });
+      });
+      if (!env.ffmpeg.ok) {
+        new obsidian.Setting(el).setName("ffmpeg was not found").setDesc("Lorebook can add a small ffmpeg (about 30 MB, from pypi.org) inside the engine, so you need nothing else. Without it the audio is still decoded, by a library that comes with the speech engine.")
+          .addToggle((t) => t.setValue(choice.ffmpegHelper).onChange((v) => { choice.ffmpegHelper = v; this.draw(); }));
+      }
+      if (env.gpu.ok) {
+        new obsidian.Setting(el).setName("Also install the NVIDIA libraries").setDesc("Found " + env.gpu.name + ". The CUDA libraries add about 1.3 GB and let the GPU transcribe, much faster. They have not been verified on a real machine yet; the processor is used if they fail. Optional.")
+          .addToggle((t) => t.setValue(choice.gpuLibs).onChange((v) => { choice.gpuLibs = v; this.draw(); }));
+      }
+      div(el, "azur-tr-where", "Folder, on this computer only and outside the vault: " + plan.folder);
+      const list = el.createEl("ol", { cls: "azur-tr-steps" });
+      for (const step of plan.steps) {
+        const li = list.createEl("li", { cls: step.done ? "is-done" : "" });
+        div(li, "azur-tr-step-title", step.title + (step.done ? " (already done)" : ""));
+        const meta = step.network ? "Download about " + setup.formatBytes(step.bytes) + " from " + step.host : "On this computer, no download";
+        if (!step.done) div(li, "azur-tr-step-meta", meta);
+        div(li, "azur-tr-step-detail", step.detail);
+      }
+      if (plan.hosts.length) div(el, "azur-tr-hosts", "Network, only now and only to: " + plan.hosts.map((h) => h.host + " (" + h.also + ") for " + h.why).join("; ") + ". Transcribing a recording later uses no network at all, and the audio never leaves this computer.");
+      else div(el, "azur-tr-hosts", "Nothing needs downloading: everything is already here.");
+      div(el, "azur-tr-totals", "Download about " + setup.formatBytes(plan.downloadBytes) + ". Disk needed about " + setup.formatBytes(plan.diskBytes) + (env.disk.freeBytes != null ? " (" + setup.formatBytes(env.disk.freeBytes) + " free)" : "") + ". Time about " + plan.minutes + " minutes or more, depending on the connection. You can cancel and carry on later.");
+      for (const p of problems) div(el, "azur-tr-problem", p);
+      const row = el.createDiv({ cls: "modal-button-container" });
+      button(row, "Install", () => { this.close(); startInstall(plugin, this.plan()); }, { cta: true, disabled: problems.length > 0 });
+      button(row, "Copy this plan", () => copyText(setup.describePlan(plan)));
+      button(row, "Cancel", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  return new PlanModal(plugin.app);
+}
+
+async function openPlan(plugin, opts = {}) {
+  const deps = depsOf(plugin);
+  if (!deps) return;
+  const s = settingsOf(plugin);
+  const folder = setup.engineFolderOf(deps, s);
+  const bad = setup.validateEngineFolder(folder, { vaultBase: vaultBase(plugin), platform: deps.platform });
+  if (bad) { new (obsidianModule().Notice)("Lorebook: " + bad, 10000); return; }
+  const wait = new (obsidianModule().Notice)("Lorebook: checking this computer\u2026", 0);
+  let env;
+  try { env = await setup.detectEnvironment(deps, { pythonPath: s.pythonPath, ffmpegPath: s.ffmpegPath, engineFolder: folder }); }
+  finally { if (wait.hide) wait.hide(); }
+  plugin.transcribeEnv = env;
+  planModal(plugin, env, opts).open();
+}
+
+// ---------- the settings section ----------
+
+function azurTranscribeSettings(plugin, container, rerender) {
+  const obsidian = obsidianModule();
+  container.empty();
+  container.addClass("azur-tr");
+  if (isMobile()) {
+    div(container, "azur-tr-note", "Local transcription needs the desktop app: it runs a speech engine on your computer. Nothing here works on a phone or tablet. A transcript made on the desktop syncs like any other note.");
+    return;
+  }
+  const deps = depsOf(plugin);
+  if (!deps) { div(container, "azur-tr-note", "Local transcription could not start here: Obsidian did not allow access to the computer."); return; }
+  const s = settingsOf(plugin);
+  const ins = installerOf(plugin);
+  const draw = () => { container.empty(); build(); };
+  const build = () => {
+    const folder = setup.engineFolderOf(deps, s);
+    const status = setup.engineStatus(deps, folder, s.model);
+    const paths = setup.enginePaths(folder, deps.platform);
+    const state = setup.readState(deps, paths);
+
+    div(container, "azur-tr-lead", "Turn a session recording into a transcript note, on this computer. The audio never leaves it: the network is used only while you install, to fetch the Python libraries from pypi.org and the speech model from huggingface.co.");
+    const line = div(container, "azur-tr-status azur-tr-" + status.state, status.message);
+    line.setAttribute("role", "status");
+
+    // the environment, as found
+    const env = plugin.transcribeEnv;
+    const table = div(container, "azur-tr-env");
+    const row = (name, value, bad) => { const r = div(table, "azur-tr-env-row" + (bad ? " is-bad" : "")); div(r, "azur-tr-env-name", name); div(r, "azur-tr-env-value", value); };
+    if (env) {
+      row("Python", env.python.ok ? env.python.chosen.text + " (" + env.python.chosen.label + ")" : env.python.problem, !env.python.ok);
+      row("ffmpeg", env.ffmpeg.ok ? env.ffmpeg.version + (env.ffmpeg.source === "user" ? " (your path)" : " (on PATH)") : "Not found. The installer can add a small one.", false);
+      row("NVIDIA GPU", env.gpu.ok ? env.gpu.name + ", driver " + env.gpu.driver : "None found. The processor is used, which is fine.", false);
+      row("Disk", env.disk.freeBytes != null ? setup.formatBytes(env.disk.freeBytes) + " free where the engine lives" : "Free space unknown", false);
+      row("Processor threads", String(env.cpu.threads), false);
+    } else div(table, "azur-tr-env-empty", "Press Check this computer to see what is installed here: Python, ffmpeg, a GPU and free disk space.");
+    new obsidian.Setting(container).setName("Check this computer").setDesc("Looks for Python 3.9 to 3.14, ffmpeg and an NVIDIA GPU. Installs nothing.")
+      .addButton((b) => b.setButtonText("Check").onClick(async () => {
+        b.setDisabled(true).setButtonText("Checking\u2026");
+        try { plugin.transcribeEnv = await setup.detectEnvironment(deps, { pythonPath: s.pythonPath, ffmpegPath: s.ffmpegPath, engineFolder: folder }); }
+        finally { draw(); }
+      }));
+
+    // where it lives
+    const where = new obsidian.Setting(container).setName("Engine folder")
+      .setDesc("On this computer only, outside the vault, so the vault's sync never copies the Python environment or the multi-gigabyte models. Currently: " + folder);
+    where.addButton((b) => b.setButtonText("Open folder").onClick(() => openFolder(folder, deps)));
+    where.addText((t) => t.setPlaceholder("Another folder (full path)").setValue(s.engineFolder || "").onChange(async (v) => {
+      const next = v.trim();
+      const bad = next ? setup.validateEngineFolder(next, { vaultBase: vaultBase(plugin), platform: deps.platform }) : "";
+      if (bad) { new obsidian.Notice("Lorebook: " + bad, 8000); return; }
+      s.engineFolder = next;
+      await save(plugin);
+    }));
+    new obsidian.Setting(container).setName("Python and ffmpeg (optional)")
+      .setDesc("Leave empty to find them automatically. Give the full path of python.exe or ffmpeg.exe to use a particular one.")
+      .addText((t) => t.setPlaceholder("Python").setValue(s.pythonPath || "").onChange(async (v) => { s.pythonPath = v.trim(); await save(plugin); }))
+      .addText((t) => t.setPlaceholder("ffmpeg").setValue(s.ffmpegPath || "").onChange(async (v) => { s.ffmpegPath = v.trim(); await save(plugin); }));
+
+    // choices
+    new obsidian.Setting(container).setName("Speech model").setDesc("small is quick and misses names; medium is the usual choice; large-v3 is the most accurate and the slowest. " + setup.MODELS[s.model].note + " Installed: " + (status.installedModels && status.installedModels.length ? status.installedModels.join(", ") : "none") + ".")
+      .addDropdown((d) => {
+        for (const id of setup.MODEL_IDS) d.addOption(id, modelLabel(id));
+        d.setValue(s.model).onChange(async (v) => { s.model = v; await save(plugin); draw(); });
+      });
+    const speed = state.lastSpeed && state.lastSpeed.xrt > 0 ? "Last measured here: " + run.formatSpeed(state.lastSpeed.xrt) + " with " + state.lastSpeed.model + " (" + (state.lastSpeed.device || "processor") + "), so an hour of audio takes about " + run.formatDuration(3600 / state.lastSpeed.xrt) + "." : "How fast it is depends on your computer, and a long session can take hours on a processor. After the first run this shows what was measured here, and the progress view uses it for the time left.";
+    div(container, "azur-tr-speed", speed);
+    new obsidian.Setting(container).setName("Language").setDesc("The language spoken in the recording.")
+      .addDropdown((d) => { for (const [v, l] of LANGUAGE_CHOICES) d.addOption(v, l); d.setValue(s.language).onChange(async (v) => { s.language = v; await save(plugin); }); });
+    new obsidian.Setting(container).setName("Compute device").setDesc("Automatic uses an NVIDIA GPU (float16) when its libraries are installed and works, otherwise the processor (int8, all logical cores).")
+      .addDropdown((d) => { for (const [v, l] of DEVICE_CHOICES) d.addOption(v, l); d.setValue(s.device).onChange(async (v) => { s.device = v; await save(plugin); }); });
+
+    // install, progress, remove
+    const busy = ins.phase === "running";
+    const act = new obsidian.Setting(container).setName(status.state === "ready" ? "Install another model or repair" : status.state === "repair" ? "Repair" : "Install")
+      .setDesc("Shows exactly what will be downloaded, from where, and how big it is, before anything happens. Steps already done are skipped.");
+    act.addButton((b) => b.setButtonText(status.state === "not-installed" ? "Install\u2026" : "Repair or add a model\u2026").setCta().setDisabled(busy).onClick(() => openPlan(plugin)));
+    if (status.state !== "not-installed") act.addButton((b) => b.setButtonText("Uninstall\u2026").setWarning().setDisabled(busy).onClick(() => uninstallModal(plugin, folder, deps, draw).open()));
+    const jobs = plugin.sessionTranscription ? plugin.sessionTranscription.listJobs() : [];
+    if (jobs.some((j) => j.status === "done")) {
+      new obsidian.Setting(container).setName("Finished jobs").setDesc("Each finished job keeps its recognised text so name corrections can be reviewed. Clear them to free the space.")
+        .addButton((b) => b.setButtonText("Clear finished jobs").onClick(() => { new obsidian.Notice("Lorebook: removed " + plugin.sessionTranscription.clearFinishedJobs() + " finished job(s)."); draw(); }));
+    }
+    const prog = div(container, "azur-tr-progress");
+    if (ins.phase !== "idle") {
+      const head = div(prog, "azur-tr-progress-head", ins.phase === "running" ? "Step " + (ins.index + 1) + " of " + ins.count + ": " + ins.step : ins.phase === "done" ? "The speech engine is installed." : ins.result ? ins.result.message : "");
+      head.setAttribute("role", "status");
+      if (ins.phase === "running") {
+        const b = bar(prog);
+        if (ins.fraction != null) b.set(ins.fraction); else prog.addClass("is-busy");
+        div(prog, "azur-tr-progress-line", ins.note);
+        button(prog, "Cancel", () => { if (ins.abort) ins.abort.abort(); });
+      } else if (ins.phase === "failed" || ins.phase === "cancelled") {
+        if (ins.result && ins.result.details) button(prog, "Copy details", () => copyText(ins.result.details));
+        if (ins.phase === "failed") div(prog, "azur-tr-hint", "Nothing is lost: install again and it carries on from the step that failed.");
+      }
+    }
+    div(container, "azur-tr-note", "Privacy: recordings and transcripts are read and written on this computer only. Transcribing uses no network at all. The recordings folder \u201c" + LOREBOOK_SESSIONS_FOLDER + "\u201d stays excluded from the world, the player export and Hindsight.");
+  };
+  // a settings page that was closed stops listening at the next update
+  const listener = () => { if (container.isConnected === false) ins.listeners.delete(listener); else draw(); };
+  ins.listeners.add(listener);
+  build();
+}
+
+function uninstallModal(plugin, folder, deps, done) {
+  const obsidian = obsidianModule();
+  class UninstallModal extends obsidian.Modal {
+    onOpen() {
+      this.titleEl.setText("Remove the speech engine?");
+      const size = setup.folderSize(deps, folder);
+      div(this.contentEl, "azur-tr-lead", "This deletes " + folder + " (" + setup.formatBytes(size) + "): the Python environment, the downloaded models and any unfinished transcription jobs. Your notes and recordings are not touched. You can install again later.");
+      const row = this.contentEl.createDiv({ cls: "modal-button-container" });
+      button(row, "Remove " + setup.formatBytes(size), () => {
+        const r = setup.uninstall(deps, folder, { vaultBase: vaultBase(plugin) });
+        new obsidian.Notice("Lorebook: " + r.message, 8000);
+        this.close();
+        if (done) done();
+      }, { warn: true });
+      button(row, "Keep it", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  return new UninstallModal(plugin.app);
+}
+
+// ---------- the transcribe window ----------
+
+function reviewModal(plugin, jobId) {
+  const obsidian = obsidianModule();
+  class ReviewModal extends obsidian.Modal {
+    onOpen() {
+      this.titleEl.setText("Names corrected from your notes");
+      const api = plugin.sessionTranscription;
+      const saved = api.corrections(jobId) || { summary: [], disabled: [] };
+      const off = new Set(saved.disabled || []);
+      const el = this.contentEl;
+      el.addClass("azur-tr-modal");
+      div(el, "azur-tr-lead", "Each line is a spelling the recogniser produced that looks like a name in your notes. Untick the ones that are wrong, then rewrite the note. The recognised text is kept, so nothing is lost.");
+      if (!saved.summary.length) div(el, "azur-tr-note", "No names were corrected.");
+      const list = el.createDiv({ cls: "azur-tr-corrections" });
+      for (const c of saved.summary) {
+        const key = c.from + ">" + c.to;
+        const label = list.createEl("label", { cls: "azur-tr-correction" });
+        const box = label.createEl("input", { attr: { type: "checkbox" } });
+        box.checked = !off.has(key);
+        box.addEventListener("change", () => { if (box.checked) off.delete(key); else off.add(key); });
+        label.createSpan({ text: c.from + " \u2192 " + c.to, cls: "azur-tr-correction-pair" });
+        label.createSpan({ text: "\u00d7" + c.count + (c.name ? " (" + c.name + ")" : ""), cls: "azur-tr-correction-meta" });
+      }
+      const row = el.createDiv({ cls: "modal-button-container" });
+      if (saved.summary.length) button(row, "Rewrite the note", async () => {
+        try { await api.rewriteNote(jobId, [...off]); new obsidian.Notice("Lorebook: the transcript note was rewritten."); this.close(); }
+        catch (e) { new obsidian.Notice("Lorebook: " + (e && e.message ? e.message : e), 10000); }
+      }, { cta: true });
+      button(row, "Close", () => this.close());
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  return new ReviewModal(plugin.app);
+}
+
+function transcribeModal(plugin) {
+  const obsidian = obsidianModule();
+  class TranscribeModal extends obsidian.Modal {
+    onOpen() {
+      this.titleEl.setText("Transcribe a recording");
+      this.contentEl.addClass("azur-tr-modal");
+      this.form = null;
+      this.unsubscribe = plugin.sessionTranscription.subscribe(() => this.onState());
+      this.lastPhase = "";
+      this.onState(true);
+    }
+    onClose() { if (this.unsubscribe) this.unsubscribe(); this.contentEl.empty(); }
+    onState(force) {
+      const st = plugin.sessionTranscription.state;
+      if (!force && st.phase === this.lastPhase && st.phase === "running") { this.updateProgress(st); return; }
+      this.lastPhase = st.phase;
+      this.contentEl.empty();
+      if (st.phase === "running") this.drawRunning(st);
+      else if (st.phase === "done") this.drawDone(st);
+      else if (st.phase === "paused" || st.phase === "cancelled" || st.phase === "failed") this.drawStopped(st);
+      else this.drawForm();
+    }
+
+    drawForm() {
+      const el = this.contentEl;
+      const api = plugin.sessionTranscription;
+      const s = settingsOf(plugin);
+      const deps = depsOf(plugin);
+      const status = api.engineStatus();
+      if (status.state !== "ready") {
+        div(el, "azur-tr-problem", status.state === "not-installed" ? "The speech engine is not installed yet." : status.message);
+        div(el, "azur-tr-note", "Install it once in Lorebook settings, under Transcription (local). It takes a few minutes and some gigabytes, and shows you the plan first.");
+        const row = el.createDiv({ cls: "modal-button-container" });
+        button(row, "Open settings", () => { plugin.settingsSectionRequest = SECTION; const cmd = plugin.hubCommands && plugin.hubCommands.get("open-lorebook-settings"); this.close(); if (cmd) cmd.callback(); }, { cta: true });
+        button(row, "Close", () => this.close());
+        return;
+      }
+      const jobs = api.listJobs().filter((j) => j.status !== "done" && j.status !== "discarded");
+      if (jobs.length) {
+        const box = div(el, "azur-tr-jobs");
+        div(box, "azur-tr-lead", "Unfinished transcriptions");
+        for (const j of jobs) {
+          const r = div(box, "azur-tr-job");
+          div(r, "azur-tr-job-name", (j.audioName || "recording") + " \u2013 " + Math.round(((j.doneSec || 0) / (j.totalSec || 1)) * 100) + "% (" + j.status + ")");
+          button(r, "Continue", () => { api.resume(j.id).catch((e) => new obsidian.Notice("Lorebook: " + e.message, 8000)); });
+          button(r, "Discard", () => { api.discard(j.id); this.onState(true); });
+        }
+      }
+      const f = this.form || (this.form = { path: "", name: "", date: "", inWorld: "", model: s.model, language: s.language, useVaultNames: s.useVaultNames !== false, correctNames: s.correctNames !== false, nameTouched: false });
+      let nameInput = null, dateInput = null, startBtn = null, hint = null, pathInput = null;
+      const refresh = () => {
+        const r = f.path ? run.resolveAudioInput(plugin, f.path, deps) : null;
+        if (hint) { hint.setText(!f.path ? "" : r && r.ok ? "Found: " + r.name + (r.inVault ? " (in your vault, read in place)" : " (read where it is; never copied into the vault)") + (r.warning ? ". " + r.warning : "") : r ? r.message : ""); hint.toggleClass("is-bad", !!r && !r.ok); }
+        if (startBtn) startBtn.disabled = !(r && r.ok);
+        return r;
+      };
+      const fromPath = () => {
+        const r = refresh();
+        if (!r || !r.ok) return;
+        if (!f.date) f.date = run.guessRecordingDate(r.name, r.mtimeMs, 0);
+        if (!f.nameTouched) f.name = run.defaultNoteName(f.date);
+        if (nameInput) nameInput.setValue(f.name);
+        if (dateInput) dateInput.setValue(f.date);
+      };
+      new obsidian.Setting(el).setName("Recording").setDesc("A file on this computer: m4a, mp3, wav and most others. It stays where it is.")
+        .addText((t) => { pathInput = t; t.setPlaceholder("C:\\Users\\you\\Downloads\\session.m4a").setValue(f.path).onChange((v) => { f.path = v.trim(); fromPath(); }); })
+        .addButton((b) => b.setButtonText("Browse\u2026").onClick(() => chooseFile((p) => { f.path = p; pathInput.setValue(p); fromPath(); }, (n) => new obsidian.Notice("Lorebook: Obsidian did not give the path of \u201c" + n + "\u201d. Paste the full path instead.", 8000))));
+      hint = div(el, "azur-tr-hint");
+      new obsidian.Setting(el).setName("Note name").setDesc("Saved in " + LOREBOOK_SESSIONS_FOLDER + ", which stays out of the world, the export and Hindsight.")
+        .addText((t) => { nameInput = t; t.setValue(f.name).onChange((v) => { f.name = v; f.nameTouched = true; }); });
+      new obsidian.Setting(el).setName("Date of the session").setDesc("Taken from the file name or the file's date; change it if it is wrong.")
+        .addText((t) => { dateInput = t; t.inputEl.type = "date"; t.setValue(f.date).onChange((v) => { f.date = v; if (!f.nameTouched) { f.name = run.defaultNoteName(v); nameInput.setValue(f.name); } }); });
+      new obsidian.Setting(el).setName("In-world date (optional)").setDesc("For example 0680-05-22. Written into the note's properties; leave empty to skip.")
+        .addText((t) => t.setValue(f.inWorld).onChange((v) => { f.inWorld = v.trim(); }));
+      new obsidian.Setting(el).setName("Model and language")
+        .addDropdown((d) => { for (const id of setup.MODEL_IDS) if (status.installedModels.includes(id)) d.addOption(id, id); d.setValue(status.installedModels.includes(f.model) ? f.model : status.installedModels[0]).onChange((v) => { f.model = v; }); })
+        .addDropdown((d) => { for (const [v, l] of LANGUAGE_CHOICES) d.addOption(v, l); d.setValue(f.language).onChange((v) => { f.language = v; }); });
+      new obsidian.Setting(el).setName("Use vault names to help recognition").setDesc("Gives the recogniser the names of your world's notes and their aliases, so it hears them better. They stay on this computer.")
+        .addToggle((t) => t.setValue(f.useVaultNames).onChange((v) => { f.useVaultNames = v; }));
+      new obsidian.Setting(el).setName("Correct names afterwards").setDesc("Nudges words that look almost like a name in your notes to that name. Every change is listed for review, and the recognised text is kept.")
+        .addToggle((t) => t.setValue(f.correctNames).onChange((v) => { f.correctNames = v; }));
+      const st = setup.readState(deps, setup.enginePaths(setup.engineFolderOf(deps, s), deps.platform));
+      div(el, "azur-tr-speed", st.lastSpeed && st.lastSpeed.xrt > 0 ? "Last speed here: " + run.formatSpeed(st.lastSpeed.xrt) + " (" + st.lastSpeed.model + "). Close this window any time; the job keeps running and shows in the status bar." : "Speed depends on the computer; it is measured on the first run. You can close this window; the job keeps running and shows in the status bar.");
+      const row = el.createDiv({ cls: "modal-button-container" });
+      startBtn = button(row, "Start", () => {
+        const r = refresh();
+        if (!r || !r.ok) return;
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? f.date : run.guessRecordingDate(r.name, r.mtimeMs, 0);
+        plugin.sessionTranscription.start({
+          audioPath: f.path, language: f.language, model: f.model, noteName: run.safeNoteName(f.name, run.defaultNoteName(date)), recordedDate: date, inWorldDate: f.inWorld,
+          useVaultNames: f.useVaultNames, correctNames: f.correctNames,
+        }).catch((e) => new obsidian.Notice("Lorebook: " + (e && e.message ? e.message : e), 10000));
+      }, { cta: true, disabled: true });
+      button(row, "Close", () => this.close());
+      if (f.path) refresh();
+    }
+
+    drawRunning(st) {
+      const el = this.contentEl;
+      this.ui = {};
+      div(el, "azur-tr-lead", (st.opts && st.opts.audioPath ? st.opts.audioPath.split(/[\\/]/).pop() : "Recording"));
+      this.ui.head = div(el, "azur-tr-progress-head");
+      this.ui.head.setAttribute("role", "status");
+      this.ui.bar = bar(el);
+      this.ui.stats = div(el, "azur-tr-stats");
+      this.ui.text = div(el, "azur-tr-live");
+      this.ui.text.setAttribute("lang", "ru");
+      div(el, "azur-tr-hint", "You can close this window: the job keeps running, and the status bar shows it. Pause stops the engine and keeps everything recognised so far; continue picks up from there.");
+      const row = el.createDiv({ cls: "modal-button-container" });
+      button(row, "Pause", () => plugin.sessionTranscription.pause());
+      button(row, "Cancel", () => plugin.sessionTranscription.cancel(), { warn: true });
+      button(row, "Hide", () => this.close());
+      this.updateProgress(st);
+    }
+    updateProgress(st) {
+      const p = st.progress, ui = this.ui;
+      if (!ui || !ui.head) return;
+      if (!p) { ui.head.setText("Starting\u2026"); return; }
+      const stage = p.stage === "starting" ? "Starting\u2026" : p.stage === "loading" ? "Loading the model\u2026" : p.stage === "log" ? "Working\u2026" : Math.round(p.fraction * 100) + "% of the recording";
+      ui.head.setText(stage);
+      ui.bar.set(p.fraction);
+      ui.stats.setText([
+        "Audio " + run.formatDuration(p.doneSec) + " of " + run.formatDuration(p.totalSec),
+        "elapsed " + run.formatDuration(p.elapsedSec),
+        "speed " + run.formatSpeed(p.xrt),
+        p.etaSec != null ? "about " + run.formatDuration(p.etaSec) + " left" + (p.measured ? "" : " (a guess from the last run)") : "time left: measuring",
+        p.device ? "on " + p.device : "",
+      ].filter(Boolean).join("  \u00b7  "));
+      if (p.text) ui.text.setText(p.text);
+    }
+
+    drawStopped(st) {
+      const el = this.contentEl;
+      div(el, st.phase === "failed" ? "azur-tr-problem" : "azur-tr-lead", st.message || "Stopped.");
+      const row = el.createDiv({ cls: "modal-button-container" });
+      if (st.jobId) button(row, st.phase === "failed" ? "Try again from here" : "Continue", () => plugin.sessionTranscription.resume(st.jobId).catch((e) => new obsidian.Notice("Lorebook: " + e.message, 8000)), { cta: true });
+      if (st.details) button(row, "Copy details", () => copyText(st.details));
+      if (st.jobId) button(row, "Discard job", () => { plugin.sessionTranscription.discard(st.jobId); plugin.sessionTranscription.reset(); });
+      button(row, "New recording", () => plugin.sessionTranscription.reset());
+      button(row, "Close", () => this.close());
+    }
+
+    drawDone(st) {
+      const el = this.contentEl;
+      const r = st.result || {};
+      div(el, "azur-tr-lead", "The transcript is ready: " + r.path);
+      div(el, "azur-tr-stats", (r.paragraphCount || 0) + " paragraphs from " + (r.segmentCount || 0) + " segments." + (r.count ? " " + r.count + " name" + (r.count === 1 ? "" : "s") + " corrected from your notes." : ""));
+      if (r.warning) div(el, "azur-tr-problem", r.warning);
+      const row = el.createDiv({ cls: "modal-button-container" });
+      button(row, "Open transcript", () => { this.close(); openTranscript(plugin, r); }, { cta: true });
+      button(row, "Open Session review", () => { this.close(); const cmd = plugin.hubCommands && plugin.hubCommands.get("open-session-review"); if (cmd) cmd.callback(); });
+      if (r.count) button(row, "Review " + r.count + " correction" + (r.count === 1 ? "" : "s"), () => reviewModal(plugin, st.jobId).open());
+      button(row, "Transcribe another", () => plugin.sessionTranscription.reset());
+      button(row, "Close", () => { plugin.sessionTranscription.reset(); this.close(); });
+    }
+  }
+  return new TranscribeModal(plugin.app);
+}
+
+function openTranscript(plugin, result) {
+  try {
+    const file = result.file || plugin.app.vault.getAbstractFileByPath(result.path);
+    if (file) plugin.app.workspace.getLeaf(false).openFile(file);
+  } catch (e) { console.error("Lorebook: could not open the transcript", e); }
+}
+
+// ---------- start-up ----------
+
+function azurTranscribe(plugin) {
+  const obsidian = obsidianModule();
+  plugin.sessionTranscription = run.createSessionTranscription(plugin, { deps: plugin.transcribeDeps });
+  if (!setup.isDesktop() || !depsOf(plugin)) return;
+  plugin.addCommand({ id: "transcribe-recording", name: "Transcribe a recording\u2026", callback: () => transcribeModal(plugin).open() });
+
+  // the running job in the status bar, so the window can be closed
+  const item = plugin.addStatusBarItem();
+  item.addClass("azur-tr-statusbar");
+  item.addClass("is-hidden");
+  item.setAttribute("aria-label", "Local transcription");
+  const label = document.createElement("span");
+  item.append(label);
+  item.addEventListener("click", () => transcribeModal(plugin).open());
+  let lastPhase = "";
+  const off = plugin.sessionTranscription.subscribe((st) => {
+    const p = st.progress;
+    item.toggleClass("is-hidden", st.phase === "idle");
+    if (st.phase === "running") label.setText("Transcribing " + (p ? Math.round(p.fraction * 100) + "%" + (p.etaSec != null ? " \u00b7 " + run.formatDuration(p.etaSec) + " left" : "") : "\u2026"));
+    else if (st.phase === "paused") label.setText("Transcription paused");
+    else if (st.phase === "cancelled") label.setText("Transcription cancelled");
+    else if (st.phase === "failed") label.setText("Transcription failed");
+    else if (st.phase === "done") label.setText("Transcript ready");
+    if (st.phase !== lastPhase) {
+      if (st.phase === "done") new obsidian.Notice("Lorebook: transcript ready: " + (st.result ? st.result.path : "") + (st.result && st.result.count ? " (" + st.result.count + " names corrected, review in the transcribe window)" : ""), 10000);
+      else if (st.phase === "failed") new obsidian.Notice("Lorebook: " + st.message, 12000);
+      lastPhase = st.phase;
+    }
+  });
+  // closing Obsidian or reloading the plugin stops the engine; the job stays on disk to be continued
+  plugin.register(() => {
+    off();
+    try { plugin.sessionTranscription.pause(); } catch (e) { /* nothing running */ }
+    item.remove();
+  });
+}
+
+module.exports = { azurTranscribe, azurTranscribeSettings, openPlan, transcribeModal, reviewModal, planModal, uninstallModal, installerOf, startInstall, pathOfFile, SECTION, helpers: { modelLabel, LANGUAGE_CHOICES, DEVICE_CHOICES } };
 },
 "vault-setup": function (require, module, exports) {
 "use strict";
