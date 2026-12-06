@@ -115,6 +115,76 @@
 }
 :root.lorebook-v2 body[class*="lb2-"].lb2-museum .azur-wstats-warn { border-inline-start-color: var(--lb2-alert, var(--lb2-acc)); }
 
+/* ---- World statistics, "How finished is it" (LbProgress): Chronicle, Atlas and Museum through the tokens ----- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin { max-width: none; margin: 0; gap: 20px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="all"] { --wfin-c: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="person"] { --wfin-c: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="place"] { --wfin-c: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="faction"] { --wfin-c: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="item"] { --wfin-c: var(--lb2-kin); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="other"] { --wfin-c: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-tabs .azur-wstats-tab.is-on,
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-sort.is-on { background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-title { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.5rem; line-height: 1.1; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-sub, .azur-wfin-kind-name, .azur-wfin-side-kind, .azur-wfin-side-pct, .azur-wfin-tile-left, .azur-wfin-kind-count, .azur-wfin-h) {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-variant: normal; font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-kind-name, .azur-wfin-side-kind) { color: var(--wfin-c); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-pct { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind {
+  padding: 12px 14px; gap: 6px; background: var(--lb2-card); color: var(--lb2-ink);
+  border: 1px solid var(--lb2-edge); border-top: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind:hover { border-color: var(--lb2-acc); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind.is-on { border-color: var(--lb2-acc); background: var(--lb2-card); box-shadow: var(--lb2-float); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind.is-on .azur-wfin-kind-pct { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind-pct { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 2.1rem; line-height: 1.05; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-track { height: .375rem; background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); box-sizing: border-box; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-fill { background: var(--wfin-c); opacity: 1; border-radius: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-fill.is-full { background: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin .azur-wfin-fill { transition: width 420ms var(--lb2-ease); }
+:root.lorebook-v2 body[class*="lb2-"].lb2-still .azur-wfin .azur-wfin-fill { transition: none; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-mosaic, .azur-wfin-side) {
+  padding: 18px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-top: 1px solid var(--lb2-edge);
+  border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile {
+  background: transparent; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: inset 0 -3px 0 var(--wfin-c); color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile:hover { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile.is-on { background: var(--lb2-card-2); border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile-name { font-family: var(--lb2-body); font-size: .95rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile.is-done .azur-wfin-tile-left { color: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-pic, .azur-wfin-glyph) { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-glyph { background: var(--lb2-card-2); color: var(--wfin-c); font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile:not(.is-done) .azur-wfin-pic { opacity: .85; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-name { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.65rem; color: var(--lb2-ink); border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-name:hover { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-h { margin: 0 0 6px; padding-bottom: 6px; border-block-end: 1px solid var(--lb2-rule); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item { min-height: 2.75rem; border-block-end: 1px solid var(--lb2-rule); font-family: var(--lb2-body); font-size: .95rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item.is-present { color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-box { border-color: var(--lb2-alert, var(--lb2-enemy)); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item.is-present .azur-wfin-box { border-color: var(--lb2-friend); background: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-fill-in, :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem; letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case); color: var(--lb2-acc); background: transparent; border: 0; box-shadow: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name { font-family: var(--lb2-body); font-size: .95rem; letter-spacing: 0; text-transform: none; color: var(--lb2-teach); border-block-end: 1px dotted var(--lb2-teach); padding: 2px 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-fill-in:hover, :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name:hover { color: var(--lb2-ink); text-decoration: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin :is(button, a):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost { border-block-end: 1px dotted var(--lb2-rule); padding: 6px 0; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) :is(.azur-wfin-kind, .azur-wfin-mosaic, .azur-wfin-side) { animation: lb2-rise 420ms var(--lb2-ease) both; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-mosaic { animation-delay: 100ms; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-side { animation-delay: 140ms; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-tile { transition: background-color 160ms var(--lb2-ease), border-color 160ms var(--lb2-ease); }
+/* Museum: one hairline frame, so the panels lose their shadow */
+:root.lorebook-v2 body[class*="lb2-"].lb2-museum :is(.azur-wfin-kind, .azur-wfin-kind.is-on, .azur-wfin-mosaic, .azur-wfin-side) { box-shadow: none; }
+@media (max-width: 720px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side { position: static; max-width: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-order { margin-left: 0; }
+}
+
 /* ---- Date calculator (LbCalendar, the right-hand panel) ------------------------------------- */
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-note { font-family: var(--lb2-body); font-style: italic; font-size: .9rem; color: var(--lb2-muted); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-tool { padding: 14px 0 12px; border-top: 0; }
