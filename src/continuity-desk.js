@@ -756,11 +756,11 @@ function defineView(plugin) {
         if (mine === this.token) { this.scanning = false; this.scanned = true; this.render(); }
       }
     }
-    get open() {
+    get unsettled() {
       const settled = new Set(this.done.map((d) => d.issue.id));
       return this.issues.filter((i) => !settled.has(i.id));
     }
-    get shown() { return this.open.filter((i) => this.kind === "All" || i.kind === this.kind); }
+    get shown() { return this.unsettled.filter((i) => this.kind === "All" || i.kind === this.kind); }
     get current() {
       const list = this.shown;
       return list.find((i) => i.id === this.sel) || list[0] || null;
@@ -861,7 +861,7 @@ function defineView(plugin) {
       holder.createEl("h2", { cls: "azur-view-title azur-cont-title", text: "Continuity desk" });
       holder.createSpan({ cls: "azur-cont-lab azur-cont-sub", text: "Places where the world disagrees with itself" });
       holder.createSpan({ cls: "azur-cont-grow" });
-      const n = this.open.length;
+      const n = this.unsettled.length;
       holder.createSpan({ cls: "azur-cont-lab azur-cont-count" + (n || this.scanning ? "" : " is-clear"), attr: { role: "status" },
         text: this.scanning && !this.scanned ? "Checking…" : n ? n + " to look at" : "All clear" });
       const again = this.btn(holder, this.scanning ? "Checking…" : "Check again", () => this.scan(), "azur-cont-btn");
@@ -870,7 +870,7 @@ function defineView(plugin) {
       live.setAttribute("aria-pressed", String(this.live));
     }
     renderLeft(left) {
-      const counts = countsByKind(this.open);
+      const counts = countsByKind(this.unsettled);
       const filters = left.createDiv({ cls: "azur-cont-filters", attr: { role: "group", "aria-label": "Kind of issue" } });
       for (const k of ["All", ...KINDS]) {
         const b = this.btn(filters, k + " " + counts[k], () => { this.kind = k; this.sel = ""; this.render(); }, "azur-cont-btn azur-cont-filter" + (k === this.kind ? " is-on" : "") + (counts[k] === 0 && k !== this.kind ? " is-empty" : ""));
@@ -902,7 +902,7 @@ function defineView(plugin) {
     renderRight(right) {
       const issue = this.current;
       if (this.error) right.createDiv({ cls: "azur-cont-error", attr: { role: "alert" }, text: this.error });
-      if (!issue) { right.createDiv({ cls: "azur-cont-empty", text: this.open.length ? "Pick an issue on the left." : "Nothing to settle." }); return; }
+      if (!issue) { right.createDiv({ cls: "azur-cont-empty", text: this.unsettled.length ? "Pick an issue on the left." : "Nothing to settle." }); return; }
       right.dataset.kind = issue.kind;
       right.createDiv({ cls: "azur-cont-lab azur-cont-kind", text: issue.kind });
       right.createEl("h3", { cls: "azur-cont-h1", text: issue.title });

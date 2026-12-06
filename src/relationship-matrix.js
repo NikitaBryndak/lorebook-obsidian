@@ -438,7 +438,7 @@ function azurRelationshipMatrix(plugin) {
       this.syncChips();
       this.refresh();
     }
-    get scope() { return azurScope(plugin.settings, this.scopePath); }
+    get inWorld() { return azurScope(plugin.settings, this.scopePath); }
     save() { try { app.workspace.requestSaveLayout?.(); } catch (_) { /* the choice is kept for this session */ } }
     async onOpen() {
       const root = this.contentEl;
@@ -486,7 +486,7 @@ function azurRelationshipMatrix(plugin) {
     }
     refresh() {
       if (!this.grid) return;
-      const inScope = this.scope;
+      const inScope = this.inWorld;
       const records = app.vault.getMarkdownFiles().filter((file) => inScope(file.path)).flatMap((file) => {
         const fm = app.metadataCache.getFileCache(file)?.frontmatter;
         return azurIsEntryFm(fm) && azurFmVisible(fm) ? [{ path: file.path, name: file.basename, fm, category: flat(fm.category)[0] || "" }] : [];
@@ -640,10 +640,10 @@ function azurRelationshipMatrix(plugin) {
     }
     openFile(path) {
       const file = app.vault.getAbstractFileByPath(path);
-      if (file?.extension === "md" && this.scope(path)) app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
+      if (file?.extension === "md" && this.inWorld(path)) app.workspace.getLeaf("tab").openFile(file).catch((error) => new Notice(error.message));
     }
     openGraph(path) {
-      if (!this.canOpenGraph || !this.scope(path)) return;
+      if (!this.canOpenGraph || !this.inWorld(path)) return;
       app.workspace.getLeaf("tab").setViewState({ type: LOCAL_GRAPH, active: true, state: { focus: path } })
         .catch((error) => new Notice(error.message));
     }
@@ -754,7 +754,7 @@ function azurRelationshipMatrix(plugin) {
       // a reciprocal kind is written to both notes in one go; a teacher only to the student's
       const { source, target, key } = plan[0];
       await this.write(async () => {
-        await writeMatrixRelationship(app, source, target, key, { inScope: this.scope });
+        await writeMatrixRelationship(app, source, target, key, { inScope: this.inWorld });
         const id = pairId(aPath, bPath);
         this.added.set(id, (this.added.get(id) || []).concat([[source, target, key]]));
         new Notice("Relationship saved.");
@@ -769,7 +769,7 @@ function azurRelationshipMatrix(plugin) {
       await this.write(async () => {
         while (receipts.length) {
           const [from, to, key] = receipts[receipts.length - 1];
-          await writeMatrixRelationship(app, from, to, key, { remove: true, inScope: this.scope });
+          await writeMatrixRelationship(app, from, to, key, { remove: true, inScope: this.inWorld });
           touched.push(from, ...(key === "mentors" ? [] : [to]));
           receipts.pop();
         }

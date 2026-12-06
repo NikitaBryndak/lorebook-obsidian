@@ -5700,6 +5700,16 @@ function makeApp(files) {
     });
   }
 
+  check("no view class shadows a member Obsidian's own View relies on (a getter named open left the Continuity desk blank)", () => {
+        const bad = [];
+    for (const f of fs.readdirSync(path.join(__dirname, "..", "src")).filter((n) => n.endsWith(".js"))) {
+      const text = fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8");
+      if (!/extends\s+(obsidian\.)?(ItemView|View)\b/.test(text)) continue;
+      for (const m of text.matchAll(/^[ 	]*(get|set)[ 	]+(open|close|load|unload|scope|app|icon|leaf|containerEl|contentEl|headerEl|titleEl|navigation|onOpen|onClose)[ 	]*\(/gm)) bad.push(f + ": " + m[0].trim());
+    }
+    assert.deepStrictEqual(bad, []);
+  });
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
