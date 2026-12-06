@@ -77,6 +77,7 @@ function defineView(plugin) {
     const find = (c) => choices.find((x) => x.category.toLowerCase() === String(c).toLowerCase());
     return find(want) || find(CATEGORY_SYNONYM[want] || "") || find("Concept") || choices[0] || { type: "Encyclopedia", category: "Concept" };
   };
+  const typeChoices = () => (plugin.azurEntryForm ? plugin.azurEntryForm.choices() : []);
   const env = {
     read: io.read,
     resolve: (target, source) => app.metadataCache.getFirstLinkpathDest(String(target).replace(/\.md$/i, ""), source || "")?.path || null,
@@ -242,12 +243,14 @@ function defineView(plugin) {
     }
 
     // ----- targets, in words -----
+    // the title a new entry will have (the reviewer's, else the proposed name)
+    titleOf(p) { return M.effectiveTitle(p, this.review); }
     targetPath(p) {
-      const re = this.review.retargets[p.id];
-      if (re && re.startsWith("new:")) { const n = this.byId(re.slice(4)); return n ? "New: " + (n.proposed.name || n.target.name) : null; }
+      const re = M.chosenTarget(this.review, p.id);
+      if (re && re.startsWith("new:")) { const n = this.byId(re.slice(4)); return n ? "New: " + this.titleOf(n) : null; }
       if (re) return re;
       if (M.NOTES_ONLY.has(p.type)) return A.sessionNotesPath(FOLDER, this.file);
-      if (p.type === "new_entry") return "New: " + (p.proposed.name || p.target.name);
+      if (p.type === "new_entry") return "New: " + this.titleOf(p);
       if (p.type === "event") {
         for (const x of Array.isArray(p.proposed.participants) ? p.proposed.participants : []) {
           const m = /\[\[([^\]|#]+)/.exec(String(x));
@@ -259,7 +262,7 @@ function defineView(plugin) {
         const named = !p.target.uncertain && p.target.name ? env.resolve(p.target.name, "") : null;
         if (named) return named;
         const stagedNew = !p.target.uncertain && this.file.proposals.find((x) => x.type === "new_entry" && this.review.decisions[x.id] && ["staged", "applied"].includes(this.review.decisions[x.id].status) && (x.proposed.name || x.target.name).toLowerCase() === p.target.name.toLowerCase());
-        return stagedNew ? "New: " + (stagedNew.proposed.name || stagedNew.target.name) : null;
+        return stagedNew ? "New: " + this.titleOf(stagedNew) : null;
       }
       return p.target.path || (p.target.name ? env.resolve(p.target.name, "") : null);
     }
@@ -269,17 +272,51 @@ function defineView(plugin) {
       if (path) return baseName(path);
       return p.target.name || "?";
     }
+    // the note the pipeline suggested, in words (what "Reset to suggested" goes back to)
+    suggestedWords(p) {
+      if (p.type === "new_entry") return "a new entry, " + (p.proposed.name || p.target.name);
+      return p.target.path ? baseName(p.target.path) : p.target.name || "?";
+    }
+    // the other side of a tie, or the outer place of a place, in words
+    otherWords(p) {
+      const o = M.overrideOf(this.review, p.id);
+      if (o.otherPath) {
+        if (o.otherPath.startsWith("new:")) { const n = this.byId(o.otherPath.slice(4)); return n ? this.titleOf(n) : "?"; }
+        return o.otherName || baseName(o.otherPath);
+      }
+      const raw = String(M.effectiveProposed(p, this.review)[p.type === "tie" ? "other" : "outer"] || "");
+      const m = /\[\[([^\]|#]+)/.exec(raw);
+      return (m ? m[1] : raw).trim() || "?";
+    }
+    // where a new entry would be made, for the title and type as they are (or as drafted): { path, type, category },
+    // { existing, path } when a note is in the way, or { error }
+    stubPreview(p, draft) {
+      const name = draft && draft.title !== undefined ? draft.title : this.titleOf(p);
+      const kind = (draft && draft.entryType) || M.overrideOf(this.review, p.id).entryType;
+      const seed = kind ? { name, type: kind.split("/")[0], category: kind.split("/").slice(1).join("/") } : Object.assign({ name }, categoryFor(p.proposed.category));
+      try {
+        const stub = env.stubPlan(Object.assign(seed, { minimal: true }));
+        if (stub && !stub.existing) { const clash = env.resolve(baseName(stub.path), ""); if (clash) return { existing: clash, path: stub.path }; }
+        return stub || { error: "There is no place for the note." };
+      } catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+    }
     verbOf(p) {
       if (M.NOTES_ONLY.has(p.type)) return "Into the session notes";
       if (p.type === "contradiction") return "Against the note";
-      if (p.type === "new_entry" && !this.review.retargets[p.id]) return "New " + categoryFor(p.proposed.category).category + " entry";
+      if (p.type === "new_entry" && !M.chosenTarget(this.review, p.id)) return "New " + this.typeOf(p).category + " entry";
       if (p.type === "field" || p.type === "place_in_place") return "Fill on";
       if (p.type === "tie") return "Tie from";
       return "Write to";
     }
+    // the type and category a new entry will have: the reviewer's, else the pipeline's
+    typeOf(p) {
+      const o = M.overrideOf(this.review, p.id).entryType;
+      if (o) { const [type, ...rest] = o.split("/"); return { type, category: rest.join("/") }; }
+      return categoryFor(p.proposed.category);
+    }
     canStage(p) {
       if (p.type === "contradiction") return "A contradiction is never written automatically: open the note, or mark it as not a mistake.";
-      if (M.needsChoice(p, this.review) && !this.targetPath(p)) return p.target.uncertain ? "Who this is about is uncertain. Choose the note first." : "There is no note for “" + p.target.name + "” yet. Choose one, or stage its new entry first.";
+      if (M.needsChoice(p, this.review) && !this.targetPath(p)) return p.target.uncertain ? "Who this is about is uncertain. Choose the note first with Change note." : "There is no note for “" + p.target.name + "” yet. Choose one with Change note, or stage its new entry first.";
       return "";
     }
 
@@ -314,7 +351,7 @@ function defineView(plugin) {
       this.message = "";
       if (type === "accept") {
         const why = this.canStage(p);
-        if (why) { this.error = why; if (!p.type.startsWith("contra")) this.mode = { [p.id]: "who" }; this.render(); return; }
+        if (why) { this.error = why; if (!p.type.startsWith("contra")) this.mode = { [p.id]: "note" }; this.render(); return; }
       }
       const changed = this.dispatch(Object.assign({ type, id: p.id }, extra || {}));
       if (changed && ["accept", "reject", "park", "notCanon", "dismiss"].includes(type)) { this.mode = {}; if (this.openId === p.id) this.openId = ""; }
@@ -348,9 +385,10 @@ function defineView(plugin) {
       else this.message = "That moment is outside this scene's transcript.";
       this.play(ev.start);
     }
-    pickTarget(p) {
+    // The note picker of the entry form (visible notes, searched by title, alias and path), narrowed to this world.
+    pickTarget(p, kind) {
       if (!plugin.azurEntryForm || !plugin.azurEntryForm.pickNote) { this.error = "The entry picker is not available."; this.render(); return; }
-      plugin.azurEntryForm.pickNote((file) => { this.act(p, "retarget", { path: file.path }); this.mode = {}; this.render(); },
+      plugin.azurEntryForm.pickNote((file) => { this.mode = {}; this.act(p, kind === "other" ? "retargetOther" : "retarget", { path: file.path }); },
         (file) => inWorld(file.path) && azurIsEntryFm(app.metadataCache.getFileCache(file)?.frontmatter));
     }
     openNote(path) {
@@ -619,7 +657,9 @@ function defineView(plugin) {
           const d = this.review.decisions[p.id];
           const row = cards.createDiv({ cls: "azur-sess-handled" });
           row.createSpan({ cls: "azur-sess-chip azur-sess-status is-" + d.status, text: STATUS_WORD[d.status] || d.status });
-          const tl = row.createSpan({ cls: "azur-sess-handledtitle", text: p.summary + (d.reason ? " · " + d.reason : "") });
+          const ho = M.overrideOf(this.review, p.id);
+          const moved = ho.targetPath ? " · into " + (ho.targetPath.startsWith("new:") ? "a new entry" : ho.targetName || baseName(ho.targetPath)) : p.type === "new_entry" && ho.title ? " · as " + ho.title : "";
+          const tl = row.createSpan({ cls: "azur-sess-handledtitle", text: p.summary + (d.reason ? " · " + d.reason : "") + moved });
           tl.setAttribute("title", p.summary);
           if (d.status !== "applied") this.btn(row, "Undo", () => this.act(p, "undo"), "azur-sess-link", { "aria-label": "Undo: " + p.summary });
         }
@@ -640,16 +680,40 @@ function defineView(plugin) {
       if (p.confidence !== null) top.createSpan({ cls: "azur-sess-lab", text: Math.round(p.confidence * 100) + "% sure" });
       if (p.evidence.length) this.playButton(top, p.evidence[0].start, "▶ " + M.hms(p.evidence[0].start), "azur-sess-tsbtn");
       card.createDiv({ cls: "azur-sess-cardtitle", text: p.summary || M.originalText(p) });
+      const toggle = (m) => { this.mode = this.mode[p.id] === m ? {} : { [p.id]: m }; this.render(); };
+      const ov = M.overrideOf(this.review, p.id);
+      const re = ov.targetPath || "";
+      const movable = !M.NOTES_ONLY.has(p.type) && p.type !== "contradiction";
       const trow = card.createDiv({ cls: "azur-sess-target" });
-      trow.createSpan({ cls: "azur-sess-lab", text: this.verbOf(p) });
+      trow.createSpan({ cls: "azur-sess-lab", text: re ? "Adding to" : this.verbOf(p) });
       const tpath = this.targetPath(p);
-      const tname = trow.createSpan({ cls: "azur-sess-targetname" + (tpath ? "" : " is-missing"), text: p.type === "contradiction" ? baseName(p.proposed.note_path || p.target.path || p.target.name) : M.NOTES_ONLY.has(p.type) ? baseName(A.sessionNotesPath(FOLDER, this.file)) : this.targetWords(p) });
+      const gone = !!re && !re.startsWith("new:") && !fileAt(re);
+      const tname = trow.createSpan({ cls: "azur-sess-targetname" + (tpath && !gone ? "" : " is-missing"), text: p.type === "contradiction" ? baseName(p.proposed.note_path || p.target.path || p.target.name) : M.NOTES_ONLY.has(p.type) ? baseName(A.sessionNotesPath(FOLDER, this.file)) : this.targetWords(p) });
       if (tpath && !tpath.startsWith("New: ")) tname.setAttribute("title", tpath);
-      const re = this.review.retargets[p.id];
-      if (re && p.target.name) trow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "was " + p.target.name });
-      if (p.target.uncertain && !re && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "Uncertain who this is: choose with Wrong person." });
+      if (re) trow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "(changed from " + this.suggestedWords(p) + ")" });
+      if (movable) {
+        this.btn(trow, "Change note", () => toggle("note"), "azur-sess-link", { "aria-expanded": String(mode === "note"), "aria-label": "Change note for: " + p.summary });
+        if (re) this.btn(trow, "Reset to suggested", () => this.act(p, "retarget", { path: "" }), "azur-sess-link", { "aria-label": "Reset to the suggested note for: " + p.summary });
+      }
+      if (gone) trow.createSpan({ cls: "azur-sess-how", text: "The note you chose is not in the vault any more. Choose it again." });
+      else if (p.target.uncertain && !re && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "Uncertain who this is: choose with Change note." });
       else if (!tpath && M.NEEDS_TARGET.has(p.type)) trow.createSpan({ cls: "azur-sess-how", text: "No note yet for “" + p.target.name + "”." });
-      else if (p.type === "new_entry" && p.target.uncertain && !re) trow.createSpan({ cls: "azur-sess-how", text: "It may be someone already in the vault; if so, use Wrong person." });
+      else if (p.type === "new_entry" && p.target.uncertain && !re) trow.createSpan({ cls: "azur-sess-how", text: "It may be someone already in the vault; if so, use Change note." });
+      if (p.type === "tie" || p.type === "place_in_place") {
+        const orow = card.createDiv({ cls: "azur-sess-target" });
+        const word = p.type === "tie" ? "With" : "Inside";
+        orow.createSpan({ cls: "azur-sess-lab", text: ov.otherPath ? (p.type === "tie" ? "Other side" : "Parent") : word });
+        orow.createSpan({ cls: "azur-sess-targetname", text: this.otherWords(p) });
+        if (ov.otherPath) orow.createSpan({ cls: "azur-sess-lab azur-sess-was", text: "(changed from " + (String(p.proposed[p.type === "tie" ? "other" : "outer"] || "?").replace(/^\[\[|\]\]$/g, "")) + ")" });
+        this.btn(orow, p.type === "tie" ? "Change other side" : "Change parent", () => toggle("other"), "azur-sess-link", { "aria-expanded": String(mode === "other") });
+        if (ov.otherPath) this.btn(orow, "Reset to suggested", () => this.act(p, "retargetOther", { path: "" }), "azur-sess-link", { "aria-label": "Reset to the suggested " + (p.type === "tie" ? "other side" : "parent") });
+      }
+      if (p.type === "new_entry" && !re) {
+        const prev = this.stubPreview(p);
+        const o = card.createDiv({ cls: "azur-sess-pathpreview" });
+        if (prev.path) o.createSpan({ cls: "azur-sess-lab", text: (prev.existing ? "Would be made at " : "Will be made at ") + prev.path });
+        if (prev.existing) o.createSpan({ cls: "azur-sess-how", text: "A note with that title is already there. Change the title, or use the existing note." });
+      }
       const first = (this.located.get(p.id) || [])[0];
       if (first && first.quote) {
         const qb = card.createDiv({ cls: "azur-sess-quote", attr: { lang: "ru" } });
@@ -674,28 +738,15 @@ function defineView(plugin) {
         const row = box.createDiv({ cls: "azur-sess-acts" });
         for (const r of M.REJECT_REASONS) this.btn(row, r, () => this.act(p, "reject", { reason: r }), "azur-sess-small");
         box.createDiv({ cls: "azur-sess-muted", text: "The reason is kept with the decision, for the next run of the pipeline." });
-      } else if (mode === "who") {
-        const box = card.createDiv({ cls: "azur-sess-sub" });
-        box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Who or what was it about?" });
-        const row = box.createDiv({ cls: "azur-sess-acts" });
-        const seen = new Set();
-        for (const n of this.file.names.filter((x) => x.status === "EXISTING" && x.mapsTo).sort((a, b) => b.heard - a.heard)) {
-          if (seen.size >= 8 || seen.has(n.mapsTo) || !fileAt(n.mapsTo) || !inWorld(n.mapsTo)) continue;
-          seen.add(n.mapsTo);
-          this.btn(row, n.group, () => { this.mode = {}; this.act(p, "retarget", { path: n.mapsTo }); }, "azur-sess-small" + (re === n.mapsTo ? " is-on" : ""), { title: n.mapsTo });
-        }
-        for (const x of this.file.proposals.filter((y) => y.type === "new_entry" && y.id !== p.id && this.review.staged.includes(y.id))) {
-          this.btn(row, "New: " + (x.proposed.name || x.target.name), () => { this.mode = {}; this.act(p, "retarget", { path: "new:" + x.id }); }, "azur-sess-small" + (re === "new:" + x.id ? " is-on" : ""), { title: "The new entry staged in this session" });
-        }
-        this.btn(row, "Search the vault…", () => this.pickTarget(p), "azur-sess-small");
-        if (re) this.btn(row, "As proposed", () => { this.mode = {}; this.act(p, "retarget", { path: "" }); }, "azur-sess-small");
-        box.createDiv({ cls: "azur-sess-muted", text: "Names from this session's name list, new entries you staged, or any entry you can see." });
+      } else if (mode === "note" || mode === "other") {
+        this.renderPicker(card, p, mode);
+      } else if (mode === "title") {
+        this.renderTitleForm(card, p);
       }
 
       if (isOpen) this.renderMore(card, p);
 
       const acts = card.createDiv({ cls: "azur-sess-acts" });
-      const toggle = (m) => { this.mode = this.mode[p.id] === m ? {} : { [p.id]: m }; this.render(); };
       const showBtn = () => this.btn(acts, isOpen ? "Hide the change" : "Show the change", () => { this.openId = isOpen ? "" : p.id; this.mode = {}; this.render(); }, "azur-sess-small is-dashed", { "aria-expanded": String(isOpen) });
       if (d && d.status === "parked") {
         this.btn(acts, "Back to the queue", () => this.act(p, "undo"), "azur-sess-small is-on");
@@ -714,9 +765,96 @@ function defineView(plugin) {
         this.btn(acts, "Reject", () => toggle("reject"), "azur-sess-small" + (mode === "reject" ? " is-pressed" : ""), { "aria-expanded": String(mode === "reject") });
         this.btn(acts, "Park for later", () => this.act(p, "park"), "azur-sess-small");
         this.btn(acts, "Table talk, not canon", () => this.act(p, "notCanon"), "azur-sess-small");
-        if (!M.NOTES_ONLY.has(p.type)) this.btn(acts, "Wrong person", () => toggle("who"), "azur-sess-small" + (mode === "who" ? " is-pressed" : ""), { "aria-expanded": String(mode === "who") });
+        if (p.type === "new_entry" && !re) this.btn(acts, "Edit title", () => toggle("title"), "azur-sess-small" + (mode === "title" ? " is-pressed" : ""), { "aria-expanded": String(mode === "title") });
         showBtn();
       }
+    }
+    // The compact picker for "Change note" (and "Change other side" / "Change parent"): this session's names, new entries
+    // staged in it, and a search of the vault's world notes (the entry form's own note picker).
+    renderPicker(card, p, mode) {
+      const other = mode === "other";
+      const key = other ? "otherPath" : "targetPath";
+      const now = M.overrideOf(this.review, p.id)[key] || "";
+      const action = other ? "retargetOther" : "retarget";
+      const box = card.createDiv({ cls: "azur-sess-sub" });
+      box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: other ? (p.type === "tie" ? "Who is the other side of the tie?" : "Which place is it inside?") : p.type === "new_entry" ? "Add to an existing note instead of making a new one" : "Which note should this be added to?" });
+      const row = box.createDiv({ cls: "azur-sess-acts" });
+      const seen = new Set();
+      const choose = (path, name) => { this.mode = {}; this.act(p, action, { path, name }); };
+      for (const n of this.file.names.filter((x) => x.status === "EXISTING" && x.mapsTo).sort((a, b) => b.heard - a.heard)) {
+        if (seen.size >= 8 || seen.has(n.mapsTo) || !fileAt(n.mapsTo) || !inWorld(n.mapsTo)) continue;
+        seen.add(n.mapsTo);
+        this.btn(row, n.group, () => choose(n.mapsTo, baseName(n.mapsTo)), "azur-sess-small" + (now === n.mapsTo ? " is-on" : ""), { title: n.mapsTo });
+      }
+      for (const x of this.file.proposals.filter((y) => y.type === "new_entry" && y.id !== p.id && this.review.staged.includes(y.id) && !M.chosenTarget(this.review, y.id))) {
+        this.btn(row, "New: " + this.titleOf(x), () => choose("new:" + x.id, ""), "azur-sess-small" + (now === "new:" + x.id ? " is-on" : ""), { title: "The new entry staged in this session" });
+      }
+      this.btn(row, "Search the vault…", () => this.pickTarget(p, other ? "other" : "note"), "azur-sess-small");
+      if (now) this.btn(row, "Reset to suggested", () => { this.mode = {}; this.act(p, action, { path: "" }); }, "azur-sess-small");
+      box.createDiv({ cls: "azur-sess-muted", text: "Names from this session's name list, new entries you staged, or any entry you can see in this world. Your choice is kept with the review." });
+    }
+    // The title and type of a new note, checked as they are typed, with where the note would go.
+    renderTitleForm(card, p) {
+      const box = card.createDiv({ cls: "azur-sess-sub" });
+      box.createDiv({ cls: "azur-sess-lab azur-sess-acc", text: "Title and type of the new note" });
+      const ov = M.overrideOf(this.review, p.id);
+      const original = M.norm(p.proposed.name || p.target.name);
+      const input = box.createEl("input", { cls: "azur-sess-textinput", attr: { type: "text", "aria-label": "Title of the new note" } });
+      input.value = this.drafts[p.id + ":title"] ?? this.titleOf(p);
+      const choices = typeChoices();
+      const cur = this.typeOf(p);
+      let select = null;
+      if (choices.length) {
+        select = box.createEl("select", { cls: "azur-sess-select", attr: { "aria-label": "Type of the new note" } });
+        for (const c of choices) select.createEl("option", { value: c.type + "/" + c.category, text: c.type === "Encyclopedia" ? c.category : c.type + ": " + c.category });
+        select.value = this.drafts[p.id + ":type"] ?? cur.type + "/" + cur.category;
+      }
+      const preview = box.createDiv({ cls: "azur-sess-pathpreview" });
+      const row = box.createDiv({ cls: "azur-sess-acts" });
+      const done = this.btn(row, "Done", () => {
+        const title = M.norm(input.value);
+        const kind = select ? select.value : "";
+        delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+        this.mode = {};
+        this.dispatch({ type: "retitle", id: p.id, title, original });
+        this.dispatch({ type: "retype", id: p.id, entryType: kind, original: categoryFor(p.proposed.category).type + "/" + categoryFor(p.proposed.category).category });
+        this.error = ""; this.message = "";
+        this.render();
+      }, "is-on");
+      this.btn(row, "Back to the suggested title", () => {
+        delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+        this.mode = {};
+        this.dispatch({ type: "retitle", id: p.id, title: "" });
+        this.dispatch({ type: "retype", id: p.id, entryType: "" });
+        this.render();
+      }, "");
+      const check = () => {
+        preview.empty();
+        this.drafts[p.id + ":title"] = input.value;
+        if (select) this.drafts[p.id + ":type"] = select.value;
+        const v = M.validateTitle(input.value);
+        let ok = v.ok;
+        if (!v.ok) preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: v.message });
+        else {
+          const prev = this.stubPreview(p, { title: M.norm(input.value), entryType: select ? select.value : "" });
+          if (prev.error) { ok = false; preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: prev.error }); }
+          else if (prev.existing) {
+            ok = false;
+            preview.createDiv({ cls: "azur-sess-error", attr: { role: "alert" }, text: "A note named “" + baseName(prev.path) + "” is already there (" + prev.existing + "). It is never overwritten." });
+            this.btn(preview, "Use the existing note instead", () => {
+              delete this.drafts[p.id + ":title"]; delete this.drafts[p.id + ":type"];
+              this.mode = {};
+              this.act(p, "retarget", { path: prev.existing, name: baseName(prev.existing) });
+            }, "azur-sess-small is-on");
+          } else preview.createSpan({ cls: "azur-sess-lab", text: "Will be made at " + prev.path });
+        }
+        done.disabled = !ok;
+      };
+      input.addEventListener("input", check);
+      if (select) select.addEventListener("change", check);
+      check();
+      setTimeout(() => input.focus(), 0);
+      if (ov.title) box.createDiv({ cls: "azur-sess-muted", text: "Suggested: " + original + ". Other proposals that link to the suggested title follow the new one when you apply." });
     }
     renderMore(card, p) {
       const more = card.createDiv({ cls: "azur-sess-more" });
@@ -753,7 +891,11 @@ function defineView(plugin) {
         holder.empty();
         if (plan.error) { holder.createDiv({ cls: "azur-sess-error", text: plan.error }); return; }
         const it = plan.items[p.id];
-        if (!it || !it.ok) { holder.createDiv({ cls: "azur-sess-error", text: (it && it.kind === "conflict" ? "Conflict: " : "Cannot be written yet: ") + (it ? it.message : "unknown") }); return; }
+        if (!it || !it.ok) {
+          holder.createDiv({ cls: "azur-sess-error", text: (it && it.kind === "conflict" ? "Conflict: " : "Cannot be written yet: ") + (it ? it.message : "unknown") });
+          if (it && it.kind === "collision" && it.existing) this.btn(holder, "Use the existing note instead", () => this.act(p, "retarget", { path: it.existing, name: baseName(it.existing) }), "azur-sess-small is-on");
+          return;
+        }
         for (const note of plan.notes.filter((n) => n.ids.includes(p.id))) this.renderDiff(holder, note);
         holder.createDiv({ cls: "azur-sess-lab azur-sess-src", text: "Source: " + A.sourceLink(this.file, p).replace(/^\(|\)$/g, "") });
       });
