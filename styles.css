@@ -7133,6 +7133,83 @@ body.azur-privacy-on .azur-bases-hidden { display: none !important; }
 .azur-wstats-warn { font-family: var(--az-label); font-size: 0.95em; color: var(--az-rubric); }
 .azur-wstats-body > .azur-wstats-note { max-width: 36rem; margin: 24px auto; text-align: center; }
 
+/* How finished is it (a second tab of World statistics). Flex only: no grid, so it is safe in every pane. */
+.azur-wstats-tabs { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.azur-wstats-tab.is-on { background: var(--az-rubric); border-color: var(--az-rubric); color: var(--az-paper); }
+.azur-wstats-tab.is-on:hover { color: var(--az-paper); }
+.azur-wfin { --wfin-c: var(--az-rubric); display: flex; flex-direction: column; gap: 14px; max-width: 80rem; margin: 0 auto; }
+.azur-wfin [data-kind="person"] { --wfin-c: var(--az-rubric); }
+.azur-wfin [data-kind="place"] { --wfin-c: var(--az-verdigris, var(--az-gold)); }
+.azur-wfin [data-kind="faction"] { --wfin-c: var(--az-murex, var(--az-rubric)); }
+.azur-wfin [data-kind="item"] { --wfin-c: var(--az-gold); }
+.azur-wfin [data-kind="other"] { --wfin-c: var(--az-muted); }
+.azur-wfin [data-kind="all"] { --wfin-c: var(--az-rubric); }
+.azur-wfin-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.azur-wfin-title { margin: 0; font-family: var(--az-display); font-weight: 700; font-size: 1.15em; color: var(--az-rubric); }
+.azur-wfin-sub { font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.08em; color: var(--az-muted); }
+.azur-wfin-order { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-left: auto; }
+.azur-wfin-sort.is-on { border-color: var(--az-rubric); color: var(--az-rubric); }
+.azur-wfin-kinds { display: flex; flex-wrap: wrap; gap: 10px; }
+.azur-wfin-kind {
+  flex: 1 1 9rem; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 5px; height: auto;
+  padding: 10px 12px; text-align: left; cursor: pointer; border-radius: 0; box-shadow: none;
+  background: var(--az-card); color: var(--az-ink); border: 1px solid var(--az-line); border-top: 2px solid var(--wfin-c);
+}
+.azur-wfin-kind:hover { border-color: var(--az-gold); }
+.azur-wfin-kind.is-on { border-color: var(--az-rubric); background: var(--az-card-2); }
+.azur-wfin-kind:focus-visible, .azur-wfin-tile:focus-visible, .azur-wfin-fill-in:focus-visible, .azur-wfin-ghost-name:focus-visible { outline: 2px solid var(--az-gold); outline-offset: 1px; }
+.azur-wfin-kind-name { font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.08em; color: var(--wfin-c); }
+.azur-wfin-kind-pct { font-family: var(--az-display); font-weight: 700; font-size: 1.9em; line-height: 1.1; }
+.azur-wfin-kind-count { font-family: var(--az-label); font-size: 0.85em; color: var(--az-muted); }
+.azur-wfin-track { flex: 0 0 auto; width: 100%; }
+.azur-wfin-fill { background: var(--wfin-c); transition: width 360ms ease; }
+.azur-wfin-fill.is-full { background: var(--az-verdigris, var(--az-gold)); }
+.azur-wfin-main { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
+.azur-wfin-mosaic { flex: 1 1 28rem; min-width: 0; padding: 12px 14px; background: var(--az-card); border: 1px solid var(--az-line); border-top: 2px solid var(--az-gold); }
+.azur-wfin-mosaic > .azur-wfin-sub { margin-bottom: 8px; }
+.azur-wfin-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.azur-wfin-tile {
+  flex: 0 0 11.5rem; max-width: 100%; box-sizing: border-box; height: auto; min-height: 4.1rem; display: flex; align-items: center; gap: 10px;
+  padding: 8px; text-align: left; cursor: pointer; border-radius: 0; box-shadow: inset 0 -3px 0 var(--wfin-c);
+  background: transparent; color: var(--az-ink); border: 1px solid var(--az-line);
+}
+.azur-wfin-tile:hover { border-color: var(--az-gold); }
+.azur-wfin-tile.is-on { background: var(--az-card-2); border-color: var(--az-rubric); }
+.azur-wfin-tile-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.azur-wfin-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.15; }
+.azur-wfin-tile-left { font-family: var(--az-label); font-size: 0.78em; letter-spacing: 0.06em; text-transform: uppercase; color: var(--az-muted); }
+.azur-wfin-tile.is-done .azur-wfin-tile-left { color: var(--az-verdigris, var(--az-muted)); }
+.azur-wfin-pic, .azur-wfin-glyph { flex: 0 0 auto; box-sizing: border-box; border: 1px solid var(--az-line); object-fit: cover; }
+.azur-wfin-pic.is-small, .azur-wfin-glyph.is-small { width: 2.75rem; height: 2.75rem; }
+.azur-wfin-pic.is-large, .azur-wfin-glyph.is-large { width: 4.5rem; height: 4.5rem; }
+.azur-wfin-glyph { display: inline-flex; align-items: center; justify-content: center; background: var(--az-card-2); color: var(--wfin-c); font-family: var(--az-display); font-weight: 700; }
+.azur-wfin-glyph.is-small { font-size: 1.2em; }
+.azur-wfin-glyph.is-large { font-size: 2em; }
+.azur-wfin-side { flex: 1 1 18rem; max-width: 26rem; min-width: 0; position: sticky; top: 0; padding: 12px 14px 16px; background: var(--az-card); border: 1px solid var(--az-line); border-top: 2px solid var(--wfin-c); }
+.azur-wfin-side-kind { font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.08em; color: var(--wfin-c); }
+.azur-wfin-side-head { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.azur-wfin-side-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.azur-wfin-side-name { font-family: var(--az-display); font-weight: 700; font-size: 1.35em; line-height: 1.1; overflow-wrap: anywhere; }
+.azur-wfin-side-pct { font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.08em; color: var(--az-muted); }
+.azur-wfin-h { margin: 0 0 4px; padding-bottom: 4px; border-bottom: 1px solid var(--az-hair); font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.08em; font-weight: 400; color: var(--az-muted); }
+.azur-wfin-h.is-spaced { margin-top: 18px; }
+.azur-wfin-check, .azur-wfin-ghosts { margin: 0; padding: 0; list-style: none; }
+.azur-wfin-item { display: flex; align-items: center; gap: 10px; min-height: 2.5rem; border-bottom: 1px solid var(--az-hair); }
+.azur-wfin-item.is-present { color: var(--az-muted); }
+.azur-wfin-item-label { flex: 1 1 auto; min-width: 0; }
+.azur-wfin-visually { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.azur-wfin-box { flex: 0 0 auto; box-sizing: border-box; width: 0.9rem; height: 0.9rem; border: 2px solid var(--az-rubric); background: transparent; }
+.azur-wfin-item.is-present .azur-wfin-box { border-color: var(--az-verdigris, var(--az-muted)); background: var(--az-verdigris, var(--az-muted)); }
+.azur-wfin-fill-in, .azur-wfin-ghost-name {
+  height: auto; padding: 4px 8px; border: 0; border-radius: 0; box-shadow: none; background: transparent; cursor: pointer;
+  font-family: var(--az-label); font-variant: small-caps; letter-spacing: 0.06em; color: var(--az-rubric);
+}
+.azur-wfin-fill-in { min-height: 2.25rem; }
+.azur-wfin-fill-in:hover, .azur-wfin-ghost-name:hover { color: var(--az-ink); text-decoration: underline; }
+.azur-wfin-ghost { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 3px 0; border-bottom: 1px dotted var(--az-hair); }
+.azur-wfin-ghost-name { font-family: var(--az-body); font-variant: normal; letter-spacing: 0; padding-left: 0; text-align: left; }
+@media (prefers-reduced-motion: reduce) { .azur-wfin-fill { transition: none; } }
+
 /* ==========================================================================
    54  WORLD GRAPH, THE DIPLOMACY WEB
    The factions alone. Every thread carries its short word (allied, rival, fears, parent of) until the picture is
@@ -10876,6 +10953,76 @@ body {
   border-inline-start: 3px solid var(--lb2-alert, var(--lb2-enemy)); padding-inline-start: 10px;
 }
 :root.lorebook-v2 body[class*="lb2-"].lb2-museum .azur-wstats-warn { border-inline-start-color: var(--lb2-alert, var(--lb2-acc)); }
+
+/* ---- World statistics, "How finished is it" (LbProgress): Chronicle, Atlas and Museum through the tokens ----- */
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin { max-width: none; margin: 0; gap: 20px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="all"] { --wfin-c: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="person"] { --wfin-c: var(--lb2-teach); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="place"] { --wfin-c: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="faction"] { --wfin-c: var(--lb2-member); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="item"] { --wfin-c: var(--lb2-kin); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin [data-kind="other"] { --wfin-c: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wstats-tabs .azur-wstats-tab.is-on,
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-sort.is-on { background: var(--lb2-acc); border-color: var(--lb2-acc); color: var(--lb2-on-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-title { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.5rem; line-height: 1.1; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-sub, .azur-wfin-kind-name, .azur-wfin-side-kind, .azur-wfin-side-pct, .azur-wfin-tile-left, .azur-wfin-kind-count, .azur-wfin-h) {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-variant: normal; font-size: .72rem;
+  letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); color: var(--lb2-muted);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-kind-name, .azur-wfin-side-kind) { color: var(--wfin-c); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-pct { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind {
+  padding: 12px 14px; gap: 6px; background: var(--lb2-card); color: var(--lb2-ink);
+  border: 1px solid var(--lb2-edge); border-top: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind:hover { border-color: var(--lb2-acc); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind.is-on { border-color: var(--lb2-acc); background: var(--lb2-card); box-shadow: var(--lb2-float); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind.is-on .azur-wfin-kind-pct { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-kind-pct { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 2.1rem; line-height: 1.05; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-track { height: .375rem; background: var(--lb2-card-2); border: 1px solid var(--lb2-edge); box-sizing: border-box; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-fill { background: var(--wfin-c); opacity: 1; border-radius: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin .azur-wfin-fill.is-full { background: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin .azur-wfin-fill { transition: width 420ms var(--lb2-ease); }
+:root.lorebook-v2 body[class*="lb2-"].lb2-still .azur-wfin .azur-wfin-fill { transition: none; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-mosaic, .azur-wfin-side) {
+  padding: 18px; background: var(--lb2-card); border: 1px solid var(--lb2-edge); border-top: 1px solid var(--lb2-edge);
+  border-radius: var(--lb2-radius); box-shadow: var(--lb2-shadow);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile {
+  background: transparent; border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius); box-shadow: inset 0 -3px 0 var(--wfin-c); color: var(--lb2-ink);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile:hover { border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile.is-on { background: var(--lb2-card-2); border-color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile-name { font-family: var(--lb2-body); font-size: .95rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile.is-done .azur-wfin-tile-left { color: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-wfin-pic, .azur-wfin-glyph) { border: 1px solid var(--lb2-edge); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-glyph { background: var(--lb2-card-2); color: var(--wfin-c); font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-tile:not(.is-done) .azur-wfin-pic { opacity: .85; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-name { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.65rem; color: var(--lb2-ink); border: 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side-name:hover { color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-h { margin: 0 0 6px; padding-bottom: 6px; border-block-end: 1px solid var(--lb2-rule); color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item { min-height: 2.75rem; border-block-end: 1px solid var(--lb2-rule); font-family: var(--lb2-body); font-size: .95rem; color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item.is-present { color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-box { border-color: var(--lb2-alert, var(--lb2-enemy)); border-radius: var(--lb2-portrait-radius); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-item.is-present .azur-wfin-box { border-color: var(--lb2-friend); background: var(--lb2-friend); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-fill-in, :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name {
+  font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); font-size: .72rem; letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case); color: var(--lb2-acc); background: transparent; border: 0; box-shadow: none;
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name { font-family: var(--lb2-body); font-size: .95rem; letter-spacing: 0; text-transform: none; color: var(--lb2-teach); border-block-end: 1px dotted var(--lb2-teach); padding: 2px 0; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-fill-in:hover, :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost-name:hover { color: var(--lb2-ink); text-decoration: none; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin :is(button, a):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-wfin-ghost { border-block-end: 1px dotted var(--lb2-rule); padding: 6px 0; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) :is(.azur-wfin-kind, .azur-wfin-mosaic, .azur-wfin-side) { animation: lb2-rise 420ms var(--lb2-ease) both; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-mosaic { animation-delay: 100ms; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-side { animation-delay: 140ms; }
+:root.lorebook-v2 body[class*="lb2-"]:not(.lb2-still) .azur-wfin-tile { transition: background-color 160ms var(--lb2-ease), border-color 160ms var(--lb2-ease); }
+/* Museum: one hairline frame, so the panels lose their shadow */
+:root.lorebook-v2 body[class*="lb2-"].lb2-museum :is(.azur-wfin-kind, .azur-wfin-kind.is-on, .azur-wfin-mosaic, .azur-wfin-side) { box-shadow: none; }
+@media (max-width: 720px) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-side { position: static; max-width: none; }
+  :root.lorebook-v2 body[class*="lb2-"] .azur-wfin-order { margin-left: 0; }
+}
 
 /* ---- Date calculator (LbCalendar, the right-hand panel) ------------------------------------- */
 :root.lorebook-v2 body[class*="lb2-"] .azur-datecalc .azur-datecalc-note { font-family: var(--lb2-body); font-style: italic; font-size: .9rem; color: var(--lb2-muted); }

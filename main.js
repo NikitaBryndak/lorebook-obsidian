@@ -3856,6 +3856,7 @@ function azurNewEntry(plugin) {
       this.initialInspirationImages = JSON.stringify(this.datedImageLines(this.inspirationImages, "inspiration_images"));
       this.removedImages = new Set();
       this.focusRelationships = init?.focusRelationships === true;
+      this.focusField = init?.focusField || "";   // a property key, "cover_image", "summary" or "relationships": open its tab and focus it
       this.datedPortraitYear = init?.datedPortraitYear;
       this.values = Object.create(null);
       // what is said about each family tie (marriage dates, adopted, step, foster), by the note the link points at
@@ -4075,6 +4076,8 @@ function azurNewEntry(plugin) {
         setTimeout(() => relationshipControl?.focus(), 0);
       }
 
+      if (this.focusField) setTimeout(() => this.focusEntryField(this.focusField, relationshipControl), 0);
+
       // 3. Optional extras, folded until needed (open when they already hold something)
       const picSec = this.imageSection = this.makeEditorTab("Images");
       const picBody = picSec.body;
@@ -4083,6 +4086,7 @@ function azurNewEntry(plugin) {
         .setName("Cover picture (optional)")
         .setDesc("Shown under the title. Leave it empty for a note without a picture.");
       const chosen = pic.descEl.createDiv({ text: "No picture chosen" });
+      pic.settingEl?.setAttribute?.("data-azur-field", "cover_image");
       const showCover = () => {
         chosen.setText(this.cover ? "Chosen: " + this.cover : "No picture chosen");
         if (typeof this.refreshFocus === "function") this.refreshFocus();
@@ -4196,6 +4200,7 @@ function azurNewEntry(plugin) {
           ta.inputEl.rows = 6;
         });
       argSetting.settingEl.addClass("azur-entry-wide");
+      argSetting.settingEl.setAttribute("data-azur-field", "summary");
 
       // Theme songs: one Spotify link per row. They become a Theme song section.
       const songSetting = new obsidian.Setting(textBody)
@@ -4333,6 +4338,25 @@ function azurNewEntry(plugin) {
         item.body.hidden = item !== tab;
       }
       this.tabScroll.scrollTop = tab.scrollTop || 0;
+    }
+
+    // Open the tab that holds a field and put the cursor in it (used by Fill in on the World statistics page).
+    focusEntryField(key, relationshipControl) {
+      const focusIn = (el) => {
+        if (!el) return false;
+        this.editorTabs.find((tab) => tab.body.contains(el))?.open();
+        const control = el.matches("input, select, textarea, button") ? el : el.querySelector("input:not([type=hidden]), select, textarea, button");
+        (control || el).focus?.();
+        el.scrollIntoView?.({ block: "center" });
+        return true;
+      };
+      const tab = (section, target) => { if (!section || section.head.hidden) return false; section.open(); (target || section.body.querySelector("button, input, select"))?.focus?.(); return true; };
+      if (key === "relationships" && tab(this.relationshipSection, relationshipControl)) return;
+      if (focusIn(this.contentEl.querySelector('[data-azur-field="' + key + '"]'))) return;
+      const { own, common } = this.fieldsFor();
+      const field = [...own, ...common].find((item) => item.key === key);
+      if (field && this.factionRelationshipField(field)) { tab(this.factionTiesSection); return; }
+      if (this.managedRelationshipKeys().includes(key)) tab(this.relationshipSection, relationshipControl);
     }
 
     relationshipSource() {
@@ -5154,6 +5178,7 @@ function azurNewEntry(plugin) {
           ? ({ start: "Founded", end: "Ended", parent_factions: "Affiliations or parent houses" }[f.key] || f.label || f.key)
           : f.label || f.key;
         const setting = new obsidian.Setting(body).setName(label);
+        setting.settingEl?.setAttribute?.("data-azur-field", f.key);
         const hint = this.hintFor(f);
         if (hint) setting.setDesc(hint);
         if (this.temporaryFactionSource && f.key === "members") setting.setDesc("Choose the characters who share this temporary alliance.");
@@ -5536,7 +5561,7 @@ function azurNewEntry(plugin) {
     if (f.kind === "date") return dateText(raw);
     return String(raw);
   };
-  const editEntry = async (file, { focusRelationships = false, datedPortraitYear } = {}) => {
+  const editEntry = async (file, { focusRelationships = false, datedPortraitYear, focusField = "" } = {}) => {
     const text = await plugin.app.vault.read(file);
     const fm = readFrontmatter(text);
     const schema = azurEntrySchema(plugin.settings);
@@ -5549,7 +5574,7 @@ function azurNewEntry(plugin) {
     new NewEntryModal(plugin.app, {
       file, schema, type: fm.type, category, frontmatter: fm, name: file.basename,
       hasGeneratedInspiration: removeGeneratedInspiration(text) !== text,
-      focusRelationships, datedPortraitYear,
+      focusRelationships, datedPortraitYear, focusField,
       argument: readSummary(text),
       cover: coverName(fm.cover_image),
       focus: fm.cover_focus ? String(fm.cover_focus) : "",
@@ -27795,6 +27820,229 @@ module.exports = {
   azurWanted,
 };
 },
+"world-completeness": function (require, module, exports) {
+"use strict";
+
+const { DIPLOMACY_CATEGORIES } = require("./diplomacy-entry");
+const { readSummary } = require("./note-text");
+
+// ---------- How finished is the world: what each entry still lacks ----------
+// Pure. It reads entries that were already collected (so privacy was applied by the caller, and applied again here
+// through isVisible) and never writes. An entry is "complete" when everything on its short checklist is there. The
+// checklist is not the whole entry schema: only a small set of key fields counts, and a field that the schema of the
+// entry's category does not have is not asked for, so an optional or unknown field is never missing.
+
+const flat = (v) => (Array.isArray(v) ? v.flatMap(flat) : v === null || v === undefined || v === "" ? [] : [String(v)]);
+const has = (v) => flat(v).some((x) => x.trim() && x.trim() !== "[]");
+const noExt = (s) => String(s).replace(/\.md$/i, "");
+const tail = (s) => String(s).split("/").pop();
+const low = (s) => String(s === undefined || s === null ? "" : s).trim().toLowerCase();
+
+// The kinds the board shows. "other" holds the rest of the entries (species, concepts, events, languages, ...).
+const KINDS = [
+  { id: "person", label: "Characters", one: "Character" },
+  { id: "place", label: "Places", one: "Place" },
+  { id: "faction", label: "Factions", one: "Faction" },
+  { id: "item", label: "Items", one: "Item" },
+  { id: "other", label: "Other entries", one: "Entry" },
+];
+const KIND_BY_ID = Object.fromEntries(KINDS.map((k, i) => [k.id, { ...k, order: i }]));
+const EVENT_CATEGORY = /^(?:historical )?event$/i;
+const RECORD_CATEGORIES = new Set(DIPLOMACY_CATEGORIES.map(low));
+
+// The kind of an entry, or null for an entry that is not counted: the records that the plugin writes for treaties,
+// memberships and transfers, and the words of a dictionary (they are not pages that the author writes by hand).
+function kindOf(type, category) {
+  const t = low(type), c = low(category);
+  if (RECORD_CATEGORIES.has(c) || c === "word") return null;
+  if (t === "location") return "place";
+  if (c === "character") return "person";
+  if (c === "faction" || c === "house") return "faction";
+  if (c === "item") return "item";
+  return "other";
+}
+
+// The checklist. One row is one question about an entry.
+//   kinds / except: where it applies (except lists categories, lower case)
+//   field: a property of the entry schema; the row applies only when the category has it (the picture and the
+//          summary have no field: they apply everywhere unless `except` says otherwise)
+//   focus: what the entry editor should focus when the author presses "Fill in" (a property key, "cover_image",
+//          "summary" or "relationships")
+//   derived: true when the answer comes from other entries, so it cannot be filled in on this one
+//   test: (entry, ctx) -> true when the entry has it
+const CHECKLIST = [
+  { id: "picture", label: "Picture", labels: { person: "Portrait", faction: "Crest" }, kinds: ["person", "place", "faction", "item", "other"], except: ["event", "historical event"], focus: "cover_image", test: (e) => has(e.fm.cover_image) },
+  { id: "summary", label: "Summary", kinds: ["person", "place", "faction", "item", "other"], focus: "summary", test: (e) => !!String(readSummary(String(e.body || ""))).trim() },
+  { id: "born", label: "Born", kinds: ["person"], field: "start", focus: "start", test: (e) => has(e.fm.start) },
+  { id: "faction", label: "Faction", kinds: ["person"], field: "members", focus: "members", test: (e, c) => has(e.fm.members) || c.linked(e, "members") },
+  { id: "ties", label: "Two ties or more", kinds: ["person"], field: "friends", focus: "relationships", test: (e, c) => c.degree(e) >= 2 },
+  { id: "home", label: "Home", kinds: ["person"], field: "associated_locations", focus: "associated_locations", test: (e) => has(e.fm.associated_locations) },
+  { id: "inside", label: "Inside which place", kinds: ["place"], except: ["kingdom"], field: "part_of", focus: "part_of", test: (e) => has(e.fm.part_of) },
+  { id: "residents", label: "Who lives here", kinds: ["place"], derived: true, hint: "Written on a character, under Associated locations.", test: (e, c) => c.inbound(e, "associated_locations", "person") },
+  { id: "head", label: "Leader", kinds: ["faction"], only: ["house"], field: "house_head", focus: "house_head", test: (e) => has(e.fm.house_head) },
+  { id: "members", label: "Members", kinds: ["faction"], field: "members", focus: "members", test: (e, c) => has(e.fm.members) || c.linked(e, "members") },
+  { id: "owner", label: "Owner", kinds: ["item"], field: "owners", focus: "owners", test: (e, c) => has(e.fm.owners) || c.inbound(e, "items", "person") },
+  { id: "when", label: "When", kinds: ["other"], only: ["event", "historical event"], field: "start", focus: "start", test: (e) => has(e.fm.start) },
+  { id: "took-part", label: "Who took part", kinds: ["other"], only: ["event", "historical event"], field: "participants", focus: "participants", test: (e) => has(e.fm.participants) },
+  { id: "events", label: "Dated events", kinds: ["person", "place"], derived: true, hint: "Written on an event, with a start date.", test: (e, c) => c.events(e) > 0 },
+];
+
+// ---------- links between the entries (for the rows that look at other entries) ----------
+
+function linkTargets(value) {
+  const out = [];
+  for (const s of flat(value)) {
+    const re = /!?\[\[([^\]]*)\]\]/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const t = noExt(m[1].split("|")[0].split("#")[0].trim()).toLowerCase();
+      if (t) out.push(t);
+    }
+  }
+  return out;
+}
+
+// entries: the entries to look at. relKeys: the property names that hold ties. Returns the questions that the
+// checklist asks about other entries. Only the given entries are looked at, so a hidden entry that the caller left
+// out never counts as a tie, a resident or an event.
+function buildContext(entries, relKeys) {
+  const list = Array.isArray(entries) ? entries : [];
+  const keys = new Set(Array.isArray(relKeys) ? relKeys : []);
+  const byPath = new Map(), byBase = new Map(), kinds = new Map();
+  for (const e of list) {
+    byPath.set(noExt(e.path).toLowerCase(), e.path);
+    const b = tail(noExt(e.path)).toLowerCase(), n = low(e.name);
+    if (!byBase.has(b)) byBase.set(b, e.path);
+    if (n && !byBase.has(n)) byBase.set(n, e.path);
+    kinds.set(e.path, kindOf(e.type, e.category));
+  }
+  const resolve = (t) => byPath.get(t) || (t.includes("/") && byBase.get(tail(t))) || byBase.get(t) || null;
+  const edges = [];       // { from, to, key }
+  const near = new Map(), eventsOf = new Map();
+  for (const e of list) near.set(e.path, new Set());
+  for (const e of list) {
+    const fm = e.fm || {};
+    const isEvent = (low(e.type) === "history" || EVENT_CATEGORY.test(String(e.category || ""))) && has(fm.start);
+    for (const key of Object.keys(fm)) {
+      for (const t of linkTargets(fm[key])) {
+        const to = resolve(t);
+        if (!to || to === e.path) continue;
+        edges.push({ from: e.path, to, key });
+        if (keys.has(key)) { near.get(e.path).add(to); near.get(to).add(e.path); }
+        if (isEvent) { let s = eventsOf.get(to); if (!s) eventsOf.set(to, (s = new Set())); s.add(e.path); }
+      }
+    }
+  }
+  const into = new Map(), outOf = new Map();
+  for (const x of edges) {
+    (into.get(x.to) || into.set(x.to, []).get(x.to)).push(x);
+    (outOf.get(x.from) || outOf.set(x.from, []).get(x.from)).push(x);
+  }
+  return {
+    degree: (e) => (near.get(e.path) ? near.get(e.path).size : 0),
+    events: (e) => (eventsOf.get(e.path) ? eventsOf.get(e.path).size : 0),
+    // another entry names this one under `key` (from an entry of kind `kind`, when given)
+    inbound: (e, key, kind) => (into.get(e.path) || []).some((x) => x.key === key && (!kind || kinds.get(x.from) === kind)),
+    // a link under `key` joins this entry to another one, in either direction
+    linked: (e, key) => (into.get(e.path) || []).some((x) => x.key === key) || (outOf.get(e.path) || []).some((x) => x.key === key),
+  };
+}
+
+// ---------- the question ----------
+
+const EMPTY_CTX = { degree: () => 0, events: () => 0, inbound: () => false, linked: () => false };
+
+function schemaKeys(schema, type, category) {
+  const t = schema && schema.types && schema.types[type];
+  if (!t) return null;
+  const cat = t.categories && t.categories[category];
+  return new Set([...(t.common || []), ...((cat && cat.fields) || [])].map((f) => f.key));
+}
+
+// completeness(entry, schema [, ctx [, checklist]]): { kind, total, done, pct, complete, items, missing } for one
+// entry {path, name, type, category, fm, body}, or null when the entry is not counted (see kindOf). `schema` is the
+// entry schema (azurEntrySchema): a row that names a field is asked only when the entry's category has that field.
+// `ctx` comes from buildContext; without it the rows that look at other entries read as missing.
+function completeness(entry, schema, ctx, checklist) {
+  const e = { ...entry, fm: (entry && entry.fm) || {} };
+  const kind = kindOf(e.type, e.category);
+  if (!kind) return null;
+  const c = ctx || EMPTY_CTX, cat = low(e.category);
+  const fields = schemaKeys(schema, e.type, e.category);
+  const items = [];
+  for (const row of checklist || CHECKLIST) {
+    if (!row.kinds.includes(kind)) continue;
+    if (row.except && row.except.includes(cat)) continue;
+    if (row.only && !row.only.includes(cat)) continue;
+    // a schema that is unknown for this entry asks for nothing that depends on a field
+    if (row.field && !(fields && fields.has(row.field))) continue;
+    items.push({
+      id: row.id, label: (row.labels && row.labels[kind]) || row.label, focus: row.focus || "", derived: !!row.derived, hint: row.hint || "",
+      present: !!row.test(e, c),
+    });
+  }
+  const done = items.filter((i) => i.present).length, total = items.length;
+  return { kind, total, done, pct: total ? Math.round((100 * done) / total) : 100, complete: done === total, items, missing: items.filter((i) => !i.present) };
+}
+
+// ---------- the whole world ----------
+
+const average = (list) => (list.length ? Math.round(list.reduce((n, r) => n + r.pct, 0) / list.length) : 0);
+const byName = (a, b) => String(a.name).localeCompare(String(b.name)) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+// opts: { relKeys, isVisible(entry) }. Every entry that isVisible refuses is left out of the counts, the ties, the
+// lists, everything. Returns { entries: [row], world: {entries, complete, pct}, kinds: [{id, label, entries, complete, pct}] }
+// where a row is the result of completeness plus the path, name, category and the position the entry came in.
+function buildFinish(entries, schema, opts) {
+  const o = opts || {};
+  const visible = (Array.isArray(entries) ? entries : []).filter((e) => !o.isVisible || o.isVisible(e));
+  const ctx = buildContext(visible, o.relKeys);
+  const rows = [];
+  visible.forEach((e, at) => {
+    const r = completeness(e, schema, ctx, o.checklist);
+    if (r) rows.push({ ...r, path: e.path, name: e.name, category: String(e.category || ""), at });
+  });
+  const kinds = KINDS.map((k) => {
+    const mine = rows.filter((r) => r.kind === k.id);
+    return { id: k.id, label: k.label, one: k.one, entries: mine.length, complete: mine.filter((r) => r.complete).length, pct: average(mine) };
+  }).filter((k) => k.entries || k.id !== "other");
+  return {
+    entries: rows,
+    world: { entries: rows.length, complete: rows.filter((r) => r.complete).length, pct: average(rows) },
+    kinds,
+  };
+}
+
+// The rows of one kind ("all" for every kind), in the chosen order:
+//   missing: the least finished first, then the most things missing, then by name
+//   az: by name
+//   written: kind by kind, in the order the entries came
+function orderEntries(rows, order, kind) {
+  const list = (rows || []).filter((r) => !kind || kind === "all" || r.kind === kind);
+  const k = (r) => KIND_BY_ID[r.kind].order;
+  if (order === "az") return list.sort(byName);
+  if (order === "written") return list.sort((a, b) => k(a) - k(b) || a.at - b.at);
+  return list.sort((a, b) => a.pct - b.pct || b.missing.length - a.missing.length || byName(a, b));
+}
+
+// Names that notes use as links but that have no page. `wantedFromEntries` is the one of Write the missing names;
+// entries isVisible refuses are not read at all, so a name that only a hidden entry uses is never listed.
+function wantedNames(entries, resolve, wantedFromEntries, isVisible, limit) {
+  const visible = (Array.isArray(entries) ? entries : []).filter((e) => !isVisible || isVisible(e));
+  return wantedFromEntries(visible, resolve).slice(0, limit || 6).map((w) => ({ name: w.name, count: w.count, guess: w.guess, guessed: w.guessed }));
+}
+
+module.exports = {
+  CHECKLIST,
+  KINDS,
+  buildContext,
+  buildFinish,
+  completeness,
+  kindOf,
+  orderEntries,
+  wantedNames,
+};
+},
 "world-graph-model": function (require, module, exports) {
 "use strict";
 
@@ -30503,22 +30751,27 @@ module.exports = {
 const { azurLoreDate } = require("./calendar");
 const { CFG } = require("./config");
 const { readSummary } = require("./note-text");
-const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
+const { azurFmVisible, azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
 const { entryRelationshipHistory, membershipLinks } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
 const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
+const { coverName } = require("./cover");
+const { azurEntrySchema } = require("./entry-schema");
+const finish = require("./world-completeness");
+const { azurWanted } = require("./wanted");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
 // summary, no ties, no cover or a link to a note that does not exist, the span of in-world years, the entries
 // touched last, and the best tied. Display only: it reads the entries and never writes to a note. The sums are
-// made by computeWorldStats, a pure function that the tests call.
+// made by computeWorldStats, a pure function that the tests call. A second tab, "How finished is it", shows what each
+// entry still lacks (src/world-completeness.js decides what that is) and opens the entry editor on the missing field.
 const azurWorldStats = (function () {
 "use strict";
 
 const VIEW_TYPE = "azur-worldstats";
-const SHOW_UNFINISHED = 12, SHOW_GAP = 8, SHOW_RECENT = 5, SHOW_BUSIEST = 8;
+const SHOW_UNFINISHED = 12, SHOW_GAP = 8, SHOW_RECENT = 5, SHOW_BUSIEST = 8, SHOW_WANTED = 8;
 const NO_CATEGORY = "No category", NO_TYPE = "No type";
 
 // ---------- pure helpers ----------
@@ -30712,7 +30965,8 @@ function defineView(plugin) {
       const part = await Promise.all(rows.slice(i, i + 40).map(async ({ f, fm }) => {
         let text = "";
         try { text = await app.vault.cachedRead(f); } catch (e) { console.error("Lorebook World statistics: could not read " + f.path, e); }
-        return { path: f.path, name: f.basename, type: String(fm.type || ""), category: flat(fm.category)[0] || "", fm, body: azurHideSecretsFor(stripFrontmatter(text), fm) };
+        const cache = app.metadataCache.getFileCache(f);
+        return { path: f.path, name: f.basename, type: String(fm.type || ""), category: flat(fm.category)[0] || "", fm, links: ((cache && cache.links) || []).map((l) => l.link), body: azurHideSecretsFor(stripFrontmatter(text), fm) };
       }));
       if (stale()) return null;
       entries.push(...part);
@@ -30723,13 +30977,26 @@ function defineView(plugin) {
       known.add(noExt(f.path).toLowerCase()); known.add(String(f.name || tail(f.path)).toLowerCase());
       if (f.basename) known.add(String(f.basename).toLowerCase());
     }
-    return computeWorldStats(entries, relKeys(), known);
+    const stats = computeWorldStats(entries, relKeys(), known);
+    stats.finish = collectFinish(entries);
+    return stats;
+  }
+  // How finished is it: the entries were already cut down to the ones this viewer may see; isVisible checks again.
+  function collectFinish(entries) {
+    const isVisible = (e) => azurFmVisible(e.fm) && azurPathVisible(e.path);
+    const out = finish.buildFinish(entries, azurEntrySchema(plugin.settings), { relKeys: relKeys(), isVisible });
+    const cover = new Map(entries.map((e) => [e.path, coverName(e.fm && e.fm.cover_image)]));
+    for (const r of out.entries) r.cover = cover.get(r.path) || "";
+    // a name that only a note leads to is "named but without a page": the note being hidden or not is the entry's
+    // visibility above; a note that exists but is hidden still counts as a page, so its name is never listed
+    out.wanted = finish.wantedNames(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source), azurWanted.helpers.wantedFromEntries, isVisible, SHOW_WANTED);
+    return out;
   }
 
   class StatsView extends obsidian.ItemView {
     constructor(leaf) {
       super(leaf);
-      Object.assign(this, { focusPath: null, token: 0, closed: false, shown: false });
+      Object.assign(this, { focusPath: null, token: 0, closed: false, shown: false, tab: "counts", order: "missing", kind: "all", sel: "", last: null });
       this.renderSoon = makeDebounce(() => this.render(), 800);
     }
     getViewType() { return VIEW_TYPE; }
@@ -30741,6 +31008,14 @@ function defineView(plugin) {
       const bar = root.createEl("header", { cls: "azur-wstats-toolbar azur-view-bar" });
       this.titleEl2 = bar.createEl("h2", { cls: "azur-wstats-title azur-view-title", text: "World statistics" });
       this.worldEl = bar.createDiv({ cls: "azur-wstats-world" });
+      // two sections of one page: the counts, and how finished each entry is
+      this.tabsEl = bar.createDiv({ cls: "azur-wstats-tabs", attr: { role: "group", "aria-label": "World statistics sections" } });
+      this.tabButtons = [["counts", "Counts"], ["finish", "How finished is it"]].map(([id, text]) => {
+        const b = this.tabsEl.createEl("button", { cls: "azur-wstats-btn azur-wstats-tab", text, attr: { type: "button", "data-tab": id } });
+        b.addEventListener("click", () => { this.tab = id; this.syncTabs(); if (this.last) this.draw(this.last); });
+        return b;
+      });
+      this.syncTabs();
       const btn = bar.createEl("button", { cls: "azur-wstats-btn", text: "Refresh" });
       btn.setAttribute("aria-label", "Count the world again");
       btn.addEventListener("click", () => { this.renderSoon.cancel(); this.render(); });
@@ -30753,6 +31028,13 @@ function defineView(plugin) {
       this.registerEvent(app.metadataCache.on("deleted", () => this.renderSoon()));
       this.registerEvent(app.vault.on("rename", () => this.renderSoon()));
       this.render();
+    }
+    syncTabs() {
+      for (const b of this.tabButtons || []) {
+        const on = b.getAttribute("data-tab") === this.tab;
+        b.setAttribute("aria-pressed", String(on));
+        b.classList.toggle("is-on", on);
+      }
     }
     async onClose() {
       this.closed = true;
@@ -30770,7 +31052,7 @@ function defineView(plugin) {
       } catch (e) { console.error("Lorebook World statistics: follow failed", e); }
     }
     openEntry(path, ev) {
-      const f = app.vault.getAbstractFileByPath(path), lf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
+      const f = app.vault.getAbstractFileByPath(path), lf = app.workspace.getLeaf(ev ? obsidian.Keymap.isModEvent(ev) : false);
       if (!(f instanceof obsidian.TFile)) return;
       (lf === this.leaf ? app.workspace.getLeaf("tab") : lf).openFile(f).catch((e) => console.error("Lorebook World statistics: open failed", e));
     }
@@ -30784,7 +31066,10 @@ function defineView(plugin) {
         if (!stats || this.closed || my !== this.token) return;
         this.shown = true;
         this.worldEl.setText(worldLabel(this.focusPath));
+        this.last = stats;
+        const top = this.bodyEl.scrollTop;
         this.draw(stats);
+        this.bodyEl.scrollTop = top;
       } catch (e) {
         console.error("Lorebook World statistics: render failed", e);
         if (!this.closed && this.bodyEl && my === this.token) { this.bodyEl.empty(); this.bodyEl.createDiv({ cls: "azur-wstats-note", text: "The statistics could not be counted. See the developer console." }); }
@@ -30797,6 +31082,7 @@ function defineView(plugin) {
         body.createDiv({ cls: "azur-wstats-note", text: "This world has no entries yet. Create one with New entry in the Lorebook menu." });
         return;
       }
+      if (this.tab === "finish") { this.drawFinish(s.finish); return; }
       const cards = body.createDiv({ cls: "azur-wstats-cards" });
       const card = (title, wide) => {
         const c = cards.createDiv({ cls: "azur-wstats-card" + (wide ? " is-wide" : "") });
@@ -30883,6 +31169,134 @@ function defineView(plugin) {
         }
       } else b.createDiv({ cls: "azur-wstats-note", text: "No entry is tied to another yet." });
     }
+
+    // ---------- How finished is it ----------
+    // Tiles of completeness (the world, then each kind), a tile per entry, and a panel for the selected entry with
+    // what it lacks. Flex only, no grid. Nothing here writes: Fill in opens the entry editor on the missing field.
+    drawFinish(f) {
+      const body = this.bodyEl, root = body.createDiv({ cls: "azur-wfin" });
+      if (!f.entries.length) {
+        root.createDiv({ cls: "azur-wstats-note", text: "No character, place, faction or item to check yet. Create one with New entry in the Lorebook menu." });
+        return;
+      }
+      const redraw = () => { body.empty(); this.drawFinish(f); };
+      const bar = (parent, pct, kind) => {
+        const track = parent.createDiv({ cls: "azur-wstats-track azur-wfin-track" });
+        const fill = track.createDiv({ cls: "azur-wstats-fill azur-wfin-fill" + (pct === 100 ? " is-full" : "") });
+        fill.style.width = pct + "%";
+        if (kind) track.setAttribute("data-kind", kind);
+        return track;
+      };
+      const pictures = new Map();
+      const pictureOf = (r) => {
+        if (!r.cover) return "";
+        if (pictures.has(r.path)) return pictures.get(r.path);
+        let src = "";
+        try {
+          const dest = app.metadataCache.getFirstLinkpathDest(r.cover, r.path);
+          if (dest && azurPathVisible(dest.path)) src = app.vault.getResourcePath(dest);
+        } catch (e) { console.error("Lorebook World statistics: could not find the picture of " + r.path, e); }
+        pictures.set(r.path, src);
+        return src;
+      };
+      const face = (parent, r, size) => {
+        const src = pictureOf(r);
+        if (src) { const img = parent.createEl("img", { cls: "azur-wfin-pic is-" + size, attr: { src, alt: "", loading: "lazy" } }); img.setAttribute("data-kind", r.kind); return img; }
+        const glyph = parent.createSpan({ cls: "azur-wfin-glyph is-" + size, text: (String(r.name).trim()[0] || "?").toUpperCase(), attr: { "aria-hidden": "true" } });
+        glyph.setAttribute("data-kind", r.kind);
+        return glyph;
+      };
+
+      const head = root.createDiv({ cls: "azur-wfin-head" });
+      head.createEl("h3", { cls: "azur-wfin-title", text: "How finished is the world" });
+      head.createSpan({ cls: "azur-wfin-sub", text: "What each entry still lacks" });
+      const order = head.createDiv({ cls: "azur-wfin-order", attr: { role: "group", "aria-label": "Order the entries" } });
+      order.createSpan({ cls: "azur-wfin-sub", text: "Order by" });
+      for (const [id, text] of [["missing", "Most missing"], ["az", "A to Z"], ["written", "As written"]]) {
+        const b = order.createEl("button", { cls: "azur-wstats-btn azur-wfin-sort" + (this.order === id ? " is-on" : ""), text, attr: { type: "button", "aria-pressed": String(this.order === id) } });
+        b.addEventListener("click", () => { this.order = id; redraw(); });
+      }
+
+      const kinds = [{ id: "all", label: "Whole world", entries: f.world.entries, complete: f.world.complete, pct: f.world.pct }].concat(f.kinds);
+      if (!kinds.some((k) => k.id === this.kind)) this.kind = "all";
+      const row = root.createDiv({ cls: "azur-wfin-kinds" });
+      for (const k of kinds) {
+        const on = this.kind === k.id;
+        const t = row.createEl("button", { cls: "azur-wfin-kind" + (on ? " is-on" : ""), attr: { type: "button", "aria-pressed": String(on), "data-kind": k.id } });
+        t.createSpan({ cls: "azur-wfin-kind-name", text: k.label });
+        t.createSpan({ cls: "azur-wfin-kind-pct", text: k.pct + "%" });
+        bar(t, k.pct, k.id);
+        t.createSpan({ cls: "azur-wfin-kind-count", text: plural(k.entries, "entry", "entries") + ", " + fmt(k.complete) + " complete" });
+        t.addEventListener("click", () => { this.kind = k.id; redraw(); });
+      }
+
+      const list = finish.orderEntries(f.entries.slice(), this.order, this.kind);
+      const main = root.createDiv({ cls: "azur-wfin-main" });
+      const mosaic = main.createEl("section", { cls: "azur-wfin-mosaic", attr: { "aria-label": "Entries" } });
+      mosaic.createDiv({ cls: "azur-wfin-sub", text: plural(list.length, "entry", "entries") + " · " + plural(list.reduce((n, r) => n + r.missing.length, 0), "thing", "things") + " still to write" });
+      const side = main.createEl("aside", { cls: "azur-wfin-side", attr: { "aria-label": "The selected entry" } });
+      if (!list.some((r) => r.path === this.sel)) this.sel = list[0] ? list[0].path : "";
+      const tiles = mosaic.createDiv({ cls: "azur-wfin-tiles" }), buttons = new Map();
+      for (const r of list) {
+        const m = r.missing.length, on = r.path === this.sel;
+        const t = tiles.createEl("button", { cls: "azur-wfin-tile" + (on ? " is-on" : "") + (m ? "" : " is-done"), attr: { type: "button", "aria-pressed": String(on), "aria-label": r.name + ", " + r.pct + " percent written", "data-kind": r.kind } });
+        face(t, r, "small");
+        const text = t.createDiv({ cls: "azur-wfin-tile-text" });
+        text.createSpan({ cls: "azur-wfin-tile-name", text: r.name });
+        bar(text, r.pct, r.kind);
+        text.createSpan({ cls: "azur-wfin-tile-left", text: m ? m + " missing" : "Complete" });
+        buttons.set(r.path, t);
+        t.addEventListener("click", () => {
+          this.sel = r.path;
+          for (const [p, b] of buttons) { b.classList.toggle("is-on", p === r.path); b.setAttribute("aria-pressed", String(p === r.path)); }
+          panel(r);
+        });
+      }
+      if (!list.length) mosaic.createDiv({ cls: "azur-wstats-note", text: "No entry of this kind." });
+
+      const fill = (r, item) => {
+        const file = app.vault.getAbstractFileByPath(r.path), form = plugin.azurEntryForm;
+        if (!(file instanceof obsidian.TFile)) return;
+        if (item.derived || !form || typeof form.edit !== "function") { this.openEntry(r.path, null); return; }
+        Promise.resolve(form.edit(file, { focusField: item.focus })).catch((e) => console.error("Lorebook World statistics: could not open the editor", e));
+      };
+      const panel = (r) => {
+        side.empty();
+        if (!r) return;
+        side.setAttribute("data-kind", r.kind);
+        side.createDiv({ cls: "azur-wfin-side-kind", text: r.kind === "other" && r.category ? r.category : (f.kinds.find((k) => k.id === r.kind) || {}).one || "Entry" });
+        const top = side.createDiv({ cls: "azur-wfin-side-head" });
+        face(top, r, "large");
+        const who = top.createDiv({ cls: "azur-wfin-side-who" });
+        const a = who.createEl("a", { cls: "azur-wstats-link azur-wfin-side-name", text: r.name, href: "#" });
+        a.addEventListener("click", (ev) => { ev.preventDefault(); this.openEntry(r.path, ev); });
+        who.createSpan({ cls: "azur-wfin-side-pct", text: r.pct + "% written" });
+        side.createEl("h4", { cls: "azur-wfin-h", text: "Checklist" });
+        const ul = side.createEl("ul", { cls: "azur-wfin-check" });
+        for (const item of r.items) {
+          const li = ul.createEl("li", { cls: "azur-wfin-item" + (item.present ? " is-present" : " is-missing") });
+          li.createSpan({ cls: "azur-wfin-box", attr: { "aria-hidden": "true" } });
+          const label = li.createSpan({ cls: "azur-wfin-item-label" });
+          label.createSpan({ text: item.label });
+          label.createSpan({ cls: "azur-wfin-visually", text: item.present ? ", done" : ", missing" });
+          if (!item.present && item.hint) li.setAttribute("title", item.hint);
+          if (item.present) continue;
+          const b = li.createEl("button", { cls: "azur-wfin-fill-in", text: item.derived ? "Open" : "Fill in", attr: { type: "button", "aria-label": (item.derived ? "Open " : "Fill in ") + item.label + " for " + r.name } });
+          b.addEventListener("click", () => fill(r, item));
+        }
+        if (!r.missing.length) side.createDiv({ cls: "azur-wstats-ok", text: "Nothing missing. Every item on the checklist is there." });
+        side.createEl("h4", { cls: "azur-wfin-h is-spaced", text: "Named, but no page yet" });
+        if (!f.wanted.length) { side.createDiv({ cls: "azur-wstats-ok", text: "Every name that the notes link has a page." }); return; }
+        const gl = side.createEl("ul", { cls: "azur-wfin-ghosts" });
+        for (const w of f.wanted) {
+          const li = gl.createEl("li", { cls: "azur-wfin-ghost" });
+          const open = li.createEl("button", { cls: "azur-wfin-ghost-name", text: w.name, attr: { type: "button", title: "Open the entry form with this name" } });
+          li.createSpan({ cls: "azur-wfin-sub", text: "named in " + plural(w.count, "note", "notes") });
+          open.addEventListener("click", () => { if (plugin.azurEntryForm) plugin.azurEntryForm.open({ name: w.name, type: w.guess.type, category: w.guess.category }); });
+        }
+      };
+      panel(list.find((r) => r.path === this.sel));
+    }
   }
   return { StatsView };
 }
@@ -30905,7 +31319,7 @@ function azurWorldStats(plugin) {
     plugin.addCommand({ id: "open-world-stats", name: "Open world statistics", callback: () => open() });
   } catch (e) { console.error("Lorebook World statistics: init failed", e); }
 }
-azurWorldStats.helpers = { computeWorldStats, countWords, stripFrontmatter, stripRecord, linkKeys, startYear };
+azurWorldStats.helpers = { computeWorldStats, countWords, stripFrontmatter, stripRecord, linkKeys, startYear, completeness: finish.completeness, buildFinish: finish.buildFinish, orderEntries: finish.orderEntries, wantedNames: finish.wantedNames, finishKinds: finish.KINDS };
 return azurWorldStats;
 })();
 
