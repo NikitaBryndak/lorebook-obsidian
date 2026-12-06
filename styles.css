@@ -10594,6 +10594,37 @@ body {
   :root.lorebook-v2 body[class*="lb2-"] .azur-faction-rail { padding-inline: 16px; }
 }
 
+/* ==========================================================================================================
+   The leadership and membership dialogs: a kicker over a display title, ruled lists, labelled fields
+   ========================================================================================================== */
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-modal h2 { font-family: var(--lb2-display); font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); font-size: 1.9rem; line-height: 1.05; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-kicker { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; color: var(--lb2-acc-2); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-leadership-intro, .azur-leadership-hint, .azur-leadership-list > p) { color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-hint { font-style: italic; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-status { color: var(--lb2-alert, var(--lb2-enemy)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-modal h3 { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .75rem; color: var(--lb2-acc); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-list { border-block: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-row + .azur-leadership-row { border-top: 1px dotted var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-row-details { color: var(--lb2-ink); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-row-details span { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .68rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-grid { gap: 12px 16px; }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-field { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-field :is(input, select) {
+  font-family: var(--lb2-body); text-transform: none; letter-spacing: normal;
+  background: var(--lb2-card); color: var(--lb2-ink); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-leadership-actions { padding-top: 12px; border-top: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-leadership-actions, .azur-leadership-row-actions) button { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; border-radius: var(--lb2-radius); }
+
+:root.lorebook-v2 body[class*="lb2-"] .azur-membership-dialog label { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .7rem; color: var(--lb2-muted); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-membership-dialog :is(input, select) {
+  font-family: var(--lb2-body); text-transform: none; letter-spacing: normal;
+  background: var(--lb2-card); color: var(--lb2-ink); border: 1px solid var(--lb2-edge); border-radius: var(--lb2-radius);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-membership-dialog p[role="status"] { color: var(--lb2-alert, var(--lb2-enemy)); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dialog-actions { gap: 10px; border-block-start: 1px solid var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-dialog-actions button { font-family: var(--lb2-label); font-weight: var(--lb2-label-weight); letter-spacing: var(--lb2-label-tracking); text-transform: var(--lb2-label-case); font-size: .72rem; border-radius: var(--lb2-radius); }
+
 /* Lorebook v2: tools views (World statistics, Dictionary, Date calculator, Chronicle Planner lists).
    Every rule starts with :root.lorebook-v2 body[class*="lb2-"] (see v2.css for the palette variables, --lb2-*).
    The layouts follow the approved boards: LbStats, LbDictionary, LbCalendar (the calculator), LbPlanner. */
