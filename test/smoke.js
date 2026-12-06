@@ -6495,6 +6495,221 @@ function makeApp(files) {
         assert.ok(/def cmd_transcribe[\s\S]*?run_transcribe/.test(rest) && /def run_transcribe\(a\):\n    offline\(\)/.test(rest), "a run switches the hub offline before anything else");
         assert.ok(/def cmd_selftest\(a\):\n    offline\(\)/.test(rest) && /def cmd_probe\(a\):\n    offline\(\)/.test(rest));
       });
+
+      // ---------- Local transcription: the windows and settings, drawn into a small fake DOM ----------
+      const UI = Lorebook.transcribeUiHelpers;
+      class El {
+        constructor(tag) { this.tag = tag || "div"; this.children = []; this.cls = new Set(); this.attrs = {}; this.handlers = {}; this.style = {}; this.text = ""; this.isConnected = true; this.value = ""; this.checked = false; this.disabled = false; }
+        get textContent() { return this.text + this.children.map((c) => c.textContent).join(" "); }
+        createEl(tag, o) { o = o || {}; const e = new El(tag); if (o.cls) String(o.cls).split(/\s+/).filter(Boolean).forEach((c) => e.cls.add(c)); if (o.text) e.text = o.text; if (o.attr) Object.assign(e.attrs, o.attr); this.children.push(e); return e; }
+        createDiv(o) { return this.createEl("div", o); }
+        createSpan(o) { return this.createEl("span", o); }
+        empty() { this.children = []; this.text = ""; }
+        addClass(c) { this.cls.add(c); } removeClass(c) { this.cls.delete(c); }
+        toggleClass(c, on) { if (on) this.cls.add(c); else this.cls.delete(c); }
+        setText(t) { this.text = t; }
+        setAttribute(k, v) { this.attrs[k] = v; }
+        append(...n) { for (const x of n) this.children.push(x); }
+        addEventListener(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
+        click() { for (const fn of this.handlers.click || []) fn({}); }
+        remove() { this.removed = true; }
+        all(pred, out) { out = out || []; if (pred(this)) out.push(this); for (const c of this.children) c.all(pred, out); return out; }
+        byText(re) { return this.all((e) => e.tag === "button" && re.test(e.text)); }
+      }
+      // A Setting that really builds its controls, so the callbacks run.
+      class RichSetting {
+        constructor(el) { this.el = el.createDiv({ cls: "setting-item" }); this.descEl = this.el.createDiv({ cls: "setting-item-description" }); this.parts = { name: "", desc: "", buttons: [], texts: [], dropdowns: [], toggles: [] }; RichSetting.all.push(this); }
+        setName(n) { this.parts.name = n; return this; }
+        setDesc(d) { this.parts.desc = d; this.descEl.text = d; return this; }
+        addText(cb) { const t = { inputEl: new El("input"), setPlaceholder() { return t; }, setValue(v) { t.value = v; return t; }, onChange(f) { t.change = f; return t; } }; this.parts.texts.push(t); cb(t); return this; }
+        addToggle(cb) { const t = { setValue(v) { t.value = v; return t; }, onChange(f) { t.change = f; return t; } }; this.parts.toggles.push(t); cb(t); return this; }
+        addDropdown(cb) { const d = { options: [], addOption(v, l) { d.options.push([v, l]); return d; }, setValue(v) { d.value = v; return d; }, onChange(f) { d.change = f; return d; } }; this.parts.dropdowns.push(d); cb(d); return this; }
+        addButton(cb) { const b = { label: "", setButtonText(t) { b.label = t; return b; }, setCta() { return b; }, setWarning() { return b; }, setDisabled(v) { b.disabled = v; return b; }, onClick(f) { b.click = f; return b; } }; this.parts.buttons.push(b); cb(b); return this; }
+      }
+      RichSetting.all = [];
+      class RichModal { constructor(app) { this.app = app; this.titleEl = new El(); this.contentEl = new El(); } open() { this.onOpen(); this.isOpen = true; } close() { if (this.onClose) this.onClose(); this.isOpen = false; } }
+      const withDom = async (fn) => {
+        const saved = { Setting: stub.Setting, Modal: stub.Modal, Platform: stub.Platform, document: globalThis.document, navigator: globalThis.navigator };
+        stub.Setting = RichSetting; stub.Modal = RichModal;
+        globalThis.document = { createElement: (t) => new El(t), documentElement: new El() };
+        RichSetting.all.length = 0;
+        try { return await fn(); } finally { Object.assign(stub, { Setting: saved.Setting, Modal: saved.Modal, Platform: saved.Platform }); globalThis.document = saved.document; }
+      };
+      const fakeEnv = (over) => Object.assign({
+        platform: "win32", python: { ok: true, chosen: { text: "3.12.4", label: "py -3.12", command: "py", args: ["-3.12"], version: [3, 12, 4], exe: "C:\\P\\python.exe" }, found: [], problem: "" },
+        ffmpeg: { ok: false, version: "", source: "none", path: "" }, gpu: { ok: true, name: "NVIDIA GeForce RTX 3060", driver: "551.23", memoryMiB: 12288 },
+        disk: { folder: "C:\\E", freeBytes: 200 * 1024 ** 3 }, cpu: { threads: 12 },
+      }, over || {});
+      const uiPlugin = (extra) => {
+        const commands = [], bar = [], registered = [];
+        const tmp = path.join(require("os").tmpdir(), "lorebook-ui-test-" + process.pid);
+        const plugin = Object.assign({
+          settings: { transcribe: TR.cleanSettings({ engineFolder: tmp }), excludedFolders: ["01 - Campaigns/Session recordings"] },
+          saveSettings: async () => {}, hubCommands: new Map(),
+          addCommand: (c) => { commands.push(c); plugin.hubCommands.set(c.id, c); },
+          addStatusBarItem: () => { const e = new El("div"); bar.push(e); return e; },
+          register: (fn) => registered.push(fn),
+          app: { vault: { adapter: { getBasePath: () => "C:\\Vault" }, getMarkdownFiles: () => [], getAbstractFileByPath: () => null, createFolder: async () => {}, create: async () => ({}) }, metadataCache: { getFileCache: () => null, resolvedLinks: {} }, workspace: {} },
+        }, extra || {});
+        return { plugin, commands, bar, registered, tmp };
+      };
+
+      await checkAsync("window: on a phone the settings only explain, and no command or controls appear", async () => withDom(async () => {
+        stub.Platform = { isDesktopApp: false, isMobile: true };
+        const { plugin, commands, bar } = uiPlugin();
+        TR.azurTranscribe(plugin);
+        assert.deepStrictEqual(commands, [], "no command on mobile");
+        assert.deepStrictEqual(bar, [], "no status bar item on mobile");
+        assert.ok(plugin.sessionTranscription && plugin.sessionTranscription.available() === false);
+        assert.strictEqual(typeof plugin.sessionTranscription.buildNote, "function", "the note helpers exist everywhere");
+        const box = new El();
+        UI.settings(plugin, box, () => {});
+        assert.match(box.textContent, /needs the desktop app/);
+        assert.strictEqual(RichSetting.all.length, 0, "no controls");
+        assert.strictEqual(box.all((e) => e.tag === "button").length, 0);
+      }));
+
+      await checkAsync("window: the settings section on the desktop shows status, environment and the install button", async () => withDom(async () => {
+        const { plugin, commands, bar } = uiPlugin();
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        TR.azurTranscribe(plugin);
+        assert.deepStrictEqual(commands.map((c) => [c.id, c.name]), [["transcribe-recording", "Transcribe a recording\u2026"]]);
+        assert.strictEqual(bar.length, 1);
+        assert.ok(bar[0].cls.has("is-hidden"), "hidden until a job exists");
+        const box = new El();
+        UI.settings(plugin, box, () => {});
+        assert.match(box.textContent, /Not installed/);
+        assert.match(box.textContent, /never leaves it/);
+        assert.match(box.textContent, /pypi\.org/);
+        assert.match(box.textContent, /huggingface\.co/);
+        assert.match(box.textContent, /Press Check this computer/);
+        const names = RichSetting.all.map((s) => s.parts.name);
+        for (const n of ["Check this computer", "Engine folder", "Speech model", "Language", "Compute device", "Install"]) assert.ok(names.includes(n), "missing " + n + ": " + names.join("|"));
+        const model = RichSetting.all.find((s) => s.parts.name === "Speech model").parts.dropdowns[0];
+        assert.deepStrictEqual(model.options.map((o) => o[0]), ["small", "medium", "large-v3"]);
+        assert.ok(model.options.find((o) => o[0] === "large-v3")[1].includes("3 GB") && model.options.find((o) => o[0] === "small")[1].includes("0.5 GB"));
+        const lang = RichSetting.all.find((s) => s.parts.name === "Language").parts.dropdowns[0];
+        assert.deepStrictEqual([lang.value, lang.options.map((o) => o[0])], ["ru", ["ru", "en", "auto"]]);
+        const folder = RichSetting.all.find((s) => s.parts.name === "Engine folder");
+        assert.ok(folder.parts.buttons.some((b) => b.label === "Open folder"), "Open folder");
+        assert.ok(folder.parts.desc.includes(plugin.settings.transcribe.engineFolder));
+        // the folder may be changed, but not into the vault
+        await folder.parts.texts[0].change("C:\\Vault\\engine");
+        assert.strictEqual(plugin.settings.transcribe.engineFolder, uiPlugin().tmp, "a folder inside the vault is refused");
+        assert.ok(Notice.log.some((m) => /outside the vault/.test(m)));
+        await folder.parts.texts[0].change("D:\\Engines\\Lorebook");
+        assert.strictEqual(plugin.settings.transcribe.engineFolder, "D:\\Engines\\Lorebook");
+        await model.change("large-v3");
+        assert.strictEqual(plugin.settings.transcribe.model, "large-v3");
+      }));
+
+      await checkAsync("window: the plan window lists the steps, sizes and hosts, and cannot install without Python", async () => withDom(async () => {
+        const { plugin } = uiPlugin();
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const m = UI.planModal(plugin, fakeEnv(), { model: "medium" });
+        m.open();
+        const text = m.contentEl.textContent;
+        for (const part of ["Create a private Python environment", "Install the speech libraries", "Download the medium speech model", "1.5 GB", "pypi.org", "huggingface.co", "audio never leaves this computer", "outside the vault", "Check that it works", "ffmpeg was not found", "NVIDIA GeForce RTX 3060"]) assert.ok(text.includes(part), "plan lacks: " + part);
+        const install = m.contentEl.byText(/^Install$/)[0];
+        assert.ok(install && install.disabled === false);
+        assert.ok(m.contentEl.byText(/^Cancel$/).length === 1 && m.contentEl.byText(/Copy this plan/).length === 1);
+        const noPython = UI.planModal(plugin, fakeEnv({ python: { ok: false, chosen: null, found: [], problem: "No Python was found. Install Python 3.12 from python.org." } }), {});
+        noPython.open();
+        assert.ok(noPython.contentEl.textContent.includes("No Python was found"));
+        assert.strictEqual(noPython.contentEl.byText(/^Install$/)[0].disabled, true);
+      }));
+
+      await checkAsync("window: the transcribe window asks for the install first, then runs, shows progress and offers the note", async () => withDom(async () => {
+        const r = setupRun(engine(SEGS));
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const { plugin, commands, bar } = uiPlugin({ transcribeDeps: r.deps });
+        plugin.settings.transcribe.engineFolder = ROOT;
+        plugin.app = r.plugin.app;
+        // not installed: a clear way forward and no form
+        const empty = setupRun(engine(SEGS));
+        empty.fsx.files.clear();
+        const pe = uiPlugin({ transcribeDeps: empty.deps });
+        pe.plugin.settings.transcribe.engineFolder = ROOT;
+        TR.azurTranscribe(pe.plugin);
+        const m0 = UI.transcribeModal(pe.plugin);
+        m0.open();
+        assert.ok(m0.contentEl.textContent.includes("not installed yet") && m0.contentEl.byText(/Open settings/).length === 1);
+        assert.strictEqual(m0.contentEl.byText(/^Start$/).length, 0);
+        // installed
+        TR.azurTranscribe(plugin);
+        const m = UI.transcribeModal(plugin);
+        m.open();
+        const names = RichSetting.all.map((s) => s.parts.name);
+        for (const n of ["Recording", "Note name", "Date of the session", "In-world date (optional)", "Model and language", "Use vault names to help recognition", "Correct names afterwards"]) assert.ok(names.includes(n), "form lacks " + n + " in: " + m.contentEl.textContent.slice(0, 300));
+        const start = m.contentEl.byText(/^Start$/)[0];
+        assert.strictEqual(start.disabled, true, "Start waits for a recording");
+        const rec = RichSetting.all.find((s) => s.parts.name === "Recording");
+        rec.parts.texts[0].change(AUDIO);
+        assert.ok(m.contentEl.textContent.includes("read where it is; never copied into the vault"));
+        assert.strictEqual(m.contentEl.byText(/^Start$/)[0].disabled, false);
+        const nameBox = RichSetting.all.find((s) => s.parts.name === "Note name").parts.texts[0];
+        assert.strictEqual(nameBox.value, "2026-12-05 session transcript", "the date comes from the file name");
+        const toggles = RichSetting.all.filter((s) => /vault names|Correct names/.test(s.parts.name));
+        assert.deepStrictEqual(toggles.map((t) => t.parts.toggles[0].value), [true, true], "both on by default");
+        const seen = [];
+        plugin.sessionTranscription.subscribe((s) => seen.push(s.phase));
+        const pending = new Promise((res) => plugin.sessionTranscription.subscribe((s) => { if (s.phase === "done") res(); }));
+        m.contentEl.byText(/^Start$/)[0].click();
+        await pending;
+        assert.ok(seen.includes("running") && seen.includes("done"));
+        assert.ok(m.contentEl.textContent.includes("The transcript is ready: 01 - Campaigns/Session recordings/2026-12-05 session transcript.md"));
+        for (const label of [/Open transcript/, /Open Session review/, /Transcribe another/]) assert.strictEqual(m.contentEl.byText(label).length, 1);
+        assert.ok(!bar[0].cls.has("is-hidden") && /Transcript ready/.test(bar[0].children[0].text || bar[0].textContent), "the status bar shows the end");
+        assert.ok(Notice.log.some((n) => /transcript ready/.test(n)));
+        // starting the window again while a job runs shows progress, not the form
+        m.close();
+        plugin.sessionTranscription.reset();
+        assert.ok(bar[0].cls.has("is-hidden"));
+      }));
+
+      await checkAsync("window: a running job shows elapsed, speed, time left, Pause and Cancel, and the status bar follows it", async () => withDom(async () => {
+        const r = setupRun(engine(SEGS.slice(0, 2), { hang: true, skipDone: true }));
+        stub.Platform = { isDesktopApp: true, isMobile: false };
+        const { plugin, bar } = uiPlugin({ transcribeDeps: r.deps });
+        plugin.settings.transcribe.engineFolder = ROOT;
+        plugin.app = r.plugin.app;
+        TR.azurTranscribe(plugin);
+        const running = plugin.sessionTranscription.start({ audioPath: AUDIO, language: "ru", model: "medium", noteName: "n", recordedDate: "2026-12-05" });
+        await new Promise((res) => setTimeout(res, 40));
+        const m = UI.transcribeModal(plugin);
+        m.open();
+        const text = m.contentEl.textContent;
+        assert.match(text, /41% of the recording/);
+        assert.match(text, /Audio 0:41 of 1:40/);
+        assert.match(text, /elapsed/);
+        assert.match(text, /speed 2\.05\u00d7 real time/);
+        assert.match(text, /left/);
+        assert.match(text, /Хелиан сказал Шаха нет/);
+        assert.ok(m.contentEl.byText(/^Pause$/).length === 1 && m.contentEl.byText(/^Cancel$/).length === 1);
+        assert.match(bar[0].textContent, /Transcribing 41%/);
+        assert.ok(!bar[0].cls.has("is-hidden"));
+        m.contentEl.byText(/^Pause$/)[0].click();
+        await running;
+        assert.match(bar[0].textContent, /Transcription paused/);
+        assert.ok(m.contentEl.byText(/^Continue$/).length === 1 && /Paused/.test(m.contentEl.textContent), "the window turns into the paused view");
+        m.close();
+        // the plugin unloading stops a running job
+        plugin.sessionTranscription.reset();
+      }));
+
+      check("window: hub item, command and styles are in place", () => {
+        assert.ok(read("src/menu.js").includes('id: "transcribe-recording"'));
+        assert.ok(/try \{ transcribeUi\.azurTranscribe\(this\); \} catch/.test(read("src/plugin.js")));
+        assert.ok(read("src/settings.js").includes("azurTranscribeSettings(plugin, section(transcribeUi.SECTION)"));
+        assert.strictEqual(JSON.parse(read("manifest.json")).isDesktopOnly, false, "the mobile build stays enabled");
+        const css = read("styles.css");
+        for (const sel of [".azur-tr-bar", ".azur-tr-env", ":root.lorebook-v2 body[class*=\"lb2-\"] :is(.azur-tr, .azur-tr-modal)"]) assert.ok(css.includes(sel), "styles lack " + sel);
+        for (const f of ["styles/transcribe.css", "styles/v2-transcribe.css"]) assert.ok(!/display:\s*grid/.test(read(f)), f + " uses grid");
+        assert.ok(!/^[^/\n]*\{[^}]*#[0-9a-fA-F]{3,6}/m.test(read("styles/transcribe.css")), "classic rules are token-driven: no hard-coded colours");
+        const ui = read("src/transcribe-ui.js");
+        assert.ok(!/requestUrl|fetch\(|XMLHttpRequest/.test(ui), "the windows make no request");
+        assert.ok(!/^(const|let|var) \w+ = require\("(fs|os|path|child_process|electron)"\)/m.test(ui));
+      });
     }
 
   }

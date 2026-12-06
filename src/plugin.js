@@ -84,6 +84,7 @@ const { azurSessionReview } = require("./session-review");
 const transcribeSetup = require("./transcribe-setup");
 const transcribeNames = require("./transcribe-names");
 const transcribeRun = require("./transcribe-run");
+const transcribeUi = require("./transcribe-ui");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -144,6 +145,7 @@ module.exports = class LorebookPlugin extends Plugin {
     this.settings.privateProperties = lbStrings(this.settings.privateProperties);
     if (typeof this.settings.exportFolder !== "string") this.settings.exportFolder = "";
     this.settings.sessionLlm = llmEndpoint.helpers.cleanSettings(this.settings.sessionLlm);
+    this.settings.transcribe = transcribeSetup.cleanSettings(this.settings.transcribe);
     if (typeof this.settings.sessionLlmApiKey !== "string") this.settings.sessionLlmApiKey = "";
     lorebookApplyConfig(this.settings);
   }
@@ -243,6 +245,7 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurContinuity(this); } catch (e) { console.error("Lorebook: Continuity desk failed to start", e); }
     try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
     try { azurSessionReview(this); } catch (e) { console.error("Lorebook: Session review failed to start", e); }
+    try { transcribeUi.azurTranscribe(this); } catch (e) { console.error("Lorebook: local transcription failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }
@@ -406,7 +409,8 @@ module.exports.focusHelpers = { parse: azurParseFocus, format: azurFormatFocus, 
 module.exports.wantedHelpers = azurWanted.helpers;
 module.exports.sessionPrivacyHelpers = sessionPrivacyHelpers;
 module.exports.llmHelpers = Object.assign({}, llmEndpoint.helpers, { azurSessionLlm: llmEndpoint.azurSessionLlm, chat: llmEndpoint.chat, testConnection: llmEndpoint.testConnection, sessionTextMayBeSent: llmEndpoint.sessionTextMayBeSent });
-module.exports.transcribeHelpers = Object.assign({}, transcribeSetup, transcribeNames, transcribeRun);
+module.exports.transcribeHelpers = Object.assign({}, transcribeSetup, transcribeNames, transcribeRun, { azurTranscribe: transcribeUi.azurTranscribe });
+module.exports.transcribeUiHelpers = { settings: transcribeUi.azurTranscribeSettings, planModal: transcribeUi.planModal, transcribeModal: transcribeUi.transcribeModal, reviewModal: transcribeUi.reviewModal, uninstallModal: transcribeUi.uninstallModal };
 module.exports.sessionHelpers = Object.assign({}, sessionModel, sessionApply);
 module.exports.folioHelpers = azurFolio.helpers;
 module.exports.locationHelpers = azurLocations.helpers;

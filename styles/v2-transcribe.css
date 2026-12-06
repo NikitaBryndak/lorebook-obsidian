@@ -1,0 +1,22 @@
+/* Local transcription in Lorebook v2: the same parts, read from the --lb2-* tokens of the active look. */
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) {
+  --tr-line: var(--lb2-line);
+  --tr-card: var(--lb2-card);
+  --tr-ink: var(--lb2-ink);
+  --tr-muted: var(--lb2-muted);
+  --tr-accent: var(--lb2-acc);
+  --tr-bad: var(--lb2-alert, var(--lb2-enemy));
+  --tr-good: var(--lb2-friend);
+  --tr-radius: var(--lb2-radius);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) :is(.azur-tr-env, .azur-tr-jobs) { border-color: var(--lb2-edge); background: var(--lb2-card); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-env-name {
+  font: var(--lb2-label-weight) .73rem var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+  text-transform: var(--lb2-label-case);
+}
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-step-title { font-family: var(--lb2-display); font-weight: 400; font-size: 1.05rem; }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-bar { border-color: var(--lb2-edge); background: var(--lb2-card-2); border-radius: var(--lb2-radius); }
+:root.lorebook-v2 body[class*="lb2-"] :is(.azur-tr, .azur-tr-modal) .azur-tr-live { border-inline-start-color: var(--lb2-edge); font-family: var(--lb2-display); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-tr-statusbar:hover { color: var(--lb2-acc); }

@@ -9,6 +9,7 @@ const { azurGroupsText, azurParseGroups, azurViewer } = require("./privacy-model
 const { azurSetupVault } = require("./vault-setup");
 const llmEndpoint = require("./llm-endpoint").helpers;
 const { testConnection: llmTestConnection } = require("./llm-endpoint");
+const transcribeUi = require("./transcribe-ui");
 
 const AZUR_THEME_COLOURS = {
   paperLight: "#f2ece0",
@@ -869,6 +870,9 @@ function azurMakeSettingTab(plugin) {
         if (llmResult) test.descEl.createDiv({ cls: "azur-llm-result " + (llmResult.ok ? "is-ok" : "is-bad"), attr: { role: "status" }, text: llmResult.message });
       }
       llmDraw();
+
+      // Local transcription: the speech engine on this computer, and the recording-to-transcript command.
+      transcribeUi.azurTranscribeSettings(plugin, section(transcribeUi.SECTION), () => this.display());
 
       // Radio
       const radioFields = section("Radio");
