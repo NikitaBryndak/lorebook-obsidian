@@ -1,0 +1,42 @@
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov {
+  --prov-paper: var(--lb2-paper);
+  --prov-card: var(--lb2-card);
+  --prov-raised: var(--lb2-card-2);
+  --prov-line: var(--lb2-line);
+  --prov-ink: var(--lb2-ink);
+  --prov-muted: var(--lb2-muted);
+  --prov-accent: var(--lb2-acc);
+  --prov-display: var(--lb2-display);
+  --prov-label: var(--lb2-label);
+  --prov-tracking: var(--lb2-label-tracking);
+  --prov-case: var(--lb2-label-case);
+  --prov-radius: var(--lb2-radius);
+  --prov-portrait-radius: var(--lb2-portrait-radius);
+  --prov-shadow: var(--lb2-float);
+  --prov-motion: 480ms var(--lb2-ease);
+  --prov-heart: var(--lb2-heart);
+  --prov-friend: var(--lb2-friend);
+  --prov-kin: var(--lb2-kin);
+  --prov-teach: var(--lb2-teach);
+  --prov-rival: var(--lb2-rival);
+  --prov-alert: var(--lb2-alert, var(--lb2-enemy));
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-left,
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-scrub { box-shadow: var(--lb2-shadow); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-holdername,
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-itemname { font-weight: var(--lb2-display-weight); letter-spacing: var(--lb2-display-tracking); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-lab { font-weight: var(--lb2-label-weight); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-pic,
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-tile { box-shadow: var(--lb2-frame); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-img,
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-tileimg { filter: var(--lb2-picture-filter); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-band { border-color: var(--lb2-rule); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-prov-seg.is-gap { border-color: var(--lb2-line-2); }
+:root.lorebook-v2 body.lb2-atlas .azur-prov-diamond { border-radius: 50%; transform: none; }
+:root.lorebook-v2 body.lb2-museum .azur-prov-seg { border-block-start-width: 3px; }
+:root.lorebook-v2 body.lb2-museum .azur-prov-nowline { border-inline-start-width: 1px; }
+:root.lorebook-v2 body.lb2-still .azur-prov,
+:root.lorebook-v2 body.lb2-still .azur-prov * { --prov-motion: 0s; transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-prov { --prov-motion: 0s; }
+}
