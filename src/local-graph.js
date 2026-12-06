@@ -2,6 +2,7 @@
 
 const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus } = require("./focus-link");
 const { azurRelations } = require("./relations-wheel");
+const { moodColourOf } = require("./mood-board");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
 const { azurFoldViewHeader } = require("./view-controls");
@@ -397,6 +398,8 @@ function defineView(plugin, drawPortrait) {
       const outer = svg(null, "g", { class: "azur-lg-slot", opacity: "0" });
       const body = svg(outer, "g", { class: "azur-wg-node azur-lg-node", tabindex: "0", role: "button", "aria-label": node.name });
       body.style.setProperty("--wgc", "var(" + catColourVar(node.category, this.cats) + ")");
+      const chosen = moodColourOf(node.fm);   // the colour picked on the entry's mood board
+      if (chosen) body.style.setProperty("--wgc", chosen);
       const pic = svg(body, "g", { class: "azur-lg-pic" });
       const label = svg(body, "text", { class: "azur-wg-label azur-lg-label", x: 0, y: BASE / 2 + 16, "text-anchor": "middle" }, node.name);
       const rec = { id: node.id, node, outer, body, pic, label, x: 0, y: 0, tx: 0, ty: 0, s: 1, tscale: 1, op: 0, top: 1, delay: 0, amp: 5,

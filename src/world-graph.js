@@ -14,6 +14,7 @@ const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = req
 const { panToPoint } = require("./shared-focus");
 const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
 const { openHouseLeadership } = require("./house-leadership-form");
+const { moodColourOf } = require("./mood-board");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
 const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurFoldViewHeader, azurPinch, azurYearInputs } = require("./view-controls");
@@ -765,6 +766,8 @@ function defineView(plugin) {
       const cluster = this.clusterLayout?.get(n.id), position = cluster || n;
       const grp = svg(this.nodesEl, "g", { class: "azur-wg-node" + (n.unresolved ? " is-unresolved" : "") + (n.temporary ? " is-temporary-faction" : "") + (this.shown && this.shown.gone && this.shown.gone.has(n.id) ? " is-gone" : ""), transform: "translate(" + position.x + " " + position.y + ")", tabindex: "0", role: "link", "aria-label": n.unresolved ? n.name + " (unresolved link)" : n.name });
       grp.style.setProperty("--wgc", n.unresolved ? "var(--az-muted)" : "var(" + catColourVar(n.category, this.cats) + ")");
+      const chosen = n.unresolved ? null : moodColourOf(n.fm);   // the colour picked on the entry's mood board
+      if (chosen) grp.style.setProperty("--wgc", chosen);
       if (cluster) this.drawCluster(grp, n, cluster);
       else {
         svg(grp, "rect", { class: "azur-wg-frame", x: -r - 3, y: -r - 3, width: size + 6, height: size + 6 });

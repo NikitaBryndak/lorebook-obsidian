@@ -72,6 +72,7 @@ const { azurWorldGraph } = require("./world-graph");
 const { azurLocalGraph } = require("./local-graph");
 const { azurLife } = require("./life-of");
 const { azurProvenance } = require("./provenance");
+const { azurMood } = require("./mood-board");
 const { azurRelationshipMatrix } = require("./relationship-matrix");
 const { azurSharedFocus } = require("./focus-link");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
@@ -224,6 +225,7 @@ module.exports = class LorebookPlugin extends Plugin {
     if (this.settings.worldGraph !== false) try { azurLocalGraph(this, this.worldGraphPortrait); } catch (e) { console.error("Lorebook: azurLocalGraph failed to start", e); }
     try { azurLife(this); } catch (e) { console.error("Lorebook: Life of a character failed to start", e); }
     try { azurProvenance(this); } catch (e) { console.error("Lorebook: Provenance of an item failed to start", e); }
+    try { azurMood(this); } catch (e) { console.error("Lorebook: Mood board failed to start", e); }
     try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
