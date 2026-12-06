@@ -7,7 +7,7 @@ const { azurFmVisible, azurHideSecretsFor } = require("./privacy-model");
 const { entryRelationshipHistory, membershipLinks } = require("./relationship-history");
 const { azurRelations } = require("./relations-wheel");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader } = require("./view-controls");
 
 // ---------- World statistics: the state of the world at a glance ----------
 // A view with cards of counts: how many entries and words, how far the entries are finished, which ones have no
@@ -245,6 +245,7 @@ function defineView(plugin) {
       btn.setAttribute("aria-label", "Count the world again");
       btn.addEventListener("click", () => { this.renderSoon.cancel(); this.render(); });
       this.bodyEl = root.createDiv({ cls: "azur-wstats-body" });
+      azurFoldViewHeader(this, plugin, root, bar);
       this.follow();
       this.registerEvent(app.workspace.on("file-open", () => this.follow()));
       this.registerEvent(app.workspace.on("active-leaf-change", (leaf) => { if (leaf !== this.leaf) this.follow(); }));

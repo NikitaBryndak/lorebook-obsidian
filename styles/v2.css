@@ -22,9 +22,9 @@
   --lb2-card: #f7f1e7;   --lb2-card-2: #fbf7ee;
   --lb2-line: #cdc1ab;   --lb2-line-2: #b3a28a;
   --lb2-ink: #2a1e14;    --lb2-muted: #574528;    --lb2-faint: #66532f;
-  --lb2-acc: #a02616;    --lb2-acc-2: #8a6118;    --lb2-on-acc: #fbf7ee;
+  --lb2-acc: #a02616;    --lb2-acc-2: #805818;    --lb2-on-acc: #fbf7ee;
   --lb2-link: #2c5188;
-  --lb2-heart: #8f3247; --lb2-kin: #8a6118; --lb2-teach: #2c5188; --lb2-friend: #2f5f3f;
+  --lb2-heart: #8f3247; --lb2-kin: #805818; --lb2-teach: #2c5188; --lb2-friend: #2f5f3f;
   --lb2-rival: #7c4a0b; --lb2-enemy: #a02616; --lb2-member: #66397f;
   --lb2-edge: #d1c5b0;   --lb2-rule: rgba(138,97,24,.3);
   --lb2-shadow: 0 10px 24px -14px rgba(60,40,10,.45);
@@ -35,11 +35,11 @@
   --lb2-paper: #efe6cf;  --lb2-paper-2: #e6dbbf;  --lb2-binding: #dccfae;
   --lb2-card: #f7f0dc;   --lb2-card-2: #fbf6e6;
   --lb2-line: #b6c6d1;   --lb2-line-2: #8aa4b6;
-  --lb2-ink: #1f2a33;    --lb2-muted: #4a5762;    --lb2-faint: #5a6772;
-  --lb2-acc: #2b5d7d;    --lb2-acc-2: #b5562b;    --lb2-on-acc: #f7f0dc;
+  --lb2-ink: #1f2a33;    --lb2-muted: #4a5762;    --lb2-faint: #545f6b;
+  --lb2-acc: #2b5d7d;    --lb2-acc-2: #9a461f;    --lb2-on-acc: #f7f0dc;
   --lb2-link: #2b5d7d;
-  --lb2-heart: #a8445a; --lb2-kin: #a77515; --lb2-teach: #2b5d7d; --lb2-friend: #4f6d30;
-  --lb2-rival: #b5562b; --lb2-enemy: #8b2e2e; --lb2-member: #6b4f8c;
+  --lb2-heart: #a13851; --lb2-kin: #805510; --lb2-teach: #2b5d7d; --lb2-friend: #48652c;
+  --lb2-rival: #9a461f; --lb2-enemy: #8b2e2e; --lb2-member: #6b4f8c;
   --lb2-edge: #b3c5d2;   --lb2-rule: rgba(43,93,125,.3);
   --lb2-shadow: 4px 4px 0 rgba(43,93,125,.18);
   --lb2-float: 6px 6px 0 rgba(43,93,125,.24);
@@ -52,7 +52,7 @@
   --lb2-ink: #0f0f0f;    --lb2-muted: #5a5a5a;    --lb2-faint: #6f6f6a;
   --lb2-acc: #b3261e;    --lb2-acc-2: #0f0f0f;    --lb2-on-acc: #ffffff;
   --lb2-link: #1f4f80;
-  --lb2-heart: #b3261e; --lb2-kin: #a06a14; --lb2-teach: #1f4f80; --lb2-friend: #2f6a47;
+  --lb2-heart: #b3261e; --lb2-kin: #8c5c10; --lb2-teach: #1f4f80; --lb2-friend: #2f6a47;
   --lb2-rival: #7d5f2e; --lb2-enemy: #0f0f0f; --lb2-member: #6b4f8c;
   --lb2-edge: #dcdcd4;   --lb2-rule: rgba(15,15,15,.45);
   --lb2-shadow: none;
@@ -65,7 +65,7 @@
   --lb2-paper: #16110c;  --lb2-paper-2: #110d09;  --lb2-binding: #0c0906;
   --lb2-card: #221a11;   --lb2-card-2: #2b2015;
   --lb2-line: #3f321e;   --lb2-line-2: #5a4829;
-  --lb2-ink: #eadcb8;    --lb2-muted: #b5a582;    --lb2-faint: #968562;
+  --lb2-ink: #eadcb8;    --lb2-muted: #b5a582;    --lb2-faint: #a08e6a;
   --lb2-acc: #e0654a;    --lb2-acc-2: #d4a94a;    --lb2-on-acc: #1a0e04;
   --lb2-link: #86a6e0;
   --lb2-heart: #e08a9a; --lb2-kin: #d4a94a; --lb2-teach: #86a6e0; --lb2-friend: #75b895;
@@ -83,7 +83,7 @@
   --lb2-acc: #7fb4d4;    --lb2-acc-2: #e08a58;    --lb2-on-acc: #0c141a;
   --lb2-link: #7fb4d4;
   --lb2-heart: #e08a9a; --lb2-kin: #d9b04a; --lb2-teach: #7fb4d4; --lb2-friend: #9bc27a;
-  --lb2-rival: #e08a58; --lb2-enemy: #e06a6a; --lb2-member: #b69bdd;
+  --lb2-rival: #e08a58; --lb2-enemy: #e87777; --lb2-member: #b69bdd;
   --lb2-edge: #34505f;   --lb2-rule: rgba(127,180,212,.28);
   --lb2-shadow: 4px 4px 0 rgba(127,180,212,.12);
   --lb2-float: 6px 6px 0 rgba(127,180,212,.18);
@@ -93,10 +93,10 @@
   --lb2-paper: #0d0d0d;  --lb2-paper-2: #141414;  --lb2-binding: #0a0a0a;
   --lb2-card: #171717;   --lb2-card-2: #1f1f1f;
   --lb2-line: #2e2e2e;   --lb2-line-2: #4a4a4a;
-  --lb2-ink: #f2f2ee;    --lb2-muted: #a6a6a1;    --lb2-faint: #85857f;
-  --lb2-acc: #e0554c;    --lb2-acc-2: #f2f2ee;    --lb2-on-acc: #0d0d0d;
+  --lb2-ink: #f2f2ee;    --lb2-muted: #a6a6a1;    --lb2-faint: #8a8a84;
+  --lb2-acc: #e76259;    --lb2-acc-2: #f2f2ee;    --lb2-on-acc: #0d0d0d;
   --lb2-link: #86b0dc;
-  --lb2-heart: #e0554c; --lb2-kin: #d9a441; --lb2-teach: #86b0dc; --lb2-friend: #78b896;
+  --lb2-heart: #e76259; --lb2-kin: #d9a441; --lb2-teach: #86b0dc; --lb2-friend: #78b896;
   --lb2-rival: #c9a66b; --lb2-enemy: #f2f2ee; --lb2-member: #b69bdd;
   --lb2-edge: #2e2e2e;   --lb2-rule: rgba(242,242,238,.4);
   --lb2-shadow: none;
@@ -388,7 +388,7 @@
 :root.lorebook-v2 body.lb2-atlas .azur-wg-node.is-unresolved .azur-wg-frame { stroke-dasharray: 3 3; }
 
 /* A text selection, a focus ring and a caret in the look's own accent. */
-:root.lorebook-v2 body[class*="lb2-"] :is(button, select, input, [tabindex]):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
+:root.lorebook-v2 body[class*="lb2-"] :is(button, select, input, [tabindex]):not(.azur-hub-search):focus-visible { outline: 2px solid var(--lb2-acc); outline-offset: 2px; }
 
 /* The note title: Museum sets it on the left, in a light face, like a wall label. */
 :root.lorebook-v2 body.lb2-museum :is(.inline-title, .markdown-preview-view h1) { text-align: start; font-size: 2.9em; line-height: 1.05; }
@@ -413,6 +413,8 @@
 /* ---- 08  LOOK DETAILS ------------------------------------------------------------------------ */
 /* Museum: pictures sit in a hairline, and the numerals in the contents are quiet. */
 :root.lorebook-v2 body.lb2-museum .azur-wg-frame { stroke-width: 1.5; filter: none; }
+:root.lorebook-v2 body.lb2-still .azur-lg .azur-wg-node { transition: none; }
+:root.lorebook-v2 body.lb2-still .azur-locations-item.is-flash { animation: none; box-shadow: inset 3px 0 0 var(--lb2-acc); }
 :root.lorebook-v2 body.lb2-museum .azur-contents .azur-contents-num { font-family: var(--lb2-label); font-size: .75em; color: var(--lb2-faint); letter-spacing: .08em; }
 :root.lorebook-v2 body.lb2-atlas .azur-contents .azur-contents-num { font-family: var(--lb2-label); font-size: 1em; color: var(--lb2-acc-2); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-contents .azur-contents-num:empty { display: none; }

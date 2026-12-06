@@ -1,6 +1,7 @@
 "use strict";
 
 const { CFG } = require("./config");
+const { coverName } = require("./cover");
 const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
 const { RADIO_APP_REDIRECT, RADIO_APP_SCOPES, RADIO_APP_WINDOW, RADIO_SECTION_NAMES, RADIO_UPNEXT_COUNT, azurSetSpotifyViewHeight, azurSpotifyView, radioBuildPlayBody, radioBuildQueue, radioCategory, radioEmbedUrl, radioExcluded, radioFormatTime, radioHeight, radioInjectCode, radioNoteName, radioParseApiReason, radioParseSongs, radioPkceChallenge, radioPkceVerifier, radioPublicUrl, radioSameSong, radioSpotifyUri, radioTruncate } = require("./radio-audio");
 
@@ -29,7 +30,7 @@ function azurRadio(plugin) {
     ready: false, // webview dom-ready seen at least once
     autoplay: false, // autoplay flag for the next injection
     lastEnded: 0,
-    upOpen: false,
+    upOpen: typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2"),
     noteHasSongs: false,
     qseq: 0,
     bseq: 0,
@@ -130,6 +131,14 @@ function azurRadio(plugin) {
     } catch (e) {
       return "";
     }
+  }
+
+  function sourcePortrait(path) {
+    if (!path || !azurPathVisible(path)) return "";
+    const file = app.vault.getAbstractFileByPath(path);
+    const name = file && coverName(app.metadataCache.getFileCache(file)?.frontmatter?.cover_image);
+    const image = name && app.metadataCache.getFirstLinkpathDest(name, path);
+    return image && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(image.extension) ? app.vault.getResourcePath(image) : "";
   }
 
   function pumpMeta() {
@@ -242,7 +251,11 @@ function azurRadio(plugin) {
   }
 
   // a new name on this device or new groups: what was indexed may now be seen differently
-  if (plugin.privacyListeners) plugin.privacyListeners.push(() => { state.index.clear(); if (state.indexPromise) { state.indexPromise = null; state.indexed = false; ensureIndexed(); } });
+  if (plugin.privacyListeners) plugin.privacyListeners.push(() => {
+    state.index.clear();
+    scheduleRender();
+    if (state.indexPromise) { state.indexPromise = null; state.indexed = false; ensureIndexed(); }
+  });
 
   function ensureIndexed() {
     if (state.indexPromise) return state.indexPromise;
@@ -1009,7 +1022,7 @@ function azurRadio(plugin) {
   function appTick() {
     state.timers.tick = null;
     if (state.disposed || !state.open || !state.playing || !appMode()) return;
-    if (state.dock && state.dock.dataset.state !== "mini") {
+    if (state.dock) {
       state.position += 1;
       renderProgress();
     }
@@ -1236,10 +1249,15 @@ function azurRadio(plugin) {
     const mini = h("div", "azur-radio-mini");
     els.miniCover = makeCover("azur-radio-cover-mini");
     els.miniTitle = h("span", "azur-radio-mini-title", "Radio");
+    els.miniSource = h("span", "azur-radio-mini-source");
+    const miniTrack = h("span", "azur-radio-mini-track");
+    miniTrack.setAttribute("aria-hidden", "true");
+    els.miniFill = h("span", "azur-radio-mini-fill");
+    miniTrack.append(els.miniFill);
     els.miniPlay = makeBtn("play", "Play", togglePlay, "azur-radio-engine");
     els.miniNext = makeBtn("skip-forward", "Next song", () => goNext(true), "azur-radio-engine");
     els.miniExpand = makeBtn("chevron-up", "Expand radio", () => setMini(false), "azur-radio-collapse");
-    mini.append(els.miniCover, els.miniTitle, els.miniPlay, els.miniNext, els.miniExpand);
+    mini.append(els.miniCover, els.miniTitle, els.miniSource, miniTrack, els.miniPlay, els.miniNext, els.miniExpand);
 
     // Expanded layout.
     const full = h("div", "azur-radio-full");
@@ -1250,8 +1268,22 @@ function azurRadio(plugin) {
     select.setAttribute("aria-label", "Station");
     select.addEventListener("change", safe(() => setStation(select.value, true), "station change failed"));
     els.select = select;
+    const stations = h("div", "azur-radio-station-chips");
+    stations.setAttribute("role", "group");
+    stations.setAttribute("aria-label", "Quick stations");
+    els.stationChips = [
+      { name: "All songs", match: (value) => value === "all" },
+      { name: "Characters", match: (value) => value.toLowerCase() === "cat:character" },
+      { name: "Factions", match: (value) => value.toLowerCase() === "cat:faction" },
+    ].map(({ name, match }) => {
+      const button = h("button", "azur-radio-btn azur-radio-station-chip", name);
+      button.type = "button";
+      button.addEventListener("click", safe(() => setStation(button.value, true), "station change failed"));
+      stations.append(button);
+      return { button, match };
+    });
     els.collapse = makeBtn("chevron-down", "Minimise radio", () => setMini(true), "azur-radio-collapse");
-    head.append(select, els.collapse);
+    head.append(stations, select, els.collapse);
 
     const now = h("div", "azur-radio-now");
     els.cover = makeCover("azur-radio-cover-main");
@@ -1259,6 +1291,7 @@ function azurRadio(plugin) {
     els.title = h("div", "azur-radio-title", "No song yet");
     els.from = h("div", "azur-radio-from");
     els.fromWord = h("span", "azur-radio-from-word", "from ");
+    els.nowLabel = h("span", "azur-radio-now-label", "Now playing");
     els.fromLink = h("a", "azur-radio-link");
     els.fromLink.setAttribute("href", "#");
     els.fromLink.addEventListener("click", safe((ev) => {
@@ -1267,7 +1300,7 @@ function azurRadio(plugin) {
     }, "open note failed"));
     els.from.append(els.fromWord, els.fromLink);
     els.cat = h("div", "azur-radio-cat");
-    info.append(els.title, els.from, els.cat);
+    info.append(els.nowLabel, els.title, els.from, els.cat);
     now.append(els.cover, info);
 
     const progress = h("div", "azur-radio-progress azur-radio-engine");
@@ -1377,9 +1410,10 @@ function azurRadio(plugin) {
 
   async function openNote(song) {
     const path = song.sourcePath || song.source;
+    if (!path || !azurPathVisible(path)) return;
     let file = path ? app.vault.getAbstractFileByPath(path) : null;
     if (!file || file.extension !== "md") file = app.metadataCache.getFirstLinkpathDest(radioNoteName(path), "");
-    if (file) await app.workspace.getLeaf(false).openFile(file);
+    if (file && azurPathVisible(file.path)) await app.workspace.getLeaf(false).openFile(file);
   }
 
   // ---------- rendering ----------
@@ -1410,7 +1444,9 @@ function azurRadio(plugin) {
   function renderNow() {
     const els = state.els;
     if (!state.dock) return;
-    const cur = state.current;
+    const current = state.current;
+    const path = current?.sourcePath || current?.source;
+    const cur = current && path && azurPathVisible(path) ? current : null;
     let title;
     if (cur) title = titleOf(cur);
     else if (state.indexing) title = "Gathering songs...";
@@ -1418,6 +1454,8 @@ function azurRadio(plugin) {
     setText(els.title, title);
     els.title.setAttribute("title", title);
     setText(els.miniTitle, title);
+    setText(els.miniSource, cur ? radioNoteName(path) : "");
+    els.nowLabel.hidden = !cur;
     if (cur) {
       setText(els.fromLink, radioNoteName(cur.sourcePath || cur.source));
       els.from.hidden = false;
@@ -1427,7 +1465,7 @@ function azurRadio(plugin) {
       els.from.hidden = true;
       setText(els.cat, "");
     }
-    const thumb = thumbOf(cur);
+    const thumb = thumbOf(cur) || (cur && document.documentElement.classList.contains("lorebook-v2") ? sourcePortrait(path) : "");
     setCover(els.cover, thumb);
     setCover(els.miniCover, thumb);
   }
@@ -1450,6 +1488,7 @@ function azurRadio(plugin) {
     const d = state.duration;
     const pct = d > 0 ? Math.max(0, Math.min(100, (state.position / d) * 100)) : 0;
     els.fill.style.width = pct.toFixed(1) + "%";
+    els.miniFill.style.width = pct.toFixed(1) + "%";
     els.bar.setAttribute("aria-valuenow", String(Math.round(pct)));
     setText(els.elapsed, radioFormatTime(state.position));
     setText(els.total, radioFormatTime(d));
@@ -1473,6 +1512,12 @@ function azurRadio(plugin) {
       }
     }
     if (els.select.value !== want) els.select.value = want;
+    for (const { button, match } of els.stationChips) {
+      const value = list.find((station) => match(station.value))?.value || "";
+      button.value = value;
+      button.disabled = !value;
+      button.setAttribute("aria-pressed", String(!!value && match(want)));
+    }
   }
 
   function renderButtons() {
@@ -1496,14 +1541,18 @@ function azurRadio(plugin) {
     els.disclose.classList.toggle("is-open", state.upOpen);
     els.list.hidden = !state.upOpen;
     if (!state.upOpen) return;
-    const items = state.pos >= 0 ? state.queue.slice(state.pos + 1, state.pos + 1 + RADIO_UPNEXT_COUNT) : [];
+    const v2 = document.documentElement.classList.contains("lorebook-v2");
+    setText(els.discloseText, v2 ? "Next, from your notes" : "Up next");
+    const items = state.pos >= 0 ? state.queue.slice(state.pos + 1, state.pos + 1 + RADIO_UPNEXT_COUNT)
+      .map((song, offset) => ({ song, target: state.pos + 1 + offset }))
+      .filter(({ song }) => azurPathVisible(song.sourcePath || song.source)) : [];
     els.list.textContent = "";
     if (!items.length) {
       const empty = h("li", "azur-radio-empty", state.queue.length ? "The round ends here and restarts in a new order." : "No songs queued yet.");
       els.list.appendChild(empty);
       return;
     }
-    items.forEach((song, i) => {
+    items.forEach(({ song, target }, i) => {
       wantMeta(song, false);
       const li = h("li", "azur-radio-li");
       const b = h("button", "azur-radio-item");
@@ -1514,13 +1563,17 @@ function azurRadio(plugin) {
         h("span", "azur-radio-item-title", titleOf(song)),
         h("span", "azur-radio-item-note", radioNoteName(song.sourcePath || song.source))
       );
-      b.append(num, text);
-      if (document.documentElement.classList.contains("lorebook-v2")) {
+      if (v2) {
+        const path = song.sourcePath || song.source;
+        const src = sourcePortrait(path);
+        const portrait = h(src ? "img" : "span", "azur-radio-queue-picture", src ? undefined : Array.from(radioNoteName(path))[0] || "");
+        if (src) { portrait.src = src; portrait.alt = ""; portrait.loading = "lazy"; }
+        else portrait.setAttribute("aria-hidden", "true");
+        b.append(portrait, text);
         // Lorebook v2 only: the kind of note the song comes from, as a small tag at the end of the row.
-        const kind = categoryOfPath(song.sourcePath || song.source);
+        const kind = categoryOfPath(path);
         if (kind) { const tag = h("span", "azur-radio-kind", kind); tag.dataset.kind = kind.toLowerCase(); b.append(tag); }
-      }
-      const target = state.pos + 1 + i;
+      } else b.append(num, text);
       b.addEventListener("click", safe(() => jumpTo(target), "jump failed"));
       li.appendChild(b);
       els.list.appendChild(li);

@@ -1,5 +1,7 @@
 "use strict";
 
+const { azurFoldViewHeader } = require("./view-controls");
+
 const { readFrontmatter } = require("./frontmatter");
 const { plotFolderPath, plotKind } = require("./plot-model");
 
@@ -893,7 +895,7 @@ function azurManuscriptSetup(plugin) {
       }
     }
     return {
-      file, name: file.basename, path: file.path, fm, links,
+      file, name: file.basename, path: file.path, fm, links, entries,
       resolveEntry: (target, from) => { const e = mdOf(target, from); return e ? entries.get(e.path) || null : null; },
       noteCanSee: (f) => azurFmVisible(f), secretCanSee: canSeeSecretFor,
     };
@@ -985,13 +987,30 @@ function azurManuscriptSetup(plugin) {
     draw() {
       const el = this.contentEl;
       el.empty();
-      el.createEl("h2", { text: "Compile manuscript" });
-      el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
-      // Lorebook v2 only: the first two pages of the book, drawn from the same model the compile uses.
-      this.spreadEl = document.documentElement.classList.contains("lorebook-v2") ? el.createDiv({ cls: "azur-ms-spread" }) : null;
-      this.listEl = el.createDiv({ cls: "azur-ms-chapters" });
-      this.totalEl = el.createDiv({ cls: "azur-privacy-note azur-ms-total" });
-      const group = (title) => { const box = el.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      let tools = el, actions, workspace = el;
+      el.toggleClass("azur-ms-workspace", v2);
+      this.spreadEl = this.folioEl = null;
+      if (v2) {
+        const header = el.createEl("header", { cls: "azur-ms-header azur-view-bar" });
+        header.createEl("h2", { cls: "azur-view-title", text: "Manuscript" });
+        const title = plainTitle(flat(this.loaded.fm.title)[0] || "") || this.loaded.name;
+        header.createSpan({ cls: "azur-ms-source", text: title, attr: { title: this.file.path } });
+        actions = header.createDiv({ cls: "azur-privacy-bar azur-ms-actions" });
+        const body = el.createDiv({ cls: "azur-ms-work" });
+        workspace = body.createDiv({ cls: "azur-ms-preview" });
+        this.spreadEl = workspace.createDiv({ cls: "azur-ms-spread", attr: { "aria-label": "Opening pages" } });
+        const side = body.createEl("aside", { cls: "azur-ms-sidebar" });
+        azurFoldViewHeader(this, plugin, el, header, { key: "azur-manuscript-preview", panels: [side] });
+        tools = side.createDiv({ cls: "azur-ms-panel" });
+        this.folioEl = side.createDiv({ cls: "azur-ms-panel azur-ms-folio" });
+      } else {
+        el.createEl("h2", { text: "Compile manuscript" });
+        el.createDiv({ cls: "azur-privacy-note", text: this.file.path });
+      }
+      this.listEl = workspace.createDiv({ cls: "azur-ms-chapters" });
+      this.totalEl = workspace.createDiv({ cls: "azur-privacy-note azur-ms-total" });
+      const group = (title) => { const box = tools.createDiv({ cls: "azur-ms-group" }); box.createDiv({ cls: "azur-ms-group-title", text: title }); return box; };
       const check = (box, key, label, redraw) => {
         const row = box.createEl("label", { cls: "azur-ms-check" });
         const input = row.createEl("input", { type: "checkbox" });
@@ -1000,24 +1019,24 @@ function azurManuscriptSetup(plugin) {
         input.addEventListener("change", () => { this.opts[key] = input.checked; if (redraw) this.paint(); this.sync(); });
         return input;
       };
-      const formats = group("Formats");
+      const formats = group(v2 ? "Compile as" : "Formats");
       check(formats, "md", "Markdown note");
       check(formats, "html", "HTML (print-ready)");
       check(formats, "epub", "EPUB");
       const parts = group("In the book");
-      check(parts, "titlePage", "Title page (with dedication and epigraph)");
+      check(parts, "titlePage", "Title page (with dedication and epigraph)", v2);
       check(parts, "contents", "Contents page");
       check(parts, "cast", "Cast list (\"Dramatis personae\")");
       check(parts, "gazetteer", "Gazetteer");
       check(parts, "hideSecrets", "Leave out every secret callout", true);
-      const row = el.createDiv({ cls: "azur-privacy-row" });
+      const row = tools.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Scene break" });
       const sel = row.createEl("select", { cls: "dropdown" });
       for (const orn of ORNAMENTS) sel.createEl("option", { value: orn.id, text: orn.label });
       sel.value = this.opts.ornament;
-      sel.addEventListener("change", () => { this.opts.ornament = sel.value; });
-      this.statusEl = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
-      const bar = el.createDiv({ cls: "azur-privacy-bar" });
+      sel.addEventListener("change", () => { this.opts.ornament = sel.value; if (this.spreadEl) this.paintSpread(); });
+      this.statusEl = tools.createDiv({ cls: "azur-privacy-note azur-export-status", attr: { role: "status" } });
+      const bar = actions || el.createDiv({ cls: "azur-privacy-bar" });
       this.go = bar.createEl("button", { cls: "mod-cta", text: "Compile", attr: { type: "button" } });
       const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
       cancel.addEventListener("click", () => this.close());
@@ -1047,24 +1066,94 @@ function azurManuscriptSetup(plugin) {
       }
       if (!k) this.listEl.createDiv({ cls: "azur-audience-empty", text: "This manuscript lists no chapters yet. Add [[links]] under chapters in its properties." });
       if (this.spreadEl) this.paintSpread();
+      if (this.folioEl) this.paintFolio();
       const t = this.model.totals;
       this.totalEl.setText(t.chapters + " chapters, " + t.words + " words" + (t.skipped ? ", " + t.skipped + " skipped" : "") + (AZUR_PRIVACY.viewer ? "" : ". Privacy is off: no name is set on this device, so nothing is hidden by it."));
     }
     paintSpread() {
       const box = this.spreadEl, m = this.model;
       box.empty();
+      box.setAttribute("lang", m.language);
+      if (!this.opts.titlePage) {
+        this.paintChapter(box, m.chapters[0]);
+        if (m.chapters[1]) this.paintChapter(box, m.chapters[1]);
+        return;
+      }
       const left = box.createDiv({ cls: "azur-ms-page azur-ms-page-l" });
+      if (plugin.settings.worldName) left.createDiv({ cls: "azur-ms-byline", text: plugin.settings.worldName });
       left.createDiv({ cls: "azur-ms-book-title", text: m.title });
       if (m.subtitle) left.createDiv({ cls: "azur-ms-book-sub", text: m.subtitle });
       left.createDiv({ cls: "azur-ms-orn", attr: { "aria-hidden": "true" } });
       if (m.author) left.createDiv({ cls: "azur-ms-byline", text: m.author });
+      left.createSpan({ cls: "azur-ms-page-no", text: "i", attr: { "aria-hidden": "true" } });
+      this.paintChapter(box, m.chapters[0]);
+    }
+    paintChapter(box, c) {
       const right = box.createDiv({ cls: "azur-ms-page azur-ms-page-r" });
-      const c = m.chapters[0];
       if (!c) { right.createDiv({ cls: "azur-ms-chap-sub", text: "No chapters yet" }); return; }
       if (c.kicker) right.createDiv({ cls: "azur-ms-chap-kicker", text: c.kicker });
       right.createDiv({ cls: "azur-ms-chap-title", text: c.title });
-      const plain = String(c.scenes[0] || "").replace(/^#+\s.*$/gm, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/[*_`>]/g, "").replace(/\s+/g, " ").trim();
-      if (plain) right.createEl("p", { cls: "azur-ms-prose", text: plain.length > 360 ? plain.slice(0, 360).replace(/\s+\S*$/, "") + "…" : plain });
+      const passage = right.createDiv({ cls: "azur-ms-passage", attr: { tabindex: "0", "aria-label": "Opening of " + c.title } });
+      for (const [index, scene] of c.scenes.slice(0, 2).entries()) {
+        if (index) passage.createDiv({ cls: "azur-ms-scene-break", text: ornamentOf(this.opts.ornament).text, attr: { "aria-label": "Scene break" } });
+        // This is the compiler's escaped Markdown output, not raw chapter HTML.
+        const template = passage.ownerDocument.createElement("template");
+        template.innerHTML = mdToHtml(scene, { firstClass: index === 0 ? "first" : "after-break" });
+        passage.appendChild(template.content);
+      }
+      right.createSpan({ cls: "azur-ms-page-no", text: String(c.index), attr: { "aria-hidden": "true" } });
+    }
+    paintFolio() {
+      const box = this.folioEl;
+      box.empty();
+      box.createEl("h3", { cls: "azur-ms-group-title", text: "Character folio" });
+      const characters = this.model.cast.filter(({ path }) => {
+        const file = app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile && azurFmVisible(fmOf(file));
+      });
+      if (!characters.length) {
+        box.createDiv({ cls: "azur-privacy-note", text: "Link a character in a chapter to preview their folio here." });
+        return;
+      }
+      const selected = characters.find(({ path }) => path === this.folioPath)?.path || characters[0].path;
+      let picker;
+      if (characters.length > 1) {
+        picker = box.createEl("select", { cls: "azur-ms-folio-picker", attr: { "aria-label": "Choose a character" } });
+        for (const { path, name } of characters) picker.createEl("option", { value: path, text: name });
+        picker.value = selected;
+      }
+      const preview = box.createDiv({ cls: "azur-ms-folio-preview" });
+      const paint = (path) => {
+        const entry = this.loaded.entries.get(path), file = app.vault.getAbstractFileByPath(path);
+        const fm = file instanceof TFile ? fmOf(file) : null;
+        preview.empty();
+        if (!entry || !fm || !azurFmVisible(fm)) return;
+        this.folioPath = path;
+        const picture = coverName(fm.cover_image);
+        const image = picture && app.metadataCache.getFirstLinkpathDest(picture, path);
+        if (image && /^(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i.test(image.extension)) {
+          const portrait = preview.createEl("img", { cls: "azur-ms-folio-portrait", attr: { src: app.vault.getResourcePath(image), alt: "" } });
+          portrait.addEventListener("error", () => portrait.remove(), { once: true });
+        }
+        preview.createDiv({ cls: "azur-ms-folio-name", text: entry.name });
+        const safeField = (value) => textBlock(azurRewriteLinks(flat(value).join(", "), (target) => {
+          const ref = mdOf(target, path);
+          return !ref || azurFmVisible(fmOf(ref));
+        }, () => "").text);
+        const role = safeField(fm.role);
+        if (role) preview.createDiv({ cls: "azur-ms-folio-role", text: role });
+        const facts = [safeField(fm.species), safeField(fm.status), safeField(fm.start)].filter(Boolean);
+        if (facts.length) preview.createDiv({ cls: "azur-ms-folio-facts", text: facts.join(" · ") });
+        if (plugin.azurMakeFolio) {
+          const save = preview.createEl("button", { text: "Make folio", attr: { type: "button" } });
+          save.addEventListener("click", async () => {
+            save.disabled = true;
+            try { await plugin.azurMakeFolio(file); } finally { save.disabled = false; }
+          });
+        }
+      };
+      if (picker) picker.addEventListener("change", () => paint(picker.value));
+      paint(selected);
     }
     sync() {
       const any = this.opts.md || this.opts.html || this.opts.epub;
@@ -1075,9 +1164,12 @@ function azurManuscriptSetup(plugin) {
       this.go.disabled = true;
       this.statusEl.setText("Compiling…");
       try {
-        plugin.settings.manuscriptLast = cleanOptions(this.opts);
+        if (!azurFmVisible(fmOf(this.file))) throw new Error("This manuscript is no longer visible.");
+        const opts = cleanOptions(this.opts);
+        const loaded = await gather(this.file);
+        plugin.settings.manuscriptLast = opts;
         await plugin.saveSettings();
-        const r = await compile(this.loaded, this.opts);
+        const r = await compile(loaded, opts);
         this.close();
         const md = r.made.find((f) => /\.md$/i.test(f.path));
         if (md) { try { await app.workspace.getLeaf("tab").openFile(md); } catch (e) { /* the files are written either way */ } }

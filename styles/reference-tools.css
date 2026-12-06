@@ -106,3 +106,22 @@ body.is-phone .azur-hc.azur-hc-word { display: block; }
 .azur-ms-group { margin: 8px 0; }
 .azur-ms-group-title { margin-bottom: 2px; font-size: .85em; color: var(--az-muted, var(--text-muted)); }
 .azur-ms-check { display: flex; align-items: center; gap: 8px; margin: 3px 0; cursor: pointer; }
+.azur-calendar { height: 100%; overflow: auto; container: lore-calendar / inline-size; }
+.azur-cal-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 26rem); gap: 24px; padding: 20px; align-items: start; }
+.azur-cal-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-block-end: 12px; }
+.azur-cal-heading h3 { margin: 0; }
+.azur-cal-year { width: 6rem; }
+.azur-cal-jump { margin-inline-start: auto; }
+.azur-cal-grid { display: grid; grid-template-columns: repeat(var(--azur-cal-columns, 6), minmax(4.2rem, 1fr)); gap: 6px; overflow: auto; }
+.azur-cal-weekday, .azur-cal-day-number { font-size: .82rem; color: var(--text-muted); }
+.azur-cal-weekday { padding: 4px; overflow-wrap: anywhere; }
+.azur-cal-day { min-height: 6rem; padding: 8px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); }
+.azur-cal-day.has-entries { border-color: var(--interactive-accent); }
+.azur-cal-day .azur-cal-entry { display: flex; align-items: flex-start; gap: 5px; width: 100%; height: auto; padding: 3px 0; text-align: start; white-space: normal; overflow-wrap: anywhere; background: none; box-shadow: none; font-size: .83rem; }
+.azur-cal-entry:hover, .azur-cal-entry:focus-visible { color: var(--text-accent); }
+.azur-cal-entry img { width: 24px; height: 24px; flex: none; object-fit: cover; }
+.azur-cal-hint { margin-block-start: 10px; font-style: italic; color: var(--text-muted); }
+.azur-cal-tools-panel { padding: 14px; border: 1px solid var(--background-modifier-border); }
+@container lore-calendar (width < 920px) {
+  .azur-cal-body { grid-template-columns: minmax(0, 1fr); }
+}

@@ -2,6 +2,7 @@
 
 const { CFG } = require("./config");
 const { azurRelations } = require("./relations-wheel");
+const { azurFmVisible, azurHideSecretsFor, azurRewriteLinks } = require("./privacy-model");
 const { azurWorldGraph } = require("./world-graph");
 const { azurIsEntryFm, azurIsItemCategory, azurOutputFolder, azurScope } = require("./world-scope");
 
@@ -56,11 +57,11 @@ const FACTS = [
   ["Era", "era"], ["Member of", "members"], ["Part of", "part_of"], ["Governed by", "governing_faction"], ["Population", "population"],
   ["Places", "associated_locations"], ["Owner", "owners"],
 ];
-function folioFacts(fm, max) {
+function folioFacts(fm, max, clean = plainText) {
   const out = [];
   for (const [label, key] of FACTS) {
     if (key === "owners" && !azurIsItemCategory(fm?.category)) continue;
-    const v = flat(fm && fm[key]).map(plainText).filter((x) => x && x !== "[]");
+    const v = flat(fm && fm[key]).map(clean).filter((x) => x && x !== "[]");
     if (v.length) out.push([label, v.join(", ")]);
     if (out.length >= (max || 7)) break;
   }
@@ -262,17 +263,22 @@ function azurFolioSetup(plugin) {
   }
 
   async function make(file) {
-    const fm = fmOf(file);
-    if (!azurIsEntryFm(fm)) { new Notice("Open a Lorebook entry first."); return null; }
+    const fm = file instanceof TFile && file.extension === "md" ? fmOf(file) : null;
+    if (!azurIsEntryFm(fm) || !azurFmVisible(fm)) { new Notice("Open a visible Lorebook entry first."); return null; }
     const notice = new Notice("Drawing the folio of " + file.basename + "…", 0);
     try {
       const md = await app.vault.cachedRead(file);
+      const cleanLinks = (text) => azurRewriteLinks(text, (target) => {
+        const linked = app.metadataCache.getFirstLinkpathDest(target, file.path);
+        return !linked || linked.extension !== "md" || azurFmVisible(fmOf(linked));
+      }, () => "").text;
       const category = flat(fm.category)[0] || String(fm.type || "");
       const kindNames = {};
       for (const k of azurRelations.helpers.radioKinds) kindNames[k.id] = k.label;
-      const summary = plainText(azurRelations.helpers.extractSummary(md) || "");
+      const summary = plainText(cleanLinks(azurRelations.helpers.extractSummary(azurHideSecretsFor(md, fm)) || ""));
+      const facts = folioFacts(fm, 7, (field) => plainText(cleanLinks(field)));
       const model = {
-        name: file.basename, category, dates: folioDates(fm, category), facts: folioFacts(fm, 7), summary,
+        name: file.basename, category, dates: folioDates(fm, category), facts, summary,
         ties: folioTies(tiesOf(file), kindNames, azurWorldGraph.helpers.KIND_PRIORITY, 6, 8),
         world: (CFG.worldName || "").trim() || app.vault.getName(),
       };
@@ -308,6 +314,7 @@ function azurFolioSetup(plugin) {
     }
   }
 
+  plugin.azurMakeFolio = make;
   plugin.addCommand({
     id: "make-folio",
     name: "Make a folio of this entry",

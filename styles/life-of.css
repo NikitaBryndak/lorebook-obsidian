@@ -1,0 +1,112 @@
+.azur-life {
+  --life-paper: var(--az-paper, var(--background-primary));
+  --life-card: var(--az-card, var(--background-secondary));
+  --life-raised: var(--az-card-2, var(--background-secondary-alt));
+  --life-line: var(--az-line, var(--background-modifier-border));
+  --life-ink: var(--az-ink, var(--text-normal));
+  --life-muted: var(--text-muted);
+  --life-accent: var(--az-rubric, var(--text-accent));
+  --life-display: var(--az-display, var(--font-text));
+  --life-label: var(--az-label, var(--font-interface));
+  --life-radius: var(--radius-s, 4px);
+  --life-portrait-radius: var(--life-radius);
+  --life-motion: 420ms ease;
+  --life-member: var(--text-accent);
+  --life-heart: var(--text-accent);
+  --life-friend: var(--text-success);
+  --life-kin: var(--text-normal);
+  --life-teach: var(--text-muted);
+  --life-rival: var(--text-warning);
+  --life-enemy: var(--text-error);
+  --life-tone: var(--life-muted);
+  container: azur-life / inline-size;
+  background: var(--life-paper);
+  color: var(--life-ink);
+}
+.azur-life-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; }
+.azur-life-body { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(16rem, 1.75fr) minmax(12rem, 1fr); flex: 1 1 auto; min-height: 0; }
+.azur-life-body > * { min-width: 0; padding: 18px; overflow: auto; }
+.azur-life-left, .azur-life-right, .azur-life-scrub { background: var(--life-card); }
+.azur-life-left { border-inline-end: 1px solid var(--life-line); }
+.azur-life-right { border-inline-start: 1px solid var(--life-line); }
+.azur-life-centre { position: relative; }
+.azur-life-eyebrow, .azur-life-lab, .azur-life-kind, .azur-life-axis, .azur-life-chip, .azur-life-evyear {
+  font: 600 .72rem var(--life-label);
+  color: var(--life-muted);
+  letter-spacing: var(--life-tracking, .06em);
+  text-transform: var(--life-case, uppercase);
+}
+.azur-life-eyebrow { color: var(--life-accent); }
+.azur-life-year { font: 400 clamp(2.6rem, 6cqi, 4.8rem)/1 var(--life-display); color: var(--life-accent); }
+.azur-life-role { margin-block: 4px 12px; font-style: italic; }
+.azur-life-pic { position: relative; aspect-ratio: 4 / 5; max-height: 22rem; }
+.azur-life-img, .azur-life-pic > .azur-life-picempty { position: absolute; inset: 0; width: 100%; height: 100%; }
+.azur-life-img { opacity: 0; object-fit: cover; border: 1px solid var(--life-line); border-radius: var(--life-portrait-radius); transition: opacity var(--life-motion); pointer-events: none; }
+.azur-life-img.is-front { opacity: 1; }
+.azur-life .azur-life-picempty, .azur-life .azur-life-add {
+  padding: 12px; white-space: normal; height: auto; color: var(--life-muted); background: transparent;
+  border: 1px dashed var(--life-line); border-radius: var(--life-radius); box-shadow: none;
+}
+.azur-life .azur-life-picempty { display: none; flex-direction: column; justify-content: center; gap: 5px; }
+.azur-life .azur-life-pic > .azur-life-picempty { height: 100%; }
+.azur-life .azur-life-picempty.is-on, .azur-life .azur-life-nothing { display: flex; }
+.azur-life .azur-life-add { width: 100%; margin-block-start: 16px; }
+.azur-life .azur-life-add:hover, .azur-life .azur-life-picempty:hover { border-color: var(--life-accent); }
+.azur-life-addline { color: var(--life-accent); }
+.azur-life-cap { margin-block: 8px 14px; }
+.azur-life .azur-life-h { margin: 0 0 8px; font: 500 1.2rem var(--life-display); color: var(--life-ink); }
+.azur-life .azur-life-h2 { margin-block-start: 20px; }
+.azur-life-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-block-end: 1px solid var(--life-line); }
+.azur-life-row.is-off, .azur-life-none { display: none; }
+.azur-life-none.is-on { display: block; color: var(--life-muted); font-style: italic; }
+.azur-life-rowname { flex: 1; overflow-wrap: anywhere; }
+.azur-life-thumb { width: 30px; height: 30px; flex: none; object-fit: cover; border-radius: var(--life-portrait-radius); }
+.azur-life-thumb.is-event { width: 44px; height: 44px; }
+.azur-life-thumb.is-blank { visibility: hidden; }
+.azur-life-chip { padding: 3px 6px; color: var(--life-tone); border: 1px solid currentColor; border-radius: var(--life-radius); }
+.azur-life [data-tone="heart"] { --life-tone: var(--life-heart); }
+.azur-life [data-tone="kin"] { --life-tone: var(--life-kin); }
+.azur-life [data-tone="teach"] { --life-tone: var(--life-teach); }
+.azur-life [data-tone="friend"] { --life-tone: var(--life-friend); }
+.azur-life [data-tone="rival"] { --life-tone: var(--life-rival); }
+.azur-life [data-tone="enemy"] { --life-tone: var(--life-enemy); }
+.azur-life [data-tone="member"] { --life-tone: var(--life-member); }
+.azur-life-line { position: relative; display: grid; gap: 6px; --life-year-width: 3.1rem; --life-dot-width: 1.25rem; }
+.azur-life-line:has(.azur-life-ev)::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: calc(var(--life-year-width) + var(--life-dot-width) / 2); border-inline-start: 1px solid var(--life-line); pointer-events: none; }
+.azur-life .azur-life-ev {
+  position: relative; display: grid; grid-template-columns: var(--life-year-width) var(--life-dot-width) minmax(0, 1fr); align-items: center;
+  padding: 0; width: 100%; height: auto; min-height: 46px; color: var(--life-ink); background: transparent; white-space: normal;
+  text-align: start; box-shadow: none; transition: opacity var(--life-motion);
+}
+.azur-life-ev.is-later { opacity: .65; }
+.azur-life-ev:hover, .azur-life-ev:focus-visible { opacity: 1; }
+.azur-life-dotcol { display: grid; place-items: center; }
+.azur-life-dot, .azur-life-fdot { width: 8px; height: 8px; transform: rotate(45deg); background: var(--life-tone); }
+.azur-life-fdot { background: var(--life-member); }
+.azur-life-card { display: flex; align-items: center; gap: 8px; padding: 8px; background: var(--life-card); border: 1px solid var(--life-line); border-radius: var(--life-radius); }
+.azur-life-ev.is-active .azur-life-card { border-color: var(--life-accent); background: var(--life-raised); }
+.azur-life-words { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.azur-life-kind { color: var(--life-tone); }
+.azur-life-axis { display: flex; justify-content: space-between; }
+.azur-life-gantt { position: relative; margin-block: 6px 12px; border-block: 1px solid var(--life-line); }
+.azur-life-lane { position: absolute; width: 100%; height: 34px; border-block-end: 1px solid var(--life-line); }
+.azur-life-bar { position: absolute; top: 9px; height: 15px; background: color-mix(in srgb, var(--life-member) 25%, var(--life-paper)); border: 1px solid var(--life-member); border-radius: var(--life-radius); }
+.azur-life-bar.is-undated { border-style: dashed; }
+.azur-life-bar.is-future { opacity: .55; }
+.azur-life-lanename { position: absolute; top: 7px; color: var(--life-ink); font-size: .75rem; }
+.azur-life-now { position: absolute; inset-block: 0; border-inline-start: 2px solid var(--life-accent); pointer-events: none; transition: left var(--life-motion); }
+.azur-life-scrub { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-block-start: 1px solid var(--life-line); }
+.azur-life-scrubmid { flex: 1; position: relative; padding-block-start: 8px; }
+.azur-life-ticks { position: absolute; inset: 2px 6px auto; }
+.azur-life-tick { position: absolute; width: 2px; height: 5px; background: var(--life-tone); }
+.azur-life-range { width: 100%; margin: 0; accent-color: var(--life-accent); }
+.azur-life-empty-page { padding: 18px; }
+@container azur-life (width < 720px) {
+  .azur-life-body { grid-template-columns: minmax(0, 1fr); min-height: auto; }
+  .azur-life-body > * { overflow: visible; border-inline: 0; border-block-end: 1px solid var(--life-line); }
+  .azur-life-pic { max-width: 16rem; }
+  .azur-life-scrub { position: sticky; bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .azur-life { --life-motion: 0s; }
+}

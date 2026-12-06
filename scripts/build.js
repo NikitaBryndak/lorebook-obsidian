@@ -24,13 +24,20 @@ const stylesheets = [
   "gallery-and-navigation.css",
   "plot-planner.css",
   "interface.css",
+  "life-of.css",
+  "relationship-matrix.css",
   // Lorebook v2: applies only while the plugin has put lorebook-v2 on <html>.
   "v2-fonts.css",
   "v2.css",
   "v2-graph.css",
   "v2-people.css",
+  "v2-ranks.css",
   "v2-tools.css",
   "v2-media.css",
+  "v2-life.css",
+  "v2-matrix.css",
+  "v2-planner-book.css",
+  "v2-radio-privacy.css",
 ];
 
 function readSource(file) {

@@ -72,6 +72,7 @@
   background: var(--az-card-2);
 }
 .azur-relations-btn:disabled { color: var(--az-faint); cursor: default; }
+.azur-relations-btn.azur-relations-drift[aria-pressed="true"] { border-color: var(--az-rubric, var(--interactive-accent)); color: var(--az-rubric, var(--text-accent)); }
 .azur-relations-toggle {
   display: inline-flex;
   align-items: center;
@@ -95,6 +96,8 @@
   min-height: 420px;
   filter: drop-shadow(var(--az-shadow));
 }
+.azur-relations-root.azur-view-controls-folded .azur-relations-board { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); place-items: center; }
+.azur-relations-root.azur-view-controls-folded .azur-relations-svg { min-height: 0; height: 100%; }
 .azur-relations-empty {
   padding: 40px 20px;
   text-align: center;
@@ -623,3 +626,5 @@
 .azur-radio-tgroup { flex-wrap: wrap; row-gap: 6px; }
 .azur-radio .azur-radio-tright { gap: 4px; }
 .azur-radio .azur-radio-tright button { min-width: 30px; }
+.azur-timeline-item.is-linked-tie .azur-timeline-mark { outline: 1px solid var(--lb2-acc-2, var(--interactive-accent)); }
+.azur-timeline-item.is-linked-focus .azur-timeline-mark { outline: 2px solid var(--lb2-acc, var(--interactive-accent)); outline-offset: 2px; }

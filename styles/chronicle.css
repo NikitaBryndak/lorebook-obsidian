@@ -1110,7 +1110,7 @@ settings:
   font-family: var(--az-label);
   letter-spacing: .08em;
 }
-:where(:root:not(.lorebook-plain)) input:focus, :where(:root:not(.lorebook-plain)) textarea:focus, :where(:root:not(.lorebook-plain)) select:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--az-gold) 45%, transparent) !important; }
+:where(:root:not(.lorebook-plain)) input:not(.azur-hub-search):focus, :where(:root:not(.lorebook-plain)) textarea:focus, :where(:root:not(.lorebook-plain)) select:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--az-gold) 45%, transparent) !important; }
 :where(:root:not(.lorebook-plain)) .checkbox-container.is-enabled { background-color: var(--az-rubric); }
 :where(:root:not(.lorebook-plain)) .setting-hotkey { font-family: var(--az-label); font-size: .85em; }
 

@@ -1,5 +1,7 @@
 "use strict";
 
+const { azurMotionOn } = require("./focus-link");
+
 // ===== module: contents =====
 // Folds the Properties panel when a note is opened. Display only: the reader can
 // still open it, and it stays open until they switch to another note.
@@ -145,12 +147,11 @@ function azurMarginContents(plugin) {
     try {
       const pos = entry.topOf();
       if (pos !== null) {
-        // Animated by hand: the browser's own smooth scroll is switched off when
-        // Windows has animations turned off, and a click here should always glide.
         const target = Math.max(0, pos - 24);
         const from = scrollEl.scrollTop;
         const dist = target - from;
         if (state && state.cancelGlide) state.cancelGlide();
+        if (!azurMotionOn(scrollEl)) { scrollEl.scrollTop = target; return; }
         if (Math.abs(dist) < 2) return;
         const duration = Math.min(900, 350 + Math.abs(dist) * 0.25);
         const t0 = performance.now();

@@ -1333,6 +1333,64 @@ function makeApp(files) {
     assert.ok(Date.now() - t0 < 4000, "300 entries took " + (Date.now() - t0) + " ms");
     assert.ok(Array.from(big.nodes.values()).every((n) => Number.isFinite(n.x)));
   });
+  check("relationship matrix counts character pairs once and includes overlapping memberships", () => {
+    const { buildRelationshipMatrix } = require("../src/relationship-matrix");
+    const graph = Lorebook.worldGraphHelpers.buildWorldGraph([
+      { path: "A.md", name: "A", category: "Character", fm: { friends: ["[[B]]"], members: ["[[Guild]]"], relationship_periods: ["members 0003..0006 [[Guild]]"] } },
+      { path: "B.md", name: "B", category: "Character", fm: { friends: ["[[A]]"], members: ["[[Guild]]"], relationship_periods: ["members 0004..0007 [[Guild]]"] } },
+      { path: "C.md", name: "C", category: "Character", fm: {} },
+      { path: "Guild.md", name: "Guild", category: "Faction", fm: {} },
+    ], wgResolve);
+    const matrix = buildRelationshipMatrix(graph, { year: 5 });
+    assert.equal(matrix.rows.length, 3);
+    assert.equal(matrix.possible, 3);
+    assert.equal(matrix.pairs.size, 1);
+    assert.deepEqual([...matrix.pairs.values()][0].map(({ tone }) => tone), ["friend", "member"]);
+    assert.equal(buildRelationshipMatrix(graph, { year: 5, group: "Guild.md" }).rows.length, 2);
+    assert.deepEqual([...buildRelationshipMatrix(graph, { year: 3 }).pairs.values()][0].map(({ tone }) => tone), ["friend"]);
+  });
+  check("shared focus publishes, pauses, catches up and unsubscribes", () => {
+    const { createSharedFocus } = require("../src/shared-focus");
+    const states = [], selections = [];
+    const focus = createSharedFocus({ onLinkedChange: (linked) => states.push(linked) });
+    const unsubscribe = focus.subscribe((selection) => {
+      selections.push(selection);
+      assert.equal(focus.set("Loop.md", "listener"), false);
+    });
+    assert.equal(focus.set("A.md", "local"), true);
+    focus.setLinked(false);
+    assert.equal(focus.set("B.md", "timeline"), false);
+    assert.deepEqual(focus.get(), { path: "B.md", source: "timeline" });
+    focus.setLinked(true);
+    unsubscribe();
+    focus.set("C.md", "world");
+    assert.deepEqual(states, [false, true]);
+    assert.deepEqual(selections, [{ path: "A.md", source: "local" }, { path: "B.md", source: "link" }]);
+  });
+  check("character life: the selected year changes portraits, ties and faction memberships", () => {
+    const { lifeModel, portraitForYear, tiesInYear, factionsInYear, stepYear } = require("../src/life-of");
+    const graph = Lorebook.worldGraphHelpers.buildWorldGraph([
+      { path: "A.md", name: "A", category: "Character", fm: {
+        start: "0000", friends: ["[[B]]"], enemies: ["[[B]]"], members: ["[[Guild]]"],
+        relationship_periods: ["friends 0002..0004 [[B]]", "enemies 0005.. [[B]]", "members 0003..0006 [[Guild]]"],
+        dated_images: ["0003..0004 [[Young.png]]", "0005-01-01.. [[Older.png]]"],
+      } },
+      { path: "B.md", name: "B", category: "Character", fm: {} },
+      { path: "Guild.md", name: "Guild", category: "Faction", fm: {} },
+    ], wgResolve);
+    const life = lifeModel(graph, "A.md");
+    assert.equal(life.minYear, 0);
+    assert.equal(stepYear(life.events, 0, 1), 2);
+    assert.equal(portraitForYear(life.fm, 2).image, "");
+    assert.equal(portraitForYear(life.fm, 4).image, "[[Young.png]]");
+    assert.equal(portraitForYear(life.fm, 5).image, "[[Older.png]]");
+    assert.equal(tiesInYear(life, 3)[0].chip, "friends");
+    assert.equal(tiesInYear(life, 5)[0].chip, "enemy");
+    assert.deepEqual(factionsInYear(life, 2), []);
+    assert.equal(factionsInYear(life, 6)[0].name, "Guild");
+    assert.deepEqual(factionsInYear(life, 7), []);
+    assert.equal(lifeModel(graph, "Guild.md"), null);
+  });
   check("local graph: shows ties within two steps of the entry in focus, and never further", () => {
     const { localLayout, defaultFocus } = require("../src/local-graph");
     const g = Lorebook.worldGraphHelpers.buildWorldGraph([
@@ -2541,6 +2599,23 @@ function makeApp(files) {
     assert.match(record.join("\n"), /0100.*0110/);
   });
 
+  check("relations wheel: history combines sequential periods without hiding overlaps or private targets", () => {
+    const { buildWheel, wheelHistory, wheelHistoryLanes } = require("../src/relations-wheel").azurRelations.helpers;
+    const entries = [
+      { path: "Ada.md", name: "Ada", category: "Character", fm: { friends: ["[[Missing]]", "[[Private]]"], relationship_periods: [
+        "friends 0650..0660 [[Ben]]", "rivals 0661..0670 [[Ben]]", "enemies 0671.. [[Ben]]", "respect 0655..0663 [[Ben]]",
+      ] } },
+      { path: "Ben.md", name: "Ben", category: "Character", fm: {} },
+    ];
+    const resolve = (target) => target === "Missing" ? undefined : target + ".md";
+    const full = wheelHistory("Ada.md", entries, resolve, 680);
+    assert.deepStrictEqual([full.first, full.last], [650, 680]);
+    const lanes = wheelHistoryLanes(full.groups[0].tracks, full.first, full.last + 1);
+    assert.deepStrictEqual(lanes.map((row) => row.map(({ word }) => word)), [["Friend", "Rival", "Enemy"], ["Respects"]]);
+    assert.deepStrictEqual(buildWheel("Ada.md", entries, { showUnresolved: true, resolvePath: resolve, year: 680 }).nodes.map(({ name }) => name), ["Ben", "Missing"]);
+    assert.deepStrictEqual(buildWheel("Ada.md", entries, { resolvePath: resolve, year: 680 }).nodes.map(({ name }) => name), ["Ben"]);
+  });
+
   // The timeline's lanes: the chart split into bands by category, place or faction.
   check("timeline lanes: assignLanes splits entries by category, place or faction", () => {
     const TL = Lorebook.timelineHelpers;
@@ -2971,6 +3046,20 @@ function makeApp(files) {
     const src = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
     assert.ok(/id: "date-calculator", name: "Date calculator"/.test(src), "command registered");
     assert.ok(/sec: "Tools", id: "date-calculator", icon: "calendar-days", label: "Date calculator", desc: "Weekdays, ages and differences in your calendar"/.test(src), "menu row");
+  });
+  check("calendar view: birthdays recur and historical events stay in their recorded year", () => {
+    const { monthEntries } = require("../src/calendar-view");
+    const records = [
+      { name: "Ada", category: "Character", fm: { start: "0002-08-10" } },
+      { name: "Ben", category: "Character", fm: { start: "0005-08-10" } },
+      { name: "Dee", category: "Character", fm: { start: "0001-08-10", end: "0004-07-30" } },
+      { name: "Peace", category: "Historical Event", fm: { start: "0004-08-10" } },
+      { name: "Unknown", category: "Historical Event", fm: { start: "0004" } },
+    ];
+    const calendar = { monthDays: Array(12).fill(30) };
+    assert.deepEqual(monthEntries(records, calendar, 4, 8).get(10).map(({ label }) => label), ["Ada turns 2", "Peace"]);
+    assert.deepEqual(monthEntries(records, calendar, 5, 8).get(10).map(({ label }) => label), ["Ada turns 3", "Ben is born"]);
+    assert.equal(monthEntries(records, calendar, 4, 7).size, 0);
   });
 
   // ---- Dictionary for invented languages ----

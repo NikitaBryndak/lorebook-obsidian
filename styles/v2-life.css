@@ -1,0 +1,27 @@
+:root.lorebook-v2 body[class*="lb2-"] .azur-life {
+  --life-paper: var(--lb2-paper);
+  --life-card: var(--lb2-card);
+  --life-raised: var(--lb2-card-2);
+  --life-line: var(--lb2-line);
+  --life-ink: var(--lb2-ink);
+  --life-muted: var(--lb2-muted);
+  --life-accent: var(--lb2-acc);
+  --life-display: var(--lb2-display);
+  --life-label: var(--lb2-label);
+  --life-tracking: var(--lb2-label-tracking);
+  --life-case: var(--lb2-label-case);
+  --life-radius: var(--lb2-radius);
+  --life-portrait-radius: var(--lb2-portrait-radius);
+  --life-motion: 420ms var(--lb2-ease);
+  --life-member: var(--lb2-member);
+  --life-heart: var(--lb2-heart);
+  --life-kin: var(--lb2-kin);
+  --life-teach: var(--lb2-teach);
+  --life-friend: var(--lb2-friend);
+  --life-rival: var(--lb2-rival);
+  --life-enemy: var(--lb2-enemy);
+}
+:root.lorebook-v2 body.lb2-still .azur-life { --life-motion: 0s; }
+@media (prefers-reduced-motion: reduce) {
+  :root.lorebook-v2 body[class*="lb2-"] .azur-life { --life-motion: 0s; }
+}

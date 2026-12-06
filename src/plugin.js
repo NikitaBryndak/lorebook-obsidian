@@ -70,6 +70,9 @@ const { azurSetupVaultCommand } = require("./vault-setup");
 const { azurWanted } = require("./wanted");
 const { azurWorldGraph } = require("./world-graph");
 const { azurLocalGraph } = require("./local-graph");
+const { azurLife } = require("./life-of");
+const { azurRelationshipMatrix } = require("./relationship-matrix");
+const { azurSharedFocus } = require("./focus-link");
 const { azurContinuityIssues, azurLoreGraph, azurLoreGraphFor, azurStoryModel, azurStoryThreads } = require("./world-history");
 const { azurIsEntryFm } = require("./world-scope");
 const { azurWorldStats } = require("./world-stats");
@@ -162,6 +165,7 @@ module.exports = class LorebookPlugin extends Plugin {
     await this.loadSettings();
     azurHubSetup(this);
     try { azurPrivacySetup(this); } catch (e) { console.error("Lorebook: privacy failed to start", e); }
+    try { azurSharedFocus(this); } catch (e) { console.error("Lorebook: shared focus failed to start", e); }
     try { azurFocusSetup(this); } catch (e) { console.error("Azur: focus helper failed to start", e); }
     this.addSettingTab(azurMakeSettingTab(this));
 
@@ -217,6 +221,8 @@ module.exports = class LorebookPlugin extends Plugin {
     try { azurBoards(this); } catch (e) { console.error("Lorebook: azurBoards failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurWorldGraph(this); } catch (e) { console.error("Lorebook: azurWorldGraph failed to start", e); }
     if (this.settings.worldGraph !== false) try { azurLocalGraph(this, this.worldGraphPortrait); } catch (e) { console.error("Lorebook: azurLocalGraph failed to start", e); }
+    try { azurLife(this); } catch (e) { console.error("Lorebook: Life of a character failed to start", e); }
+    try { azurRelationshipMatrix(this); } catch (e) { console.error("Lorebook: relationship matrix failed to start", e); }
     if (this.settings.hoverCard !== false) try { azurHoverCard(this); } catch (e) { console.error("Lorebook: azurHoverCard failed to start", e); }
     try { azurFolio(this); } catch (e) { console.error("Lorebook: azurFolio failed to start", e); }
     try { azurRadio(this); } catch (e) { console.error("Lorebook: azurRadio failed to start", e); }

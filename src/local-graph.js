@@ -1,8 +1,10 @@
 "use strict";
 
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus } = require("./focus-link");
 const { azurRelations } = require("./relations-wheel");
 const { azurFmVisible, azurPathVisible } = require("./privacy-model");
 const { azurIsEntryFm, azurScope } = require("./world-scope");
+const { azurFoldViewHeader } = require("./view-controls");
 const { KIND_PRIORITY, buildWorldGraph, catColourVar, flat, hash, threadWords } = require("./world-graph-model");
 
 // ---------- Local graph: one entry at the centre, every tie around it ----------
@@ -191,6 +193,8 @@ function defineView(plugin, drawPortrait) {
         this.syncButtons();
       }, "Let the picture sway gently when you are not touching it");
       this.followBtn = btn("Follow note", () => { this.follow = !this.follow; this.syncButtons(); }, "Move to the entry you open in a tab");
+      // Shared focus: a character chosen in another view comes to the middle here, and a portrait chosen here is told to them.
+      this.stopLink = azurFocusLink(this, plugin, { id: "local", toolbar: bar, cls: "azur-wg-btn", onFocus: (f) => this.onSharedFocus(f) });
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Centre", () => this.recentre(), "Return to the middle and fit the picture", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "Zoom out", zg).classList.add("azur-wg-zoom");
@@ -205,6 +209,7 @@ function defineView(plugin, drawPortrait) {
       this.cardEl = this.stageEl.createDiv({ cls: "azur-wg-card azur-lg-card is-open" });
       this.legendEl = this.stageEl.createDiv({ cls: "azur-wg-legend azur-lg-legend", attr: { "aria-hidden": "true" } });
       this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
+      azurFoldViewHeader(this, plugin, root, bar, { panels: [this.cardEl, this.legendEl] });
 
       if (typeof ResizeObserver !== "undefined") {
         const ro = new ResizeObserver(() => { clearTimeout(this.sizeTimer); this.sizeTimer = setTimeout(() => this.relayout(), 120); });
@@ -228,12 +233,22 @@ function defineView(plugin, drawPortrait) {
       } catch (e) { console.error("Lorebook Local graph: focus listener failed", e); }
       this.syncButtons();
       this.rebuild(true);
+      this.onSharedFocus({ path: azurLinkedFocus(plugin) });
       this.tickBound = (now) => this.tick(now);
       this.raf = requestAnimationFrame(this.tickBound);
     }
     async onClose() {
       cancelAnimationFrame(this.raf); this.raf = 0;
       clearTimeout(this.timer); clearTimeout(this.sizeTimer); clearTimeout(this.focusTimer);
+      if (this.stopLink) { this.stopLink(); this.stopLink = null; }
+    }
+
+    // A character chosen in another view (or a note opened) while the views are linked: the camera glides to them.
+    // Anything that is not a character, or is not in this picture, is left alone.
+    onSharedFocus({ path }) {
+      const node = this.graph && this.graph.nodes.get(path);
+      if (node?.actor !== "character" || path === this.focus) return;
+      this.setFocus(path, { quiet: true });
     }
 
     syncButtons() {
@@ -357,7 +372,8 @@ function defineView(plugin, drawPortrait) {
       this.manual = false;
       this.relayout(previous || "spawn");
       this.renderCard();
-      if (!quiet) this.save(); else this.save();
+      this.save();
+      if (!quiet && this.graph.nodes.get(id).actor === "character") azurBroadcastFocus(plugin, id, "local");
     }
     goBack() {
       while (this.history.length) {
@@ -368,6 +384,7 @@ function defineView(plugin, drawPortrait) {
           this.relayout(previous);
           this.renderCard();
           this.save();
+          if (this.graph.nodes.get(id).actor === "character") azurBroadcastFocus(plugin, id, "local");
           break;
         }
       }

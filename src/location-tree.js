@@ -1,7 +1,7 @@
 "use strict";
 
 const { azurHiddenLink, azurPathVisible } = require("./privacy-model");
-const { azurEntryAsOf, azurFilterToggle } = require("./view-controls");
+const { azurEntryAsOf, azurFilterToggle, azurFoldViewHeader } = require("./view-controls");
 
 const azurLocations = (function () {
 "use strict";
@@ -351,6 +351,7 @@ function defineView(plugin) {
       tg.createSpan({ text: "Show people" });
       this.peopleBox.addEventListener("change", () => { st.people = this.peopleBox.checked; this.persist(); this.refresh(); });
       this.chipsEl = fp.createDiv({ cls: "azur-locations-chips", attr: { role: "group", "aria-label": "Category filter" } });
+      azurFoldViewHeader(this, plugin, root, bar);
     }
     render() {
       try {

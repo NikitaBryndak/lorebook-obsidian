@@ -10,11 +10,13 @@ const { allianceActor } = require("./alliances");
 const { renderDiplomacyDossier } = require("./diplomacy-dossier");
 const { TREATY } = require("./diplomacy-entry");
 const { openFactionMembershipForm } = require("./faction-membership-form");
+const { azurBroadcastFocus, azurFocusLink, azurLinkedFocus, azurMotionOn } = require("./focus-link");
+const { panToPoint } = require("./shared-focus");
 const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
 const { openHouseLeadership } = require("./house-leadership-form");
 const { azurFmVisible, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { azurRelations } = require("./relations-wheel");
-const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurPinch, azurYearInputs } = require("./view-controls");
+const { azurDateFilterValue, azurEntryAsOf, azurFilterToggle, azurFoldViewHeader, azurPinch, azurYearInputs } = require("./view-controls");
 const { azurIsEntryFm, azurIsFactionCategory, azurScope } = require("./world-scope");
 const { graphAdjacency, graphZoom, graphFit, graphDrag } = require("./graph-core");
 const { tidyLayout } = require("./graph-layout");
@@ -190,8 +192,7 @@ function defineView(plugin) {
       if (!this.graph || this.mode !== "diplomacy") return;
 
       this.stopFactionTransition?.();
-      const reducedMotion = this.worldEl.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const previous = animate && !reducedMotion && this.worldEl.animate ? this.worldEl.cloneNode(true) : null;
+      const previous = animate && azurMotionOn(this.worldEl) && this.worldEl.animate ? this.worldEl.cloneNode(true) : null;
       if (previous) {
         previous.classList.add("azur-wg-transition-copy");
         previous.setAttribute("aria-hidden", "true");
@@ -276,6 +277,11 @@ function defineView(plugin) {
       this.filterUi = azurFilterToggle(bar, this.chipsEl, "azur-wg-btn azur-wg-filterbtn");
       this.pathBtn = btn("Path", () => this.togglePath(), "", "Find the shortest chain between two entries");
       this.yearBtn = btn("Date", () => this.toggleYear(), "", "See the world on a date or within a range");
+      this.stopLink = azurFocusLink(this, plugin, {
+        id: "world", toolbar: bar, cls: "azur-wg-btn",
+        onFocus: ({ path }) => this.followCharacter(path),
+        onUnlink: () => { this.sharedCharacter = ""; cancelAnimationFrame(this.linkFrame); this.applyState(); },
+      });
       const zg = bar.createDiv({ cls: "azur-wg-zoomgroup" });
       btn("Fit", () => this.fit(), "", "", zg);
       btn("−", () => this.zoomStep(1 / 1.25), "azur-wg-zoom", "Zoom out", zg);
@@ -351,6 +357,10 @@ function defineView(plugin) {
       this.cardEl.addEventListener("pointerenter", () => clearTimeout(this.rosterCloseTimer));
       this.cardEl.addEventListener("pointerleave", () => this.scheduleRosterClose());
       this.emptyEl = this.stageEl.createDiv({ cls: "azur-wg-empty" });
+      azurFoldViewHeader(this, plugin, root, bar, {
+        panels: [this.chipsEl, this.yearEl, this.statusEl, this.dossierEl, this.cardEl],
+        onToggle: () => { cancelAnimationFrame(this.linkFrame); this.fit(); },
+      });
 
       // when the Filters panel, the year strip or the path line opens or wraps, the stage moves down or up: keep the
       // picture where it was on the screen instead of letting it jump
@@ -379,7 +389,7 @@ function defineView(plugin) {
       this.registerEvent(app.vault.on("rename", again));
       this.refresh(true);
     }
-    async onClose() { this.stopFactionTransition?.(); clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
+    async onClose() { this.stopLink?.(); cancelAnimationFrame(this.linkFrame); this.stopFactionTransition?.(); clearTimeout(this.timer); clearTimeout(this.focusTimer); clearTimeout(this.rosterCloseTimer); clearInterval(this.playTimer); this.playTimer = 0; this.savePins(true); }
 
     // ----- data -----
     collect() {
@@ -793,16 +803,22 @@ function defineView(plugin) {
     applyState() {
       if (!this.shown) return;
       const q = this.query.trim().toLowerCase();
+      const focused = this.mode === "world" && (this.sharedCharacter || azurLinkedFocus(plugin));
       this.svgEl.classList.toggle("has-match", !!q);
+      this.svgEl.classList.toggle("has-linked-focus", !!focused && this.nodeEls.has(focused));
       for (const [id, rec] of this.nodeEls) {
         const members = this.clusterLayout?.get(id)?.members || [];
         rec.grp.classList.toggle("is-match", !!q && (rec.node.name.toLowerCase().includes(q) ||
           members.some(({ node }) => node.name.toLowerCase().includes(q))));
         rec.grp.classList.toggle("is-path", !!this.path && this.path.nodes.includes(id));
         rec.grp.classList.toggle("is-from", this.pathFrom === id);
+        rec.grp.classList.toggle("is-linked-focus", id === focused);
       }
       const onPath = this.path ? new Set(this.path.edges.map((e) => e.id)) : null;
-      for (const [id, rec] of this.edgeEls) rec.grp.classList.toggle("is-path", !!onPath && onPath.has(id));
+      for (const [id, rec] of this.edgeEls) {
+        rec.grp.classList.toggle("is-path", !!onPath && onPath.has(id));
+        rec.grp.classList.toggle("is-linked-focus", rec.edge.a === focused || rec.edge.b === focused);
+      }
       this.svgEl.classList.toggle("has-path", !!this.path);
       this.pathBtn.toggleClass("is-on", this.pathMode);
       this.pathBtn.setAttribute("aria-pressed", String(this.pathMode));
@@ -1041,6 +1057,27 @@ function defineView(plugin) {
     }
 
     // ----- choosing: open a note, or take part in a path -----
+    followCharacter(path) {
+      if (this.mode !== "world" || this.graph?.nodes.get(path)?.actor !== "character") return;
+      this.sharedCharacter = path;
+      this.applyState();
+      cancelAnimationFrame(this.linkFrame);
+      if (this.dragging || !this.shown?.nodes.has(path)) return;
+      const node = this.graph.nodes.get(path);
+      const next = panToPoint(this.view, node, { w: this.stageEl.clientWidth, h: this.stageEl.clientHeight });
+      if (!next) return;
+      if (!azurMotionOn(this.stageEl)) { this.view = next; this.applyTransform(); return; }
+      const from = { ...this.view }, start = performance.now();
+      const step = (time) => {
+        const t = Math.max(0, Math.min(1, (time - start) / 420));
+        const progress = 1 - (1 - t) ** 3;
+        this.view = { x: from.x + (next.x - from.x) * progress, y: from.y + (next.y - from.y) * progress, k: from.k + (next.k - from.k) * progress };
+        this.applyTransform();
+        if (t < 1) this.linkFrame = requestAnimationFrame(step);
+      };
+      this.linkFrame = requestAnimationFrame(step);
+    }
+
     choose(id, ev) {
       const node = this.graph.nodes.get(id);
       if (node?.unresolved) {
@@ -1052,6 +1089,7 @@ function defineView(plugin) {
         this.showDossier(id, ev.type === "keydown");
         return;
       }
+      if (node?.actor === "character" && azurBroadcastFocus(plugin, id, "world")) this.followCharacter(id);
       this.openNote(id, obsidian.Keymap.isModEvent(ev));
     }
 
@@ -1261,12 +1299,14 @@ function defineView(plugin) {
       this.svgEl.classList.toggle("show-dipwords", dip && this.labelMode !== "off" && this.view.k >= DIP_WORD_ZOOM);
     }
     zoomAt(f, cx, cy) {
+      cancelAnimationFrame(this.linkFrame);
       const r = this.svgEl.getBoundingClientRect();
       this.view = graphZoom(this.view, f, cx - r.left, cy - r.top, this.clusterLayout ? CLUSTER_MIN_ZOOM : MIN_ZOOM, MAX_ZOOM);
       this.applyTransform();
     }
     zoomStep(f) { const r = this.svgEl.getBoundingClientRect(); this.zoomAt(f, r.left + r.width / 2, r.top + r.height / 2); }
     fit() {
+      cancelAnimationFrame(this.linkFrame);
       const r = this.svgEl.getBoundingClientRect(), list = Array.from(this.shown ? this.shown.nodes : []).map((id) => this.graph.nodes.get(id));
       if (!list.length || !r.width) return;
       const b = this.clusterLayout ? [...this.clusterLayout.values()].reduce((extent, cluster) => {
@@ -1282,6 +1322,7 @@ function defineView(plugin) {
     }
     onDown(ev) {
       if (ev.button !== 0 || (ev.pointerType === "touch" && ev.isPrimary === false)) return;
+      cancelAnimationFrame(this.linkFrame);
       if (ev.target.closest?.(".azur-wg-cluster-member")) return;
       const target = ev.target.closest ? ev.target.closest(".azur-wg-node") : null;
       const rec = target ? Array.from(this.nodeEls.values()).find((r) => r.grp === target) : null;

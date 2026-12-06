@@ -43,9 +43,9 @@ const AZUR_PRESETS = {
 // typefaces and edge treatment; the layout is shared, so every view looks like the same book. The swatches are
 // paper, accent and second accent, light mode then dark mode, for the picker in the settings.
 const LB2_LOOKS = {
-  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#8a6118", "#16110c", "#e0654a", "#d4a94a"] },
-  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#b5562b", "#101a22", "#7fb4d4", "#e08a58"] },
-  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e0554c", "#f2f2ee"] }
+  chronicle: { name: "Chronicle", desc: "A living chronicle: vellum, cinnabar rubrics, ochre rules and Church Slavonic section numerals, set in Monomakh and Alegreya.", swatch: ["#f2ece0", "#a02616", "#805818", "#16110c", "#e0654a", "#d4a94a"] },
+  atlas: { name: "Atlas", desc: "A surveyed atlas: warm chart paper under a faint survey grid, blue ink, burnt-sienna marks, section signs and round portraits like map medallions.", swatch: ["#efe6cf", "#2b5d7d", "#9a461f", "#101a22", "#7fb4d4", "#e08a58"] },
+  museum: { name: "Museum", desc: "A gallery wall: white space, a light serif for titles, small capital labels and one red. Nothing decorative; the pictures do the work.", swatch: ["#fafaf7", "#b3261e", "#0f0f0f", "#0d0d0d", "#e76259", "#f2f2ee"] }
 };
 
 function azurColours(plugin) {
@@ -367,6 +367,16 @@ function azurMakeSettingTab(plugin) {
           })
         );
       }
+
+      new obsidian.Setting(featuresFields)
+        .setName("Link selection across views")
+        .setDesc("Choosing a character in the Local graph, World graph, Family tree or Timeline brings the other open views to them, and so does opening their note. Each view also has a Linked button.")
+        .addToggle((t) =>
+          t.setValue(plugin.settings.linkViews !== false).onChange(async (value) => {
+            if (plugin.sharedFocus) plugin.sharedFocus.setLinked(value);
+            else { plugin.settings.linkViews = value; await plugin.saveSettings(); }
+          })
+        );
 
       new obsidian.Setting(featuresFields)
         .setName("Show every command in the command palette")

@@ -245,6 +245,10 @@
   display: none;
 }
 
+.azur-radio :is(.azur-radio-station-chips, .azur-radio-now-label, .azur-radio-mini-source, .azur-radio-mini-track) {
+  display: none;
+}
+
 /* Buttons: rectangular, rubric outline, filled on hover. */
 .azur-radio .azur-radio-btn {
   display: inline-flex;

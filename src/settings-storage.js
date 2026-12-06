@@ -2,7 +2,7 @@
 
 const localKeys = {
   "workspace.json": [
-    "menuRecent", "menuCollapsed", "lastEntryType", "lastEntryCategory", "locationState",
+    "menuRecent", "menuCollapsed", "foldedViewHeaders", "lastEntryType", "lastEntryCategory", "locationState",
     "worldGraphPos", "worldGraphLabels", "worldGraphThreads", "timelineState", "worldYear", "manuscriptLast", "exportFolder",
   ],
   "spotify.json": [

@@ -3,7 +3,7 @@
 const { lbStrings } = require("./config");
 const { coverName } = require("./cover");
 const { azurKnownPeople } = require("./privacy-controls");
-const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
+const { AZUR_PRIVACY, azurCleanNote, azurExportAudience, azurExportCanSee, azurExportPlan, azurFilterCanvas, azurFmVisible, azurPathVisible, azurRewriteLinks, azurStripSecrets, azurUsedTargets } = require("./privacy-model");
 const { isWorldPath } = require("./world-scope");
 const { readFrontmatter } = require("./frontmatter");
 const { plotKind, plotFolderPath, PLOT_FIELDS } = require("./plot-model");
@@ -42,6 +42,19 @@ function azurExportFolderProblem(env, target) {
   return "";
 }
 
+async function azurExportSources(vault, files, originals) {
+  const notes = [], plotNotes = new Set();
+  for (const file of files) {
+    if (!isWorldPath(file.path)) continue;
+    const raw = await vault.cachedRead(file);
+    const fm = readFrontmatter(raw);
+    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
+    notes.push({ path: file.path, fm, file });
+    if (originals) originals.set(file.path, raw);
+  }
+  return { notes, plotNotes };
+}
+
 async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty) {
   const { fs, path } = env;
   const app = plugin.app, vault = app.vault, groups = AZUR_PRIVACY.groupsRaw || {};
@@ -61,15 +74,8 @@ async function azurRunExport(plugin, env, audience, targetText, confirmNotEmpty)
 
   // which notes go
   const md = vault.getMarkdownFiles();
-  const notes = [], originals = new Map(), plotNotes = new Set();
-  for (const file of md) {
-    if (!isWorldPath(file.path)) continue;
-    const raw = await vault.cachedRead(file);
-    const fm = readFrontmatter(raw);
-    if (plotKind(fm) || (!fm && plotFolderPath(file.path))) { plotNotes.add(file.path); continue; }
-    notes.push({ path: file.path, fm });
-    originals.set(file.path, raw);
-  }
+  const originals = new Map();
+  const { notes, plotNotes } = await azurExportSources(vault, md, originals);
   const plan = azurExportPlan(notes, audience, groups);
   const kept = new Set(plan.kept);
   const fmByPath = new Map(notes.map((n) => [n.path, n.fm]));
@@ -237,45 +243,43 @@ function azurExportSetup(plugin) {
       const el = this.contentEl;
       el.empty();
       el.addClass("azur-privacy-modal", "azur-dialog");
-      el.createEl("h2", { text: "Export for a group" });
-      el.createDiv({ cls: "azur-privacy-note", text: "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
+      const v2 = el.ownerDocument.documentElement.classList.contains("lorebook-v2");
+      if (v2) el.addClass("azur-export-workspace");
+      el.createEl("h2", { text: v2 ? "Export for players" : "Export for a group" });
+      el.createDiv({ cls: "azur-privacy-note", text: v2 ? "Build a separate vault with the notes the selected audience may read." : "Makes a vault folder for your players. It holds only the notes they may see, without the secrets meant for others, and the Lorebook plugin." });
       const groups = AZUR_PRIVACY.groupsRaw || {};
       const choices = Object.keys(groups).map((g) => ({ type: "group", name: g, text: g + " (group)" }))
         .concat(azurKnownPeople(plugin).map((p) => ({ type: "person", name: p, text: p })));
       if (!choices.length) { el.createDiv({ cls: "azur-audience-empty", text: "There are no groups yet. Add them in the Lorebook settings, under Privacy." }); return; }
-      if (document.documentElement.classList.contains("lorebook-v2")) {
-        // Lorebook v2 only: what the export does, as the plan the board shows. These are the rules the export already follows.
-        const plan = el.createEl("ul", { cls: "azur-export-steps" });
-        for (const s of ["Notes the chosen group may not read are left out", "Secret callouts meant for others are taken out", "Links to left-out notes become plain words", "Your own notes are never changed"]) {
-          const li = plan.createEl("li");
-          li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
-          li.createSpan({ text: s });
-        }
-      }
-      const row = el.createDiv({ cls: "azur-privacy-row" });
+      const body = v2 ? el.createDiv({ cls: "azur-export-layout" }) : el;
+      const form = v2 ? body.createEl("section", { cls: "azur-export-panel", attr: { "aria-label": "Export plan" } }) : body;
+      const row = form.createDiv({ cls: "azur-privacy-row" });
       row.createSpan({ text: "Export for" });
-      const select = row.createEl("select", { cls: "dropdown azur-export-audience" });
+      const select = row.createEl("select", { cls: "dropdown azur-export-audience", attr: { "aria-label": "Export for" } });
       choices.forEach((c, i) => select.createEl("option", { value: String(i), text: c.text }));
-      const row2 = el.createDiv({ cls: "azur-privacy-row" });
+      const audience = () => azurExportAudience(choices[Number(select.value)], groups);
+      if (v2) this.drawPreview(body, form, select, audience, groups);
+      const row2 = form.createDiv({ cls: "azur-privacy-row" });
       row2.createSpan({ text: "Folder" });
-      const folder = row2.createEl("input", { type: "text", cls: "azur-export-folder", attr: { placeholder: "A folder outside this vault" } });
+      const folder = row2.createEl("input", { type: "text", cls: "azur-export-folder", attr: { placeholder: "A folder outside this vault", "aria-label": "Export folder" } });
       folder.value = plugin.settings.exportFolder || "";
-      const status = el.createDiv({ cls: "azur-privacy-note azur-export-status" });
-      const bar = el.createDiv({ cls: "azur-privacy-bar" });
-      const go = bar.createEl("button", { cls: "mod-cta", text: "Export", attr: { type: "button" } });
+      const status = form.createDiv({ cls: "azur-privacy-note azur-export-status", attr: { role: "status" } });
+      const bar = form.createDiv({ cls: "azur-privacy-bar" });
+      const go = bar.createEl("button", { cls: "mod-cta", text: v2 ? "Build the export" : "Export", attr: { type: "button" } });
       const cancel = bar.createEl("button", { text: "Cancel", attr: { type: "button" } });
       cancel.addEventListener("click", () => this.close());
       go.addEventListener("click", async () => {
-        const choice = choices[Number(select.value)];
-        const bad = azurExportFolderProblem(this.env, folder.value);
+        const selectedAudience = audience();
+        const destination = folder.value.trim();
+        const bad = azurExportFolderProblem(this.env, destination);
         if (bad) { status.setText(bad); return; }
         go.disabled = true;
         status.setText("Exporting…");
         try {
-          plugin.settings.exportFolder = folder.value.trim();
+          plugin.settings.exportFolder = destination;
           await plugin.saveSettings();
-          const report = await azurRunExport(plugin, this.env, azurExportAudience(choice, groups), folder.value,
-            () => new Promise((resolve) => new SureModal(app, folder.value, resolve).open()));
+          const report = await azurRunExport(plugin, this.env, selectedAudience, destination,
+            () => new Promise((resolve) => new SureModal(app, destination, resolve).open()));
           if (!report) { go.disabled = false; status.setText("Cancelled."); return; }
           this.close();
           new ReportModal(app, report).open();
@@ -286,19 +290,73 @@ function azurExportSetup(plugin) {
         }
       });
     }
+    drawPreview(body, form, select, audience, groups) {
+      const summary = form.createDiv({ cls: "azur-export-counts", attr: { "aria-live": "polite" } });
+      const counts = ["Notes go", "Notes left out", "Records copied"].map((label) => {
+        const card = summary.createDiv({ cls: "azur-export-count" });
+        const value = card.createDiv({ cls: "azur-export-count-value", text: "–" });
+        card.createDiv({ cls: "azur-export-count-label", text: label });
+        return value;
+      });
+      counts[2].setText("0");
+      const steps = form.createEl("ul", { cls: "azur-export-steps" });
+      for (const text of [
+        "Private notes the audience cannot read are left out",
+        "Secret callouts meant for others are removed",
+        "Links to excluded notes become plain text",
+        "Generated Records are rebuilt in the players’ vault",
+        "Linked attachments travel with their notes",
+      ]) {
+        const li = steps.createEl("li");
+        li.createSpan({ cls: "azur-export-step-mark", text: "✓", attr: { "aria-hidden": "true" } });
+        li.createSpan({ text });
+      }
+      const roster = body.createEl("aside", { cls: "azur-export-panel azur-export-roster", attr: { "aria-label": "Who sees what" } });
+      roster.createEl("h3", { text: "Who sees what" });
+      const list = roster.createEl("ul", { cls: "azur-export-roster-list" });
+      const status = roster.createEl("p", { cls: "azur-privacy-note", text: "Reading the notes…" });
+      let sources;
+      const render = () => {
+        if (!sources || !body.isConnected) return;
+        const plan = azurExportPlan(sources, audience(), groups);
+        const kept = new Set(plan.kept);
+        counts[0].setText(String(plan.kept.length));
+        counts[1].setText(String(plan.left.length));
+        list.empty();
+        // A name in this device’s preview still requires local visibility.
+        const visible = sources.filter(({ fm, path }) => azurFmVisible(fm) && azurPathVisible(path));
+        for (const note of visible.slice(0, 100)) {
+          const item = list.createEl("li", { cls: "azur-export-roster-row" });
+          const link = coverName(note.fm?.cover_image);
+          const image = link && app.metadataCache.getFirstLinkpathDest(link, note.path);
+          if (image && /^(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(image.extension)) {
+            item.createEl("img", { cls: "azur-export-roster-picture", attr: { src: app.vault.getResourcePath(image), alt: "", loading: "lazy" } });
+          }
+          item.createSpan({ cls: "azur-export-roster-name", text: note.file.basename });
+          const included = kept.has(note.path);
+          item.createSpan({ cls: "azur-export-roster-badge " + (included ? "is-included" : "is-excluded"), text: included ? "Included" : "Left out" });
+        }
+        status.setText(!visible.length ? "No notes visible on this device." : visible.length > 100 ? "Showing 100 of " + visible.length + " notes visible on this device." : "");
+      };
+      select.addEventListener("change", render);
+      azurExportSources(app.vault, app.vault.getMarkdownFiles()).then(({ notes }) => {
+        sources = notes.sort((a, b) => a.file.basename.localeCompare(b.file.basename) || a.path.localeCompare(b.path));
+        render();
+      }).catch((error) => {
+        console.error("Lorebook export preview could not be loaded", error);
+        if (body.isConnected) status.setText("Preview unavailable. The export will recheck your notes.");
+      });
+    }
     onClose() { this.contentEl.empty(); }
   }
 
-  plugin.addCommand({
-    id: "export-for-group",
-    name: "Export for a group…",
-    callback: () => {
-      const env = azurExportEnv(plugin);
-      if (!env) { new Notice("Export needs Obsidian on a computer."); return; }
-      new ExportModal(app, env).open();
-    },
-  });
-  plugin.azurExport = { run: (audience, folder, confirm) => azurRunExport(plugin, azurExportEnv(plugin), audience, folder, confirm || (async () => true)) };
+  const open = () => {
+    const env = azurExportEnv(plugin);
+    if (!env) { new Notice("Export needs Obsidian on a computer."); return; }
+    new ExportModal(app, env).open();
+  };
+  plugin.addCommand({ id: "export-for-group", name: "Export for a group…", callback: open });
+  plugin.azurExport = { open, run: (audience, folder, confirm) => azurRunExport(plugin, azurExportEnv(plugin), audience, folder, confirm || (async () => true)) };
   plugin.register(() => { delete plugin.azurExport; });
 }
 

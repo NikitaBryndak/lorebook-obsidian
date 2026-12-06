@@ -4,6 +4,8 @@ const { emptyPeriod, groupRelationships, hasYears } = require("./relationship-ed
 const { LORE_DATE_FORMAT, loreDateValue } = require("./calendar");
 const { OWNERSHIP_KEY, ITEM_LINKS_KEY, RELATIONSHIP_LABELS, compareFactionRoleStarts, factionMembershipSpan, factionRoleTitle, relationshipPeriodText } = require("./relationship-history");
 
+let relationshipOptionsSequence = 0;
+
 function button(parent, text, action, cls) {
   const control = parent.createEl("button", { text, cls, attr: { type: "button" } });
   control.addEventListener("click", action);
@@ -33,9 +35,14 @@ function mountRelationships(body, options) {
   if (!fixedKey) {
     search = toolbar.createEl("input", { type: "search", placeholder: "Search names and relationship types", attr: { "aria-label": "Filter relationships" } });
     search.addEventListener("input", () => { view.query = search.value; render(); });
-    const optionsMenu = toolbar.createEl("details", { cls: "azur-relationship-options" });
-    optionsMenu.createEl("summary", { text: "View options" });
-    const settings = optionsMenu.createDiv({ cls: "azur-relationship-options-body" });
+    const id = `azur-relationship-options-${++relationshipOptionsSequence}`;
+    const settings = body.createDiv({ cls: "azur-relationship-options-body", attr: { id, hidden: "" } });
+    const optionsButton = button(toolbar, "View options", () => {
+      settings.hidden = !settings.hidden;
+      optionsButton.setAttribute("aria-expanded", String(!settings.hidden));
+    });
+    optionsButton.setAttribute("aria-expanded", "false");
+    optionsButton.setAttribute("aria-controls", id);
     select(settings, "Group by", [["type", "Type"], ["character", "Character"], ["none", "None"]], view.group, (value) => { view.group = value; render(); }, true);
     select(settings, "Sort by", [["name", "Name A-Z"], ["start", "Earliest start"], ["end", "Latest end"]], view.sort, (value) => { view.sort = value; render(); }, true);
   }

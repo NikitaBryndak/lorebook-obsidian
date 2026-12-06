@@ -1,0 +1,32 @@
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix {
+  --azm-bg: var(--lb2-paper);
+  --azm-panel: var(--lb2-card);
+  --azm-soft: var(--lb2-card-2);
+  --azm-line: var(--lb2-line);
+  --azm-emphasis: var(--lb2-acc);
+  --azm-heart: var(--lb2-heart);
+  --azm-kin: var(--lb2-kin);
+  --azm-teach: var(--lb2-teach);
+  --azm-friend: var(--lb2-friend);
+  --azm-rival: var(--lb2-rival);
+  --azm-enemy: var(--lb2-enemy);
+  --azm-member: var(--lb2-member);
+  --azm-other: var(--lb2-muted);
+  --azm-radius: var(--lb2-radius);
+  --azm-portrait-radius: var(--lb2-portrait-radius);
+  --azm-row: 190px;
+  --azm-cell: 44px;
+  --azm-ease: var(--lb2-ease);
+  color: var(--lb2-ink);
+  font-family: var(--lb2-body);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-status, .azur-matrix-corner, .azur-matrix-chip, .azur-matrix-cell, .azur-matrix-tie strong) {
+  font-family: var(--lb2-label);
+  letter-spacing: var(--lb2-label-tracking);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix :is(.azur-matrix-pair, .azur-matrix-panel h4) {
+  font-family: var(--lb2-display);
+  color: var(--lb2-acc);
+}
+:root.lorebook-v2 body[class*="lb2-"] .azur-matrix .azur-matrix-panel { border-color: var(--lb2-edge); }
+:root.lorebook-v2 body.lb2-still .azur-matrix { --azm-cell-duration: 0s; }

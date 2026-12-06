@@ -1,9 +1,12 @@
 "use strict";
 
 const { splitFactionRole } = require("./note-text");
-const { azurHideSecretsFor, azurPathVisible } = require("./privacy-model");
+const { factionRosters, spanOverlaps } = require("./diplomacy-roster");
+const { HOUSE_LEADERSHIP, houseLeadership, leadershipInRange } = require("./house-leadership");
+const { openHouseLeadership } = require("./house-leadership-form");
+const { azurHideSecretsFor, azurMayChange, azurPathVisible } = require("./privacy-model");
 const { FACTION_ROLES, entryRelationshipPeriods, factionRoles, factionRoleTitle, membershipLinks, periodOverlaps } = require("./relationship-history");
-const { azurEntryAsOf } = require("./view-controls");
+const { azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
 const { azurIsFactionCategory, azurScope } = require("./world-scope");
 
 const azurFactions = (function () {
@@ -186,7 +189,7 @@ function makeDebounce(fn, ms) {
 }
 
 // Lorebook v2 is checked every time the chart is drawn, so switching the styling on needs no reload.
-const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
+const v2On = (root) => root?.ownerDocument?.documentElement.classList.contains("lorebook-v2") === true;
 
 function fmtCount(n) {
   return typeof n === "number" ? n.toLocaleString("en-US") : "?";
@@ -194,7 +197,7 @@ function fmtCount(n) {
 
 // ---------- view ----------
 
-function defineView(plugin) {
+function defineView(plugin, moveChart) {
   const obsidian = require("obsidian");
   const app = plugin.app;
   const excluded = () => {
@@ -206,7 +209,8 @@ function defineView(plugin) {
     return (c && c.frontmatter) || null;
   };
   const isMarkdownFile = (f) => f instanceof obsidian.TFile && f.extension === "md";
-  const isFactionFile = (f) => isMarkdownFile(f) && azurIsFactionCategory(fmOf(f)?.category);
+  const isFactionFile = (f) => isMarkdownFile(f) && azurPathVisible(f.path) && azurIsFactionCategory(fmOf(f)?.category);
+  const isHouse = (fm) => /^house$/i.test(flat(fm?.category)[0]?.trim() || "");
 
   function collectFactions(focusPath) {
     const inScope = azurScope(plugin.settings, focusPath);
@@ -219,6 +223,19 @@ function defineView(plugin) {
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  function memberInfo(f, fm, matchesFaction) {
+    const datedRoles = factionRoles(fm).filter(({ link }) => matchesFaction(link));
+    const titles = new Set(datedRoles.map(({ title }) => factionRoleTitle(title).toLowerCase()));
+    const legacyRoles = flat(fm.role).map(splitFactionRole)
+      .filter(({ faction, title }) => !faction || (matchesFaction(faction) && !titles.has(title.toLowerCase())))
+      .map(({ title }) => linkName(title)).filter(Boolean);
+    const activeRoles = datedRoles.filter((role) => plugin.worldYear == null ? role.to === null : periodOverlaps(role, plugin.worldYear));
+    return {
+      path: f.path, name: f.basename, roles: [...new Set([...legacyRoles, ...activeRoles.map(({ title }) => factionRoleTitle(title))])],
+      cover: flat(fm.cover_image)[0] || "",
+    };
   }
 
   function scanMembers(faction) {
@@ -236,22 +253,30 @@ function defineView(plugin) {
       if (!membershipLinks(fm).some(matchesFaction)) continue;
       const periods = entryRelationshipPeriods(fm).filter(({ key, link }) => key === "members" && matchesFaction(link));
       if (periods.length && !periods.some((period) => periodOverlaps(period, plugin.worldYear))) continue;
-      const datedRoles = factionRoles(fm).filter(({ link }) => matchesFaction(link));
-      const titles = new Set(datedRoles.map(({ title }) => factionRoleTitle(title).toLowerCase()));
-      const legacyRoles = flat(fm.role).map(splitFactionRole)
-        .filter(({ faction, title }) => !faction || (matchesFaction(faction) && !titles.has(title.toLowerCase())))
-        .map(({ title }) => linkName(title)).filter(Boolean);
-      const activeRoles = datedRoles.filter((role) => plugin.worldYear == null ? role.to === null : periodOverlaps(role, plugin.worldYear));
-      const roles = [...new Set([...legacyRoles, ...activeRoles.map(({ title }) => factionRoleTitle(title))])];
-      out.push({
-        path: f.path,
-        name: f.basename,
-        roles,
-        cover: fm.cover_image ? flat(fm.cover_image)[0] : "",
-      });
+      out.push(memberInfo(f, fm, matchesFaction));
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
+  }
+
+  const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path;
+
+  function rosterContext(focusPath) {
+    const { buildWorldGraph } = require("./world-graph-model");
+    const inScope = azurScope(plugin.settings, focusPath);
+    const entries = [];
+    for (const file of app.vault.getMarkdownFiles()) {
+      const fm = inScope(file.path) && fmOf(file);
+      if (fm) entries.push({ path: file.path, name: file.basename, category: flat(fm.category)[0] || "", fm, file });
+    }
+    const graph = buildWorldGraph(entries, resolve);
+    const rosters = factionRosters(graph);
+    const houses = entries.filter(({ fm }) => isHouse(fm) && azurEntryAsOf(fm, plugin.worldYear))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+    const members = (path) => (rosters.get(path)?.members || []).filter(({ node, spans }) =>
+      azurEntryAsOf(node.fm, plugin.worldYear) && spans.some((span) => spanOverlaps(span, plugin.worldYear)))
+      .map(({ node }) => memberInfo({ path: node.id, basename: node.name }, node.fm, (link) => resolve(linkTarget(link), node.id) === path));
+    return { houses, graph, members };
   }
 
   class FactionView extends obsidian.ItemView {
@@ -261,6 +286,9 @@ function defineView(plugin) {
       this.tok = 0;
       this.memberPaths = new Set();
       this.factionPaths = new Set();
+      this.comparisonPath = "";
+      this.housePath = "";
+      this.expandedRank = null;
       this.followSoon = makeDebounce(() => this.follow(), 300);
       this.renderSoon = makeDebounce(() => this.render(), 600);
     }
@@ -275,7 +303,7 @@ function defineView(plugin) {
         this.file = isMarkdownFile(file) ? file : null;
       }
       await super.setState(state, result);
-      this.render();
+      await this.render();
     }
 
     async onOpen() {
@@ -286,8 +314,12 @@ function defineView(plugin) {
       this.registerEvent(app.metadataCache.on("changed", (file, data, cache) => {
         const fm = cache && cache.frontmatter;
         if (file.path === this.file?.path || this.factionPaths.has(file.path) || azurIsFactionCategory(fm?.category) ||
-          (this.file && (this.memberPaths.has(file.path) || fm?.members || fm?.[FACTION_ROLES] || fm?.parent_factions))) this.renderSoon();
+          (this.file && (this.memberPaths.has(file.path) || fm?.members || fm?.[FACTION_ROLES] || fm?.parent_factions ||
+            (v2On(this.contentEl) && (isHouse(fm) || /^Faction Membership$/i.test(String(fm?.category || ""))))))) this.renderSoon();
       }));
+      this.registerEvent(app.vault.on("delete", () => this.renderSoon()));
+      this.registerEvent(app.vault.on("rename", () => this.renderSoon()));
+      azurWatchV2(this, () => this.render());
       if (!this.file) this.follow(true);
       this.render();
     }
@@ -317,7 +349,7 @@ function defineView(plugin) {
 
     openNote(path, ev) {
       const f = app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof obsidian.TFile)) return;
+      if (!(f instanceof obsidian.TFile) || !azurPathVisible(path)) return;
       let leaf = app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev));
       if (leaf === this.leaf) leaf = app.workspace.getLeaf("tab");
       leaf.openFile(f).catch((e) => console.error("Lorebook Factions: open failed", e));
@@ -335,14 +367,111 @@ function defineView(plugin) {
       return dest ? app.vault.getResourcePath(dest) : null;
     }
 
-    chip(parent, m) {
+    chip(parent, m, detail = "") {
       const b = parent.createEl("button", { cls: "azur-faction-chip", attr: { title: m.name, "aria-label": m.name } });
       const p = b.createDiv({ cls: "azur-faction-portrait" });
       const src = this.coverUrl(m);
       if (src) p.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
       else p.createSpan({ text: (m.name.trim()[0] || "?").toUpperCase() });
-      b.createDiv({ cls: "azur-faction-cname", text: m.name });
+      const label = b.createDiv({ cls: "azur-faction-cname", text: m.name });
+      if (detail) label.createDiv({ cls: "azur-faction-person-detail", text: detail });
       b.addEventListener("click", (ev) => this.openNote(m.path, ev));
+    }
+
+    rankDisclosure(tier, bar, members, name, key) {
+      if (members.length < 2) return;
+      const toggle = bar.createEl("button", { cls: "azur-faction-andmore azur-faction-rank-toggle", text: "and " + (members.length - 1) + " more",
+        attr: { type: "button", "aria-label": "Show all " + name + " members" } });
+      const list = tier.createDiv({ cls: "azur-faction-expanded", attr: { role: "group", "aria-label": name + " roster" } });
+      let populated = false;
+      const sync = () => {
+        const expanded = this.expandedRank === key;
+        list.hidden = !expanded;
+        bar.classList.toggle("is-expanded", expanded);
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", (expanded ? "Hide " : "Show all ") + name + " members");
+        toggle.textContent = expanded ? "Show fewer" : "and " + (members.length - 1) + " more";
+        if (expanded && !populated) {
+          const chips = list.createDiv({ cls: "azur-faction-chips" });
+          members.slice(1).forEach((member) => this.chip(chips, member));
+          populated = true;
+        }
+      };
+      this.rankClosers.push(sync);
+      toggle.addEventListener("click", () => {
+        this.expandedRank = this.expandedRank === key ? null : key;
+        this.rankClosers.forEach((update) => update());
+      });
+      sync();
+    }
+
+    renderRail(parent, context, comparisons, comparison, compareRanks, house) {
+      if (!comparisons.length && !context.houses.length) return;
+      const rail = parent.createEl("aside", { cls: "azur-faction-rail azur-view-control-panel", attr: { "aria-label": "Faction comparison and house leadership" } });
+      const chooser = (section, choices, selected, name, field) => {
+        if (choices.length < 2) return;
+        const select = section.createEl("select", { cls: "azur-faction-rail-select", attr: { "aria-label": name } });
+        choices.forEach(({ path, name: text }) => select.createEl("option", { value: path, text }));
+        select.value = selected.path;
+        select.addEventListener("change", () => { this[field] = select.value; this.railFocus = name; this.render(); });
+      };
+      if (comparison) {
+        const section = rail.createEl("section");
+        section.createEl("h3", { cls: "azur-faction-rail-title", text: comparison.name + " · ranks" });
+        chooser(section, comparisons, comparison, "Compare faction", "comparisonPath");
+        const joined = assignMembers(compareRanks, context.members(comparison.path));
+        for (const rank of compareRanks) {
+          const row = section.createDiv({ cls: "azur-faction-compare-row" });
+          const title = row.createDiv({ cls: "azur-faction-compare-head" });
+          title.createSpan({ cls: "azur-faction-compare-name", text: rank.rank });
+          const count = plugin.worldYear == null ? rank.count : joined.byRank.get(rank.rank.toLowerCase()).length;
+          if (count !== null) title.createSpan({ cls: "azur-faction-rail-label", text: fmtCount(count) });
+          if (rank.extra) row.createDiv({ cls: "azur-faction-compare-detail", text: rank.extra });
+        }
+        if (!compareRanks.length) section.createEl("p", { cls: "azur-faction-compare-detail", text: "No ranks table found." });
+      }
+      if (house) {
+        const section = rail.createEl("section");
+        section.createEl("h3", { cls: "azur-faction-rail-title", text: house.name + " · leadership" });
+        chooser(section, context.houses, house, "Choose house", "housePath");
+        const year = plugin.worldYear;
+        const range = year == null ? null : { from: year, to: year };
+        const roles = new Map();
+        const record = (link, role) => {
+          const path = resolve(linkTarget(link), house.path);
+          const node = context.graph.nodes.get(path);
+          if (node?.actor === "character" && azurEntryAsOf(node.fm, year) && !roles.has(path)) roles.set(path, { node, role });
+        };
+        const leadership = houseLeadership(house.fm[HOUSE_LEADERSHIP]).filter((entry) => leadershipInRange(entry, range));
+        for (const role of ["head", "heir"]) {
+          const dated = leadership.filter((entry) => entry.role === role);
+          const links = dated.length ? dated.map((entry) => entry.link) : flat(house.fm[role === "head" ? "house_head" : "house_heirs"]);
+          links.forEach((link) => record(link, role === "head" ? "Head" : "Heir"));
+        }
+        const leaders = section.createDiv({ cls: "azur-faction-rail-members" });
+        for (const { node, role } of roles.values()) {
+          this.chip(leaders, { path: node.id, name: node.name, cover: flat(node.fm.cover_image)[0] }, role);
+        }
+        const members = context.members(house.path).filter((member) => !roles.has(member.path));
+        members.slice(0, 2).forEach((member) => this.chip(leaders, member, "Member"));
+        if (members.length > 2) {
+          const more = leaders.createEl("details");
+          more.createEl("summary", { text: (members.length - 2) + " more members" });
+          members.slice(2).forEach((member) => this.chip(more, member, "Member"));
+        }
+        const headVisible = [...roles.values()].some(({ role }) => role === "Head");
+        const editable = azurMayChange(house.fm);
+        if (!headVisible || editable) {
+          const leadershipBox = section.createDiv({ cls: "azur-faction-leadership-box" });
+          if (!headVisible) leadershipBox.createDiv({ text: year == null ? "No head of the house is visible." : "No head of the house is visible for this date." });
+          if (editable) leadershipBox.createEl("button", { cls: "mod-cta", text: "Record leadership", attr: { type: "button" } })
+            .addEventListener("click", () => { if (azurPathVisible(house.path)) openHouseLeadership(plugin, house.file); });
+        }
+      }
+      if (this.railFocus) {
+        Array.from(rail.querySelectorAll("select")).find((select) => select.getAttribute("aria-label") === this.railFocus)?.focus();
+        this.railFocus = null;
+      }
     }
 
     onLorebookYearChange() { this.render(); }
@@ -350,16 +479,22 @@ function defineView(plugin) {
       const token = ++this.tok;
       const root = this.contentEl;
       try {
+        const v2 = v2On(root);
         let fm = this.file && fmOf(this.file);
-        const file = azurIsFactionCategory(fm?.category) ? this.file : null;
+        const file = isFactionFile(this.file) ? this.file : null;
         // A restored file may still be waiting for metadata. Keep it pending until its category is known.
-        if (fm && !file) this.file = null;
+        if (this.file && !file && (fm || !azurPathVisible(this.file.path))) this.file = null;
         const ents = collectFactions(file && file.path);
-        const markdown = file ? await app.vault.cachedRead(file) : "";
+        const comparisons = v2 && file ? ents.filter((entry) => entry.path !== file.path) : [];
+        const comparison = comparisons.find(({ path }) => path === this.comparisonPath) || comparisons[0];
+        const [markdown, comparisonMarkdown] = await Promise.all([
+          file ? app.vault.cachedRead(file) : "",
+          comparison ? app.vault.cachedRead(comparison.file).catch(() => "") : "",
+        ]);
         if (token !== this.tok) return;
         if (file) {
           fm = fmOf(file);
-          if (!azurIsFactionCategory(fm?.category)) return this.render();
+          if (!isFactionFile(file)) return this.render();
         }
         const scroll = root.scrollTop;
         root.empty();
@@ -373,7 +508,9 @@ function defineView(plugin) {
           e.createEl("p", { text: "Open a faction entry, or pick one from the list above." });
           return;
         }
-        const members = scanMembers(file);
+        const context = v2 ? rosterContext(file.path) : null;
+        const house = context?.houses.find(({ path }) => path === this.housePath) || context?.houses[0];
+        const members = context ? context.members(file.path) : scanMembers(file);
         this.memberPaths = new Set(members.map((m) => m.path));
         const ranks = parseRankTable(azurHideSecretsFor(markdown, fm));
         const assigned = assignMembers(ranks, members);
@@ -383,8 +520,14 @@ function defineView(plugin) {
         const rows = chartRows(shownRanks, assigned, { maxNames: 8 });
         const chain = parentChain(file.path, ents.map((e) => ({ path: e.path, name: e.name, parents: e.parents })));
         const subs = ents.filter((e) => e.path !== file.path && e.parents.some((p) => linkName(p).toLowerCase() === file.basename.toLowerCase()));
+        const comparisonAvailable = comparison && isFactionFile(comparison.file);
+        const compareOptions = comparisons.filter(({ file }) => isFactionFile(file));
+        const compareRanks = comparisonAvailable ? parseRankTable(azurHideSecretsFor(comparisonMarkdown, fmOf(comparison.file))) : [];
+        const withRail = v2 && (comparisonAvailable || house);
+        const layout = withRail ? root.createDiv({ cls: "azur-faction-layout" }) : root;
+        const main = withRail ? layout.createDiv({ cls: "azur-faction-main" }) : root;
 
-        const head = root.createDiv({ cls: "azur-faction-head" });
+        const head = main.createDiv({ cls: "azur-faction-head" });
         if (chain.length) {
           const bc = head.createDiv({ cls: "azur-faction-crumbs" });
           chain.slice().reverse().forEach((c) => {
@@ -392,10 +535,8 @@ function defineView(plugin) {
             a.addEventListener("click", (ev) => this.gotoFaction(c.path, ev));
           });
         }
-        if (v2On()) {
-          // the crest beside the name; it is hidden until the v2 style sheet shows it
+        if (v2) {
           const crest = head.createDiv({ cls: "azur-faction-crest" });
-          crest.style.display = "none";
           const src = this.coverUrl({ cover: flat(fm.cover_image)[0] || "", path: file.path });
           if (src) crest.createEl("img", { attr: { src, alt: "", loading: "lazy" } });
           else crest.createSpan({ text: (file.basename.trim()[0] || "?").toUpperCase() });
@@ -406,51 +547,48 @@ function defineView(plugin) {
         if (meta.length) head.createDiv({ cls: "azur-faction-meta", text: meta.join("  /  ") });
 
         if (!ranks.length) {
-          const e = root.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
+          const e = main.createDiv({ cls: "azur-faction-empty azur-ui-empty" });
           e.createEl("h3", { text: "No ranks table found" });
           e.createEl("p", { text: "Add a Ranks section to this note, listing ranks from highest to lowest. Members join a rank through the role field in their own frontmatter." });
           e.createEl("pre", { text: "### Ranks\n\n| Rank | Number of Members |\n| ---- | ----------------- |\n| Core | 1                 |\n| Link | 10                |" });
         } else {
           const toolbar = root.querySelector(".azur-faction-toolbar");
-          if (v2On() && toolbar) {
+          if (v2 && toolbar) {
             const counted = rows.every((r) => typeof r.count === "number");
             const sum = rows.reduce((t, r) => t + (typeof r.count === "number" ? r.count : 0), 0);
             const note = toolbar.createSpan({ cls: "azur-faction-summary",
-              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · about " + fmtCount(sum) + " members" : "") });
+              text: rows.length + (rows.length === 1 ? " rank" : " ranks") + (counted ? " · " + (plugin.worldYear == null ? "about " : "") + fmtCount(sum) + " members" : "") });
             note.style.display = "none";
           }
-          const pyr = root.createDiv({ cls: "azur-faction-pyramid" });
+          const pyr = main.createDiv({ cls: "azur-faction-pyramid" });
+          this.rankClosers = [];
           rows.forEach((r, i) => {
             if (i > 0) pyr.createDiv({ cls: "azur-faction-link" });
             const tier = pyr.createDiv({ cls: "azur-faction-tier" });
             const bar = tier.createDiv({ cls: "azur-faction-bar" + (i % 2 ? " is-alt" : "") });
-            bar.style.width = r.widthPct + "%";
+            const width = v2 ? 34 + 62 * i / Math.max(1, rows.length - 1) : r.widthPct;
+            bar.style.width = width + "%";
             const top = bar.createDiv({ cls: "azur-faction-bar-head" });
             top.createSpan({ cls: "azur-faction-rank", text: r.rank });
             top.createSpan({ cls: "azur-faction-count", text: fmtCount(r.count) });
             if (r.extra) bar.createDiv({ cls: "azur-faction-extra", text: r.extra });
             if (r.shown.length) {
               const chips = bar.createDiv({ cls: "azur-faction-chips" });
-              r.shown.forEach((m) => this.chip(chips, m));
-              if (r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
-              if (v2On() && r.shown.length + r.more > 1) {
-                // v2 shows the first member and this line instead of the whole row of portraits
-                const rest = bar.createDiv({ cls: "azur-faction-andmore", text: "and " + (r.shown.length + r.more - 1) + " more",
-                  attr: { title: r.shown.map((m) => m.name).join(", ") + (r.more ? " and " + r.more + " more" : "") } });
-                rest.style.display = "none";
-              }
+              (v2 ? r.shown.slice(0, 1) : r.shown).forEach((m) => this.chip(chips, m));
+              if (!v2 && r.more) chips.createDiv({ cls: "azur-faction-more", text: "+" + r.more + " more" });
+              if (v2) this.rankDisclosure(tier, bar, assigned.byRank.get(r.rank.toLowerCase()), r.rank, file.path + "\0" + i);
             }
           });
         }
 
         if (assigned.unranked.length) {
-          const sec = root.createDiv({ cls: "azur-faction-section" });
+          const sec = main.createDiv({ cls: "azur-faction-section" });
           sec.createEl("h3", { text: "Unranked members" });
           const chips = sec.createDiv({ cls: "azur-faction-chips" });
           assigned.unranked.forEach((m) => this.chip(chips, m));
         }
         if (subs.length) {
-          const sec = root.createDiv({ cls: "azur-faction-section" });
+          const sec = main.createDiv({ cls: "azur-faction-section" });
           sec.createEl("h3", { text: "Sub-factions" });
           const list = sec.createDiv({ cls: "azur-faction-subs" });
           subs.forEach((s) => {
@@ -460,6 +598,7 @@ function defineView(plugin) {
             b.addEventListener("click", (ev) => this.gotoFaction(s.path, ev));
           });
         }
+        if (withRail) this.renderRail(layout, context, compareOptions, comparisonAvailable ? comparison : null, compareRanks, house);
         root.scrollTop = scroll;
       } catch (e) {
         console.error("Lorebook Factions: render failed", e);
@@ -478,6 +617,12 @@ function defineView(plugin) {
         const f = app.vault.getAbstractFileByPath(sel.value);
         this.setFile(f);
       });
+      if (v2On(root)) {
+        const inSide = !!app.workspace.rightSplit && this.leaf.getRoot?.() === app.workspace.rightSplit;
+        bar.createEl("button", { cls: "azur-faction-move", text: inSide ? "Open in tab" : "Open in side panel", attr: { type: "button" } })
+          .addEventListener("click", () => moveChart(file, !inSide));
+      }
+      azurFoldViewHeader(this, plugin, root, bar);
     }
   }
   return { FactionView, isFactionFile };
@@ -489,7 +634,7 @@ function azurFactions(plugin) {
   try {
     if (plugin.settings && plugin.settings.factionChart === false) return;
     const obsidian = require("obsidian");
-    const { FactionView, isFactionFile } = defineView(plugin);
+    const { FactionView, isFactionFile } = defineView(plugin, (file, side) => open(file, side));
     plugin.registerView(VIEW_TYPE, (leaf) => new FactionView(leaf));
 
     const open = async (file, side, sidebarOnly = false) => {

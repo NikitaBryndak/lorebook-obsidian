@@ -1,10 +1,13 @@
 "use strict";
 
-const { LORE_DATE_FORMAT } = require("./calendar");
+const { azurCalendar, azurLoreDate, LORE_DATE_FORMAT } = require("./calendar");
+const { CFG } = require("./config");
+const { azurHiddenLink, azurHideSecretsFor } = require("./privacy-model");
 const { azurLoreLinkTarget } = require("./world-history");
 const { azurIsEntryFm, azurIsItemCategory, azurScope } = require("./world-scope");
-const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipPeriodText } = require("./relationship-history");
-const { azurDateFilterValue, azurEntryAsOf } = require("./view-controls");
+const { entryRelationshipHistory, membershipLinks, periodOverlaps, relationshipId, relationshipKeysForCategory, relationshipPeriodText } = require("./relationship-history");
+const { azurDateFilterValue, azurEntryAsOf, azurFoldViewHeader, azurWatchV2 } = require("./view-controls");
+const { hash } = require("./graph-core");
 
 const azurRelations = (function () {
 "use strict";
@@ -25,9 +28,25 @@ const radioKinds = [
   { id: "ownership", label: "Ownership" },
   { id: "complicated", label: "Complicated" },
 ];
-// Lorebook v2 is checked every time the wheel is drawn, so switching the styling on needs no reload.
-const v2On = () => typeof document !== "undefined" && document.documentElement.classList.contains("lorebook-v2");
 const KIND_LABEL = Object.fromEntries(radioKinds.map((k) => [k.id, k.label]));
+const RELATION_PRESENTATION = {
+  allies: ["Ally", "friend"], friends: ["Friend", "friend"], rivals: ["Rival", "rival"], enemies: ["Enemy", "enemy"],
+  deep_hatred: ["Hatred", "enemy", "Hated by"], afraid_of: ["Fears", "rival", "Feared by"],
+  romantic: ["Romantic interest", "heart", "Admirer"], lovers: ["Lover", "heart"],
+  spouses: ["Spouse", "heart"], partners: ["Partner", "heart"], siblings: ["Sibling", "kin"],
+  parents: ["Parent", "kin", "Child"], children: ["Child", "kin", "Parent"], family: ["Kin", "kin"],
+  mentors: ["Teacher", "teach", "Student"], subordinates: ["Subordinate", "teach", "Commands"],
+  respect: ["Respects", "kin", "Respected by"], members: ["Membership", "member"], parent_factions: ["Parent faction", "member"],
+  owners: ["Owner", "member", "Owned item"], creators: ["Creator", "teach", "Creation"],
+  counterparts: ["Counterpart", "rival"], complicated: ["Complicated bond", "rival"],
+};
+const TONE_LABELS = { heart: "Romance", kin: "Family and respect", teach: "Teachers and command", friend: "Friends and allies",
+  rival: "Rivalry and fears", enemy: "Enemies and hatred", member: "Membership and ownership" };
+
+function relationPresentation(key, incoming = false) {
+  const [word, tone, reverse] = RELATION_PRESENTATION[key] || ["", ""];
+  return { word: incoming && reverse ? reverse : word, tone };
+}
 
 // Single place where relation property keys map to a colour kind.
 const KIND_MAP = {
@@ -100,7 +119,7 @@ function makeResolver(entries, resolvePath) {
   }
   return (raw, sourcePath) => {
     const target = azurLoreLinkTarget(raw);
-    const path = target && resolvePath(target, sourcePath);
+    const path = target && resolvePath?.(target, sourcePath);
     if (path) return byPath.get(path) || null;
     if (target.includes("/")) return null;
     const n = linkName(raw).toLowerCase();
@@ -175,7 +194,7 @@ function buildWheel(centerPath, entries, opts) {
   if (!center) return { center: null, nodes: [], bubbles: [] };
   const resolve = makeResolver(list, opts.resolvePath);
   const byPath = new Map(list.map((e) => [e.path, e]));
-  const edges = new Map(), periodsByPath = new Map();
+  const edges = new Map(), periodsByPath = new Map(), unresolved = new Map();
   const history = entryRelationshipHistory(list, (target, source) => resolve(target, source)?.path);
   for (const { from, to, key, periods } of history.values()) {
     if (from !== centerPath && to !== centerPath) continue;
@@ -194,7 +213,14 @@ function buildWheel(centerPath, entries, opts) {
       if (raw == null) continue;
       for (const item of flatten(raw, [])) {
         const t = resolve(item, e.path);
-        if (!t || t.path === e.path || history.has(relationshipId({ key, from: e.path, to: t.path }))) continue;
+        if (!t) {
+          if (!opts.showUnresolved || opts.category || e.path !== centerPath || !/^\s*\[\[[^\]]+\]\]\s*$/.test(item)) continue;
+          const target = azurLoreLinkTarget(item);
+          if (!target || opts.resolvePath?.(target, e.path) || unresolved.has(target.toLowerCase())) continue;
+          unresolved.set(target.toLowerCase(), { path: null, name: linkName(item), out: KIND_MAP[key], outKey: key });
+          continue;
+        }
+        if (t.path === e.path || history.has(relationshipId({ key, from: e.path, to: t.path }))) continue;
         const k = e.path + "\u0000" + t.path;
         if (!edges.has(k)) edges.set(k, { key, kind: KIND_MAP[key] });
       }
@@ -219,6 +245,7 @@ function buildWheel(centerPath, entries, opts) {
     nodes.push(n);
   }
   nodes.sort((a, b) => b.strength - a.strength || String(a.name).localeCompare(String(b.name)));
+  nodes.push(...Array.from(unresolved.values()).sort((a, b) => a.name.localeCompare(b.name)));
   nodes.length = Math.min(nodes.length, max);
   const cand = [];
   for (const n of nodes) {
@@ -251,12 +278,62 @@ function describeEdges(centerName, node) {
   return lines;
 }
 
+function wheelHistory(centerPath, entries, resolvePath, year) {
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  const resolve = makeResolver(entries, resolvePath);
+  const groups = new Map(), years = [];
+  for (const { from, to, key, periods } of entryRelationshipHistory(entries, (target, source) => resolve(target, source)?.path).values()) {
+    if (from !== centerPath && to !== centerPath) continue;
+    const incoming = from !== centerPath;
+    const other = byPath.get(incoming ? from : to);
+    if (!groups.has(other.path)) groups.set(other.path, { other, tracks: [] });
+    groups.get(other.path).tracks.push({ key, periods, ...relationPresentation(key, incoming) });
+    for (const period of periods) {
+      for (const value of [period.from, period.to]) {
+        const date = azurLoreDate(value);
+        if (date) years.push(date.year);
+      }
+    }
+  }
+  const selected = azurLoreDate(year);
+  if (selected) years.push(selected.year);
+  return {
+    groups: [...groups.values()].sort((a, b) => a.other.name.localeCompare(b.other.name) || a.other.path.localeCompare(b.other.path)),
+    first: years.reduce((a, b) => Math.min(a, b), Infinity),
+    last: years.reduce((a, b) => Math.max(a, b), -Infinity),
+  };
+}
+
+function wheelPeriodPosition(value, includeLastDay, cal) {
+  const date = azurLoreDate(value, cal);
+  if (!date) return includeLastDay ? Infinity : -Infinity;
+  const dayOffset = includeLastDay ? 1 : 0;
+  if (date.month === undefined) return date.year + dayOffset;
+  if (!cal?.monthDays) return date.year + ((date.month - 1) * 31 + date.day - 1 + dayOffset) / (12 * 31);
+  const first = azurCalendar.toDayNumber(cal, { year: date.year, month: 1, day: 1 });
+  return date.year + (azurCalendar.toDayNumber(cal, date) - first + dayOffset) / azurCalendar.daysInYear(cal, date.year);
+}
+
+function wheelHistoryLanes(tracks, begin, finish, calendar) {
+  const byStart = tracks.flatMap(({ word, tone, periods }) => periods.map((period) => ({ word, tone, period,
+    left: Math.max(wheelPeriodPosition(period.from, false, calendar), begin),
+    right: Math.min(wheelPeriodPosition(period.to, true, calendar), finish),
+  }))).sort((a, b) => a.left - b.left || a.right - b.right);
+  const lanes = [];
+  for (const span of byStart) {
+    let lane = lanes.find((entries) => entries.at(-1).right <= span.left);
+    if (!lane) { lane = []; lanes.push(lane); }
+    lane.push(span);
+  }
+  return lanes;
+}
+
 // ---------------------------------------------------------------- view side
 
 const summaryCache = new Map(); // path -> {mtime, text}
 
 function svgEl(tag, attrs, parent, text) {
-  const n = document.createElementNS(SVG_NS, tag);
+  const n = (parent?.ownerDocument || document).createElementNS(SVG_NS, tag);
   for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, String(attrs[k]));
   if (text != null) n.textContent = text;
   if (parent) parent.appendChild(n);
@@ -292,10 +369,14 @@ function makeViewClass() {
       this.ignorePath = null;
       this.token = 0;
       this.catKey = null;
+      this.drift = plugin.settings?.relationsWheelDrift !== false;
+      this.driftNodes = [];
+      this.driftFrame = null;
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Relations"; }
     getIcon() { return "network"; }
+    isV2() { return this.contentEl.ownerDocument.documentElement.classList.contains("lorebook-v2"); }
 
     later(name, ms, fn) {
       clearTimeout(this.timers[name]);
@@ -309,8 +390,10 @@ function makeViewClass() {
         const root = this.contentEl;
         root.empty();
         root.addClass("azur-relations-root");
+        azurWatchV2(this, () => this.render());
         this.buildToolbar(root);
         this.boardEl = root.createDiv({ cls: "azur-relations-board" });
+        this.watchDrift(root.ownerDocument);
         const ws = this.app.workspace;
         this.registerEvent(ws.on("active-leaf-change", (leaf) => {
           const v = leaf && leaf.view;
@@ -330,7 +413,64 @@ function makeViewClass() {
     }
     async onClose() {
       for (const k in this.timers) clearTimeout(this.timers[k]);
+      clearTimeout(this._focusTimer);
       this.token++;
+      this.stopDrift();
+      this.driftNodes = [];
+    }
+
+    watchDrift(doc) {
+      this.driftWindow = doc.defaultView;
+      this.reducedMotion = this.driftWindow.matchMedia("(prefers-reduced-motion: reduce)");
+      const update = () => this.syncDrift();
+      this.reducedMotion.addEventListener("change", update);
+      this.register(() => this.reducedMotion.removeEventListener("change", update));
+      this.registerDomEvent(doc, "visibilitychange", update);
+      const observer = new this.driftWindow.MutationObserver(update);
+      observer.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
+      this.register(() => observer.disconnect());
+    }
+
+    syncDrift() {
+      this.driftBtn?.setAttribute("aria-pressed", String(this.drift));
+      const doc = this.contentEl.ownerDocument;
+      if (!this.drift || !this.driftNodes.length || doc.hidden || this.reducedMotion?.matches || doc.body.classList.contains("lb2-still")) {
+        this.stopDrift();
+        return;
+      }
+      if (this.driftFrame !== null || !this.driftWindow) return;
+      let start;
+      const tick = (now) => {
+        this.driftFrame = null;
+        if (!this.boardEl.isConnected) return;
+        this.driftFrame = this.driftWindow.requestAnimationFrame(tick);
+        if (!this.boardEl.clientWidth) return;
+        start ??= now;
+        const time = (now - start) / 1000;
+        const amplitude = 4 * (1 - Math.exp(-1.5 * time));
+        for (const node of this.driftNodes) {
+          const t = time * node.speed;
+          const dx = amplitude * (Math.sin(t + node.phase) + .5 * Math.sin(t * 1.7 + node.phase2));
+          const dy = amplitude * (Math.cos(t * .9 + node.phase2) + .5 * Math.sin(t * 1.9 + node.phase));
+          this.positionDriftNode(node, dx, dy);
+        }
+      };
+      this.driftFrame = this.driftWindow.requestAnimationFrame(tick);
+    }
+
+    positionDriftNode({ group, point, links }, dx, dy) {
+      group.setAttribute("transform", `translate(${(point.x + dx).toFixed(2)} ${(point.y + dy).toFixed(2)})`);
+      for (const { line, end, x, y } of links) {
+        line.setAttribute(`x${end}`, (x + dx).toFixed(2));
+        line.setAttribute(`y${end}`, (y + dy).toFixed(2));
+      }
+    }
+
+    stopDrift() {
+      if (this.driftFrame === null) return;
+      this.driftWindow.cancelAnimationFrame(this.driftFrame);
+      this.driftFrame = null;
+      for (const node of this.driftNodes) this.positionDriftNode(node, 0, 0);
     }
 
     isEntry(file) {
@@ -361,8 +501,19 @@ function makeViewClass() {
     buildToolbar(root) {
       const bar = root.createEl("header", { cls: "azur-relations-toolbar azur-view-bar" });
       bar.createEl("h2", { cls: "azur-view-title", text: "Relations wheel" });
+      this.centerName = bar.createSpan({ cls: "azur-relations-current", attr: { hidden: "" } });
       this.backBtn = bar.createEl("button", { text: "Back", cls: "azur-relations-btn" });
       this.backBtn.addEventListener("click", () => this.back());
+      this.driftBtn = bar.createEl("button", { text: "Drift", cls: "azur-relations-btn azur-relations-drift", attr: {
+        type: "button", "aria-pressed": String(this.drift), title: "Let the portraits drift gently around the wheel",
+      } });
+      this.driftBtn.addEventListener("click", () => {
+        this.drift = !this.drift;
+        this.syncDrift();
+        if (!this.plugin.settings) return;
+        this.plugin.settings.relationsWheelDrift = this.drift;
+        Promise.resolve(this.plugin.saveSettings?.()).catch((error) => logErr("saving drift preference failed", error));
+      });
       const lbl = bar.createEl("label", { cls: "azur-relations-toggle" });
       const cb = lbl.createEl("input", { type: "checkbox" });
       lbl.createSpan({ text: "Show everyone" });
@@ -378,11 +529,18 @@ function makeViewClass() {
         this.render();
       });
       this.syncYear();
+      azurFoldViewHeader(this, this.plugin, root, bar, { onToggle: () => this.fitWheel() });
+    }
+    fitWheel() {
+      const svg = this.boardEl?.querySelector(".azur-relations-svg");
+      if (!svg || this.isV2()) return;
+      const folded = this.contentEl.classList.contains("azur-view-controls-folded");
+      svg.setAttribute("viewBox", folded ? "0 0 740 760" : "0 0 1000 760");
     }
     syncYear() {
       if (!this.yearInput) return;
-      this.yearInput.disabled = plugin.worldYear != null;
-      this.yearInput.value = plugin.worldYear ?? this.year ?? "";
+      this.yearInput.disabled = this.plugin.worldYear != null;
+      this.yearInput.value = this.plugin.worldYear ?? this.year ?? "";
     }
     onLorebookYearChange() {
       this.syncYear();
@@ -420,35 +578,45 @@ function makeViewClass() {
         const mtime = e.file.stat ? e.file.stat.mtime : 0;
         let hit = summaryCache.get(e.path);
         if (!hit || hit.mtime !== mtime) {
-          let text = "";
-          try { text = extractSummary(await this.app.vault.cachedRead(e.file)); } catch (err) { logErr("read failed " + e.path, err); }
-          hit = { mtime, text };
+          let md = "";
+          try { md = await this.app.vault.cachedRead(e.file); } catch (err) { logErr("read failed " + e.path, err); }
+          hit = { mtime, md };
           summaryCache.set(e.path, hit);
         }
-        e.summary = hit.text;
+        const hideLinks = (content) => content.replace(/!?\[\[[^\]]+\]\]/g, (link) => azurHiddenLink(link, e.path) ? "" : link);
+        e.summary = extractSummary(hideLinks(azurHideSecretsFor(hit.md, e.fm)));
+        e.quote = hideLinks(e.quote);
       }
     }
 
     async render() {
       const tok = ++this.token;
       try {
-        const entries = this.collectEntries().filter((entry) => azurEntryAsOf(entry.fm, plugin.worldYear ?? this.year));
+        const allEntries = this.collectEntries();
+        const year = this.plugin.worldYear ?? this.year;
+        const entries = allEntries.filter((entry) => azurEntryAsOf(entry.fm, year));
         this.refreshToolbar(entries);
         const byPath = new Map(entries.map((e) => [e.path, e]));
+        const subject = byPath.get(this.centerPath);
+        this.centerName.hidden = !this.isV2() || !subject;
+        this.centerName.setText(subject?.name || "");
         if (!this.centerPath || !byPath.has(this.centerPath)) {
           this.involved = new Set();
+          this.stopDrift();
+          this.driftNodes = [];
           this.boardEl.empty();
           this.boardEl.createDiv({ cls: "azur-relations-empty azur-ui-empty", text: "Open a Lorebook entry to see its relations." });
           return;
         }
-        const opts = { max: 24, showAll: this.showAll, category: this.category || null, year: plugin.worldYear ?? this.year,
+        const opts = { max: 24, showAll: this.showAll, showUnresolved: this.isV2(), category: this.category || null, year,
           resolvePath: (target, sourcePath) => this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)?.path };
         let wheel = buildWheel(this.centerPath, entries, opts);
         await this.loadSummaries(wheel.nodes.map((n) => byPath.get(n.path)));
         if (tok !== this.token) return;
         wheel = buildWheel(this.centerPath, entries, opts);
         this.involved = new Set([wheel.center.path, ...wheel.nodes.map((n) => n.path)]);
-        this.draw(wheel, byPath);
+        const history = this.isV2() ? wheelHistory(this.centerPath, allEntries, opts.resolvePath, year) : null;
+        this.draw(wheel, byPath, history);
       } catch (e) { logErr("render failed", e); }
     }
 
@@ -528,6 +696,7 @@ function makeViewClass() {
 
     async openNote(path) {
       try {
+        if (!azurScope(this.plugin.settings, this.centerPath)(path)) return;
         const f = this.app.vault.getAbstractFileByPath(path);
         if (!(f instanceof obsidian.TFile)) return;
         const ws = this.app.workspace;
@@ -539,9 +708,68 @@ function makeViewClass() {
       } catch (e) { logErr("open note failed", e); }
     }
 
-    draw(wheel, byPath) {
-      const W = 1000, H = 760, cx = 370, cy = 402, R = 270;
+    drawHistory(wheel, byPath, { groups, first, last }) {
+      const panel = this.boardEl.createEl("aside", { cls: "azur-relations-history azur-view-control-panel", attr: { "aria-label": "Relationship history" } });
+      panel.createEl("h3", { cls: "azur-relations-history-title", text: "How each tie changed" });
+      const begin = first, finish = last + 1, range = finish - begin;
+      if (!groups.length) panel.createEl("p", { cls: "azur-relations-history-empty", text: "No dated relationship periods recorded." });
+      for (const { other, tracks } of groups) {
+        const group = panel.createEl("section", { cls: "azur-relations-history-pair" });
+        const btn = group.createEl("button", { cls: "azur-relations-history-person", attr: { type: "button" } });
+        const portrait = this.portrait(other);
+        if (portrait) btn.createEl("img", { cls: "azur-relations-history-portrait", attr: { src: portrait, alt: "", loading: "lazy" } });
+        else btn.createSpan({ cls: "azur-relations-history-portrait is-initial", text: Array.from(other.name)[0]?.toUpperCase() || "?", attr: { "aria-hidden": "true" } });
+        btn.createSpan({ text: `${wheel.center.name} and ${other.name}` });
+        btn.addEventListener("click", () => this.openNote(other.path));
+        for (const lane of wheelHistoryLanes(tracks, begin, finish, CFG.calendar)) {
+          const track = group.createDiv({ cls: "azur-relations-history-track", attr: { "aria-hidden": "true" } });
+          for (const { word, tone, period, left, right } of lane) {
+            const span = track.createSpan({ cls: "azur-relations-history-segment", attr: { "data-tone": tone, title: `${word} ${relationshipPeriodText(period)}` } });
+            span.style.insetInlineStart = `${(left - begin) / range * 100}%`;
+            span.style.inlineSize = `${(right - left) / range * 100}%`;
+            span.classList.toggle("is-open-start", period.from == null);
+            span.classList.toggle("is-open-end", period.to == null);
+            if ((right - left) / range >= .23) span.setText(word);
+          }
+        }
+        group.createDiv({ cls: "azur-relations-history-note", text: tracks.map(({ word, periods }) => `${word} · ${periods.map(relationshipPeriodText).join(", ")}`).join(" · ") });
+      }
+      if (groups.length) {
+        const axis = panel.createDiv({ cls: "azur-relations-history-axis", attr: { "aria-hidden": "true" } });
+        const years = new Set(Array.from({ length: 4 }, (_, i) => Math.round(first + (last - first) * i / 3)));
+        for (const year of years) axis.createSpan({ text: String(year) });
+      }
+      const file = byPath.get(wheel.center.path)?.file, entryForm = this.plugin.azurEntryForm;
+      if (file && entryForm?.canEdit?.(file) && relationshipKeysForCategory(wheel.center.category).length) {
+        panel.createEl("button", { cls: "azur-relations-history-add", text: "Add a period", attr: { type: "button" } })
+          .addEventListener("click", () => entryForm.edit(file, { focusRelationships: true }).catch((error) => logErr("open the relationship editor failed", error)));
+      }
+      if (wheel.bubbles.length) {
+        const summaries = panel.createEl("details", { cls: "azur-relations-history-summaries" });
+        summaries.createEl("summary", { text: "Related notes" });
+        for (const bubble of wheel.bubbles) {
+          const row = summaries.createDiv({ cls: "azur-relations-history-summary" });
+          row.createEl("button", { cls: "azur-relations-history-person", text: bubble.name, attr: { type: "button" } })
+            .addEventListener("click", () => this.openNote(bubble.path));
+          row.createEl("p", { text: bubble.text });
+        }
+      }
+      const tones = new Set(wheel.nodes.flatMap(({ outKey, inKey }) => [outKey, inKey].map((key) => relationPresentation(key).tone)).filter(Boolean));
+      if (tones.size) {
+        const legend = panel.createEl("details", { cls: "azur-relations-history-summaries" });
+        legend.createEl("summary", { text: "Relation colors" });
+        const list = legend.createEl("ul", { cls: "azur-relations-history-legend" });
+        for (const tone of tones) list.createEl("li", { text: TONE_LABELS[tone], attr: { "data-tone": tone } });
+      }
+    }
+
+    draw(wheel, byPath, history) {
+      const v2 = !!history;
+      const W = v2 ? 880 : 1000, H = 760, cx = v2 ? 440 : 370, cy = v2 ? 366 : 402, R = v2 ? 250 : 270;
+      const centerSize = v2 ? 100 : 150, nodeSize = v2 ? 50 : 62;
       const c = wheel.center;
+      this.stopDrift();
+      this.driftNodes = [];
       this.boardEl.empty();
       const svg = svgEl("svg", { class: "azur-relations-svg", viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `Relations of ${c.name}` }, this.boardEl);
       const defs = svgEl("defs", {}, svg);
@@ -549,12 +777,12 @@ function makeViewClass() {
         const mk = svgEl("marker", { id: `azur-relations-mk-${k.id}`, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 11, markerHeight: 11, markerUnits: "userSpaceOnUse", orient: "auto" }, defs);
         svgEl("path", { d: "M0,0 L10,5 L0,10 z", class: `azur-relations-arrowhead azur-relations-k-${k.id}` }, mk);
       }
-      if (v2On()) {
+      if (v2) {
         // round clips for the Atlas look; the dotted rings are hidden until the v2 style sheet shows them
-        for (const size of [150, 62, 40]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
+        for (const size of [centerSize, nodeSize]) svgEl("circle", { cx: size / 2, cy: size / 2, r: size / 2 }, svgEl("clipPath", { id: `azur-relations-clip-${size}`, clipPathUnits: "userSpaceOnUse" }, defs));
       }
       svgEl("rect", { class: "azur-relations-bg", x: 0, y: 0, width: W, height: H }, svg);
-      if (v2On()) for (const r of [R, R * 0.6]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
+      if (v2) for (const r of [R, R * 0.68]) svgEl("circle", { class: "azur-relations-ring", display: "none", cx, cy, r }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 14, y: 14, width: W - 28, height: H - 28 }, svg);
       svgEl("rect", { class: "azur-relations-rule", x: 22, y: 22, width: W - 44, height: H - 44 }, svg);
       svgEl("text", { class: "azur-relations-title", x: W / 2, y: 68, "text-anchor": "middle" }, svg, clip(`Relations of ${c.name}`, 44));
@@ -566,44 +794,71 @@ function makeViewClass() {
           transform: `translate(${(cx + Math.cos(a) * 116).toFixed(1)} ${(cy + Math.sin(a) * 116).toFixed(1)}) rotate(${((a * 180) / Math.PI + 90 + (i % 2 ? 30 : -30)).toFixed(1)})` }, svg);
       }
 
-      const pos = layoutRing(wheel.nodes.length, cx, cy, R);
+      const pos = layoutRing(wheel.nodes.length, cx, cy, R).map((point, i) =>
+        v2 && i % 2 === 0 ? { ...point, x: cx + (point.x - cx) * .68, y: cy + (point.y - cy) * .68 } : point);
       const arrows = svgEl("g", { class: "azur-relations-arrows" }, svg);
-      const line = (a, b, kind) => svgEl("line", { class: `azur-relations-line azur-relations-k-${kind}`, x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1), "marker-end": `url(#azur-relations-mk-${kind})` }, arrows);
+      const movingEnds = wheel.nodes.map(() => []);
+      const line = (a, b, kind, key) => svgEl("line", {
+        class: `azur-relations-line azur-relations-k-${kind}`, x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1),
+        "marker-end": v2 ? null : `url(#azur-relations-mk-${kind})`,
+        "data-tone": v2 ? relationPresentation(key).tone : null,
+        "data-relation": v2 ? key : null,
+      }, arrows);
       wheel.nodes.forEach((n, i) => {
         const p = pos[i];
         const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
         const ux = dx / d, uy = dy / d, nx = -uy, ny = ux;
-        const s1 = 36 / Math.max(Math.abs(ux), Math.abs(uy)) + 3;
-        const off = n.out && n.in ? 4.5 : 0;
-        const a = { x: cx + ux * 128, y: cy + uy * 128 }, b = { x: p.x - ux * s1, y: p.y - uy * s1 };
-        if (n.out) line({ x: a.x + nx * off, y: a.y + ny * off }, { x: b.x + nx * off, y: b.y + ny * off }, n.out);
-        if (n.in) line({ x: b.x - nx * off, y: b.y - ny * off }, { x: a.x - nx * off, y: a.y - ny * off }, n.in);
+        const s1 = (v2 ? nodeSize / 2 + 2 : 36) / Math.max(Math.abs(ux), Math.abs(uy)) + 3;
+        const centerOffset = v2 ? centerSize / 2 + 3 : 128;
+        const distinct = n.out && n.in && (!v2 || n.outKey !== n.inKey);
+        const off = distinct ? 4.5 : 0;
+        const a = { x: cx + ux * centerOffset, y: cy + uy * centerOffset }, b = { x: p.x - ux * s1, y: p.y - uy * s1 };
+        if (n.out) {
+          const point = { x: b.x + nx * off, y: b.y + ny * off };
+          const edge = line({ x: a.x + nx * off, y: a.y + ny * off }, point, n.out, n.outKey);
+          movingEnds[i].push({ line: edge, end: 2, ...point });
+        }
+        if (n.in && (!v2 || !n.out || distinct)) {
+          const point = { x: b.x - nx * off, y: b.y - ny * off };
+          const edge = line(point, { x: a.x - nx * off, y: a.y - ny * off }, n.in, n.inKey);
+          movingEnds[i].push({ line: edge, end: 1, ...point });
+        }
       });
 
       wheel.nodes.forEach((n, i) => {
-        const g = this.medallion(svg, pos[i].x, pos[i].y, 62, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node", byPath.get(n.path));
+        const g = this.medallion(svg, pos[i].x, pos[i].y, nodeSize, n.name, this.portrait(byPath.get(n.path)), "azur-relations-node", byPath.get(n.path));
+        const id = n.path || n.name;
+        this.driftNodes.push({
+          group: g, point: pos[i], links: movingEnds[i], speed: .32 + .25 * hash(id + "speed"),
+          phase: 2 * Math.PI * hash(id + "x"), phase2: 2 * Math.PI * hash(id + "y"),
+        });
         const tip = describeEdges(c.name, n);
-        const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), "Ctrl-click re-centres"].join("\n");
+        const title = [n.name + (n.category ? ` (${n.category})` : ""), ...(tip.length ? tip : ["No recorded relation"]), n.path ? "Ctrl-click re-centres" : "No note yet"].join("\n");
         svgEl("title", {}, g, title);
         // The arrows come from the centre, so the name goes on the outer side of the portrait.
-        const above = pos[i].y < cy - 40, word = KIND_LABEL[n.out || n.in];
-        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2On() && word ? -55 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
+        const above = pos[i].y < cy - 40;
+        const { word, tone } = relationPresentation(n.outKey || n.inKey, !n.outKey || n.outInferred);
+        g.setAttribute("data-tone", tone);
+        svgEl("text", { class: "azur-relations-label", x: 0, y: above ? (v2 && word ? -48 : -41) : 49, "text-anchor": "middle" }, g, clip(n.name, 15));
         // v2 names the tie in its colour under the name; hidden until the v2 style sheet shows it
-        if (v2On() && word) svgEl("text", { class: `azur-relations-word azur-relations-k-${n.out || n.in}`, display: "none", x: 0, y: above ? -42 : 62, "text-anchor": "middle" }, g, word);
-        this.wire(g, n.path, title.replace(/\n/g, ". "), true);
+        if (v2 && word) svgEl("text", { class: "azur-relations-word", display: "none", x: 0, y: above ? -35 : 62, "text-anchor": "middle" }, g, n.path ? word : `${word} · no note`);
+        if (n.path) this.wire(g, n.path, title.replace(/\n/g, ". "), true);
+        else g.classList.add("azur-relations-missing");
       });
 
-      const cg = this.medallion(svg, cx, cy, 150, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center", byPath.get(c.path));
+      const cg = this.medallion(svg, cx, cy, centerSize, c.name, this.portrait(byPath.get(c.path)), "azur-relations-node azur-relations-center", byPath.get(c.path));
       svgEl("title", {}, cg, `${c.name}\nClick opens the note`);
       svgEl("rect", { class: "azur-relations-plate", x: -75, y: 46, width: 150, height: 26 }, cg);
-      svgEl("text", { class: "azur-relations-plate-text", x: 0, y: 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
+      svgEl("text", { class: "azur-relations-plate-text", x: 0, y: v2 ? 80 : 64, "text-anchor": "middle" }, cg, clip(c.name, 20));
       this.wire(cg, c.path, `Open ${c.name}`, false);
+      this.syncDrift();
+      if (v2) { this.drawHistory(wheel, byPath, history); return; }
 
       // Speech bubbles on the right.
       const bx = 700, bw = 262, bh = 120;
       wheel.bubbles.forEach((b, i) => {
         const by = 92 + i * 130;
-        const g = svgEl("g", { class: `azur-relations-bubble azur-relations-k-${b.kind}` }, svg);
+        const g = svgEl("g", { class: `azur-relations-bubble azur-view-control-panel azur-relations-k-${b.kind}` }, svg);
         svgEl("polygon", { class: "azur-relations-bubble-box", points: `${bx},${by + 34} ${bx - 14},${by + 46} ${bx},${by + 58}` }, g);
         svgEl("rect", { class: "azur-relations-bubble-box", x: bx, y: by, width: bw, height: bh }, g);
         this.medallion(g, bx + 32, by + 34, 40, b.name, this.portrait(byPath.get(b.path)), "azur-relations-mini", byPath.get(b.path));
@@ -618,13 +873,15 @@ function makeViewClass() {
       const used = radioKinds.filter((k) => wheel.nodes.some((n) => n.out === k.id || n.in === k.id));
       if (used.length) {
         const ly = 92 + wheel.bubbles.length * 130 + 14;
-        svgEl("text", { class: "azur-relations-legend-title", x: bx, y: ly }, svg, "Legend");
+        const legend = svgEl("g", { class: "azur-view-control-panel" }, svg);
+        svgEl("text", { class: "azur-relations-legend-title", x: bx, y: ly }, legend, "Legend");
         used.forEach((k, i) => {
           const y = ly + 22 + i * 22;
-          svgEl("line", { class: `azur-relations-line azur-relations-k-${k.id}`, x1: bx, y1: y - 4, x2: bx + 40, y2: y - 4, "marker-end": `url(#azur-relations-mk-${k.id})` }, svg);
-          svgEl("text", { class: "azur-relations-legend-text", x: bx + 54, y }, svg, k.label);
+          svgEl("line", { class: `azur-relations-line azur-relations-k-${k.id}`, x1: bx, y1: y - 4, x2: bx + 40, y2: y - 4, "marker-end": `url(#azur-relations-mk-${k.id})` }, legend);
+          svgEl("text", { class: "azur-relations-legend-text", x: bx + 54, y }, legend, k.label);
         });
       }
+      this.fitWheel();
     }
   };
 }
@@ -670,7 +927,7 @@ function azurRelations(plugin) {
 
 azurRelations.helpers = {
   azurRelations, radioKinds, relationKind, buildWheel, layoutRing, firstSentence,
-  extractSummary, wrapText, describeEdges, KIND_MAP, VIEW_TYPE, PHRASE, INV_PHRASE,
+  extractSummary, wrapText, describeEdges, wheelHistory, wheelHistoryLanes, KIND_MAP, VIEW_TYPE, PHRASE, INV_PHRASE,
 };
 return azurRelations;
 })();

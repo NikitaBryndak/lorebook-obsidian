@@ -26,6 +26,18 @@ body {
 
 .azur-view-bar.azur-view-bar-stacked { display: block; }
 .azur-view-bar-stacked > .azur-view-title + div { margin-block-start: var(--az-ui-gap); }
+.azur-view-foldable-header { position: relative; padding-inline-end: 3rem !important; }
+.azur-view-controls-folded .azur-view-control-panel { display: none !important; }
+.azur-view-controls-folded :is(.azur-pg-body, .azur-cal-body, .azur-matrix-body) { grid-template-columns: minmax(0, 1fr); }
+.azur-view-restore { position: sticky; inset-block-start: 0; z-index: 6; flex: none; align-self: flex-end; block-size: 0; inline-size: 0; margin-inline-start: auto; }
+.azur-view-restore[hidden] { display: none; }
+.azur-view-bar > .azur-view-header-toggle, .azur-view-restore > .azur-view-header-toggle {
+  position: absolute; inset-block-start: 8px; inset-inline-end: 8px;
+  display: grid; place-items: center; box-sizing: border-box; min-block-size: 2rem; min-inline-size: 2rem;
+  padding: 0; color: var(--az-ink, var(--text-normal)); background: var(--az-ui-surface);
+  border: 1px solid var(--az-ui-line); box-shadow: none; cursor: pointer;
+}
+.azur-view-header-toggle:focus-visible { outline: 2px solid var(--az-ui-accent); outline-offset: 2px; }
 
 .azur-view-bar .azur-view-title,
 .azur-dialog > h2:first-of-type,
@@ -283,3 +295,12 @@ body {
   inline-size: calc(5ch + 1.75rem);
   font-variant-numeric: tabular-nums;
 }
+.azur-linkbtn .azur-linkbtn-mark {
+  display: inline-block;
+  width: .48em;
+  height: .48em;
+  margin-inline-end: .4em;
+  border: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.azur-linkbtn.is-on .azur-linkbtn-mark { background: currentColor; }
