@@ -2470,6 +2470,10 @@ function defineView(plugin) {
       this.scanned = false;
       this.token = 0;
       this.review = null; // { issueId, fix, edits, texts, preview }: a fix being looked over before anything is written
+      this.mode = "open"; // "open": what still needs a look; "resolved": what was fixed or left alone, to take back or look at again
+      this.resSel = "";
+      this.ackedIssues = []; // issues the reader said to leave alone, found again by the last check
+      this.staleAcked = []; // ids of such decisions that match nothing any more
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return "Continuity desk"; }
@@ -2515,6 +2519,13 @@ function defineView(plugin) {
         if (mine !== this.token) return;
         entries.sort((a, b) => (a.path < b.path ? -1 : 1));
         this.issues = findContinuityIssues(entries, (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path, { acked: this.acked });
+        // the issues that were left alone are found again, so they can be looked at and taken back
+        const resolve = (target, source) => app.metadataCache.getFirstLinkpathDest(target, source)?.path;
+        const everything = findContinuityIssues(entries, resolve, { acked: new Set() });
+        const leftAlone = this.acked;
+        this.ackedIssues = everything.filter((i) => leftAlone.has(i.id));
+        const known = new Set(everything.map((i) => i.id));
+        this.staleAcked = [...leftAlone].filter((id) => !known.has(id));
         this.entries = new Map(entries.map((e) => [e.path, e]));
         this.error = this.error && this.keepError ? this.error : "";
         this.keepError = false;
@@ -2591,6 +2602,7 @@ function defineView(plugin) {
         this.done = this.done.filter((d) => d !== entry);
         this.sel = entry.issue.id;
         this.kind = "All";
+        this.mode = "open";
       } catch (e) {
         this.error = e && e.message ? e.message : String(e);
         this.keepError = true;
@@ -2601,6 +2613,43 @@ function defineView(plugin) {
         clearTimeout(this.later);
         this.later = setTimeout(() => this.scan(), 1500);
       }
+    }
+    // Everything that was settled, newest first: fixes made in this session (with Undo), decisions to leave an issue alone (with
+    // Review again) and decisions that match nothing any more (with Forget).
+    resolvedItems() {
+      const items = [];
+      const fixedIds = new Set();
+      for (const entry of this.done.slice().reverse()) {
+        fixedIds.add(entry.issue.id);
+        if (entry.receipts.length && !entry.acked) items.push({ key: "fix|" + entry.issue.id + "|" + items.length, state: "fixed", issue: entry.issue, entry, note: entry.fix });
+      }
+      for (const issue of this.ackedIssues) items.push({ key: "ack|" + issue.id, state: "left", issue, entry: this.done.find((d) => d.issue.id === issue.id && d.acked), note: "Left alone" });
+      for (const id of this.staleAcked) items.push({ key: "stale|" + id, state: "stale", id, note: "Decision with nothing to match" });
+      return items;
+    }
+    get resolvedCount() { return this.resolvedItems().length; }
+    // Take back a decision to leave an issue alone: it joins the list of things to look at again.
+    reopen(id) {
+      save("continuityAcked", [...this.acked].filter((x) => x !== id));
+      this.done = this.done.filter((d) => !(d.acked && d.issue.id === id && !d.receipts.length));
+      this.mode = "open";
+      this.kind = "All";
+      this.sel = id;
+      this.review = null;
+      this.scan();
+    }
+    forget(id) {
+      save("continuityAcked", [...this.acked].filter((x) => x !== id));
+      this.staleAcked = this.staleAcked.filter((x) => x !== id);
+      this.resSel = "";
+      this.renderBar();
+      this.render();
+    }
+    setMode(mode) {
+      this.mode = mode;
+      this.review = null;
+      this.error = "";
+      this.render();
     }
     openNote(path, line) {
       const file = fileOf(path);
@@ -2633,8 +2682,58 @@ function defineView(plugin) {
       const left = body.createEl("aside", { cls: "azur-cont-left", attr: { "aria-label": "Issues" } });
       const right = body.createEl("section", { cls: "azur-cont-right", attr: { "aria-label": "The selected issue" } });
       azurFoldViewHeader(this, plugin, root, this.barEl, { panels: [] });
-      this.renderLeft(left);
-      this.renderRight(right);
+      if (this.mode === "resolved") { this.renderResolvedLeft(left); this.renderResolvedRight(right); }
+      else { this.renderLeft(left); this.renderRight(right); }
+    }
+    renderResolvedLeft(left) {
+      const items = this.resolvedItems();
+      left.createDiv({ cls: "azur-cont-lab azur-cont-donehead", text: "Resolved: " + items.length });
+      const list = left.createDiv({ cls: "azur-cont-list" });
+      const cur = this.currentResolved(items);
+      for (const item of items) {
+        const row = list.createEl("button", { cls: "azur-cont-row" + (cur && cur.key === item.key ? " is-on" : ""), attr: { type: "button", "aria-pressed": String(!!cur && cur.key === item.key) } });
+        row.dataset.kind = item.issue ? item.issue.kind : "Names";
+        row.createSpan({ cls: "azur-cont-chip", text: item.issue ? item.issue.kind : "Old" });
+        const title = row.createSpan({ cls: "azur-cont-rowtitle" });
+        title.createSpan({ text: item.issue ? item.issue.title : item.id.split("|").join(" · ") });
+        title.createEl("br");
+        title.createSpan({ cls: "azur-cont-lab azur-cont-how", text: item.note });
+        const who = row.createSpan({ cls: "azur-cont-who" });
+        if (item.issue) for (const p of item.issue.people.slice(0, 2)) this.portrait(who, p);
+        row.addEventListener("click", () => { this.resSel = item.key; this.render(); });
+      }
+      if (!items.length) list.createDiv({ cls: "azur-cont-clear", text: "Nothing has been fixed or left alone yet." });
+    }
+    currentResolved(items) { return items.find((i) => i.key === this.resSel) || items[0] || null; }
+    renderResolvedRight(right) {
+      const item = this.currentResolved(this.resolvedItems());
+      if (this.error) right.createDiv({ cls: "azur-cont-error", attr: { role: "alert" }, text: this.error });
+      if (!item) { right.createDiv({ cls: "azur-cont-empty", text: "When you fix something or say \"Not a mistake\", it is kept here so you can take it back." }); return; }
+      if (item.state === "stale") {
+        right.createDiv({ cls: "azur-cont-lab azur-cont-kind", text: "Old decision" });
+        right.createEl("h3", { cls: "azur-cont-h1", text: item.id.split("|").join(" · ") });
+        right.createEl("p", { cls: "azur-cont-why", text: "You told the desk to leave this alone, but it no longer matches anything: the notes were changed, or the people were renamed. It does no harm. You can forget it." });
+        const actions = right.createDiv({ cls: "azur-cont-fixes" });
+        this.btn(actions, "Forget this decision", () => this.forget(item.id), "azur-cont-btn azur-cont-fix is-primary");
+        return;
+      }
+      const issue = item.issue;
+      right.dataset.kind = issue.kind;
+      right.createDiv({ cls: "azur-cont-lab azur-cont-kind", text: issue.kind + " · " + item.note });
+      right.createEl("h3", { cls: "azur-cont-h1", text: issue.title });
+      right.createEl("p", { cls: "azur-cont-why", text: issue.why });
+      this.renderEvidence(right, issue);
+      right.createEl("h4", { cls: "azur-cont-h", text: item.state === "fixed" ? "Take it back" : "Look at it again" });
+      const actions = right.createDiv({ cls: "azur-cont-fixes" });
+      if (item.state === "fixed") {
+        const b = this.btn(actions, "Undo this fix", () => this.undo(item.entry), "azur-cont-btn azur-cont-fix is-primary", "Undo: " + item.note);
+        b.disabled = this.busy;
+        right.createEl("p", { cls: "azur-cont-muted", text: "Undo puts back only the lines the fix wrote, and refuses if those lines were changed since. The issue then returns to the open list." });
+      } else {
+        this.btn(actions, "Review again", () => this.reopen(issue.id), "azur-cont-btn azur-cont-fix is-primary");
+        if (item.entry && item.entry.receipts.length) this.btn(actions, "Undo the change too", () => this.undo(item.entry), "azur-cont-btn azur-cont-fix", "Undo: " + item.entry.fix).disabled = this.busy;
+        right.createEl("p", { cls: "azur-cont-muted", text: "The issue goes back to the open list, where you can fix it or leave it alone again. Notes are not changed by this." });
+      }
     }
     renderBar() {
       const bar = this.barEl;
@@ -2648,6 +2747,9 @@ function defineView(plugin) {
       const n = this.unsettled.length;
       holder.createSpan({ cls: "azur-cont-lab azur-cont-count" + (n || this.scanning ? "" : " is-clear"), attr: { role: "status" },
         text: this.scanning && !this.scanned ? "Checking…" : n ? n + " to look at" : "All clear" });
+      const resolved = this.btn(holder, this.mode === "resolved" ? "Back to what is open" : "Resolved " + this.resolvedCount, () => this.setMode(this.mode === "resolved" ? "open" : "resolved"), "azur-cont-btn azur-cont-resolved" + (this.mode === "resolved" ? " is-on" : ""));
+      resolved.setAttribute("aria-pressed", String(this.mode === "resolved"));
+      resolved.setAttribute("title", "Look at what was fixed or left alone, take it back or look at it again");
       const again = this.btn(holder, this.scanning ? "Checking…" : "Check again", () => this.scan(), "azur-cont-btn");
       again.disabled = this.scanning || this.busy;
       const live = this.btn(holder, this.live ? "Checking as you write" : "Check only when asked", () => this.toggleLive(), "azur-cont-btn azur-cont-live" + (this.live ? " is-on" : ""));
@@ -2681,6 +2783,18 @@ function defineView(plugin) {
         row.createSpan({ cls: "azur-cont-lab azur-cont-how", text: d.fix });
         const u = this.btn(row, "Undo", () => this.undo(d), "azur-cont-link", "Undo: " + d.fix);
         u.disabled = this.busy;
+      }
+    }
+    renderEvidence(right, issue) {
+      const ev = right.createDiv({ cls: "azur-cont-ev" });
+      for (const e of issue.evidence) {
+        const card = ev.createDiv({ cls: "azur-cont-card" });
+        card.createDiv({ cls: "azur-cont-lab azur-cont-src", text: e.note });
+        const line = card.createDiv({ cls: "azur-cont-line" });
+        line.createSpan({ text: e.a });
+        if (e.hot) line.createSpan({ cls: "azur-cont-hot", text: e.hot });
+        if (e.b) line.createSpan({ text: e.b });
+        this.btn(card, "Open the note", () => this.openNote(e.path, e.line), "azur-cont-link", "Open the note " + e.note);
       }
     }
     renderReview(right, issue) {
@@ -2729,16 +2843,7 @@ function defineView(plugin) {
       right.createDiv({ cls: "azur-cont-lab azur-cont-kind", text: issue.kind });
       right.createEl("h3", { cls: "azur-cont-h1", text: issue.title });
       right.createEl("p", { cls: "azur-cont-why", text: issue.why });
-      const ev = right.createDiv({ cls: "azur-cont-ev" });
-      for (const e of issue.evidence) {
-        const card = ev.createDiv({ cls: "azur-cont-card" });
-        card.createDiv({ cls: "azur-cont-lab azur-cont-src", text: e.note });
-        const line = card.createDiv({ cls: "azur-cont-line" });
-        line.createSpan({ text: e.a });
-        if (e.hot) line.createSpan({ cls: "azur-cont-hot", text: e.hot });
-        if (e.b) line.createSpan({ text: e.b });
-        this.btn(card, "Open the note", () => this.openNote(e.path, e.line), "azur-cont-link", "Open the note " + e.note);
-      }
+      this.renderEvidence(right, issue);
       if (this.review && this.review.issueId === issue.id) this.renderReview(right, issue);
       else {
         right.createEl("h4", { cls: "azur-cont-h", text: "Fix it" });

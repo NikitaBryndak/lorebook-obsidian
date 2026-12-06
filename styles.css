@@ -9430,6 +9430,7 @@ body {
 .azur-cont-rv-n { min-width: 2.5ch; text-align: end; color: var(--cont-muted); }
 .azur-cont-rv-mark { min-width: 1ch; font-weight: 700; }
 .azur-cont-rv-actions { margin-block-start: 4px; }
+.azur-cont-resolved.is-on { background: var(--cont-accent); color: var(--cont-on-accent); border-color: var(--cont-accent); }
 
 .azur-matrix {
   --azm-bg: var(--az-paper, var(--background-primary));
