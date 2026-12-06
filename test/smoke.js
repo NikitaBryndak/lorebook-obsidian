@@ -4669,6 +4669,470 @@ function makeApp(files) {
     assert.strictEqual(saved, 1, "nothing is saved when the folder is already excluded");
   });
 
+  // ---------- Session review ----------
+  {
+    const S = Lorebook.sessionHelpers;
+    const fixture = fs.readFileSync(path.join(__dirname, "fixtures", "session-2026-12-05-proposals.json"), "utf8");
+    const FOLDER = "01 - Campaigns/Session recordings";
+    const checkAsync = async (name, fn) => {
+      try { await fn(); passed++; console.log("ok   " + name); } catch (e) { console.error("FAIL " + name + "\n     " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n     ") : e)); process.exitCode = 1; }
+    };
+    const real = () => S.parseProposals(fixture).file;
+
+    check("session review: the real proposals file parses, with scenes, queues and every proposal type", () => {
+      const r = S.parseProposals(fixture);
+      assert.ok(r.ok, r.error);
+      assert.deepStrictEqual(r.warnings, []);
+      const f = r.file;
+      assert.strictEqual(f.sessionDate, "2026-12-05");
+      assert.strictEqual(f.transcript, "2026-12-05 session transcript.md");
+      assert.strictEqual(S.transcriptName(f), "2026-12-05 session transcript");
+      assert.deepStrictEqual(f.coversSeconds, [0, 1800]);
+      assert.strictEqual(f.scenes.length, 13);
+      assert.strictEqual(f.proposals.length, 25);
+      assert.ok(f.scenes.find((s) => s.scene === 3).skipped);
+      const types = new Set(f.proposals.map((p) => p.type));
+      for (const t of ["new_entry", "fact", "field", "tie", "event", "place_in_place", "knowledge", "quote", "open_thread"]) assert.ok(types.has(t), "missing " + t);
+      const p1 = f.proposals.find((p) => p.id === "p001");
+      assert.strictEqual(p1.audience, "gm_only");
+      assert.strictEqual(p1.target.uncertain, true);
+      assert.strictEqual(p1.evidence.length, 4);
+      assert.strictEqual(f.proposals.find((p) => p.id === "p012").queue, "quick");
+      assert.strictEqual(f.proposals.find((p) => p.id === "p006").decidedAtTable, true);
+      const byScene = S.proposalsByScene(f);
+      assert.strictEqual([...byScene.values()].reduce((n, l) => n + l.length, 0), 25);
+    });
+
+    check("session review: a bad file is refused with a readable message, unknown fields and types are tolerated", () => {
+      const bad = S.parseProposals(JSON.stringify({ version: 2, proposals: [] }));
+      assert.ok(!bad.ok && /version 2/.test(bad.error) && /reads version 1/.test(bad.error), bad.error);
+      assert.ok(/not valid JSON/.test(S.parseProposals("{oops").error));
+      assert.ok(/no list of proposals/.test(S.parseProposals(JSON.stringify({ version: 1 })).error));
+      const odd = S.parseProposals(JSON.stringify({ version: 1, extra: { anything: true }, proposals: [
+        { id: "a", type: "fact", proposed: { text: "x" }, evidence: [{ start: 5, end: 6, quote: "q" }], future_field: 1 },
+        { id: "b", type: "telepathy" },
+        { id: "a", type: "fact" },
+      ] }));
+      assert.ok(odd.ok);
+      assert.deepStrictEqual(odd.file.proposals.map((p) => p.id), ["a"]);
+      assert.strictEqual(odd.warnings.length, 2);
+      assert.strictEqual(odd.file.scenes.length, 1, "a file without scenes gets one scene");
+      assert.strictEqual(odd.file.proposals[0].scene, 1);
+      assert.strictEqual(odd.file.proposals[0].queue, "needs_call");
+    });
+
+    check("session review: evidence is found in the transcript paragraphs, and a quote across two paragraphs falls back to a timestamp", () => {
+      const text = [
+        "---", "tags: [session-transcript]", "---", "", "# Session", "",
+        "**[00:18:57]** Типа летательного аппарата, Который поднимал   воздух. Сколько времени? Месяц.", "",
+        "**[00:20:13]** На разработку. Детали исчезнут. Я люблю сначала рассмотреть все в теории, потом приходит практики.", "",
+        "**[00:21:30]** ЭЛИС пошла вниз.", "",
+      ].join("\n");
+      const paras = S.parseTranscript(text, 1800);
+      assert.strictEqual(paras.length, 3);
+      assert.deepStrictEqual(paras.map((p) => p.start), [1137, 1213, 1290]);
+      assert.strictEqual(paras[0].end, 1213);
+      assert.strictEqual(paras[2].end, 1800);
+      const exact = S.locateEvidence(paras, { start: 1137.3, quote: "Типа летательного аппарата, Который поднимал воздух" });
+      assert.deepStrictEqual([exact.para, exact.from, exact.fallback], [0, 0, false], "whitespace is normalised");
+      const later = S.locateEvidence(paras, { start: 1107.1, quote: "Я люблю сначала рассмотреть все в теории, потом приходит практики." });
+      assert.strictEqual(later.para, 1);
+      assert.strictEqual(paras[1].text.slice(later.from, later.to), "Я люблю сначала рассмотреть все в теории, потом приходит практики.");
+      const cased = S.locateEvidence(paras, { start: 1290, quote: "элис пошла вниз" });
+      assert.ok(!cased.fallback && cased.para === 2 && cased.from === 0);
+      // the real p014 quote: "Месяц." ends one paragraph and "На разработку." starts the next
+      const p14 = real().proposals.find((p) => p.id === "p014").evidence.find((e) => /Месяц/.test(e.quote));
+      const across = S.locateEvidence(paras, p14);
+      assert.ok(across.fallback, "a cross-paragraph quote falls back");
+      assert.strictEqual(across.para, 0, "to the paragraph its time falls in");
+      assert.deepStrictEqual(S.sceneParagraphs(paras, { start: 1200, end: 1250 }), [0, 1]);
+      const pieces = S.paragraphPieces("abcdefgh", [{ id: "x", from: 1, to: 4 }, { id: "y", from: 3, to: 6 }, { id: "z", from: -1, to: -1 }]);
+      assert.deepStrictEqual(pieces, [{ text: "a", ids: [] }, { text: "bcdef", ids: ["x", "y"] }, { text: "gh", ids: [] }]);
+      assert.strictEqual(S.hms(1209.5), "00:20:09");
+    });
+
+    check("session review: the review reducer accepts, edits, rejects with a reason, parks, marks table talk, retargets and undoes", () => {
+      const f = real();
+      let s = S.emptyReview();
+      const same = s;
+      s = S.reviewReduce(s, { type: "accept", id: "p012" });
+      assert.notStrictEqual(s, same);
+      assert.deepStrictEqual(same.staged, [], "the old state is not changed");
+      assert.deepStrictEqual(s.staged, ["p012"]);
+      assert.strictEqual(S.reviewReduce(s, { type: "reject", id: "p004" }), s, "a reject needs a reason");
+      s = S.reviewReduce(s, { type: "reject", id: "p004", reason: "Misheard" });
+      assert.deepStrictEqual(s.decisions.p004, { status: "rejected", reason: "Misheard" });
+      s = S.reviewReduce(s, { type: "park", id: "p005" });
+      s = S.reviewReduce(s, { type: "notCanon", id: "p008" });
+      assert.strictEqual(s.decisions.p008.status, "not_canon");
+      s = S.reviewReduce(s, { type: "edit", id: "p012", text: "Edited text." });
+      assert.strictEqual(S.effectiveProposed(f.proposals.find((p) => p.id === "p012"), s).text, "Edited text.");
+      s = S.reviewReduce(s, { type: "edit", id: "p012", text: S.originalText(f.proposals.find((p) => p.id === "p012")), original: S.originalText(f.proposals.find((p) => p.id === "p012")) });
+      assert.ok(!("p012" in s.edits), "editing back to the original drops the edit");
+      const p2 = f.proposals.find((p) => p.id === "p002");
+      assert.ok(S.needsChoice(p2, s) && S.queueOf(p2, s) === "needs_call");
+      s = S.reviewReduce(s, { type: "retarget", id: "p002", path: "W/Ponti.md" });
+      assert.ok(!S.needsChoice(p2, s));
+      assert.strictEqual(S.queueOf(f.proposals.find((p) => p.id === "p005"), s), "parked");
+      s = S.reviewReduce(s, { type: "undo", id: "p005" });
+      assert.ok(!s.decisions.p005);
+      s = S.reviewReduce(s, { type: "acceptMany", ids: ["p012", "p007", "p009"] });
+      assert.deepStrictEqual(s.staged, ["p012", "p007", "p009"], "an already staged one is left in place");
+      const counts = S.stagedCounts(f, s, (p) => (p.id === "p012" ? "W/Alice.md" : "W/Inquisitors.md"));
+      assert.deepStrictEqual([counts.staged, counts.notes], [3, 2]);
+      assert.deepStrictEqual(counts.perNote.map((n) => n.name + " " + n.n), ["Alice 1", "Inquisitors 2"]);
+      const qc = S.queueCounts(f.proposals.filter((p) => p.scene === 9), s);
+      assert.ok(qc.needs_call >= 1);
+      s = S.reviewReduce(s, { type: "applied", receipt: { at: "t", proposals: ["p012"], notes: [{ path: "W/Alice.md", created: false, before: "a", after: "b" }] } });
+      assert.strictEqual(s.decisions.p012.status, "applied");
+      assert.strictEqual(S.reviewReduce(s, { type: "undo", id: "p012" }), s, "an applied proposal is undone only by revert");
+      s = S.reviewReduce(s, { type: "reverted" });
+      assert.strictEqual(s.decisions.p012.status, "staged");
+      assert.deepStrictEqual(s.applied, []);
+      const back = S.loadReview(JSON.stringify(s), f);
+      assert.deepStrictEqual(back, s, "the sidecar round-trips");
+      assert.deepStrictEqual(S.loadReview("{not json", f), S.emptyReview(), "an unreadable sidecar loses only decisions");
+    });
+
+    // ----- planning and writing, on fixture notes -----
+    const ALICE = ["---", "type: Encyclopedia", "category: Character", "status: Alive", "eyes:", "relationship_periods:", "  - \"spouses 0680.. [[Shah]]\"", "cover_image: Alice.png", "complete: false", "---", "", "# Alice", "", "## History", "* 03 May 680", ""].join("\n");
+    const SHAH = ["---", "type: Encyclopedia", "category: Character", "eyes: green", "---", "", "# Shah", "", "## From session 2026-12-05", "", "- Earlier line. ([[2026-12-05 session transcript]] 00:00:10)", "", "## Theme song", "", "x", ""].join("\n");
+    const NIS = ["---", "type: Location", "category: Kingdom", "---", "", "# NIS", ""].join("\n");
+    const fixtureNotes = () => ({
+      "04 - Encyclopedia/Characters/Alice.md": ALICE,
+      "04 - Encyclopedia/Characters/Shah.md": SHAH,
+      "03 - Atlas/NIS.md": NIS,
+      "Hidden/Secret.md": "---\ntype: Encyclopedia\ncategory: Character\n---\n",
+    });
+    const makeEnv = (notes, trashed = []) => {
+      const resolve = (t, s) => {
+        const name = String(t).replace(/\.md$/i, "");
+        return Object.keys(notes).find((p) => notes[p] !== undefined && (p === name + ".md" || p.replace(/\.md$/, "").split("/").pop() === name)) || null;
+      };
+      const mayWrite = (p) => !p.startsWith("Hidden/");
+      const env = {
+        read: async (p) => (notes[p] === undefined ? null : notes[p]),
+        resolve, mayWrite, sessionsFolder: FOLDER,
+        categoryFor: (c) => ({ type: "Encyclopedia", category: c === "Creature" ? "Character" : c }),
+        stubPlan: (seed) => {
+          const path = "04 - Encyclopedia/" + seed.category + "s/" + seed.name + ".md";
+          if (notes[path] !== undefined || resolve(seed.name)) return { existing: notes[path] !== undefined ? path : resolve(seed.name) };
+          return { path, text: "---\ntype: " + seed.type + "\ncategory: " + seed.category + "\ncomplete: false\n---\n\n# " + seed.name + "\n" };
+        },
+      };
+      const io = {
+        read: env.read, mayWrite,
+        process: async (p, fn) => { notes[p] = fn(notes[p]); },
+        create: async (p, t) => { if (notes[p] !== undefined) throw new Error("exists"); notes[p] = t; },
+        trash: async (p) => { delete notes[p]; trashed.push(p); },
+      };
+      return { env, io };
+    };
+    const plan1 = async (state, notes) => S.planSession(real(), state, makeEnv(notes).env);
+    const stage = (...ids) => ids.reduce((s, id) => S.reviewReduce(s, { type: "accept", id }), S.emptyReview());
+    const src = (p) => "([[2026-12-05 session transcript]] " + S.hms(p.evidence[0].start) + ")";
+
+    await checkAsync("session review: a fact goes under a new From session heading at the end, a second one right after it, in character as 'says'", async () => {
+      const notes = fixtureNotes();
+      const f = real();
+      const p4 = f.proposals.find((p) => p.id === "p004"), p12 = f.proposals.find((p) => p.id === "p012");
+      const plan = await plan1(stage("p012", "p004"), notes);
+      assert.ok(plan.items.p004.ok && plan.items.p012.ok);
+      assert.strictEqual(plan.notes.length, 1);
+      const n = plan.notes[0];
+      assert.strictEqual(n.before, ALICE);
+      assert.ok(/ says /.test(p4.proposed.text), "the proposal's own wording already says who says it");
+      assert.strictEqual(n.after, ALICE + "\n## From session 2026-12-05\n\n- " + p4.proposed.text + " " + src(p4) + "\n- " + p12.proposed.text + " " + src(p12) + "\n");
+      assert.strictEqual(notes["04 - Encyclopedia/Characters/Alice.md"], ALICE, "planning writes nothing");
+      const rows = S.diffHunks(S.lineDiff(n.before, n.after));
+      assert.ok(rows.some((r) => r.op === "+" && r.t === "## From session 2026-12-05"));
+      assert.ok(!rows.some((r) => r.op === "-"), "nothing existing is removed");
+    });
+
+    const synthetic = (proposals) => S.parseProposals(JSON.stringify({ version: 1, transcript: "2026-12-05 session transcript.md", sessionDate: "2026-12-05", proposals })).file;
+    const fact = (id, extra) => Object.assign({ id, type: "fact", authority: "gm_narrated", queue: "quick", audience: "public", scene: 1,
+      target: { path: "04 - Encyclopedia/Characters/Shah.md", name: "Shah", uncertain: false }, proposed: { text: "Shah fact " + id + "." }, evidence: [{ start: 754, end: 760, quote: "q" }] }, extra);
+
+    await checkAsync("session review: under an existing heading, player guesses go to Ideas, GM-only lines go in a secret callout, in-character claims say who says them", async () => {
+      const notes = fixtureNotes();
+      const f = synthetic([fact("a"), fact("b", { authority: "player_guess", proposed: { text: "Shah was born in Mayir." } }),
+        fact("c", { audience: "gm_only", proposed: { text: "Shah keeps a key." } }), fact("d", { authority: "in_character", proposed: { text: "the castle is empty.", speaker_guess: "Astra" } })]);
+      const plan = await S.planSession(f, stage("a", "b", "c", "d"), makeEnv(notes).env);
+      const after = plan.notes[0].after;
+      const S0 = "([[2026-12-05 session transcript]] 00:12:34)";
+      assert.strictEqual(after, ["---", "type: Encyclopedia", "category: Character", "eyes: green", "---", "", "# Shah", "", "## From session 2026-12-05", "",
+        "- Earlier line. ([[2026-12-05 session transcript]] 00:00:10)", "- Shah fact a. " + S0, "", "> [!secret]", "> - Shah keeps a key. " + S0, "", "- Astra says: the castle is empty. " + S0, "",
+        "## Theme song", "", "x", "", "## Ideas", "", "- Idea (a player's guess): Shah was born in Mayir. " + S0, ""].join("\n"));
+    });
+
+    await checkAsync("session review: a field is filled only when empty, keeping the other properties and their order; a filled one is a conflict", async () => {
+      const notes = fixtureNotes();
+      const f = synthetic([
+        { id: "e", type: "field", target: { path: "04 - Encyclopedia/Characters/Alice.md", name: "Alice" }, proposed: { property: "eyes", value: "grey", only_if_empty: true }, evidence: [{ start: 1, quote: "" }] },
+        { id: "g", type: "field", target: { path: "04 - Encyclopedia/Characters/Shah.md", name: "Shah" }, proposed: { property: "eyes", value: "blue", only_if_empty: true }, evidence: [{ start: 1, quote: "" }] },
+        { id: "h", type: "field", target: { path: "04 - Encyclopedia/Characters/Alice.md", name: "Alice" }, proposed: { property: "associated_locations", value: "[[NIS]]" }, evidence: [{ start: 1, quote: "" }] },
+      ]);
+      const plan = await S.planSession(f, stage("e", "g", "h"), makeEnv(notes).env);
+      assert.ok(plan.items.e.ok && plan.items.h.ok);
+      assert.ok(!plan.items.g.ok && plan.items.g.kind === "conflict" && /already holds/.test(plan.items.g.message));
+      assert.strictEqual(plan.notes.length, 1);
+      assert.strictEqual(plan.notes[0].after, ALICE.replace("eyes:\n", "eyes: grey\n").replace("cover_image:", "associated_locations:\n  - \"[[NIS]]\"\ncover_image:"));
+    });
+
+    await checkAsync("session review: a new entry is a stub that is never overwritten; facts and fields for it land in the new note", async () => {
+      const notes = fixtureNotes();
+      const f = real();
+      const p6 = f.proposals.find((p) => p.id === "p006"), p7 = f.proposals.find((p) => p.id === "p007");
+      const plan = await plan1(stage("p007", "p009", "p006"), notes);
+      assert.ok(plan.items.p006.ok && plan.items.p007.ok && plan.items.p009.ok, JSON.stringify(plan.items));
+      const made = plan.notes.find((n) => n.created);
+      assert.strictEqual(made.path, "04 - Encyclopedia/Factions/Inquisitors.md");
+      assert.strictEqual(made.before, null);
+      assert.strictEqual(made.after, "---\ntype: Encyclopedia\ncategory: Faction\nassociated_locations:\n  - \"[[NIS]]\"\ncomplete: false\n---\n\n# Inquisitors\n\n## From session 2026-12-05\n\n- " +
+        p6.proposed.description + " " + src(p6) + "\n- " + p7.proposed.text + " " + src(p7) + "\n");
+      assert.deepStrictEqual(made.ids.sort(), ["p006", "p007", "p009"]);
+      notes["04 - Encyclopedia/Factions/Inquisitors.md"] = "---\ntype: Encyclopedia\n---\nmine";
+      const again = await plan1(stage("p006"), notes);
+      assert.ok(!again.items.p006.ok && /never overwritten/.test(again.items.p006.message));
+      assert.strictEqual(again.notes.length, 0);
+      // a GM-only new entry keeps its description in a secret callout
+      const p1 = await plan1(S.reviewReduce(stage("p001"), { type: "noop" }), fixtureNotes());
+      assert.ok(p1.notes[0].after.includes("> [!secret]\n> - A male mechanic"));
+    });
+
+    await checkAsync("session review: an uncertain target cannot be planned until Wrong person picks a note; a tie is written on both notes with its period", async () => {
+      const notes = fixtureNotes();
+      let s = stage("p011");
+      let plan = await plan1(s, notes);
+      assert.ok(!plan.items.p011.ok && /Wrong person/.test(plan.items.p011.message));
+      s = S.reviewReduce(s, { type: "retarget", id: "p011", path: "04 - Encyclopedia/Characters/Shah.md" });
+      plan = await plan1(s, notes);
+      assert.ok(plan.items.p011.ok, plan.items.p011.message);
+      const by = Object.fromEntries(plan.notes.map((n) => [n.path, n.after]));
+      assert.ok(by["04 - Encyclopedia/Characters/Shah.md"].includes("relationship_periods:\n  - \"complicated 0680.. [[Alice]]\""));
+      assert.ok(by["04 - Encyclopedia/Characters/Alice.md"].includes("relationship_periods:\n  - \"spouses 0680.. [[Shah]]\"\n  - \"complicated 0680.. [[Shah]]\""), by["04 - Encyclopedia/Characters/Alice.md"]);
+      // the same tie again is refused
+      notes["04 - Encyclopedia/Characters/Shah.md"] = by["04 - Encyclopedia/Characters/Shah.md"];
+      notes["04 - Encyclopedia/Characters/Alice.md"] = by["04 - Encyclopedia/Characters/Alice.md"];
+      plan = await plan1(s, notes);
+      assert.ok(!plan.items.p011.ok && /already has this tie/.test(plan.items.p011.message));
+      // a hidden note is never a target
+      plan = await plan1(S.reviewReduce(s, { type: "retarget", id: "p011", path: "Hidden/Secret.md" }), fixtureNotes());
+      assert.ok(!plan.items.p011.ok && /hidden from you/.test(plan.items.p011.message));
+    });
+
+    await checkAsync("session review: knowledge, quotes and open threads go to the session notes file; a contradiction is never written", async () => {
+      const notes = fixtureNotes();
+      const f = synthetic([{ id: "x", type: "contradiction", target: { path: "04 - Encyclopedia/Characters/Shah.md", name: "Shah" }, proposed: { transcript_says: "a", note_says: "b", note_path: "04 - Encyclopedia/Characters/Shah.md" }, evidence: [{ start: 3, quote: "" }] }]);
+      const c = await S.planSession(f, stage("x"), makeEnv(notes).env);
+      assert.ok(!c.items.x.ok && c.items.x.kind === "never" && !c.notes.length);
+      const plan = await plan1(stage("p003", "p016", "p005"), notes);
+      assert.strictEqual(plan.notes.length, 1);
+      const n = plan.notes[0];
+      assert.strictEqual(n.path, FOLDER + "/2026-12-05 session notes.md");
+      assert.ok(n.created && n.before === null);
+      assert.ok(n.after.startsWith("---\ntags:\n  - session-notes\nsession: 2026-12-05\n"));
+      assert.ok(/## Who knows what\n\n- Unnamed mechanic \(basement guest\) is unaware of: the biological side/.test(n.after));
+      assert.ok(/## Quotes\n\n- Unnamed mechanic \(basement guest\): “I like to work everything out in theory first; practice comes after.” \(«Я люблю/.test(n.after));
+      assert.ok(/## Open threads\n\n- \[ \] Alice says the disc .* \[\[Alice\]\] \(\[\[2026-12-05 session transcript\]\] 00:14:44\)/.test(n.after), n.after);
+      const guess = await plan1(stage("p025"), fixtureNotes());
+      assert.ok(guess.notes[0].after.includes("> [!secret]\n> - Idea (a player's guess): Unnamed mechanic (basement guest) is unaware of: Staisy"), "a GM-only player guess is an idea in a secret callout");
+    });
+
+    await checkAsync("session review: apply writes the plan, refuses a note that changed since the plan without touching anything, and rolls back a failure part way", async () => {
+      const notes = fixtureNotes();
+      const { env, io } = makeEnv(notes);
+      const s = stage("p012", "p006", "p007");
+      const plan = await S.planSession(real(), s, env);
+      const snapshot = JSON.stringify(notes);
+      assert.strictEqual(JSON.stringify(notes), snapshot, "nothing changes before Apply");
+      notes["04 - Encyclopedia/Characters/Alice.md"] = ALICE + "typed meanwhile\n";
+      const stale = JSON.stringify(notes);
+      await assert.rejects(S.applySessionPlan(io, plan), /Alice changed since the plan was made\. Nothing was written/);
+      assert.strictEqual(JSON.stringify(notes), stale, "a stale note leaves every note untouched");
+      notes["04 - Encyclopedia/Characters/Alice.md"] = ALICE;
+      // the second write fails: the first is put back
+      const failing = Object.assign({}, io, { process: async (p, fn) => { if (p.includes("Alice")) throw new Error("disk full"); return io.process(p, fn); } });
+      await assert.rejects(S.applySessionPlan(failing, plan), /disk full.*put back/);
+      assert.strictEqual(JSON.stringify(notes), snapshot, "a failure part way restores the notes already written");
+      const receipt = await S.applySessionPlan(io, plan, { at: "2026-12-06T10:00" });
+      assert.deepStrictEqual(receipt.proposals.sort(), ["p006", "p007", "p012"]);
+      assert.strictEqual(notes["04 - Encyclopedia/Characters/Alice.md"], plan.notes.find((n) => n.path.endsWith("Alice.md")).after);
+      assert.ok(notes["04 - Encyclopedia/Factions/Inquisitors.md"]);
+      assert.ok(receipt.notes.every((n) => typeof n.after === "string" && (n.created ? n.before === null : typeof n.before === "string")));
+    });
+
+    await checkAsync("session review: revert restores each note and trashes created ones, and refuses without touching anything when a note changed since", async () => {
+      const notes = fixtureNotes();
+      const trashed = [];
+      const { env, io } = makeEnv(notes, trashed);
+      const plan = await S.planSession(real(), stage("p012", "p006"), env);
+      const before = JSON.stringify(notes);
+      const receipt = await S.applySessionPlan(io, plan);
+      const after = JSON.parse(JSON.stringify(notes));
+      notes["04 - Encyclopedia/Factions/Inquisitors.md"] += "my own line\n";
+      const changed = JSON.stringify(notes);
+      await assert.rejects(S.revertSessionReceipts(io, [receipt]), /Inquisitors has changed since the apply, so nothing was reverted/);
+      assert.strictEqual(JSON.stringify(notes), changed, "a refused revert changes nothing");
+      assert.deepStrictEqual(trashed, []);
+      notes["04 - Encyclopedia/Factions/Inquisitors.md"] = after["04 - Encyclopedia/Factions/Inquisitors.md"];
+      await S.revertSessionReceipts(io, [receipt]);
+      assert.strictEqual(JSON.stringify(notes), before);
+      assert.deepStrictEqual(trashed, ["04 - Encyclopedia/Factions/Inquisitors.md"]);
+    });
+
+    await checkAsync("session review: the view renders the real session, stages, applies through the confirmation and reverts, with no audio in the vault", async () => {
+      // a very small stand-in for Obsidian's DOM helpers
+      class El {
+        constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.classes = new Set(); this.text = ""; this.style = {}; this.dataset = {}; this.listeners = {}; this.isConnected = true; this.hidden = false; this.disabled = false; this.value = ""; this.scrollTop = 0;
+          const self = this;
+          this.classList = { add: (...c) => c.forEach((x) => self.classes.add(x)), contains: (c) => self.classes.has(c), toggle: (c, on) => { if (on === undefined ? !self.classes.has(c) : on) self.classes.add(c); else self.classes.delete(c); } };
+        }
+        createEl(tag, o = {}) {
+          const e = new El(tag);
+          String(o.cls || "").split(/\s+/).filter(Boolean).forEach((c) => e.classes.add(c));
+          if (o.text !== undefined) e.text = String(o.text);
+          for (const [k, v] of Object.entries(o.attr || {})) e.attrs[k] = String(v);
+          e.parent = this; this.children.push(e); return e;
+        }
+        createDiv(o) { return this.createEl("div", o); }
+        createSpan(o) { return this.createEl("span", o); }
+        empty() { const off = (e) => { e.isConnected = false; e.children.forEach(off); }; this.children.forEach(off); this.children = []; }
+        addClass(...c) { c.forEach((x) => this.classes.add(x)); }
+        setAttribute(k, v) { this.attrs[k] = String(v); }
+        addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+        click() { (this.listeners.click || []).forEach((f) => f({})); }
+        appendText(t) { const e = new El("#text"); e.text = t; this.children.push(e); }
+        setText(t) { this.text = t; }
+        prepend(e) { this.children.unshift(e); }
+        focus() {} scrollIntoView() {}
+        all() { return [this].concat(...this.children.map((c) => c.all())); }
+        get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
+        querySelectorAll(sel) {
+          const m = /^\.([\w-]+)(?:\[([\w-]+)="(.*)"\])?$/.exec(sel);
+          return this.all().slice(1).filter((e) => e.classes.has(m[1]) && (!m[2] || e.attrs[m[2]] === m[3]));
+        }
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+        get ownerDocument() { return { defaultView: {}, documentElement: new El("html") }; }
+      }
+      global.CSS = global.CSS || { escape: (s) => String(s) };
+      const T = (p) => new TFile(p);
+      const RECS = FOLDER + "/";
+      const files = {
+        [RECS + "2026-12-05 proposals.json"]: fixture,
+        [RECS + "2026-12-05 session transcript.md"]: "# Transcript\n\n**[00:18:50]** Это на самом деле достаточно большая штука. Типа на него садится?\n\n**[00:19:10]** Он чертеж типо именно идейный, то есть он качественный, красивый, но он скорее биологический\n",
+        "04 - Encyclopedia/Characters/Alice.md": ALICE,
+      };
+      const byPath = new Map();
+      const fileOf = (p) => { if (files[p] === undefined) return null; if (!byPath.has(p)) { const t = T(p); t.name = p.split("/").pop(); t.extension = p.split(".").pop(); byPath.set(p, t); } return byPath.get(p); };
+      const views = {}, commands = [], modals = [];
+      class FakeModal { constructor(app) { this.app = app; this.modalEl = new El("div"); this.contentEl = new El("div"); this.titleEl = new El("div"); } setTitle(t) { this.title = t; } open() { modals.push(this); this.onOpen(); } close() { if (this.onClose) this.onClose(); } }
+      class FakeItemView { constructor(leaf) { this.leaf = leaf; this.contentEl = new El("div"); } registerEvent() {} }
+      const saved = { Modal: stub.Modal, ItemView: stub.ItemView };
+      stub.Modal = FakeModal; stub.ItemView = FakeItemView;
+      const app = {
+        vault: {
+          getFiles: () => Object.keys(files).map(fileOf),
+          getAbstractFileByPath: (p) => fileOf(p),
+          read: async (f) => files[f.path],
+          process: async (f, fn) => { files[f.path] = fn(files[f.path]); },
+          create: async (p, t) => { if (files[p] !== undefined) throw new Error("exists"); files[p] = t; return fileOf(p); },
+          createFolder: async () => {},
+          trash: async (f) => { delete files[f.path]; },
+          getResourcePath: (f) => "app://" + f.path,
+          on: () => ({}),
+        },
+        metadataCache: {
+          getFileCache: (f) => { const m = /^---\n([\s\S]*?)\n---/.exec(files[f.path] || ""); return m ? { frontmatter: parseYaml(m[1]) } : null; },
+          getFirstLinkpathDest: (link) => { const hit = Object.keys(files).find((p) => p.replace(/\.md$/, "").split("/").pop() === String(link).replace(/\.md$/, "") || p === link || p === link + ".md"); return hit ? fileOf(hit) : null; },
+        },
+        workspace: {},
+      };
+      const plugin = { app, settings: { excludedFolders: [FOLDER] }, registerView: (t, f) => { views[t] = f; }, addCommand: (c) => commands.push(c), registerEvent() {}, saveSettings: async () => {} };
+      const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+      try {
+        require("../src/session-review").azurSessionReview(plugin);
+        assert.ok(views["azur-session-review"] && commands.some((c) => c.id === "open-session-review" && c.name === "Open Session review"));
+        const view = views["azur-session-review"]({});
+        view.path = RECS + "2026-12-05 proposals.json";
+        await view.onOpen();
+        const root = view.contentEl;
+        assert.ok(root.textContent.includes("Session review") && root.textContent.includes("25 proposals, 25 still open"), "header");
+        assert.strictEqual(root.querySelectorAll(".azur-sess-scene").length, 13);
+        const players = root.querySelectorAll(".azur-sess-play");
+        assert.ok(players.length && players.every((b) => b.disabled && b.attrs.title === "The recording is not in the vault"), "no audio: play is disabled with the tooltip");
+        // the scene of p012, its transcript with the evidence marked, and its card in the Quick queue
+        root.querySelectorAll(".azur-sess-scene")[9].click();
+        assert.strictEqual(view.scene, 10);
+        assert.ok(root.querySelectorAll(".azur-sess-hot").some((h) => h.text === "Это на самом деле достаточно большая штука."), "evidence is marked in the transcript");
+        view.queue = "quick"; view.render();
+        const card = root.querySelector(".azur-sess-card[data-id=\"p012\"]");
+        assert.ok(card, "the quick card is shown");
+        card.querySelectorAll(".azur-sess-small").find((b) => b.text === "Show the change").click();
+        await settle();
+        const diff = root.querySelector(".azur-sess-card[data-id=\"p012\"]").querySelectorAll(".azur-sess-drow").map((r) => r.textContent);
+        assert.ok(diff.includes("+## From session 2026-12-05"), "the card shows the exact diff: " + diff.join(" | "));
+        assert.strictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE, "nothing is written by looking");
+        root.querySelector(".azur-sess-card[data-id=\"p012\"]").querySelectorAll(".azur-sess-small").find((b) => b.text === "Accept").click();
+        await settle();
+        const sidecar = JSON.parse(files[RECS + "2026-12-05 proposals review.json"]);
+        assert.deepStrictEqual(sidecar.staged, ["p012"]);
+        assert.ok(root.textContent.includes("1 staged in 1 note"));
+        // an uncertain proposal cannot be accepted until a note is chosen
+        view.act(real().proposals.find((p) => p.id === "p014"), "accept");
+        assert.ok(/uncertain/.test(view.error) && !view.review.decisions.p014);
+        // Apply: a confirmation with the diff, then the write and a receipt
+        root.querySelector(".azur-sess-apply").click();
+        await settle();
+        const confirm = modals.pop();
+        assert.ok(/Apply 1 change to 1 note/.test(confirm.title));
+        assert.ok(confirm.contentEl.textContent.includes("## From session 2026-12-05"));
+        confirm.contentEl.querySelectorAll(".azur-sess-btn").find((b) => /Write to 1 note/.test(b.text)).click();
+        await settle();
+        assert.notStrictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE);
+        assert.ok(files["04 - Encyclopedia/Characters/Alice.md"].includes("([[2026-12-05 session transcript]] 00:18:50)"));
+        const after = JSON.parse(files[RECS + "2026-12-05 proposals review.json"]);
+        assert.strictEqual(after.applied.length, 1);
+        assert.strictEqual(after.applied[0].notes[0].before, ALICE);
+        assert.ok(root.textContent.includes("Revert this session"));
+        root.querySelector(".azur-sess-revert").click();
+        const sure = modals.pop();
+        sure.contentEl.querySelectorAll(".azur-sess-btn").find((b) => b.text === "Revert").click();
+        await settle();
+        assert.strictEqual(files["04 - Encyclopedia/Characters/Alice.md"], ALICE, "revert restores the note");
+        assert.deepStrictEqual(JSON.parse(files[RECS + "2026-12-05 proposals review.json"]).staged, ["p012"], "the change is staged again");
+        // a file with a bad version shows a readable message instead of the review
+        files[RECS + "2026-12-05 proposals.json"] = JSON.stringify({ version: 9, proposals: [] });
+        await view.setFile(RECS + "2026-12-05 proposals.json");
+        assert.ok(root.textContent.includes("cannot be read") && root.textContent.includes("version 9"));
+      } finally {
+        stub.Modal = saved.Modal; stub.ItemView = saved.ItemView;
+      }
+    });
+
+    check("session review: the view, command, hub item and styles are registered", () => {
+      const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+      const view = read("src/session-review.js");
+      assert.ok(view.includes("\"azur-session-review\"") && view.includes("id: \"open-session-review\"") && view.includes("name: \"Open Session review\""));
+      assert.ok(!/requestUrl|fetch\(|XMLHttpRequest|WebSocket/.test(view + read("src/session-apply.js") + read("src/session-model.js")), "no network requests");
+      assert.ok(read("src/menu.js").includes("id: \"open-session-review\""));
+      assert.ok(/try \{ azurSessionReview\(this\); \} catch/.test(read("src/plugin.js")));
+      const css = read("styles.css");
+      for (const sel of [".azur-sess-shell", ".azur-sess-card", ".azur-sess-stage", ":root.lorebook-v2 body[class*=\"lb2-\"] .azur-sess"]) assert.ok(css.includes(sel), "styles lack " + sel);
+      const v2 = read("styles/v2-session-review.css");
+      for (const rule of v2.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((r) => r.trim()).filter((r) => r && !r.startsWith("@media") && !r.startsWith("@container"))) {
+        const sel = rule.split("{")[0].trim();
+        if (!sel || /^\s*$/.test(sel)) continue;
+        const parts = [];
+        let depth = 0, cur = "";
+        for (const ch of sel) { if (ch === "(") depth++; if (ch === ")") depth--; if (ch === "," && !depth) { parts.push(cur); cur = ""; } else cur += ch; }
+        parts.push(cur);
+        for (const part of parts) assert.ok(/^:root\.lorebook-v2/.test(part.trim()) || /^(from|to|\d+%)$/.test(part.trim()), "v2 rule not gated: " + part.trim());
+      }
+      for (const file of ["styles/session-review.css", "styles/v2-session-review.css"]) assert.ok(!/display:\s*grid/.test(read(file)), file + " uses grid");
+    });
+  }
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
