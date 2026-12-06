@@ -126,6 +126,8 @@ An invalid entry in a text field is not saved. When you leave the field, you see
 
 Session recordings stay private. The folder `01 - Campaigns/Session recordings` (a recording, its transcript and anything made from them) is excluded by default, in new and existing vaults: it is left out of the world views, the Ties panel, the audit and the player export. While the Hindsight plugin is installed, Lorebook also adds it to Hindsight's own excluded folders, so the recordings are not sent to a memory bank. Remove the folder from Excluded folders, or turn off "Keep session recordings out of Hindsight", if you want otherwise.
 
+**Session processing.** Off by default. A later step of Session review will use a language model to propose changes from a transcript, and this section chooses which one: LM Studio or Ollama on this computer, any OpenAI-compatible server (set its URL by hand), Anthropic, or a custom address. Enter the endpoint URL, the model name and, if the server needs one, an API key, then press **Test connection**, or run the command **Check the session LLM endpoint** (Lorebook menu, Set up). Servers on this computer or your own network (localhost, 127.x, 10.x, 172.16 to 172.31, 192.168.x, and Tailscale 100.64 to 100.127) count as your own machine. Any other host is remote, and Lorebook will not use it until you tick the box naming that exact host; changing the host asks you again. Session text is only ever sent to the endpoint you set up and confirmed here. The API key is kept in `session-llm.json`, a device-local file in the plugin folder, and is never written to the vault-synced `data.json`. Session review shows a one-line note of where processing runs, and a link to this section.
+
 ## Views
 
 Use **Hide controls** in a view header to give the content the full pane. **Show controls** brings back the header and its panels. Each view remembers its folded state and keeps your filter settings.
@@ -420,7 +422,7 @@ A short report shows how many notes were exported and left out, how many secrets
 
 ## Network use and writes
 
-Network use. The only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
+Network use. Session processing sends requests only to the endpoint you configure under Session processing in the settings, and only once you turn it on (and, for a remote host, confirm that host); the Test connection button sends one short test message. Apart from that, the only network requests are for the Spotify song cards and the radio. When a card is shown, the plugin asks Spotify's public oEmbed address on `open.spotify.com` for the song title, and loads the cover thumbnail from Spotify's image servers. The player itself loads from `open.spotify.com` only when you press play on a card. Titles are cached in the plugin's settings, and thumbnails are kept in memory for the session. The radio, if you use it, loads `open.spotify.com` in an isolated webview with its own storage, and only after you open the radio. If you connect the Spotify app engine, the plugin also contacts `accounts.spotify.com` (sign-in and token refresh) and `api.spotify.com` (playback control and state). These two are contacted only after you press Connect, and the sign-in itself happens in your system browser. Nothing is requested if no note contains a Spotify player and you do not open the radio, or if you switch the cards off. There is no telemetry, no analytics and no account. The fonts are inside `styles.css`, so no font is fetched.
 
 Writes. Lorebook writes to existing entries only in these ways:
 
@@ -442,15 +444,16 @@ Vault setup creates folders and bases that do not yet exist, and never overwrite
 
 ## Plugin data files
 
-Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds three device-local files.
+Lorebook stores shared settings in `data.json`, including the world, theme, privacy groups and most feature switches. The plugin folder also holds four device-local files.
 
 | File | Contents |
 | --- | --- |
 | `workspace.json` | Recent commands, view options, graph positions and last-used folders. |
 | `spotify.json` | Spotify cards, radio preferences and Spotify sign-in. |
 | `cache.json` | Song details and automatic portrait crop measurements. |
+| `session-llm.json` | The API key of the session-processing endpoint, if you entered one. |
 
-Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the three other files.
+Obsidian Sync can carry `data.json` to other devices. Each device keeps its own copies of the four other files.
 
 ## Tests
 
