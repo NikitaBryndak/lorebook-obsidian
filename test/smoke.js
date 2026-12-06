@@ -5717,6 +5717,7 @@ function makeApp(files) {
       let pid = 100;
       const cp = {
         calls,
+        killPid: (id) => { const c = live.get(Math.abs(id)); if (c) c.kill(); },
         spawn(cmd, args, opts) {
           const call = { cmd, args, opts };
           calls.push(call);
@@ -5975,7 +5976,7 @@ function makeApp(files) {
       // on POSIX the process group is signalled
       const sent = [];
       const cp2 = fakeCp(() => ({ hang: true }));
-      const deps2 = { cp: cp2, fs: memFs(), os: winDeps(cp2).os, platform: "linux", env: {}, kill: (pid, sig) => sent.push([pid, sig]) };
+      const deps2 = { cp: cp2, fs: memFs(), os: winDeps(cp2).os, platform: "linux", env: {}, kill: (pid, sig) => { sent.push([pid, sig]); cp2.killPid(pid); } };
       const ctl2 = new AbortController();
       const p2 = TS.runCommand(deps2, "python3", ["-V"], { signal: ctl2.signal });
       ctl2.abort();
