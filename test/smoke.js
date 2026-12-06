@@ -7022,6 +7022,13 @@ function makeApp(files) {
 
   }
 
+  check("Continuity desk decisions live in their own file, apart from data.json", () => {
+    const storage = require(path.join(__dirname, "..", "src", "settings-storage.js"));
+    const parts = storage.splitSettings({ continuityAcked: ["ties|a|b"], continuityLive: true, worldName: "x" });
+    assert.deepStrictEqual(parts["continuity.json"], { continuityAcked: ["ties|a|b"] });
+    assert.deepStrictEqual(parts["data.json"], { continuityLive: true, worldName: "x" });
+  });
+
   console.log(`\n${passed} checks passed` + (process.exitCode ? ", with failures" : ""));
 })().catch((e) => {
   console.error("smoke test crashed:", e);
