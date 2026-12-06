@@ -2,12 +2,15 @@
    Family tree, faction chart, relations wheel and the diplomacy dossier, drawn after the approved boards (LbFamily, LbRanks, LbWheel, LbDiplomacy).
    Where a board shows something the views do not draw, the view adds it in JS (only while v2 is on) and hides it until this sheet shows it. */
 
-/* ---- shared: the tie colours of the wheel and of the kin lines follow the look's palette -------- */
+/* ---- shared: the tie colours of the wheel, of the World graph, the matrix and the kin lines follow the look's palette.
+   This is the one place that says which colour a kind of tie has; no other v2 sheet sets --azr-*.
+   Deep hatred is the alert colour pulled toward the ink (in Museum the enemy is the ink itself, so it starts from the red),
+   respect is gold leaning to green, family gold leaning to blue: no two kinds share a colour in any look. */
 :root.lorebook-v2 body[class*="lb2-"] {
   --azr-enemies: var(--lb2-enemy);
-  --azr-deep_hatred: color-mix(in srgb, var(--lb2-enemy) 55%, var(--lb2-ink));
-  --azr-respect: var(--lb2-kin);
-  --azr-family: var(--lb2-kin);
+  --azr-deep_hatred: color-mix(in srgb, var(--lb2-alert) 60%, var(--lb2-ink));
+  --azr-respect: color-mix(in srgb, var(--lb2-kin) 60%, var(--lb2-friend));
+  --azr-family: color-mix(in srgb, var(--lb2-kin) 50%, var(--lb2-teach));
   --azr-friends: var(--lb2-friend);
   --azr-afraid_of: var(--lb2-rival);
   --azr-romantic: var(--lb2-heart);
@@ -271,7 +274,7 @@
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-svg { filter: none; height: auto; min-height: 0; }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="friend"] { --wheel-tone: var(--lb2-friend); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="rival"] { --wheel-tone: var(--lb2-rival); }
-:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="enemy"] { --wheel-tone: var(--lb2-enemy); }
+:root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="enemy"] { --wheel-tone: var(--lb2-alert); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="heart"] { --wheel-tone: var(--lb2-heart); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="kin"] { --wheel-tone: var(--lb2-kin); }
 :root.lorebook-v2 body[class*="lb2-"] .azur-relations-root [data-tone="teach"] { --wheel-tone: var(--lb2-teach); }
